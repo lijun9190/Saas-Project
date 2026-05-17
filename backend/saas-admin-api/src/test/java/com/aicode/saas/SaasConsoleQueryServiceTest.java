@@ -478,6 +478,32 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台订单列表支持按失败状态筛选，便于运营聚焦异常订单。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldFilterFailedPlatformOrders() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        Order failedOrder = new Order(601L, 88L, "SO-FAIL-601", "basic", "wechat", 9900);
+        failedOrder.markFailed("wx-fail-601", "余额不足");
+        Order paidOrder = new Order(602L, 88L, "SO-PAID-602", "professional", "wechat", 29900);
+        paidOrder.markPaid("wx-paid-602");
+        when(orderMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(failedOrder, paidOrder));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), orderMapperProvider, missingProvider());
+
+        List<Map<String, Object>> orders = service.platformOrders("failed", null);
+
+        assertEquals(1, orders.size());
+        assertEquals("SO-FAIL-601", orders.get(0).get("orderNo"));
+        assertEquals("failed", orders.get(0).get("status"));
+    }
+
+    /**
      * 验证租户订单收到失败回调后会进入 failed 状态，并写入失败支付审计。
      */
     @Test
@@ -700,6 +726,98 @@ class SaasConsoleQueryServiceTest {
         PaymentCallbackRecord callbackRecord = callbackCaptor.getValue();
         assertEquals("paid", callbackRecord.getCallbackStatus());
         assertEquals("idempotent_ignored", callbackRecord.getHandledResult());
+    }
+
+    /**
+     * 验证平台可将失败订单标记为已处理，并写入平台审计日志。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUpdateFailedOrderHandlingStatusAndWriteAuditLog() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        Order failedOrder = new Order(603L, 88L, "SO-FAIL-HANDLE", "basic", "wechat", 9900);
+        failedOrder.markFailed("wx-fail-603", "余额不足");
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(orderMapper.selectOne(any(QueryWrapper.class))).thenReturn(failedOrder);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, orderMapperProvider, missingProvider());
+
+        Map<String, Object> result = service.updatePlatformOrderHandlingStatus(2L, "SO-FAIL-HANDLE", map(
+                "handlingStatus", "resolved",
+                "handlingNote", "已联系客户改用对公转账"
+        ));
+
+        assertEquals("SO-FAIL-HANDLE", result.get("orderNo"));
+        assertEquals("failed", result.get("status"));
+        assertEquals("resolved", result.get("handlingStatus"));
+        assertEquals("已联系客户改用对公转账", result.get("handlingNote"));
+        assertEquals(2L, result.get("handledBy"));
+        verify(orderMapper).updateById(failedOrder);
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals("order.handling_updated", auditLog.getAction());
+        assertEquals("订单 SO-FAIL-HANDLE 处理状态更新为 resolved，备注=已联系客户改用对公转账", auditLog.getDetail());
+    }
+
+    /**
+     * 验证非失败订单不允许进入平台异常订单处理流程。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectHandlingStatusForNonFailedOrder() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        Order paidOrder = new Order(604L, 88L, "SO-PAID-HANDLE", "professional", "wechat", 29900);
+        paidOrder.markPaid("wx-paid-604");
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(orderMapper.selectOne(any(QueryWrapper.class))).thenReturn(paidOrder);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), orderMapperProvider, missingProvider());
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> service.updatePlatformOrderHandlingStatus(2L, "SO-PAID-HANDLE", map(
+                        "handlingStatus", "resolved",
+                        "handlingNote", "无须处理"
+                )));
+
+        assertEquals("只有失败订单允许进入处理流程", exception.getMessage());
+        verify(orderMapper, never()).updateById(any(Order.class));
+    }
+
+    /**
+     * 验证平台处理异常订单时必须填写处理备注，避免出现已处理但无依据的情况。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectBlankHandlingNote() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        Order failedOrder = new Order(605L, 88L, "SO-FAIL-NOTE", "basic", "wechat", 9900);
+        failedOrder.markFailed("wx-fail-605", "余额不足");
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(orderMapper.selectOne(any(QueryWrapper.class))).thenReturn(failedOrder);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), orderMapperProvider, missingProvider());
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.updatePlatformOrderHandlingStatus(2L, "SO-FAIL-NOTE", map(
+                        "handlingStatus", "ignored",
+                        "handlingNote", "   "
+                )));
+
+        assertEquals("处理备注不能为空", exception.getMessage());
+        verify(orderMapper, never()).updateById(any(Order.class));
     }
 
     /**

@@ -376,6 +376,60 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台订单列表支持按失败状态筛选，便于运营聚焦异常订单。
+     */
+    @Test
+    void shouldFilterFailedPlatformOrders() throws Exception {
+        String token = login("platform-admin@example.com");
+        Order failedOrder = new Order(701L, 1L, "SO-FAIL-701", "basic", "wechat", 9900);
+        failedOrder.markFailed("wx-fail-701", "余额不足");
+        Order paidOrder = new Order(702L, 1L, "SO-PAID-702", "professional", "wechat", 29900);
+        paidOrder.markPaid("wx-paid-702");
+        when(orderMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(failedOrder, paidOrder));
+
+        mockMvc.perform(get("/api/platform/orders")
+                        .param("status", "failed")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[0].orderNo").value("SO-FAIL-701"))
+                .andExpect(jsonPath("$.data[0].status").value("failed"));
+    }
+
+    /**
+     * 验证平台可标记失败订单为已处理，并写入处理审计日志。
+     */
+    @Test
+    void shouldUpdatePlatformOrderHandlingStatus() throws Exception {
+        String token = login("platform-admin@example.com");
+        Order failedOrder = new Order(703L, 1L, "SO-FAIL-703", "basic", "wechat", 9900);
+        failedOrder.markFailed("wx-fail-703", "余额不足");
+        when(orderMapper.selectOne(any())).thenReturn(failedOrder);
+
+        mockMvc.perform(patch("/api/platform/orders/SO-FAIL-703/handling")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"handlingStatus\":\"resolved\",\"handlingNote\":\"已联系客户改用线下转账\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.orderNo").value("SO-FAIL-703"))
+                .andExpect(jsonPath("$.data.status").value("failed"))
+                .andExpect(jsonPath("$.data.handlingStatus").value("resolved"))
+                .andExpect(jsonPath("$.data.handlingNote").value("已联系客户改用线下转账"))
+                .andExpect(jsonPath("$.data.handledBy").value(2));
+
+        verify(orderMapper).updateById(any(Order.class));
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertNull(auditLog.getTenantId());
+        Assertions.assertEquals(2L, auditLog.getActorUserId());
+        Assertions.assertEquals("order.handling_updated", auditLog.getAction());
+        Assertions.assertEquals("订单 SO-FAIL-703 处理状态更新为 resolved，备注=已联系客户改用线下转账", auditLog.getDetail());
+    }
+
+    /**
      * 验证租户邀请成员时会按当前登录租户真实写入成员关系，并忽略前端伪造的 tenantId。
      */
     @Test

@@ -1254,20 +1254,57 @@ public class SaasConsoleQueryService {
      * 查询平台订单列表，展示支付和订阅运营状态。
      */
     public List<Map<String, Object>> platformOrders() {
+        return platformOrders(null, null);
+    }
+
+    /**
+     * 查询平台订单列表，支持按交易状态和处理状态筛选，便于运营聚焦异常订单。
+     */
+    public List<Map<String, Object>> platformOrders(String status, String handlingStatus) {
+        String normalizedStatus = optionalString(status);
+        String normalizedHandlingStatus = optionalString(handlingStatus);
         OrderMapper orderMapper = orderMapperProvider.getIfAvailable();
         if (orderMapper != null) {
-            List<Order> persistedOrders = orderMapper.selectList(new QueryWrapper<Order>().orderByDesc("created_at"));
+            QueryWrapper<Order> query = new QueryWrapper<Order>().orderByDesc("created_at");
+            if (normalizedStatus != null) {
+                query.eq("status", normalizedStatus);
+            }
+            if (normalizedHandlingStatus != null) {
+                query.eq("handling_status", normalizedHandlingStatus);
+            }
+            List<Order> persistedOrders = orderMapper.selectList(query);
             if (persistedOrders != null && !persistedOrders.isEmpty()) {
                 List<Map<String, Object>> rows = new ArrayList<>();
                 for (Order order : persistedOrders) {
                     rows.add(orderRow(order));
                 }
-                return rows;
+                return filterPlatformOrders(rows, normalizedStatus, normalizedHandlingStatus);
             }
         }
         List<Map<String, Object>> rows = new ArrayList<>();
-        rows.add(row("orderNo", "SO-DEMO-001", "tenantName", "星河科技", "planName", "基础版", "status", "pending"));
-        rows.add(row("orderNo", "SO-DEMO-002", "tenantName", "北辰咨询", "planName", "专业版", "status", "paid"));
+        rows.add(row("orderNo", "SO-DEMO-001", "tenantName", "星河科技", "planName", "基础版",
+                "status", "pending", "handlingStatus", "pending", "handlingNote", null));
+        rows.add(row("orderNo", "SO-DEMO-002", "tenantName", "北辰咨询", "planName", "专业版",
+                "status", "paid", "handlingStatus", "pending", "handlingNote", null));
+        return filterPlatformOrders(rows, normalizedStatus, normalizedHandlingStatus);
+    }
+
+    /**
+     * 统一过滤平台订单列表，保证真实查询和演示兜底路径拥有一致的筛选语义。
+     */
+    private List<Map<String, Object>> filterPlatformOrders(List<Map<String, Object>> rows,
+                                                           String normalizedStatus,
+                                                           String normalizedHandlingStatus) {
+        if (normalizedStatus != null) {
+            rows = rows.stream()
+                    .filter(item -> normalizedStatus.equals(item.get("status")))
+                    .collect(Collectors.toList());
+        }
+        if (normalizedHandlingStatus != null) {
+            rows = rows.stream()
+                    .filter(item -> normalizedHandlingStatus.equals(item.get("handlingStatus")))
+                    .collect(Collectors.toList());
+        }
         return rows;
     }
 
@@ -1286,8 +1323,32 @@ public class SaasConsoleQueryService {
                 "amountCent", order.getAmountCent(),
                 "status", order.getStatus(),
                 "providerTradeNo", order.getProviderTradeNo(),
-                "failureReason", order.getFailureReason()
+                "failureReason", order.getFailureReason(),
+                "handlingStatus", order.getHandlingStatus(),
+                "handlingNote", order.getHandlingNote(),
+                "handledBy", order.getHandledBy()
         );
+    }
+
+    /**
+     * 平台标记失败订单为已处理或忽略，记录人工处理结果并写入平台审计日志。
+     */
+    public Map<String, Object> updatePlatformOrderHandlingStatus(Long actorUserId, String orderNo, Map<String, Object> body) {
+        String handlingStatus = normalizeOrderHandlingStatus(body.get("handlingStatus"));
+        String handlingNote = stringValue(body.get("handlingNote"), "处理备注不能为空");
+        OrderMapper orderMapper = requireOrderMapper();
+        Order order = orderMapper.selectOne(new QueryWrapper<Order>().eq("order_no", orderNo));
+        if (order == null) {
+            throw new IllegalArgumentException("订单不存在");
+        }
+        if (!"failed".equals(order.getStatus())) {
+            throw new IllegalStateException("只有失败订单允许进入处理流程");
+        }
+        order.updateHandling(handlingStatus, handlingNote, actorUserId);
+        orderMapper.updateById(order);
+        writePlatformAuditLog(actorUserId, "order.handling_updated",
+                "订单 " + orderNo + " 处理状态更新为 " + handlingStatus + "，备注=" + handlingNote);
+        return orderRow(order);
     }
 
     /**
@@ -1430,6 +1491,17 @@ public class SaasConsoleQueryService {
             return status;
         }
         throw new IllegalArgumentException("用户状态只能是 active 或 inactive");
+    }
+
+    /**
+     * 规范化异常订单处理状态，只允许平台记录已处理或忽略两种结果。
+     */
+    private String normalizeOrderHandlingStatus(Object value) {
+        String handlingStatus = optionalString(value);
+        if ("resolved".equals(handlingStatus) || "ignored".equals(handlingStatus)) {
+            return handlingStatus;
+        }
+        throw new IllegalArgumentException("处理状态只能是 resolved 或 ignored");
     }
 
     /**

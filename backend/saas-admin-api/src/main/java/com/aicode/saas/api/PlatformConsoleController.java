@@ -92,8 +92,20 @@ public class PlatformConsoleController {
      * 查询平台订单列表。
      */
     @GetMapping("/orders")
-    public ApiResponse<List<Map<String, Object>>> orders() {
-        return ApiResponse.success(queryService.platformOrders());
+    public ApiResponse<List<Map<String, Object>>> orders(@RequestParam(required = false) String status,
+                                                         @RequestParam(required = false) String handlingStatus) {
+        return ApiResponse.success(queryService.platformOrders(status, handlingStatus));
+    }
+
+    /**
+     * 标记失败订单为已处理或忽略，平台运营必须填写处理备注。
+     */
+    @PatchMapping("/orders/{orderNo}/handling")
+    public ApiResponse<Map<String, Object>> updateOrderHandling(Authentication authentication,
+                                                                @PathVariable String orderNo,
+                                                                @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.updatePlatformOrderHandlingStatus(CurrentUser.userId(authentication),
+                orderNo, body));
     }
 
     /**

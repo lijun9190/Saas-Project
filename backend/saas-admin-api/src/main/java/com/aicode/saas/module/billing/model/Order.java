@@ -20,6 +20,10 @@ public class Order {
     private String status;
     private String providerTradeNo;
     private String failureReason;
+    private String handlingStatus;
+    private String handlingNote;
+    private Long handledBy;
+    private LocalDateTime handledAt;
     private LocalDateTime createdAt;
     private LocalDateTime paidAt;
 
@@ -40,6 +44,7 @@ public class Order {
         this.channel = channel;
         this.amountCent = amountCent;
         this.status = "pending";
+        this.handlingStatus = "pending";
         this.createdAt = LocalDateTime.now();
     }
 
@@ -62,6 +67,16 @@ public class Order {
         this.failureReason = failureReason;
     }
 
+    /**
+     * 更新异常订单处理状态和处理备注，供平台运营记录人工跟进结果。
+     */
+    public void updateHandling(String handlingStatus, String handlingNote, Long handledBy) {
+        this.handlingStatus = handlingStatus;
+        this.handlingNote = handlingNote;
+        this.handledBy = handledBy;
+        this.handledAt = LocalDateTime.now();
+    }
+
     public Long getId() { return id; }
     public Long getTenantId() { return tenantId; }
     public String getOrderNo() { return orderNo; }
@@ -71,6 +86,10 @@ public class Order {
     public String getStatus() { return status; }
     public String getProviderTradeNo() { return providerTradeNo; }
     public String getFailureReason() { return failureReason; }
+    public String getHandlingStatus() { return handlingStatus; }
+    public String getHandlingNote() { return handlingNote; }
+    public Long getHandledBy() { return handledBy; }
+    public LocalDateTime getHandledAt() { return handledAt; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public LocalDateTime getPaidAt() { return paidAt; }
 }

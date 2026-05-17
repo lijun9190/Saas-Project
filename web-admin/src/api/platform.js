@@ -26,8 +26,13 @@ export function updatePlatformUsersStatus(data) {
 }
 
 // 查询平台订单列表。
-export function fetchPlatformOrders() {
-  return request.get('/api/platform/orders')
+export function fetchPlatformOrders(params = {}) {
+  return request.get('/api/platform/orders', { params })
+}
+
+// 标记平台异常订单的人工处理状态。
+export function updatePlatformOrderHandling(orderNo, data) {
+  return request.patch(`/api/platform/orders/${orderNo}/handling`, data)
 }
 
 // 查询平台套餐列表。
