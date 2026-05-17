@@ -2,6 +2,7 @@ import Vue from 'vue'
 import Router from 'vue-router'
 import Login from '../views/Login.vue'
 import Dashboard from '../views/Dashboard.vue'
+import TenantSettings from '../views/TenantSettings.vue'
 import TenantMembers from '../views/TenantMembers.vue'
 import TenantLeads from '../views/TenantLeads.vue'
 import TenantCustomers from '../views/TenantCustomers.vue'
@@ -20,6 +21,7 @@ const router = new Router({
     { path: '/', redirect: '/tenant/dashboard' },
     { path: '/login', component: Login },
     { path: '/tenant/dashboard', component: Dashboard, meta: { requiresAuth: true, space: 'tenant' } },
+    { path: '/tenant/settings', component: TenantSettings, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/members', component: TenantMembers, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/leads', component: TenantLeads, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/customers', component: TenantCustomers, meta: { requiresAuth: true, space: 'tenant' } },

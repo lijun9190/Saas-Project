@@ -42,6 +42,7 @@ export default {
       }
       return [
         { path: '/tenant/dashboard', label: '企业工作台' },
+        { path: '/tenant/settings', label: '企业设置' },
         { path: '/tenant/members', label: '成员管理' },
         { path: '/tenant/crm/leads', label: '线索管理' },
         { path: '/tenant/crm/customers', label: '客户管理' },

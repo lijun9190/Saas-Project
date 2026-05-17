@@ -44,6 +44,16 @@ public class TenantConsoleController {
     }
 
     /**
+     * 维护当前企业基础资料，租户编号来自登录态，前端传入的 tenantId 不参与更新范围判断。
+     */
+    @PatchMapping("/current")
+    public ApiResponse<Map<String, Object>> updateCurrent(Authentication authentication,
+                                                          @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.updateCurrentTenantProfile(CurrentUser.tenantId(authentication),
+                CurrentUser.userId(authentication), body));
+    }
+
+    /**
      * 查询租户成员列表。
      */
     @GetMapping("/members")

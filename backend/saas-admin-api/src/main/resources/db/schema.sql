@@ -12,6 +12,12 @@ CREATE TABLE sys_user (
 CREATE TABLE tenant (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '租户ID',
   name VARCHAR(128) NOT NULL COMMENT '企业名称',
+  industry VARCHAR(64) NULL COMMENT '所属行业',
+  company_size VARCHAR(64) NULL COMMENT '企业规模',
+  contact_name VARCHAR(64) NULL COMMENT '联系人姓名',
+  contact_phone VARCHAR(32) NULL COMMENT '联系电话',
+  contact_email VARCHAR(128) NULL COMMENT '联系邮箱',
+  address VARCHAR(255) NULL COMMENT '联系地址',
   status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间'
 ) COMMENT='企业租户表';

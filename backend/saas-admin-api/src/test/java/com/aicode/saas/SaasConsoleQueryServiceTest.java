@@ -379,6 +379,133 @@ class SaasConsoleQueryServiceTest {
         assertEquals("销售成员", members.get(1).get("name"));
     }
 
+    /**
+     * 验证当前企业资料维护会真实更新 tenant 表，并写入租户侧审计日志。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUpdateCurrentTenantProfileAndWriteAuditLog() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        Tenant tenant = new Tenant(88L, "旧企业");
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(tenantMapper.selectById(88L)).thenReturn(tenant);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> updatedTenant = service.updateCurrentTenantProfile(88L, 10L, map("name", "新企业"));
+
+        assertEquals(88L, updatedTenant.get("tenantId"));
+        assertEquals("新企业", updatedTenant.get("name"));
+        assertEquals("active", updatedTenant.get("status"));
+        verify(tenantMapper).updateById(tenant);
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(88L, auditLog.getTenantId());
+        assertEquals(10L, auditLog.getActorUserId());
+        assertEquals("tenant.profile_updated", auditLog.getAction());
+        assertEquals("企业资料更新为名称=新企业", auditLog.getDetail());
+    }
+
+    /**
+     * 验证当前企业资料维护支持行业、规模、联系人等扩展字段真实更新，并写入非敏感审计摘要。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUpdateCurrentTenantProfileWithExtendedFields() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        Tenant tenant = new Tenant(88L, "旧企业");
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(tenantMapper.selectById(88L)).thenReturn(tenant);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> updatedTenant = service.updateCurrentTenantProfile(88L, 10L, map(
+                "name", "新企业",
+                "industry", "企业服务",
+                "companySize", "51-200人",
+                "contactName", "王经理",
+                "contactPhone", "13800138000",
+                "contactEmail", "owner@example.com",
+                "address", "上海市浦东新区张江高科 88 号"
+        ));
+
+        assertEquals(88L, updatedTenant.get("tenantId"));
+        assertEquals("新企业", updatedTenant.get("name"));
+        assertEquals("active", updatedTenant.get("status"));
+        assertEquals("企业服务", updatedTenant.get("industry"));
+        assertEquals("51-200人", updatedTenant.get("companySize"));
+        assertEquals("王经理", updatedTenant.get("contactName"));
+        assertEquals("13800138000", updatedTenant.get("contactPhone"));
+        assertEquals("owner@example.com", updatedTenant.get("contactEmail"));
+        assertEquals("上海市浦东新区张江高科 88 号", updatedTenant.get("address"));
+        verify(tenantMapper).updateById(tenant);
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(88L, auditLog.getTenantId());
+        assertEquals(10L, auditLog.getActorUserId());
+        assertEquals("tenant.profile_updated", auditLog.getAction());
+        assertEquals("企业资料更新为名称=新企业，行业=企业服务，联系人=王经理", auditLog.getDetail());
+    }
+
+    /**
+     * 验证企业资料维护会拒绝非法联系邮箱，避免把错误联系信息写入租户主表。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectInvalidTenantContactEmail() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.updateCurrentTenantProfile(88L, 10L, map(
+                        "name", "新企业",
+                        "contactEmail", "bad-email"
+                )));
+
+        assertEquals("联系邮箱格式不正确", exception.getMessage());
+        verify(tenantMapper, never()).updateById(any(Tenant.class));
+    }
+
+    /**
+     * 验证企业资料维护会拒绝空名称，避免把无效企业名称写入租户主表。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectBlankTenantProfileName() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.updateCurrentTenantProfile(88L, 10L, map("name", "   ")));
+
+        assertEquals("企业名称不能为空", exception.getMessage());
+        verify(tenantMapper, never()).updateById(any(Tenant.class));
+    }
+
     @SuppressWarnings("unchecked")
     private <T> ObjectProvider<T> missingProvider() {
         ObjectProvider<T> provider = mock(ObjectProvider.class);

@@ -106,7 +106,53 @@ public class SaasConsoleQueryService {
         data.put("customerUsage", 18);
         data.put("customerLimit", 20);
         data.put("leadCount", 12);
+        data.put("industry", null);
+        data.put("companySize", null);
+        data.put("contactName", null);
+        data.put("contactPhone", null);
+        data.put("contactEmail", null);
+        data.put("address", null);
         return data;
+    }
+
+    /**
+     * 维护当前企业基础资料，租户编号只来自登录态，避免前端通过 tenantId 修改其他企业。
+     */
+    public Map<String, Object> updateCurrentTenantProfile(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        String name = stringValue(body.get("name"), "企业名称不能为空");
+        String industry = optionalString(body.get("industry"));
+        String companySize = optionalString(body.get("companySize"));
+        String contactName = optionalString(body.get("contactName"));
+        String contactPhone = optionalString(body.get("contactPhone"));
+        String contactEmail = normalizeTenantContactEmail(body.get("contactEmail"));
+        String address = optionalString(body.get("address"));
+        TenantMapper tenantMapper = requireTenantMapper();
+        Tenant tenant = tenantMapper.selectById(tenantId);
+        if (tenant == null) {
+            throw new IllegalArgumentException("企业不存在");
+        }
+        tenant.updateProfile(name, industry, companySize, contactName, contactPhone, contactEmail, address);
+        tenantMapper.updateById(tenant);
+        writeTenantAuditLog(tenantId, actorUserId, "tenant.profile_updated",
+                tenantProfileAuditDetail(name, industry, contactName));
+        return tenantProfileRow(tenant);
+    }
+
+    /**
+     * 将租户资料维护结果转换为接口字段，只返回非敏感的企业基础信息。
+     */
+    private Map<String, Object> tenantProfileRow(Tenant tenant) {
+        return row(
+                "tenantId", tenant.getId(),
+                "name", tenant.getName(),
+                "status", tenant.getStatus(),
+                "industry", tenant.getIndustry(),
+                "companySize", tenant.getCompanySize(),
+                "contactName", tenant.getContactName(),
+                "contactPhone", tenant.getContactPhone(),
+                "contactEmail", tenant.getContactEmail(),
+                "address", tenant.getAddress()
+        );
     }
 
     /**
@@ -131,6 +177,12 @@ public class SaasConsoleQueryService {
         data.put("customerUsage", countCustomers(tenantId));
         data.put("customerLimit", plan == null ? 20 : plan.getCustomerLimit());
         data.put("leadCount", countLeads(tenantId));
+        data.put("industry", tenant.getIndustry());
+        data.put("companySize", tenant.getCompanySize());
+        data.put("contactName", tenant.getContactName());
+        data.put("contactPhone", tenant.getContactPhone());
+        data.put("contactEmail", tenant.getContactEmail());
+        data.put("address", tenant.getAddress());
         return data;
     }
 
@@ -633,6 +685,17 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 获取租户 Mapper，企业资料维护必须真实更新租户主表。
+     */
+    private TenantMapper requireTenantMapper() {
+        TenantMapper tenantMapper = tenantMapperProvider.getIfAvailable();
+        if (tenantMapper == null) {
+            throw new IllegalStateException("租户查询组件不可用");
+        }
+        return tenantMapper;
+    }
+
+    /**
      * 获取用户账号 Mapper，成员邀请只允许把已注册账号加入企业。
      */
     private UserAccountMapper requireUserAccountMapper() {
@@ -686,6 +749,34 @@ public class SaasConsoleQueryService {
             return null;
         }
         return String.valueOf(value).trim();
+    }
+
+    /**
+     * 规范化企业联系邮箱，未填写时允许为空，填写时至少满足基础邮箱格式要求。
+     */
+    private String normalizeTenantContactEmail(Object value) {
+        String email = optionalString(value);
+        if (email == null) {
+            return null;
+        }
+        if (!email.matches("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")) {
+            throw new IllegalArgumentException("联系邮箱格式不正确");
+        }
+        return email;
+    }
+
+    /**
+     * 生成企业资料更新审计摘要，只记录非敏感基础资料，避免把联系方式之外的敏感内容写入审计。
+     */
+    private String tenantProfileAuditDetail(String name, String industry, String contactName) {
+        StringBuilder detail = new StringBuilder("企业资料更新为名称=").append(name);
+        if (industry != null) {
+            detail.append("，行业=").append(industry);
+        }
+        if (contactName != null) {
+            detail.append("，联系人=").append(contactName);
+        }
+        return detail.toString();
     }
 
     /**

@@ -5,6 +5,11 @@ export function fetchTenantCurrent() {
   return request.get('/api/tenant/current')
 }
 
+// 维护当前企业基础资料，更新范围只由后端登录态租户决定。
+export function updateTenantCurrent(data) {
+  return request.patch('/api/tenant/current', data)
+}
+
 // 查询租户成员列表。
 export function fetchTenantMembers() {
   return request.get('/api/tenant/members')

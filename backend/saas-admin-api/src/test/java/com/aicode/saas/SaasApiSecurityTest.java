@@ -198,6 +198,66 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证当前企业资料维护只使用登录态租户编号，前端伪造 tenantId 不能修改其他企业资料。
+     */
+    @Test
+    void shouldUpdateCurrentTenantProfileWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Tenant tenant = new Tenant(1L, "旧企业");
+        when(tenantMapper.selectById(1L)).thenReturn(tenant);
+        doAnswer(invocation -> 1).when(tenantMapper).updateById(any(Tenant.class));
+
+        mockMvc.perform(patch("/api/tenant/current")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"name\":\"新企业\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.name").value("新企业"))
+                .andExpect(jsonPath("$.data.status").value("active"));
+
+        verify(tenantMapper).updateById(any(Tenant.class));
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertEquals(1L, auditLog.getTenantId());
+        Assertions.assertEquals(1L, auditLog.getActorUserId());
+        Assertions.assertEquals("tenant.profile_updated", auditLog.getAction());
+        Assertions.assertEquals("企业资料更新为名称=新企业", auditLog.getDetail());
+    }
+
+    /**
+     * 验证当前企业资料维护会返回行业、规模、联系人等扩展字段，并继续忽略前端伪造 tenantId。
+     */
+    @Test
+    void shouldUpdateCurrentTenantProfileWithExtendedFields() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Tenant tenant = new Tenant(1L, "旧企业");
+        when(tenantMapper.selectById(1L)).thenReturn(tenant);
+        doAnswer(invocation -> 1).when(tenantMapper).updateById(any(Tenant.class));
+
+        mockMvc.perform(patch("/api/tenant/current")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"name\":\"新企业\",\"industry\":\"企业服务\",\"companySize\":\"51-200人\",\"contactName\":\"王经理\",\"contactPhone\":\"13800138000\",\"contactEmail\":\"owner@example.com\",\"address\":\"上海市浦东新区张江高科 88 号\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.name").value("新企业"))
+                .andExpect(jsonPath("$.data.status").value("active"))
+                .andExpect(jsonPath("$.data.industry").value("企业服务"))
+                .andExpect(jsonPath("$.data.companySize").value("51-200人"))
+                .andExpect(jsonPath("$.data.contactName").value("王经理"))
+                .andExpect(jsonPath("$.data.contactPhone").value("13800138000"))
+                .andExpect(jsonPath("$.data.contactEmail").value("owner@example.com"))
+                .andExpect(jsonPath("$.data.address").value("上海市浦东新区张江高科 88 号"));
+
+        verify(tenantMapper).updateById(any(Tenant.class));
+    }
+
+    /**
      * 验证普通租户用户不能访问平台后台接口，平台运营权限必须单独校验。
      */
     @Test

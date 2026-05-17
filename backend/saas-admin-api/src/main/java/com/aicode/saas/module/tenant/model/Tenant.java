@@ -13,6 +13,12 @@ public class Tenant {
     @TableId
     private Long id;
     private String name;
+    private String industry;
+    private String companySize;
+    private String contactName;
+    private String contactPhone;
+    private String contactEmail;
+    private String address;
     private String status;
     private LocalDateTime createdAt;
 
@@ -32,8 +38,36 @@ public class Tenant {
         this.createdAt = LocalDateTime.now();
     }
 
+    /**
+     * 更新企业名称，租户资料维护只允许改动当前租户自己的基础展示名称。
+     */
+    public void changeName(String name) {
+        this.name = name;
+    }
+
+    /**
+     * 批量更新企业基础资料，便于租户后台维护行业、规模和联系人等真实档案信息。
+     */
+    public void updateProfile(String name, String industry, String companySize,
+                              String contactName, String contactPhone, String contactEmail,
+                              String address) {
+        this.name = name;
+        this.industry = industry;
+        this.companySize = companySize;
+        this.contactName = contactName;
+        this.contactPhone = contactPhone;
+        this.contactEmail = contactEmail;
+        this.address = address;
+    }
+
     public Long getId() { return id; }
     public String getName() { return name; }
+    public String getIndustry() { return industry; }
+    public String getCompanySize() { return companySize; }
+    public String getContactName() { return contactName; }
+    public String getContactPhone() { return contactPhone; }
+    public String getContactEmail() { return contactEmail; }
+    public String getAddress() { return address; }
     public String getStatus() { return status; }
     public LocalDateTime getCreatedAt() { return createdAt; }
 }
