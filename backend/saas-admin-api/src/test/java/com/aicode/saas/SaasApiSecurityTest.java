@@ -223,6 +223,36 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台账号可启停用真实用户账号，并写入平台用户状态变更审计。
+     */
+    @Test
+    void shouldUpdatePlatformUserStatusAndWriteAuditLog() throws Exception {
+        String token = login("platform-admin@example.com");
+        UserAccount account = new UserAccount(10L, "真实用户", "real-user@example.com", "[REDACTED]");
+        when(userAccountMapper.selectById(10L)).thenReturn(account);
+
+        mockMvc.perform(patch("/api/platform/users/10/status")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"status\":\"inactive\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.userId").value(10))
+                .andExpect(jsonPath("$.data.email").value("real-user@example.com"))
+                .andExpect(jsonPath("$.data.status").value("inactive"));
+
+        verify(userAccountMapper).updateById(any(UserAccount.class));
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertNull(auditLog.getTenantId());
+        Assertions.assertEquals(2L, auditLog.getActorUserId());
+        Assertions.assertEquals("user.status_changed", auditLog.getAction());
+        Assertions.assertEquals("平台用户 10 状态更新为 inactive", auditLog.getDetail());
+    }
+
+    /**
      * 验证租户邀请成员时会按当前登录租户真实写入成员关系，并忽略前端伪造的 tenantId。
      */
     @Test

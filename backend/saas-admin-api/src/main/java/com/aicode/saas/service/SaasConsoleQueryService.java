@@ -1036,6 +1036,23 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 平台启用或停用用户账号，状态变更后登录服务会按 sys_user.status 拦截禁用账号。
+     */
+    public Map<String, Object> updatePlatformUserStatus(Long actorUserId, Long userId, Map<String, Object> body) {
+        String status = normalizePlatformUserStatus(body.get("status"));
+        UserAccountMapper userAccountMapper = requireUserAccountMapper();
+        UserAccount account = userAccountMapper.selectById(userId);
+        if (account == null) {
+            throw new IllegalArgumentException("用户账号不存在");
+        }
+        account.changeStatus(status);
+        userAccountMapper.updateById(account);
+        writePlatformAuditLog(actorUserId, "user.status_changed",
+                "平台用户 " + userId + " 状态更新为 " + status);
+        return userAccountRow(account);
+    }
+
+    /**
      * 查询平台订单列表，展示支付和订阅运营状态。
      */
     public List<Map<String, Object>> platformOrders() {
@@ -1163,6 +1180,28 @@ public class SaasConsoleQueryService {
             return;
         }
         auditLogMapper.insert(new AuditLog(null, tenantId, actorUserId, action, detail));
+    }
+
+    /**
+     * 写入平台侧关键操作审计日志，平台操作不绑定单一租户但必须保留操作者。
+     */
+    private void writePlatformAuditLog(Long actorUserId, String action, String detail) {
+        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
+        if (auditLogMapper == null) {
+            return;
+        }
+        auditLogMapper.insert(new AuditLog(null, null, actorUserId, action, detail));
+    }
+
+    /**
+     * 规范化平台用户启停状态，只允许写入登录服务可识别的账号状态。
+     */
+    private String normalizePlatformUserStatus(Object value) {
+        String status = optionalString(value);
+        if ("active".equals(status) || "inactive".equals(status)) {
+            return status;
+        }
+        throw new IllegalArgumentException("用户状态只能是 active 或 inactive");
     }
 
     private Map<String, Object> row(Object... values) {

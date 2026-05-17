@@ -1,8 +1,11 @@
 package com.aicode.saas.api;
 
 import com.aicode.saas.common.ApiResponse;
+import com.aicode.saas.security.CurrentUser;
 import com.aicode.saas.service.SaasConsoleQueryService;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -62,6 +65,16 @@ public class PlatformConsoleController {
     @GetMapping("/users")
     public ApiResponse<List<Map<String, Object>>> users() {
         return ApiResponse.success(queryService.platformUsers());
+    }
+
+    /**
+     * 启用或停用平台用户账号，操作者来自服务端登录态并写入平台审计。
+     */
+    @PatchMapping("/users/{userId}/status")
+    public ApiResponse<Map<String, Object>> updateUserStatus(Authentication authentication,
+                                                             @PathVariable Long userId,
+                                                             @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.updatePlatformUserStatus(CurrentUser.userId(authentication), userId, body));
     }
 
     /**

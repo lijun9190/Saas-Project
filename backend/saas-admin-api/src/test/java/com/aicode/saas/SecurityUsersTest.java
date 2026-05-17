@@ -127,6 +127,36 @@ class SecurityUsersTest {
     }
 
     /**
+     * 验证禁用状态的真实用户不能登录，账号启停状态由平台后台控制。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectInactivePersistedUserLogin() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        UserAccount account = new UserAccount(10L, "真实用户", "real-user@example.com", passwordEncoder.encode("12345678"));
+        account.changeStatus("inactive");
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, emptyProvider(),
+                auditLogMapperProvider);
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> securityUsers.login("real-user@example.com", "12345678"));
+
+        assertEquals("账号或密码错误", exception.getMessage());
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals("auth.login_failed", auditLog.getAction());
+        assertEquals("登录失败，账号=r***@example.com", auditLog.getDetail());
+    }
+
+    /**
      * 验证审计表异常不会阻断真实租户用户登录，避免审计降级问题放大为登录 500。
      */
     @Test

@@ -19,6 +19,7 @@ import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.security.SecurityUsers;
 import com.aicode.saas.service.SaasConsoleQueryService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 
@@ -28,8 +29,11 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -204,6 +208,61 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台可启停用真实用户账号，并写入平台操作审计日志。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUpdatePlatformUserStatusAndWriteAuditLog() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        UserAccount account = new UserAccount(10L, "真实用户", "real-user@example.com", "[REDACTED]");
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectById(10L)).thenReturn(account);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                userAccountMapperProvider, auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> user = service.updatePlatformUserStatus(2L, 10L, map("status", "inactive"));
+
+        assertEquals(10L, user.get("userId"));
+        assertEquals("inactive", user.get("status"));
+        assertEquals("inactive", account.getStatus());
+        verify(userAccountMapper).updateById(account);
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(null, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("user.status_changed", auditLog.getAction());
+        assertEquals("平台用户 10 状态更新为 inactive", auditLog.getDetail());
+    }
+
+    /**
+     * 验证平台用户状态只允许 active/inactive，避免写入未知账号状态。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectInvalidPlatformUserStatus() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.updatePlatformUserStatus(2L, 10L, map("status", "locked")));
+
+        assertEquals("用户状态只能是 active 或 inactive", exception.getMessage());
+        verify(userAccountMapper, never()).updateById(any(UserAccount.class));
+    }
+
+    /**
      * 验证平台审计日志在 Mapper 可用时读取 audit_log 表，并补齐租户名称和操作者名称。
      */
     @Test
@@ -325,5 +384,13 @@ class SaasConsoleQueryServiceTest {
         ObjectProvider<T> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(null);
         return provider;
+    }
+
+    private Map<String, Object> map(Object... values) {
+        java.util.Map<String, Object> data = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < values.length; i += 2) {
+            data.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return data;
     }
 }

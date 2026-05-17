@@ -48,4 +48,11 @@ public class UserAccount {
     public String getRoleCode() { return roleCode; }
     public String getStatus() { return status; }
     public LocalDateTime getCreatedAt() { return createdAt; }
+
+    /**
+     * 变更用户账号启停状态，由平台后台控制账号是否允许继续登录。
+     */
+    public void changeStatus(String status) {
+        this.status = status;
+    }
 }
