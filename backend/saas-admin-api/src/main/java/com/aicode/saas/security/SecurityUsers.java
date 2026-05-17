@@ -68,13 +68,20 @@ public class SecurityUsers {
      * 校验登录账号和密码，失败时抛出业务异常。
      */
     public SecurityUserRecord login(String email, String password) {
-        SecurityUserRecord persistedRecord = loginWithPersistedUser(email, password);
+        return login(email, password, null, null);
+    }
+
+    /**
+     * 校验登录账号和密码，并将请求 IP、UA 写入审计详情用于安全追踪。
+     */
+    public SecurityUserRecord login(String email, String password, String ip, String userAgent) {
+        SecurityUserRecord persistedRecord = loginWithPersistedUser(email, password, ip, userAgent);
         if (persistedRecord != null) {
             return persistedRecord;
         }
         SecurityUserRecord record = users.get(email);
         if (record == null || !passwordEncoder.matches(password, record.getPasswordHash())) {
-            writeLoginFailedAudit(email);
+            writeLoginFailedAudit(email, ip, userAgent);
             throw new IllegalArgumentException("账号或密码错误");
         }
         return record;
@@ -90,7 +97,7 @@ public class SecurityUsers {
     /**
      * 优先从 sys_user 和 tenant_member 表解析登录身份，逐步替代演示内存账号。
      */
-    private SecurityUserRecord loginWithPersistedUser(String email, String password) {
+    private SecurityUserRecord loginWithPersistedUser(String email, String password, String ip, String userAgent) {
         UserAccountMapper userAccountMapper = userAccountMapperProvider.getIfAvailable();
         if (userAccountMapper == null) {
             return null;
@@ -108,11 +115,11 @@ public class SecurityUsers {
             return null;
         }
         if (!"active".equals(account.getStatus()) || !passwordEncoder.matches(password, account.getPasswordHash())) {
-            writeLoginFailedAudit(email);
+            writeLoginFailedAudit(email, ip, userAgent);
             throw new IllegalArgumentException("账号或密码错误");
         }
         if ("platform".equals(account.getUserType())) {
-            writePlatformLoginAudit(account.getId());
+            writePlatformLoginAudit(account.getId(), ip, userAgent);
             return new SecurityUserRecord(account.getId(), null, account.getEmail(), account.getName(),
                     account.getUserType(), account.getRoleCode(), account.getPasswordHash());
         }
@@ -128,7 +135,7 @@ public class SecurityUsers {
         if (member == null) {
             throw new IllegalArgumentException("账号未加入任何可用企业");
         }
-        writeTenantLoginAudit(member.getTenantId(), account.getId());
+        writeTenantLoginAudit(member.getTenantId(), account.getId(), ip, userAgent);
         return new SecurityUserRecord(account.getId(), member.getTenantId(), account.getEmail(), account.getName(),
                 "tenant", member.getRoleCode(), account.getPasswordHash());
     }
@@ -136,13 +143,14 @@ public class SecurityUsers {
     /**
      * 记录租户用户登录成功事件，审计日志只保存账号行为元数据，不写入密码或 Token。
      */
-    private void writeTenantLoginAudit(Long tenantId, Long userId) {
+    private void writeTenantLoginAudit(Long tenantId, Long userId, String ip, String userAgent) {
         AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
         if (auditLogMapper == null) {
             return;
         }
         try {
-            auditLogMapper.insert(new AuditLog(null, tenantId, userId, "auth.login", "用户登录成功"));
+            auditLogMapper.insert(new AuditLog(null, tenantId, userId, "auth.login",
+                    "用户登录成功" + requestSourceDetail(ip, userAgent)));
         } catch (RuntimeException ex) {
             // 审计能力异常时不能阻断登录主链路，告警中只保留定位所需的非敏感元数据。
             log.warn("租户登录审计写入失败，已降级为仅登录成功返回: tenantId={}, userId={}, errorType={}, message={}",
@@ -153,13 +161,14 @@ public class SecurityUsers {
     /**
      * 记录平台账号登录成功事件，平台操作没有租户边界但仍需要按操作者追踪。
      */
-    private void writePlatformLoginAudit(Long userId) {
+    private void writePlatformLoginAudit(Long userId, String ip, String userAgent) {
         AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
         if (auditLogMapper == null) {
             return;
         }
         try {
-            auditLogMapper.insert(new AuditLog(null, null, userId, "auth.platform_login", "平台账号登录成功"));
+            auditLogMapper.insert(new AuditLog(null, null, userId, "auth.platform_login",
+                    "平台账号登录成功" + requestSourceDetail(ip, userAgent)));
         } catch (RuntimeException ex) {
             // 平台审计能力异常时不能阻断运营登录，告警中不包含密码、Token 或其他敏感凭证。
             log.warn("平台登录审计写入失败，已降级为仅登录成功返回: userId={}, errorType={}, message={}",
@@ -170,14 +179,14 @@ public class SecurityUsers {
     /**
      * 记录登录失败事件，详情中只保存脱敏账号，避免密码或 Token 等敏感信息进入审计日志。
      */
-    private void writeLoginFailedAudit(String email) {
+    private void writeLoginFailedAudit(String email, String ip, String userAgent) {
         AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
         if (auditLogMapper == null) {
             return;
         }
         try {
             auditLogMapper.insert(new AuditLog(null, null, null, "auth.login_failed",
-                    "登录失败，账号=" + maskEmail(email)));
+                    "登录失败，账号=" + maskEmail(email) + requestSourceDetail(ip, userAgent)));
         } catch (RuntimeException ex) {
             // 失败登录审计异常不能覆盖原认证错误，告警中也不输出原始账号、密码或 Token。
             log.warn("失败登录审计写入失败，已保留原认证错误: errorType={}, message={}",
@@ -198,6 +207,46 @@ public class SecurityUsers {
             return trimmed.substring(0, 1) + "***";
         }
         return trimmed.substring(0, 1) + "***" + trimmed.substring(atIndex);
+    }
+
+    /**
+     * 生成审计请求来源描述，只写入必要定位信息并限制 UA 长度，避免日志字段被异常请求撑大。
+     */
+    private String requestSourceDetail(String ip, String userAgent) {
+        String normalizedIp = normalizeAuditText(ip);
+        String normalizedUserAgent = normalizeAuditText(userAgent);
+        if (normalizedIp == null && normalizedUserAgent == null) {
+            return "";
+        }
+        StringBuilder builder = new StringBuilder();
+        if (normalizedIp != null) {
+            builder.append("，IP=").append(normalizedIp);
+        }
+        if (normalizedUserAgent != null) {
+            builder.append("，UA=").append(limitLength(normalizedUserAgent, 120));
+        }
+        return builder.toString();
+    }
+
+    /**
+     * 清理审计文本中的首尾空白和换行符，避免请求头内容破坏日志可读性。
+     */
+    private String normalizeAuditText(String value) {
+        if (value == null) {
+            return null;
+        }
+        String normalized = value.trim().replace('\r', ' ').replace('\n', ' ');
+        return normalized.isEmpty() ? null : normalized;
+    }
+
+    /**
+     * 限制审计文本长度，保留足够定位信息并避免超长请求头进入数据库。
+     */
+    private String limitLength(String value, int maxLength) {
+        if (value.length() <= maxLength) {
+            return value;
+        }
+        return value.substring(0, maxLength);
     }
 
     /**

@@ -95,6 +95,38 @@ class SecurityUsersTest {
     }
 
     /**
+     * 验证登录成功审计会记录请求 IP 和 UA，便于平台排查异常访问来源。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteLoginAuditWithIpAndUserAgent() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> memberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        UserAccount account = new UserAccount(10L, "真实用户", "real-user@example.com", passwordEncoder.encode("12345678"));
+        TenantMember member = new TenantMember(20L, 99L, 10L, "admin");
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(memberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(member);
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, memberMapperProvider,
+                auditLogMapperProvider);
+
+        securityUsers.login("real-user@example.com", "12345678", "10.0.0.8", "Mozilla/5.0");
+
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals("auth.login", auditLog.getAction());
+        assertEquals("用户登录成功，IP=10.0.0.8，UA=Mozilla/5.0", auditLog.getDetail());
+    }
+
+    /**
      * 验证审计表异常不会阻断真实租户用户登录，避免审计降级问题放大为登录 500。
      */
     @Test
@@ -220,6 +252,34 @@ class SecurityUsersTest {
         assertNull(auditLog.getActorUserId());
         assertEquals("auth.login_failed", auditLog.getAction());
         assertEquals("登录失败，账号=w***@example.com", auditLog.getDetail());
+    }
+
+    /**
+     * 验证登录失败审计同样记录请求来源，且账号仍保持脱敏。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteLoginFailureAuditWithIpAndUserAgent() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, emptyProvider(),
+                auditLogMapperProvider);
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> securityUsers.login("wrong-user@example.com", "bad-password", "10.0.0.8", "Mozilla/5.0"));
+
+        assertEquals("账号或密码错误", exception.getMessage());
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals("auth.login_failed", auditLog.getAction());
+        assertEquals("登录失败，账号=w***@example.com，IP=10.0.0.8，UA=Mozilla/5.0", auditLog.getDetail());
     }
 
     /**

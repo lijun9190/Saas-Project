@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import javax.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -58,8 +59,10 @@ public class AuthController {
      * 登录接口，校验密码后返回 JWT 和用户身份信息。
      */
     @PostMapping("/login")
-    public ApiResponse<Map<String, Object>> login(@RequestBody Map<String, String> body) {
-        SecurityUserRecord record = securityUsers.login(body.get("email"), body.get("password"));
+    public ApiResponse<Map<String, Object>> login(@RequestBody Map<String, String> body,
+                                                  HttpServletRequest request) {
+        SecurityUserRecord record = securityUsers.login(body.get("email"), body.get("password"),
+                request.getRemoteAddr(), request.getHeader("User-Agent"));
         LoginUser loginUser = new LoginUser(record.getUserId(), record.getTenantId(),
                 record.getEmail(), record.getUserType(), record.getRoleCode());
         Map<String, Object> data = toUserMap(record);
