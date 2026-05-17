@@ -3,9 +3,11 @@ package com.aicode.saas.service;
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.billing.mapper.OrderMapper;
+import com.aicode.saas.module.billing.mapper.PaymentCallbackRecordMapper;
 import com.aicode.saas.module.billing.mapper.PlanMapper;
 import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
 import com.aicode.saas.module.billing.model.Order;
+import com.aicode.saas.module.billing.model.PaymentCallbackRecord;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
@@ -23,6 +25,7 @@ import com.aicode.saas.security.SecurityUsers;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
@@ -51,6 +54,8 @@ public class SaasConsoleQueryService {
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final ObjectProvider<OrderMapper> orderMapperProvider;
     private final ObjectProvider<PlanEntitlementService> planEntitlementServiceProvider;
+    @Autowired(required = false)
+    private PaymentCallbackRecordMapper paymentCallbackRecordMapper;
     private final AtomicLong tenantIdGenerator = new AtomicLong(2L);
     private final AtomicLong orderNoGenerator = new AtomicLong(1000L);
     private final List<Map<String, Object>> demoTenants = new ArrayList<>();
@@ -872,15 +877,19 @@ public class SaasConsoleQueryService {
         if (order == null) {
             throw new IllegalArgumentException("订单不存在");
         }
+        String providerTradeNo = String.valueOf(body.getOrDefault("providerTradeNo", "manual-" + orderNo));
+        String handledResult = resolvePaymentCallbackHandledResult(order.getStatus(), "paid");
+        writePaymentCallbackRecord(order, "paid", providerTradeNo, null,
+                "tenant_mock_success", handledResult);
         if ("paid".equals(order.getStatus())) {
             // 支付平台可能重复回调，已支付订单只返回当前订阅，避免重复写账务状态。
             Subscription subscription = loadSubscriptionForPaymentResult(subscriptionMapper, order.getTenantId());
             Map<String, Object> data = orderRow(order);
             data.put("providerTradeNo", order.getProviderTradeNo());
             data.put("subscription", subscriptionRow(subscription));
+            data.put("handledResult", handledResult);
             return data;
         }
-        String providerTradeNo = String.valueOf(body.getOrDefault("providerTradeNo", "manual-" + orderNo));
         order.markPaid(providerTradeNo);
         orderMapper.updateById(order);
         Subscription subscription = activateSubscription(subscriptionMapper, order.getTenantId(), order.getPlanCode());
@@ -889,6 +898,7 @@ public class SaasConsoleQueryService {
         Map<String, Object> data = orderRow(order);
         data.put("providerTradeNo", order.getProviderTradeNo());
         data.put("subscription", subscriptionRow(subscription));
+        data.put("handledResult", handledResult);
         return data;
     }
 
@@ -903,20 +913,27 @@ public class SaasConsoleQueryService {
         if (order == null) {
             throw new IllegalArgumentException("订单不存在");
         }
-        if ("paid".equals(order.getStatus()) || "failed".equals(order.getStatus())) {
-            // 已支付订单不能被失败回调回滚；已失败订单重复失败回调保持幂等。
-            return orderRow(order);
-        }
         String providerTradeNo = String.valueOf(body.getOrDefault("providerTradeNo", "failed-" + orderNo));
         String failureReason = optionalString(body.get("reason"));
         if (failureReason == null) {
             failureReason = "支付失败";
         }
+        String handledResult = resolvePaymentCallbackHandledResult(order.getStatus(), "failed");
+        writePaymentCallbackRecord(order, "failed", providerTradeNo, failureReason,
+                "tenant_mock_failed", handledResult);
+        if ("paid".equals(order.getStatus()) || "failed".equals(order.getStatus())) {
+            // 已支付订单不能被失败回调回滚；已失败订单重复失败回调保持幂等。
+            Map<String, Object> data = orderRow(order);
+            data.put("handledResult", handledResult);
+            return data;
+        }
         order.markFailed(providerTradeNo, failureReason);
         orderMapper.updateById(order);
         writeTenantAuditLog(tenantId, actorUserId, "payment.failed",
                 "订单 " + orderNo + " 支付失败，原因=" + failureReason);
-        return orderRow(order);
+        Map<String, Object> data = orderRow(order);
+        data.put("handledResult", handledResult);
+        return data;
     }
 
     /**
@@ -1271,6 +1288,34 @@ public class SaasConsoleQueryService {
                 "providerTradeNo", order.getProviderTradeNo(),
                 "failureReason", order.getFailureReason()
         );
+    }
+
+    /**
+     * 统一判定本次支付回调对订单主状态的处理结果，便于成功和失败回调共用同一套状态机规则。
+     */
+    private String resolvePaymentCallbackHandledResult(String currentStatus, String callbackStatus) {
+        if ("paid".equals(callbackStatus)) {
+            return "paid".equals(currentStatus) ? "idempotent_ignored" : "state_changed";
+        }
+        if ("paid".equals(currentStatus)) {
+            return "rejected_paid_terminal";
+        }
+        if ("failed".equals(currentStatus)) {
+            return "idempotent_ignored";
+        }
+        return "state_changed";
+    }
+
+    /**
+     * 写入支付回调记录，保留每次成功、失败、幂等忽略和终态拒绝的处理留痕。
+     */
+    private void writePaymentCallbackRecord(Order order, String callbackStatus, String providerTradeNo,
+                                            String failureReason, String rawSource, String handledResult) {
+        if (paymentCallbackRecordMapper == null) {
+            return;
+        }
+        paymentCallbackRecordMapper.insert(new PaymentCallbackRecord(null, order.getTenantId(), order.getOrderNo(),
+                order.getChannel(), callbackStatus, providerTradeNo, failureReason, rawSource, handledResult));
     }
 
     /**

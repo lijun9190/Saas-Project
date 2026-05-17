@@ -88,6 +88,20 @@ CREATE TABLE billing_order (
   paid_at DATETIME NULL COMMENT '支付时间'
 ) COMMENT='套餐订单表';
 
+CREATE TABLE billing_payment_callback (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '回调记录ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  order_no VARCHAR(64) NOT NULL COMMENT '订单号',
+  channel VARCHAR(32) NOT NULL COMMENT '支付渠道',
+  callback_status VARCHAR(32) NOT NULL COMMENT '回调状态',
+  provider_trade_no VARCHAR(128) NULL COMMENT '支付平台流水号',
+  failure_reason VARCHAR(255) NULL COMMENT '失败原因摘要',
+  raw_source VARCHAR(64) NOT NULL COMMENT '回调来源',
+  handled_result VARCHAR(64) NOT NULL COMMENT '处理结果',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_order_status (order_no, callback_status)
+) COMMENT='支付回调记录表';
+
 CREATE TABLE audit_log (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '日志ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',

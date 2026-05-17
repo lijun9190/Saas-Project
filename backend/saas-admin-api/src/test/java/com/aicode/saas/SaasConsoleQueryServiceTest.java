@@ -3,9 +3,11 @@ package com.aicode.saas;
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.billing.mapper.OrderMapper;
-import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
+import com.aicode.saas.module.billing.mapper.PaymentCallbackRecordMapper;
 import com.aicode.saas.module.billing.mapper.PlanMapper;
+import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
 import com.aicode.saas.module.billing.model.Order;
+import com.aicode.saas.module.billing.model.PaymentCallbackRecord;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
@@ -22,6 +24,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Arrays;
 import java.util.List;
@@ -573,6 +576,130 @@ class SaasConsoleQueryServiceTest {
         assertEquals("wx-paid-001", result.get("providerTradeNo"));
         verify(orderMapper, never()).updateById(any(Order.class));
         verify(auditLogMapper, never()).insert(any(AuditLog.class));
+    }
+
+    /**
+     * 验证已失败订单后续收到成功回调时允许转为 paid，并写入回调记录和订阅激活结果。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWritePaymentCallbackAndActivateSubscriptionWhenFailedOrderLaterSucceeds() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PaymentCallbackRecordMapper paymentCallbackRecordMapper = mock(PaymentCallbackRecordMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        Order order = new Order(504L, 88L, "SO-FAIL-PAID", "professional", "wechat", 29900);
+        order.markFailed("wx-fail-004", "余额不足");
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(orderMapper.selectOne(any(QueryWrapper.class))).thenReturn(order);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, orderMapperProvider, missingProvider());
+        ReflectionTestUtils.setField(service, "paymentCallbackRecordMapper", paymentCallbackRecordMapper);
+
+        Map<String, Object> result = service.markTenantOrderPaid(88L, 10L, "SO-FAIL-PAID", map(
+                "providerTradeNo", "wx-paid-004"
+        ));
+
+        assertEquals("paid", result.get("status"));
+        assertEquals("wx-paid-004", result.get("providerTradeNo"));
+        assertEquals("state_changed", result.get("handledResult"));
+        verify(orderMapper).updateById(order);
+        verify(subscriptionMapper).insert(any(Subscription.class));
+        ArgumentCaptor<PaymentCallbackRecord> callbackCaptor = ArgumentCaptor.forClass(PaymentCallbackRecord.class);
+        verify(paymentCallbackRecordMapper).insert(callbackCaptor.capture());
+        PaymentCallbackRecord callbackRecord = callbackCaptor.getValue();
+        assertEquals("paid", callbackRecord.getCallbackStatus());
+        assertEquals("tenant_mock_success", callbackRecord.getRawSource());
+        assertEquals("state_changed", callbackRecord.getHandledResult());
+    }
+
+    /**
+     * 验证已支付订单收到失败回调时会写入被拒绝的回调记录，但保持 paid 主状态不变。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteRejectedCallbackRecordWhenPaidOrderReceivesFailedCallback() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        PaymentCallbackRecordMapper paymentCallbackRecordMapper = mock(PaymentCallbackRecordMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        Order order = new Order(505L, 88L, "SO-PAID-FAILBACK", "basic", "wechat", 9900);
+        order.markPaid("wx-paid-005");
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(orderMapper.selectOne(any(QueryWrapper.class))).thenReturn(order);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, orderMapperProvider, missingProvider());
+        ReflectionTestUtils.setField(service, "paymentCallbackRecordMapper", paymentCallbackRecordMapper);
+
+        Map<String, Object> result = service.markTenantOrderFailed(88L, 10L, "SO-PAID-FAILBACK", map(
+                "providerTradeNo", "wx-fail-005",
+                "reason", "支付超时"
+        ));
+
+        assertEquals("paid", result.get("status"));
+        assertEquals("rejected_paid_terminal", result.get("handledResult"));
+        verify(orderMapper, never()).updateById(any(Order.class));
+        verify(auditLogMapper, never()).insert(any(AuditLog.class));
+        ArgumentCaptor<PaymentCallbackRecord> callbackCaptor = ArgumentCaptor.forClass(PaymentCallbackRecord.class);
+        verify(paymentCallbackRecordMapper).insert(callbackCaptor.capture());
+        PaymentCallbackRecord callbackRecord = callbackCaptor.getValue();
+        assertEquals("failed", callbackRecord.getCallbackStatus());
+        assertEquals("rejected_paid_terminal", callbackRecord.getHandledResult());
+    }
+
+    /**
+     * 验证重复成功回调会写入幂等回调记录，但不会重复改订单主状态或重复激活订阅。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteIdempotentCallbackRecordForDuplicatePaidOrder() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PaymentCallbackRecordMapper paymentCallbackRecordMapper = mock(PaymentCallbackRecordMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        Order order = new Order(506L, 88L, "SO-PAID-REPEAT", "professional", "wechat", 29900);
+        order.markPaid("wx-paid-006");
+        Subscription subscription = new Subscription(601L, 88L, "professional", "payment");
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(orderMapper.selectOne(any(QueryWrapper.class))).thenReturn(order);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(subscription);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, orderMapperProvider, missingProvider());
+        ReflectionTestUtils.setField(service, "paymentCallbackRecordMapper", paymentCallbackRecordMapper);
+
+        Map<String, Object> result = service.markTenantOrderPaid(88L, 10L, "SO-PAID-REPEAT", map(
+                "providerTradeNo", "wx-paid-repeat"
+        ));
+
+        assertEquals("paid", result.get("status"));
+        assertEquals("idempotent_ignored", result.get("handledResult"));
+        verify(orderMapper, never()).updateById(any(Order.class));
+        verify(subscriptionMapper, never()).insert(any(Subscription.class));
+        verify(subscriptionMapper, never()).updateById(any(Subscription.class));
+        ArgumentCaptor<PaymentCallbackRecord> callbackCaptor = ArgumentCaptor.forClass(PaymentCallbackRecord.class);
+        verify(paymentCallbackRecordMapper).insert(callbackCaptor.capture());
+        PaymentCallbackRecord callbackRecord = callbackCaptor.getValue();
+        assertEquals("paid", callbackRecord.getCallbackStatus());
+        assertEquals("idempotent_ignored", callbackRecord.getHandledResult());
     }
 
     /**

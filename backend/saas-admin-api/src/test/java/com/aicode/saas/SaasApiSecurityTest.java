@@ -3,9 +3,11 @@ package com.aicode.saas;
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.billing.mapper.OrderMapper;
+import com.aicode.saas.module.billing.mapper.PaymentCallbackRecordMapper;
 import com.aicode.saas.module.billing.mapper.PlanMapper;
 import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
 import com.aicode.saas.module.billing.model.Order;
+import com.aicode.saas.module.billing.model.PaymentCallbackRecord;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
@@ -76,6 +78,9 @@ class SaasApiSecurityTest {
 
     @MockBean
     private SubscriptionMapper subscriptionMapper;
+
+    @MockBean
+    private PaymentCallbackRecordMapper paymentCallbackRecordMapper;
 
     @MockBean
     private LeadMapper leadMapper;
@@ -1299,6 +1304,35 @@ class SaasApiSecurityTest {
         Assertions.assertEquals(1L, auditLog.getActorUserId());
         Assertions.assertEquals("payment.failed", auditLog.getAction());
         Assertions.assertEquals("订单 SO-FAIL-001 支付失败，原因=余额不足", auditLog.getDetail());
+    }
+
+    /**
+     * 验证已支付订单后续收到失败回调时保持 paid 主状态，但会写入被拒绝的回调记录留痕。
+     */
+    @Test
+    void shouldPreservePaidOrderWhenFailureCallbackArrivesLater() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Order order = new Order(504L, 1L, "SO-PAID-FAIL", "professional", "wechat", 29900);
+        order.markPaid("wx-paid-004");
+        when(orderMapper.selectOne(any())).thenReturn(order);
+
+        mockMvc.perform(post("/api/tenant/billing/orders/SO-PAID-FAIL/pay-failed")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"providerTradeNo\":\"wx-fail-late\",\"reason\":\"支付超时\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.status").value("paid"))
+                .andExpect(jsonPath("$.data.providerTradeNo").value("wx-paid-004"))
+                .andExpect(jsonPath("$.data.handledResult").value("rejected_paid_terminal"));
+
+        verify(orderMapper, never()).updateById(any(Order.class));
+        verify(auditLogMapper, never()).insert(any(AuditLog.class));
+        org.mockito.ArgumentCaptor<PaymentCallbackRecord> callbackCaptor = org.mockito.ArgumentCaptor.forClass(PaymentCallbackRecord.class);
+        verify(paymentCallbackRecordMapper).insert(callbackCaptor.capture());
+        PaymentCallbackRecord callbackRecord = callbackCaptor.getValue();
+        Assertions.assertEquals("failed", callbackRecord.getCallbackStatus());
+        Assertions.assertEquals("rejected_paid_terminal", callbackRecord.getHandledResult());
     }
 
     /**
