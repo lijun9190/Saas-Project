@@ -19,6 +19,7 @@ public class Order {
     private int amountCent;
     private String status;
     private String providerTradeNo;
+    private String failureReason;
     private LocalDateTime createdAt;
     private LocalDateTime paidAt;
 
@@ -48,7 +49,17 @@ public class Order {
     public void markPaid(String providerTradeNo) {
         this.status = "paid";
         this.providerTradeNo = providerTradeNo;
+        this.failureReason = null;
         this.paidAt = LocalDateTime.now();
+    }
+
+    /**
+     * 标记订单支付失败，并记录支付平台流水号和失败原因摘要以便运营排查。
+     */
+    public void markFailed(String providerTradeNo, String failureReason) {
+        this.status = "failed";
+        this.providerTradeNo = providerTradeNo;
+        this.failureReason = failureReason;
     }
 
     public Long getId() { return id; }
@@ -59,6 +70,7 @@ public class Order {
     public int getAmountCent() { return amountCent; }
     public String getStatus() { return status; }
     public String getProviderTradeNo() { return providerTradeNo; }
+    public String getFailureReason() { return failureReason; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public LocalDateTime getPaidAt() { return paidAt; }
 }

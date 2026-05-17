@@ -893,6 +893,33 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 模拟订单支付失败，更新订单失败状态并写入失败支付审计，作为异常订单处理的轻量闭环。
+     */
+    public Map<String, Object> markTenantOrderFailed(Long tenantId, Long actorUserId, String orderNo, Map<String, Object> body) {
+        OrderMapper orderMapper = requireOrderMapper();
+        Order order = orderMapper.selectOne(new QueryWrapper<Order>()
+                .eq("tenant_id", tenantId)
+                .eq("order_no", orderNo));
+        if (order == null) {
+            throw new IllegalArgumentException("订单不存在");
+        }
+        if ("paid".equals(order.getStatus()) || "failed".equals(order.getStatus())) {
+            // 已支付订单不能被失败回调回滚；已失败订单重复失败回调保持幂等。
+            return orderRow(order);
+        }
+        String providerTradeNo = String.valueOf(body.getOrDefault("providerTradeNo", "failed-" + orderNo));
+        String failureReason = optionalString(body.get("reason"));
+        if (failureReason == null) {
+            failureReason = "支付失败";
+        }
+        order.markFailed(providerTradeNo, failureReason);
+        orderMapper.updateById(order);
+        writeTenantAuditLog(tenantId, actorUserId, "payment.failed",
+                "订单 " + orderNo + " 支付失败，原因=" + failureReason);
+        return orderRow(order);
+    }
+
+    /**
      * 支付成功后激活租户订阅，已有订阅则更新套餐，暂无订阅则创建新记录。
      */
     private Subscription activateSubscription(SubscriptionMapper subscriptionMapper, Long tenantId, String planCode) {
@@ -1240,7 +1267,9 @@ public class SaasConsoleQueryService {
                 "planName", planName(order.getPlanCode()),
                 "channel", order.getChannel(),
                 "amountCent", order.getAmountCent(),
-                "status", order.getStatus()
+                "status", order.getStatus(),
+                "providerTradeNo", order.getProviderTradeNo(),
+                "failureReason", order.getFailureReason()
         );
     }
 

@@ -234,4 +234,15 @@ public class TenantConsoleController {
         return ApiResponse.success(queryService.markTenantOrderPaid(CurrentUser.tenantId(authentication),
                 CurrentUser.userId(authentication), orderNo, body));
     }
+
+    /**
+     * 模拟订单支付失败，真实更新订单失败状态并保留失败原因摘要。
+     */
+    @PostMapping("/billing/orders/{orderNo}/pay-failed")
+    public ApiResponse<Map<String, Object>> payOrderFailed(Authentication authentication,
+                                                           @PathVariable String orderNo,
+                                                           @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.markTenantOrderFailed(CurrentUser.tenantId(authentication),
+                CurrentUser.userId(authentication), orderNo, body));
+    }
 }

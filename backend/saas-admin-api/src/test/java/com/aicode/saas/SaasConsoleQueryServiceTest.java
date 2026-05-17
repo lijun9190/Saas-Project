@@ -475,6 +475,107 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证租户订单收到失败回调后会进入 failed 状态，并写入失败支付审计。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldMarkTenantOrderFailedAndWriteAuditLog() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        Order order = new Order(501L, 88L, "SO-FAIL-001", "professional", "wechat", 29900);
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(orderMapper.selectOne(any(QueryWrapper.class))).thenReturn(order);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, orderMapperProvider, missingProvider());
+
+        Map<String, Object> result = service.markTenantOrderFailed(88L, 10L, "SO-FAIL-001", map(
+                "providerTradeNo", "wx-fail-001",
+                "reason", "余额不足"
+        ));
+
+        assertEquals("SO-FAIL-001", result.get("orderNo"));
+        assertEquals(88L, result.get("tenantId"));
+        assertEquals("professional", result.get("planCode"));
+        assertEquals("failed", result.get("status"));
+        assertEquals("wx-fail-001", result.get("providerTradeNo"));
+        assertEquals("余额不足", result.get("failureReason"));
+        verify(orderMapper).updateById(order);
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals("payment.failed", auditLog.getAction());
+        assertEquals("订单 SO-FAIL-001 支付失败，原因=余额不足", auditLog.getDetail());
+    }
+
+    /**
+     * 验证已失败订单再次收到失败回调时保持幂等，不重复更新订单和审计。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldIgnoreDuplicateFailedOrderCallback() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        Order order = new Order(502L, 88L, "SO-FAIL-002", "basic", "wechat", 9900);
+        order.markFailed("wx-fail-002", "用户取消支付");
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(orderMapper.selectOne(any(QueryWrapper.class))).thenReturn(order);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, orderMapperProvider, missingProvider());
+
+        Map<String, Object> result = service.markTenantOrderFailed(88L, 10L, "SO-FAIL-002", map(
+                "providerTradeNo", "wx-fail-duplicate",
+                "reason", "用户取消支付"
+        ));
+
+        assertEquals("failed", result.get("status"));
+        assertEquals("wx-fail-002", result.get("providerTradeNo"));
+        assertEquals("用户取消支付", result.get("failureReason"));
+        verify(orderMapper, never()).updateById(any(Order.class));
+        verify(auditLogMapper, never()).insert(any(AuditLog.class));
+    }
+
+    /**
+     * 验证已支付订单收到失败回调时保持幂等，不回滚状态或订阅。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldIgnoreFailedCallbackForPaidOrder() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        Order order = new Order(503L, 88L, "SO-PAID-FAIL", "professional", "wechat", 29900);
+        order.markPaid("wx-paid-001");
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(orderMapper.selectOne(any(QueryWrapper.class))).thenReturn(order);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, orderMapperProvider, missingProvider());
+
+        Map<String, Object> result = service.markTenantOrderFailed(88L, 10L, "SO-PAID-FAIL", map(
+                "providerTradeNo", "wx-fail-after-paid",
+                "reason", "支付超时"
+        ));
+
+        assertEquals("paid", result.get("status"));
+        assertEquals("wx-paid-001", result.get("providerTradeNo"));
+        verify(orderMapper, never()).updateById(any(Order.class));
+        verify(auditLogMapper, never()).insert(any(AuditLog.class));
+    }
+
+    /**
      * 验证租户成员列表在 Mapper 可用时按当前租户读取真实成员关系，并补齐用户基础信息。
      */
     @Test

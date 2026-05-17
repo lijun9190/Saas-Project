@@ -83,6 +83,7 @@ CREATE TABLE billing_order (
   amount_cent INT NOT NULL COMMENT '金额分',
   status VARCHAR(32) NOT NULL DEFAULT 'pending' COMMENT '状态',
   provider_trade_no VARCHAR(128) NULL COMMENT '支付平台流水号',
+  failure_reason VARCHAR(255) NULL COMMENT '失败原因摘要',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   paid_at DATETIME NULL COMMENT '支付时间'
 ) COMMENT='套餐订单表';

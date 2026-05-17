@@ -1252,6 +1252,56 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证租户模拟支付失败后会更新订单状态，并返回失败原因摘要。
+     */
+    @Test
+    void shouldMarkBillingOrderFailed() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Order order = new Order(503L, 1L, "SO-FAIL-001", "basic", "wechat", 9900);
+        when(orderMapper.selectOne(any())).thenReturn(order);
+        doAnswer(invocation -> 1).when(orderMapper).updateById(any(Order.class));
+
+        mockMvc.perform(post("/api/tenant/billing/orders/SO-FAIL-001/pay-failed")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"providerTradeNo\":\"wx-fail-001\",\"reason\":\"余额不足\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.orderNo").value("SO-FAIL-001"))
+                .andExpect(jsonPath("$.data.status").value("failed"))
+                .andExpect(jsonPath("$.data.providerTradeNo").value("wx-fail-001"))
+                .andExpect(jsonPath("$.data.failureReason").value("余额不足"));
+
+        verify(orderMapper).updateById(any(Order.class));
+    }
+
+    /**
+     * 验证租户模拟支付失败后会写入失败支付审计日志，便于平台追踪异常订单。
+     */
+    @Test
+    void shouldWriteAuditLogAfterMarkingBillingOrderFailed() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Order order = new Order(503L, 1L, "SO-FAIL-001", "basic", "wechat", 9900);
+        when(orderMapper.selectOne(any())).thenReturn(order);
+        doAnswer(invocation -> 1).when(orderMapper).updateById(any(Order.class));
+
+        mockMvc.perform(post("/api/tenant/billing/orders/SO-FAIL-001/pay-failed")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"providerTradeNo\":\"wx-fail-001\",\"reason\":\"余额不足\"}"))
+                .andExpect(status().isOk());
+
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertEquals(1L, auditLog.getTenantId());
+        Assertions.assertEquals(1L, auditLog.getActorUserId());
+        Assertions.assertEquals("payment.failed", auditLog.getAction());
+        Assertions.assertEquals("订单 SO-FAIL-001 支付失败，原因=余额不足", auditLog.getDetail());
+    }
+
+    /**
      * 验证重复支付成功回调具备幂等性，已支付订单不会重复更新订单或订阅。
      */
     @Test

@@ -29,3 +29,13 @@ export function fetchTenantCustomers(params = {}) {
 export function fetchTenantPlans() {
   return request.get('/api/tenant/billing/plans')
 }
+
+// 创建当前租户套餐订单。
+export function createTenantOrder(data) {
+  return request.post('/api/tenant/billing/orders', data)
+}
+
+// 模拟当前租户套餐订单支付失败。
+export function markTenantOrderFailed(orderNo, data) {
+  return request.post(`/api/tenant/billing/orders/${orderNo}/pay-failed`, data)
+}
