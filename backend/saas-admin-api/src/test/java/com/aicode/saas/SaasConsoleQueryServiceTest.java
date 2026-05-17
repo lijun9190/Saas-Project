@@ -74,6 +74,80 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台套餐编辑会真实更新 billing_plan，并写入平台审计日志。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUpdatePlatformPlanDefinitionAndWriteAuditLog() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        Plan plan = new Plan("basic", "基础版", 9900, 20, 500, true, false);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(planMapper.selectById("basic")).thenReturn(plan);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> updatedPlan = service.updatePlatformPlan(2L, "basic", map(
+                "name", "基础版 Plus",
+                "priceCent", 12900,
+                "memberLimit", 30,
+                "customerLimit", 800,
+                "exportEnabled", true,
+                "analyticsEnabled", true
+        ));
+
+        assertEquals("basic", updatedPlan.get("code"));
+        assertEquals("基础版 Plus", updatedPlan.get("name"));
+        assertEquals(12900, updatedPlan.get("priceCent"));
+        assertEquals(30, updatedPlan.get("memberLimit"));
+        assertEquals(800, updatedPlan.get("customerLimit"));
+        assertEquals(true, updatedPlan.get("exportEnabled"));
+        assertEquals(true, updatedPlan.get("analyticsEnabled"));
+        verify(planMapper).updateById(plan);
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(null, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("plan.updated", auditLog.getAction());
+        assertEquals("套餐 basic 更新为名称=基础版 Plus，价格=12900，成员上限=30，客户上限=800，导出=true，看板=true",
+                auditLog.getDetail());
+    }
+
+    /**
+     * 验证平台套餐编辑会拒绝无效价格和容量，避免破坏订单金额和权益校验基础。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectInvalidPlatformPlanDefinition() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.updatePlatformPlan(2L, "basic", map(
+                        "name", "基础版",
+                        "priceCent", -1,
+                        "memberLimit", 0,
+                        "customerLimit", 0,
+                        "exportEnabled", true,
+                        "analyticsEnabled", false
+                )));
+
+        assertEquals("套餐价格不能小于 0", exception.getMessage());
+        verify(planMapper, never()).updateById(any(Plan.class));
+    }
+
+    /**
      * 验证当前租户摘要在 Mapper 可用时从真实业务表聚合，避免工作台继续展示固定演示数据。
      */
     @Test

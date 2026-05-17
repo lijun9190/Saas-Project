@@ -40,6 +40,11 @@ export function fetchPlatformPlans() {
   return request.get('/api/platform/plans')
 }
 
+// 更新平台套餐配置。
+export function updatePlatformPlan(planCode, data) {
+  return request.put(`/api/platform/plans/${planCode}`, data)
+}
+
 // 查询平台审计日志。
 export function fetchPlatformAuditLogs() {
   return request.get('/api/platform/audit-logs')

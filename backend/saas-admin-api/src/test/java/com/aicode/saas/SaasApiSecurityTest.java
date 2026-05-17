@@ -49,6 +49,7 @@ import static org.hamcrest.Matchers.blankOrNullString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -427,6 +428,39 @@ class SaasApiSecurityTest {
         Assertions.assertEquals(2L, auditLog.getActorUserId());
         Assertions.assertEquals("order.handling_updated", auditLog.getAction());
         Assertions.assertEquals("订单 SO-FAIL-703 处理状态更新为 resolved，备注=已联系客户改用线下转账", auditLog.getDetail());
+    }
+
+    /**
+     * 验证平台套餐编辑会更新真实套餐表，并把运营动作写入平台审计日志。
+     */
+    @Test
+    void shouldUpdatePlatformPlanAndWriteAuditLog() throws Exception {
+        String token = login("platform-admin@example.com");
+        Plan plan = new Plan("basic", "基础版", 9900, 20, 500, true, false);
+        when(planMapper.selectById("basic")).thenReturn(plan);
+
+        mockMvc.perform(put("/api/platform/plans/basic")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"name\":\"基础版 Plus\",\"priceCent\":12900,\"memberLimit\":30,\"customerLimit\":800,\"exportEnabled\":true,\"analyticsEnabled\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.code").value("basic"))
+                .andExpect(jsonPath("$.data.name").value("基础版 Plus"))
+                .andExpect(jsonPath("$.data.priceCent").value(12900))
+                .andExpect(jsonPath("$.data.memberLimit").value(30))
+                .andExpect(jsonPath("$.data.customerLimit").value(800))
+                .andExpect(jsonPath("$.data.exportEnabled").value(true))
+                .andExpect(jsonPath("$.data.analyticsEnabled").value(true));
+
+        verify(planMapper).updateById(any(Plan.class));
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertNull(auditLog.getTenantId());
+        Assertions.assertEquals(2L, auditLog.getActorUserId());
+        Assertions.assertEquals("plan.updated", auditLog.getAction());
     }
 
     /**

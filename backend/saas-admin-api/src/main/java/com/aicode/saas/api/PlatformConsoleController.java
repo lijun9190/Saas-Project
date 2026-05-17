@@ -117,13 +117,13 @@ public class PlatformConsoleController {
     }
 
     /**
-     * 更新套餐配置，后续落库时会写入套餐表并记录平台审计日志。
+     * 更新套餐配置，写入真实套餐表并记录平台审计日志，后续订单金额和权益校验都以此为准。
      */
     @PutMapping("/plans/{planCode}")
-    public ApiResponse<Map<String, Object>> updatePlan(@PathVariable String planCode, @RequestBody Map<String, Object> body) {
-        Map<String, Object> data = new LinkedHashMap<>(body);
-        data.put("planCode", planCode);
-        return ApiResponse.success(data);
+    public ApiResponse<Map<String, Object>> updatePlan(Authentication authentication,
+                                                       @PathVariable String planCode,
+                                                       @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.updatePlatformPlan(CurrentUser.userId(authentication), planCode, body));
     }
 
     /**

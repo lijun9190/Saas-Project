@@ -37,6 +37,19 @@ public class Plan {
         this.analyticsEnabled = analyticsEnabled;
     }
 
+    /**
+     * 更新套餐运营配置，平台编辑会影响后续订单金额和权益校验，调用前必须完成参数校验。
+     */
+    public void updateDefinition(String name, int priceCent, int memberLimit, int customerLimit,
+                                 boolean exportEnabled, boolean analyticsEnabled) {
+        this.name = name;
+        this.priceCent = priceCent;
+        this.memberLimit = memberLimit;
+        this.customerLimit = customerLimit;
+        this.exportEnabled = exportEnabled;
+        this.analyticsEnabled = analyticsEnabled;
+    }
+
     public String getCode() { return code; }
     public String getName() { return name; }
     public int getPriceCent() { return priceCent; }
