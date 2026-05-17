@@ -1,0 +1,92 @@
+CREATE TABLE sys_user (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '用户ID',
+  name VARCHAR(64) NOT NULL COMMENT '用户姓名',
+  email VARCHAR(128) NOT NULL UNIQUE COMMENT '邮箱',
+  password_hash VARCHAR(255) NOT NULL COMMENT '密码哈希',
+  user_type VARCHAR(32) NOT NULL DEFAULT 'tenant' COMMENT '用户类型：tenant租户用户，platform平台用户',
+  role_code VARCHAR(32) NOT NULL DEFAULT 'member' COMMENT '全局角色或平台角色',
+  status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间'
+) COMMENT='系统用户表';
+
+CREATE TABLE tenant (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '租户ID',
+  name VARCHAR(128) NOT NULL COMMENT '企业名称',
+  status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间'
+) COMMENT='企业租户表';
+
+CREATE TABLE tenant_member (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '成员ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  user_id BIGINT NOT NULL COMMENT '用户ID',
+  role_code VARCHAR(32) NOT NULL COMMENT '角色编码',
+  status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
+  joined_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '加入时间',
+  UNIQUE KEY uk_tenant_user (tenant_id, user_id)
+) COMMENT='企业成员表';
+
+CREATE TABLE crm_lead (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '线索ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  name VARCHAR(128) NOT NULL COMMENT '线索名称',
+  source VARCHAR(64) NOT NULL COMMENT '来源',
+  owner_user_id BIGINT NOT NULL COMMENT '负责人用户ID',
+  status VARCHAR(32) NOT NULL DEFAULT 'new' COMMENT '状态',
+  converted_customer_id BIGINT NULL COMMENT '转化客户ID',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_tenant_owner (tenant_id, owner_user_id)
+) COMMENT='CRM线索表';
+
+CREATE TABLE crm_customer (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '客户ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  name VARCHAR(128) NOT NULL COMMENT '客户名称',
+  owner_user_id BIGINT NOT NULL COMMENT '负责人用户ID',
+  source_lead_id BIGINT NULL COMMENT '来源线索ID',
+  contact_name VARCHAR(64) NULL COMMENT '联系人姓名',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_tenant_owner (tenant_id, owner_user_id)
+) COMMENT='CRM客户表';
+
+CREATE TABLE billing_plan (
+  code VARCHAR(32) PRIMARY KEY COMMENT '套餐编码',
+  name VARCHAR(64) NOT NULL COMMENT '套餐名称',
+  price_cent INT NOT NULL COMMENT '价格分',
+  member_limit INT NOT NULL COMMENT '成员上限',
+  customer_limit INT NOT NULL COMMENT '客户上限',
+  export_enabled TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否允许导出',
+  analytics_enabled TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否允许看板'
+) COMMENT='套餐定义表';
+
+CREATE TABLE billing_subscription (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '订阅ID',
+  tenant_id BIGINT NOT NULL UNIQUE COMMENT '租户ID',
+  plan_code VARCHAR(32) NOT NULL COMMENT '套餐编码',
+  status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
+  source VARCHAR(32) NOT NULL COMMENT '开通来源',
+  started_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '开始时间'
+) COMMENT='企业订阅表';
+
+CREATE TABLE billing_order (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '订单ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  order_no VARCHAR(64) NOT NULL UNIQUE COMMENT '订单号',
+  plan_code VARCHAR(32) NOT NULL COMMENT '套餐编码',
+  channel VARCHAR(32) NOT NULL COMMENT '支付渠道',
+  amount_cent INT NOT NULL COMMENT '金额分',
+  status VARCHAR(32) NOT NULL DEFAULT 'pending' COMMENT '状态',
+  provider_trade_no VARCHAR(128) NULL COMMENT '支付平台流水号',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  paid_at DATETIME NULL COMMENT '支付时间'
+) COMMENT='套餐订单表';
+
+CREATE TABLE audit_log (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '日志ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  actor_user_id BIGINT NOT NULL COMMENT '操作者用户ID',
+  action VARCHAR(64) NOT NULL COMMENT '动作',
+  detail VARCHAR(255) NOT NULL COMMENT '详情',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_tenant_action (tenant_id, action)
+) COMMENT='审计日志表';

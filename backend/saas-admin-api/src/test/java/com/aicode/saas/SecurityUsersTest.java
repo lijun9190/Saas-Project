@@ -1,0 +1,277 @@
+package com.aicode.saas;
+
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.system.mapper.UserAccountMapper;
+import com.aicode.saas.module.system.model.UserAccount;
+import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
+import com.aicode.saas.module.tenant.model.TenantMember;
+import com.aicode.saas.security.SecurityUserRecord;
+import com.aicode.saas.security.SecurityUsers;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import org.mockito.ArgumentCaptor;
+import org.springframework.test.util.ReflectionTestUtils;
+
+/**
+ * 安全用户服务测试，验证登录账号优先来自真实用户表和租户成员关系。
+ */
+class SecurityUsersTest {
+
+    /**
+     * 验证 Mapper 可用时登录会读取 sys_user 和 tenant_member，生成真实租户登录身份。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldLoginWithPersistedTenantUserWhenMapperAvailable() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> memberMapperProvider = mock(ObjectProvider.class);
+        UserAccount account = new UserAccount(10L, "真实用户", "real-user@example.com", passwordEncoder.encode("12345678"));
+        TenantMember member = new TenantMember(20L, 99L, 10L, "admin");
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(memberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(member);
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, memberMapperProvider, emptyProvider());
+
+        SecurityUserRecord record = securityUsers.login("real-user@example.com", "12345678");
+
+        assertEquals(10L, record.getUserId());
+        assertEquals(99L, record.getTenantId());
+        assertEquals("real-user@example.com", record.getEmail());
+        assertEquals("真实用户", record.getName());
+        assertEquals("tenant", record.getUserType());
+        assertEquals("admin", record.getRoleCode());
+    }
+
+    /**
+     * 验证真实租户用户登录成功后写入审计日志，便于后续追踪账号访问行为。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteAuditLogAfterPersistedTenantUserLogin() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> memberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        UserAccount account = new UserAccount(10L, "真实用户", "real-user@example.com", passwordEncoder.encode("12345678"));
+        TenantMember member = new TenantMember(20L, 99L, 10L, "admin");
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(memberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(member);
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, memberMapperProvider,
+                auditLogMapperProvider);
+
+        securityUsers.login("real-user@example.com", "12345678");
+
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(99L, auditLog.getTenantId());
+        assertEquals(10L, auditLog.getActorUserId());
+        assertEquals("auth.login", auditLog.getAction());
+        assertEquals("用户登录成功", auditLog.getDetail());
+    }
+
+    /**
+     * 验证审计表异常不会阻断真实租户用户登录，避免审计降级问题放大为登录 500。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldNotBlockPersistedTenantLoginWhenAuditWriteFails() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> memberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        UserAccount account = new UserAccount(10L, "真实用户", "real-user@example.com", passwordEncoder.encode("12345678"));
+        TenantMember member = new TenantMember(20L, 99L, 10L, "admin");
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(memberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(member);
+        doThrow(new RuntimeException("audit table missing")).when(auditLogMapper).insert(any(AuditLog.class));
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, memberMapperProvider,
+                auditLogMapperProvider);
+
+        SecurityUserRecord record = assertDoesNotThrow(() -> securityUsers.login("real-user@example.com", "12345678"));
+
+        assertEquals(10L, record.getUserId());
+        assertEquals(99L, record.getTenantId());
+        assertEquals("tenant", record.getUserType());
+    }
+
+    /**
+     * 验证真实平台账号登录成功后写入审计日志，平台运营访问也需要可追溯。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteAuditLogAfterPersistedPlatformUserLogin() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        UserAccount account = new UserAccount(11L, "平台运营", "platform-real@example.com",
+                passwordEncoder.encode("12345678"));
+        ReflectionTestUtils.setField(account, "userType", "platform");
+        ReflectionTestUtils.setField(account, "roleCode", "platform_admin");
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, emptyProvider(),
+                auditLogMapperProvider);
+
+        SecurityUserRecord record = securityUsers.login("platform-real@example.com", "12345678");
+
+        assertEquals(11L, record.getUserId());
+        assertNull(record.getTenantId());
+        assertEquals("platform", record.getUserType());
+        assertEquals("platform_admin", record.getRoleCode());
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertNull(auditLog.getTenantId());
+        assertEquals(11L, auditLog.getActorUserId());
+        assertEquals("auth.platform_login", auditLog.getAction());
+        assertEquals("平台账号登录成功", auditLog.getDetail());
+    }
+
+    /**
+     * 验证平台登录审计异常不会阻断平台账号登录，避免审计表故障放大为运营后台不可用。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldNotBlockPersistedPlatformLoginWhenAuditWriteFails() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        UserAccount account = new UserAccount(11L, "平台运营", "platform-real@example.com",
+                passwordEncoder.encode("12345678"));
+        ReflectionTestUtils.setField(account, "userType", "platform");
+        ReflectionTestUtils.setField(account, "roleCode", "platform_admin");
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+        doThrow(new RuntimeException("audit table missing")).when(auditLogMapper).insert(any(AuditLog.class));
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, emptyProvider(),
+                auditLogMapperProvider);
+
+        SecurityUserRecord record = assertDoesNotThrow(() ->
+                securityUsers.login("platform-real@example.com", "12345678"));
+
+        assertEquals(11L, record.getUserId());
+        assertNull(record.getTenantId());
+        assertEquals("platform", record.getUserType());
+        assertEquals("platform_admin", record.getRoleCode());
+    }
+
+    /**
+     * 验证登录失败会写入审计日志，但审计详情只保存脱敏账号，不记录密码或 Token。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteAuditLogAfterLoginFails() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, emptyProvider(),
+                auditLogMapperProvider);
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> securityUsers.login("wrong-user@example.com", "bad-password"));
+
+        assertEquals("账号或密码错误", exception.getMessage());
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertNull(auditLog.getTenantId());
+        assertNull(auditLog.getActorUserId());
+        assertEquals("auth.login_failed", auditLog.getAction());
+        assertEquals("登录失败，账号=w***@example.com", auditLog.getDetail());
+    }
+
+    /**
+     * 验证失败登录审计异常不会覆盖原始认证错误，避免审计故障影响前端错误语义。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldNotBlockLoginFailureWhenAuditWriteFails() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        doThrow(new RuntimeException("audit table missing")).when(auditLogMapper).insert(any(AuditLog.class));
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, emptyProvider(),
+                auditLogMapperProvider);
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> securityUsers.login("wrong-user@example.com", "bad-password"));
+
+        assertEquals("账号或密码错误", exception.getMessage());
+    }
+
+    /**
+     * 验证真实用户表查询异常时回落演示账号，避免数据库初始化不完整时登录接口直接 500。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldFallbackToDemoUserWhenPersistedUserLookupFails() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenThrow(new RuntimeException("sys_user missing"));
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, emptyProvider(), emptyProvider());
+        securityUsers.init();
+
+        SecurityUserRecord record = assertDoesNotThrow(() -> securityUsers.login("tenant-admin@example.com", "12345678"));
+
+        assertEquals(1L, record.getUserId());
+        assertEquals(1L, record.getTenantId());
+        assertEquals("tenant", record.getUserType());
+        assertEquals("owner", record.getRoleCode());
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> ObjectProvider<T> emptyProvider() {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(null);
+        return provider;
+    }
+}

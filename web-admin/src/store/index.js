@@ -1,0 +1,34 @@
+import Vue from 'vue'
+import Vuex from 'vuex'
+
+Vue.use(Vuex)
+
+export default new Vuex.Store({
+  state: {
+    user: JSON.parse(window.localStorage.getItem('saas_user') || 'null'),
+    tenant: {
+      name: '星河科技',
+      plan: '免费版',
+      members: 3,
+      customerUsage: 18,
+      customerLimit: 20
+    }
+  },
+  mutations: {
+    // 保存登录用户信息，用于控制租户后台和平台后台菜单。
+    setUser(state, user) {
+      state.user = user
+      window.localStorage.setItem('saas_user', JSON.stringify(user))
+    },
+    // 清理登录状态，用户退出或 token 失效时回到登录页。
+    clearUser(state) {
+      state.user = null
+      window.localStorage.removeItem('saas_user')
+      window.localStorage.removeItem('saas_token')
+    },
+    // 更新租户套餐摘要，用于套餐变更后刷新全局展示。
+    setTenantPlan(state, planName) {
+      state.tenant.plan = planName
+    }
+  }
+})

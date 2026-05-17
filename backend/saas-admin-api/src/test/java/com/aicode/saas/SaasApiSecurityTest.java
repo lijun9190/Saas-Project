@@ -1,0 +1,1164 @@
+package com.aicode.saas;
+
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.billing.mapper.OrderMapper;
+import com.aicode.saas.module.billing.mapper.PlanMapper;
+import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
+import com.aicode.saas.module.billing.model.Order;
+import com.aicode.saas.module.billing.model.Plan;
+import com.aicode.saas.module.billing.model.Subscription;
+import com.aicode.saas.module.crm.mapper.CustomerMapper;
+import com.aicode.saas.module.crm.mapper.LeadMapper;
+import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.Lead;
+import com.aicode.saas.module.system.mapper.UserAccountMapper;
+import com.aicode.saas.module.system.model.UserAccount;
+import com.aicode.saas.module.tenant.mapper.TenantMapper;
+import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
+import com.aicode.saas.module.tenant.model.Tenant;
+import com.aicode.saas.module.tenant.model.TenantMember;
+import com.aicode.saas.service.SaasMvpService;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.web.servlet.MockMvc;
+
+import java.util.Arrays;
+import java.util.List;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.blankOrNullString;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * SaaS API 安全测试，验证租户后台与平台后台的认证和权限边界。
+ */
+@SpringBootTest(properties = {
+        "spring.autoconfigure.exclude=org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration",
+        "saas.mybatis.enabled=false"
+})
+@AutoConfigureMockMvc
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
+class SaasApiSecurityTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @MockBean
+    private SaasMvpService legacyService;
+
+    @MockBean
+    private PlanMapper planMapper;
+
+    @MockBean
+    private OrderMapper orderMapper;
+
+    @MockBean
+    private SubscriptionMapper subscriptionMapper;
+
+    @MockBean
+    private LeadMapper leadMapper;
+
+    @MockBean
+    private CustomerMapper customerMapper;
+
+    @MockBean
+    private TenantMapper tenantMapper;
+
+    @MockBean
+    private TenantMemberMapper tenantMemberMapper;
+
+    @MockBean
+    private UserAccountMapper userAccountMapper;
+
+    @MockBean
+    private AuditLogMapper auditLogMapper;
+
+    /**
+     * 验证登录成功后返回 JWT，前端可用该凭证访问受保护接口。
+     */
+    @Test
+    void shouldLoginAndReturnToken() throws Exception {
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType("application/json")
+                        .content("{\"email\":\"tenant-admin@example.com\",\"password\":\"12345678\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.token", not(blankOrNullString())));
+    }
+
+    /**
+     * 验证真实用户登录时审计写入异常不会放大成登录接口 500。
+     */
+    @Test
+    void shouldReturnTokenWhenLoginAuditWriteFails() throws Exception {
+        UserAccount account = new UserAccount(10L, "真实用户", "real-user@example.com",
+                new BCryptPasswordEncoder().encode("12345678"));
+        TenantMember member = new TenantMember(20L, 99L, 10L, "admin");
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(member);
+        doThrow(new RuntimeException("audit table missing")).when(auditLogMapper).insert(any(AuditLog.class));
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType("application/json")
+                        .content("{\"email\":\"real-user@example.com\",\"password\":\"12345678\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.token", not(blankOrNullString())))
+                .andExpect(jsonPath("$.data.tenantId").value(99));
+    }
+
+    /**
+     * 验证真实用户表查询异常时登录接口仍可回落演示账号，避免数据库初始化不完整导致 500。
+     */
+    @Test
+    void shouldReturnTokenForDemoUserWhenPersistedUserLookupFails() throws Exception {
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenThrow(new RuntimeException("sys_user missing"));
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType("application/json")
+                        .content("{\"email\":\"tenant-admin@example.com\",\"password\":\"12345678\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.token", not(blankOrNullString())))
+                .andExpect(jsonPath("$.data.tenantId").value(1));
+    }
+
+    /**
+     * 验证租户用户注册成功后会直接拿到 JWT 和租户管理员身份，前端可无缝进入企业后台。
+     */
+    @Test
+    void shouldRegisterTenantOwnerAndReturnToken() throws Exception {
+        doAnswer(invocation -> {
+            UserAccount account = invocation.getArgument(0);
+            ReflectionTestUtils.setField(account, "id", 100L);
+            return 1;
+        }).when(userAccountMapper).insert(any(UserAccount.class));
+        doAnswer(invocation -> {
+            Tenant tenant = invocation.getArgument(0);
+            ReflectionTestUtils.setField(tenant, "id", 200L);
+            return 1;
+        }).when(tenantMapper).insert(any(Tenant.class));
+
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType("application/json")
+                        .content("{\"name\":\"新注册用户\",\"email\":\"new-user@example.com\",\"password\":\"12345678\",\"tenantName\":\"星河科技\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.token", not(blankOrNullString())))
+                .andExpect(jsonPath("$.data.userType").value("tenant"))
+                .andExpect(jsonPath("$.data.roleCode").value("owner"))
+                .andExpect(jsonPath("$.data.tenantId", not(blankOrNullString())));
+    }
+
+    /**
+     * 验证未登录用户不能访问租户后台接口，避免业务数据裸露。
+     */
+    @Test
+    void shouldRejectAnonymousTenantApi() throws Exception {
+        mockMvc.perform(get("/api/tenant/current"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    /**
+     * 验证登录后当前租户摘要查询真实表异常时回落演示数据，避免数据库连接失败导致 500。
+     */
+    @Test
+    void shouldReturnCurrentTenantFallbackWhenTenantMapperFails() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(tenantMapper.selectById(1L)).thenThrow(new RuntimeException("database access denied"));
+
+        mockMvc.perform(get("/api/tenant/current")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.name").value("星河科技"));
+    }
+
+    /**
+     * 验证普通租户用户不能访问平台后台接口，平台运营权限必须单独校验。
+     */
+    @Test
+    void shouldRejectTenantUserFromPlatformApi() throws Exception {
+        String token = login("tenant-admin@example.com");
+
+        mockMvc.perform(get("/api/platform/tenants")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+    }
+
+    /**
+     * 验证平台运营账号可以访问平台后台租户列表。
+     */
+    @Test
+    void shouldAllowPlatformUserToAccessPlatformApi() throws Exception {
+        String token = login("platform-admin@example.com");
+
+        mockMvc.perform(get("/api/platform/tenants")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
+    }
+
+    /**
+     * 验证租户邀请成员时会按当前登录租户真实写入成员关系，并忽略前端伪造的 tenantId。
+     */
+    @Test
+    void shouldInviteExistingUserFromCurrentTenantAndPersistMember() throws Exception {
+        String token = login("tenant-admin@example.com");
+        stubMemberCapacity(1L, 3, 2L);
+        when(userAccountMapper.selectOne(any())).thenReturn(new UserAccount(20L, "新成员",
+                "new-member@example.com", "[REDACTED]"));
+        doAnswer(invocation -> {
+            TenantMember member = invocation.getArgument(0);
+            ReflectionTestUtils.setField(member, "id", 701L);
+            return 1;
+        }).when(tenantMemberMapper).insert(any(TenantMember.class));
+
+        mockMvc.perform(post("/api/tenant/members")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"email\":\"new-member@example.com\",\"roleCode\":\"admin\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.memberId").value(701))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.userId").value(20))
+                .andExpect(jsonPath("$.data.email").value("new-member@example.com"))
+                .andExpect(jsonPath("$.data.roleCode").value("admin"))
+                .andExpect(jsonPath("$.data.status").value("active"));
+
+        verify(tenantMemberMapper).insert(any(TenantMember.class));
+    }
+
+    /**
+     * 验证邀请成员成功后会写入成员邀请审计日志，便于后续追踪企业成员变更历史。
+     */
+    @Test
+    void shouldWriteAuditLogAfterInvitingTenantMember() throws Exception {
+        String token = login("tenant-admin@example.com");
+        stubMemberCapacity(1L, 3, 2L);
+        when(userAccountMapper.selectOne(any())).thenReturn(new UserAccount(20L, "新成员",
+                "new-member@example.com", "[REDACTED]"));
+        doAnswer(invocation -> {
+            TenantMember member = invocation.getArgument(0);
+            ReflectionTestUtils.setField(member, "id", 701L);
+            return 1;
+        }).when(tenantMemberMapper).insert(any(TenantMember.class));
+
+        mockMvc.perform(post("/api/tenant/members")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"email\":\"new-member@example.com\",\"roleCode\":\"admin\"}"))
+                .andExpect(status().isOk());
+
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertEquals(1L, auditLog.getTenantId());
+        Assertions.assertEquals(1L, auditLog.getActorUserId());
+        Assertions.assertEquals("member.invited", auditLog.getAction());
+        Assertions.assertEquals("邀请成员 new-member@example.com 加入企业，角色为 admin", auditLog.getDetail());
+    }
+
+    /**
+     * 验证成员容量达到套餐上限时邀请会被拦截，不能继续写入 tenant_member。
+     */
+    @Test
+    void shouldRejectMemberInviteWhenMemberLimitReached() throws Exception {
+        String token = login("tenant-admin@example.com");
+        stubMemberCapacity(1L, 3, 3L);
+
+        mockMvc.perform(post("/api/tenant/members")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"email\":\"new-member@example.com\",\"roleCode\":\"member\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("成员数量已达套餐上限"));
+
+        verify(tenantMemberMapper, never()).insert(any(TenantMember.class));
+    }
+
+    /**
+     * 验证启停用成员时会按当前租户查询并真实更新 tenant_member 状态。
+     */
+    @Test
+    void shouldUpdateTenantMemberStatusWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        TenantMember member = new TenantMember(701L, 1L, 20L, "member");
+        when(tenantMemberMapper.selectOne(any())).thenReturn(member);
+        doAnswer(invocation -> 1).when(tenantMemberMapper).updateById(any(TenantMember.class));
+
+        mockMvc.perform(patch("/api/tenant/members/701/status")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"status\":\"inactive\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.memberId").value(701))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.status").value("inactive"));
+
+        verify(tenantMemberMapper).updateById(any(TenantMember.class));
+        Assertions.assertEquals("inactive", member.getStatus());
+    }
+
+    /**
+     * 验证成员状态更新成功后会写入审计日志，避免成员启停用缺少追溯记录。
+     */
+    @Test
+    void shouldWriteAuditLogAfterUpdatingTenantMemberStatus() throws Exception {
+        String token = login("tenant-admin@example.com");
+        TenantMember member = new TenantMember(701L, 1L, 20L, "member");
+        when(tenantMemberMapper.selectOne(any())).thenReturn(member);
+        doAnswer(invocation -> 1).when(tenantMemberMapper).updateById(any(TenantMember.class));
+
+        mockMvc.perform(patch("/api/tenant/members/701/status")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"status\":\"inactive\"}"))
+                .andExpect(status().isOk());
+
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertEquals(1L, auditLog.getTenantId());
+        Assertions.assertEquals(1L, auditLog.getActorUserId());
+        Assertions.assertEquals("member.status_changed", auditLog.getAction());
+        Assertions.assertEquals("成员 701 状态更新为 inactive", auditLog.getDetail());
+    }
+
+    /**
+     * 验证调整成员角色时会按当前租户查询并真实更新 tenant_member 角色。
+     */
+    @Test
+    void shouldUpdateTenantMemberRoleWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        TenantMember member = new TenantMember(701L, 1L, 20L, "member");
+        when(tenantMemberMapper.selectOne(any())).thenReturn(member);
+        doAnswer(invocation -> 1).when(tenantMemberMapper).updateById(any(TenantMember.class));
+
+        mockMvc.perform(patch("/api/tenant/members/701/role")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"roleCode\":\"admin\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.memberId").value(701))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.roleCode").value("admin"));
+
+        verify(tenantMemberMapper).updateById(any(TenantMember.class));
+        Assertions.assertEquals("admin", member.getRoleCode());
+    }
+
+    /**
+     * 验证成员角色调整成功后会写入审计日志，便于平台后续补齐权限变更审计闭环。
+     */
+    @Test
+    void shouldWriteAuditLogAfterUpdatingTenantMemberRole() throws Exception {
+        String token = login("tenant-admin@example.com");
+        TenantMember member = new TenantMember(701L, 1L, 20L, "member");
+        when(tenantMemberMapper.selectOne(any())).thenReturn(member);
+        doAnswer(invocation -> 1).when(tenantMemberMapper).updateById(any(TenantMember.class));
+
+        mockMvc.perform(patch("/api/tenant/members/701/role")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"roleCode\":\"admin\"}"))
+                .andExpect(status().isOk());
+
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertEquals(1L, auditLog.getTenantId());
+        Assertions.assertEquals(1L, auditLog.getActorUserId());
+        Assertions.assertEquals("member.role_changed", auditLog.getAction());
+        Assertions.assertEquals("成员 701 角色调整为 admin", auditLog.getDetail());
+    }
+
+    /**
+     * 验证平台概览接口返回当前演示租户数量，平台首页不再写死统计值。
+     */
+    @Test
+    void shouldReturnPlatformOverviewTenantCount() throws Exception {
+        String token = login("platform-admin@example.com");
+
+        mockMvc.perform(get("/api/platform/overview")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.tenantCount").value(2))
+                .andExpect(jsonPath("$.data.paidOrderCount").value(1))
+                .andExpect(jsonPath("$.data.pendingOrderCount").value(1));
+    }
+
+    /**
+     * 验证平台运营可以创建演示租户，创建后租户数量会同步反映到平台概览。
+     */
+    @Test
+    void shouldCreatePlatformTenantAndRefreshOverviewCount() throws Exception {
+        String token = login("platform-admin@example.com");
+
+        mockMvc.perform(post("/api/platform/tenants")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"name\":\"凌云软件\",\"planCode\":\"basic\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value("凌云软件"))
+                .andExpect(jsonPath("$.data.planName").value("基础版"));
+
+        mockMvc.perform(get("/api/platform/overview")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.tenantCount").value(3));
+    }
+
+    /**
+     * 验证租户后台接口始终使用 JWT 中的租户编号，前端不能通过请求参数切换租户。
+     */
+    @Test
+    void shouldUseJwtTenantIdForTenantConsoleData() throws Exception {
+        String token = login("tenant-admin@example.com");
+
+        mockMvc.perform(get("/api/tenant/crm/leads")
+                        .param("tenantId", "999")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].tenantId").value(1));
+    }
+
+    /**
+     * 验证创建租户业务数据时会忽略前端伪造的 tenantId，只使用当前登录用户租户。
+     */
+    @Test
+    void shouldIgnoreForgedTenantIdWhenCreatingTenantData() throws Exception {
+        String token = login("tenant-admin@example.com");
+        stubCustomerCapacity(1L, 20, 18L);
+
+        mockMvc.perform(post("/api/tenant/crm/leads")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"name\":\"伪造租户线索\",\"source\":\"测试\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.tenantId").value(1));
+    }
+
+    /**
+     * 验证租户线索列表优先读取真实 crm_lead 表，并始终按当前登录租户隔离。
+     */
+    @Test
+    void shouldLoadTenantLeadsFromLeadMapper() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(leadMapper.selectList(any())).thenReturn(Arrays.asList(
+                new Lead(301L, 1L, "真实线索", "官网表单", 1L)
+        ));
+
+        mockMvc.perform(get("/api/tenant/crm/leads")
+                        .param("tenantId", "999")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[0].id").value(301))
+                .andExpect(jsonPath("$.data[0].tenantId").value(1))
+                .andExpect(jsonPath("$.data[0].name").value("真实线索"))
+                .andExpect(jsonPath("$.data[0].source").value("官网表单"))
+                .andExpect(jsonPath("$.data[0].ownerUserId").value(1))
+                .andExpect(jsonPath("$.data[0].status").value("new"));
+    }
+
+    /**
+     * 验证线索列表搜索会在当前租户范围内按线索名称或来源查询，不能丢失 tenant_id 隔离条件。
+     */
+    @Test
+    void shouldSearchTenantLeadsWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(leadMapper.selectList(argThat(wrapper -> {
+            String sqlSegment = ((QueryWrapper<Lead>) wrapper).getSqlSegment();
+            return sqlSegment.contains("tenant_id")
+                    && sqlSegment.contains("name")
+                    && sqlSegment.contains("source");
+        }))).thenReturn(Arrays.asList(
+                new Lead(301L, 1L, "真实线索", "官网表单", 1L)
+        ));
+
+        mockMvc.perform(get("/api/tenant/crm/leads")
+                        .param("tenantId", "999")
+                        .param("keyword", "官网")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[0].id").value(301))
+                .andExpect(jsonPath("$.data[0].tenantId").value(1))
+                .andExpect(jsonPath("$.data[0].name").value("真实线索"))
+                .andExpect(jsonPath("$.data[0].source").value("官网表单"));
+
+        verify(leadMapper).selectList(any());
+    }
+
+    /**
+     * 验证新增线索会真实写入 crm_lead，租户和负责人都来自服务端登录态。
+     */
+    @Test
+    void shouldCreateLeadFromCurrentTenantAndPersistIt() throws Exception {
+        String token = login("tenant-admin@example.com");
+        stubCustomerCapacity(1L, 20, 18L);
+        doAnswer(invocation -> {
+            Lead lead = invocation.getArgument(0);
+            ReflectionTestUtils.setField(lead, "id", 801L);
+            return 1;
+        }).when(leadMapper).insert(any(Lead.class));
+
+        mockMvc.perform(post("/api/tenant/crm/leads")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"name\":\"真实新增线索\",\"source\":\"展会\",\"ownerUserId\":999}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.id").value(801))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.name").value("真实新增线索"))
+                .andExpect(jsonPath("$.data.source").value("展会"))
+                .andExpect(jsonPath("$.data.ownerUserId").value(1))
+                .andExpect(jsonPath("$.data.status").value("new"));
+
+        verify(leadMapper).insert(any(Lead.class));
+    }
+
+    /**
+     * 验证新增线索前会执行套餐客户容量校验，容量已满时不能继续写入 CRM 数据。
+     */
+    @Test
+    void shouldRejectLeadCreationWhenCustomerLimitReached() throws Exception {
+        String token = login("tenant-admin@example.com");
+        stubCustomerCapacity(1L, 20, 20L);
+
+        mockMvc.perform(post("/api/tenant/crm/leads")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"name\":\"超额线索\",\"source\":\"官网表单\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("客户容量已达套餐上限"));
+
+        verify(leadMapper, never()).insert(any(Lead.class));
+    }
+
+    /**
+     * 验证线索转客户会在当前租户边界内写入客户，并把原线索标记为已转化。
+     */
+    @Test
+    void shouldConvertLeadToCustomerAndUpdateOriginalLead() throws Exception {
+        String token = login("tenant-admin@example.com");
+        stubCustomerCapacity(1L, 20, 18L);
+        Lead lead = new Lead(301L, 1L, "待转化线索", "官网表单", 1L);
+        when(leadMapper.selectOne(any())).thenReturn(lead);
+        doAnswer(invocation -> {
+            Customer customer = invocation.getArgument(0);
+            ReflectionTestUtils.setField(customer, "id", 901L);
+            return 1;
+        }).when(customerMapper).insert(any(Customer.class));
+        doAnswer(invocation -> 1).when(leadMapper).updateById(any(Lead.class));
+
+        mockMvc.perform(post("/api/tenant/crm/leads/301/convert")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"contactName\":\"陈总\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.customerId").value(901))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.name").value("待转化线索"))
+                .andExpect(jsonPath("$.data.contactName").value("陈总"))
+                .andExpect(jsonPath("$.data.sourceLeadId").value(301))
+                .andExpect(jsonPath("$.data.status").value("converted"));
+
+        verify(customerMapper).insert(any(Customer.class));
+        verify(leadMapper).updateById(any(Lead.class));
+        Assertions.assertEquals("converted", lead.getStatus());
+        Assertions.assertEquals(901L, lead.getConvertedCustomerId());
+    }
+
+    /**
+     * 验证线索转客户前会执行套餐客户容量校验，容量已满时不能创建客户或更新线索状态。
+     */
+    @Test
+    void shouldRejectLeadConversionWhenCustomerLimitReached() throws Exception {
+        String token = login("tenant-admin@example.com");
+        stubCustomerCapacity(1L, 20, 20L);
+
+        mockMvc.perform(post("/api/tenant/crm/leads/301/convert")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"contactName\":\"陈总\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("客户容量已达套餐上限"));
+
+        verify(customerMapper, never()).insert(any(Customer.class));
+        verify(leadMapper, never()).updateById(any(Lead.class));
+    }
+
+    /**
+     * 验证线索编辑会在当前租户边界内真实更新 crm_lead，忽略前端伪造的租户与负责人字段。
+     */
+    @Test
+    void shouldUpdateLeadWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Lead lead = new Lead(301L, 1L, "旧线索名称", "旧来源", 1L);
+        when(leadMapper.selectOne(any())).thenReturn(lead);
+        doAnswer(invocation -> 1).when(leadMapper).updateById(any(Lead.class));
+
+        mockMvc.perform(patch("/api/tenant/crm/leads/301")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"name\":\"新线索名称\",\"source\":\"官网投放\",\"ownerUserId\":999}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.id").value(301))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.name").value("新线索名称"))
+                .andExpect(jsonPath("$.data.source").value("官网投放"))
+                .andExpect(jsonPath("$.data.ownerUserId").value(1))
+                .andExpect(jsonPath("$.data.status").value("new"));
+
+        verify(leadMapper).updateById(any(Lead.class));
+    }
+
+    /**
+     * 验证线索编辑成功后会写入审计日志，便于追踪销售线索信息变更历史。
+     */
+    @Test
+    void shouldWriteAuditLogAfterUpdatingLead() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Lead lead = new Lead(301L, 1L, "旧线索名称", "旧来源", 1L);
+        when(leadMapper.selectOne(any())).thenReturn(lead);
+        doAnswer(invocation -> 1).when(leadMapper).updateById(any(Lead.class));
+
+        mockMvc.perform(patch("/api/tenant/crm/leads/301")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"name\":\"新线索名称\",\"source\":\"官网投放\"}"))
+                .andExpect(status().isOk());
+
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertEquals(1L, auditLog.getTenantId());
+        Assertions.assertEquals(1L, auditLog.getActorUserId());
+        Assertions.assertEquals("lead.updated", auditLog.getAction());
+        Assertions.assertEquals("线索 301 更新为名称=新线索名称，来源=官网投放", auditLog.getDetail());
+    }
+
+    /**
+     * 验证线索删除会在当前租户边界内真实删除未转化线索。
+     */
+    @Test
+    void shouldDeleteLeadWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Lead lead = new Lead(301L, 1L, "待删除线索", "展会", 1L);
+        when(leadMapper.selectOne(any())).thenReturn(lead);
+        when(leadMapper.deleteById(org.mockito.ArgumentMatchers.eq(301L))).thenReturn(1);
+
+        mockMvc.perform(delete("/api/tenant/crm/leads/301")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.leadId").value(301))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.deleted").value(true));
+
+        verify(leadMapper).deleteById(301L);
+    }
+
+    /**
+     * 验证删除已转化线索会被拦截，避免破坏客户来源追溯链路。
+     */
+    @Test
+    void shouldRejectDeletingConvertedLead() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Lead lead = new Lead(301L, 1L, "已转化线索", "官网表单", 1L);
+        lead.markConverted(901L);
+        when(leadMapper.selectOne(any())).thenReturn(lead);
+
+        mockMvc.perform(delete("/api/tenant/crm/leads/301")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("已转化线索不允许删除"));
+
+        verify(leadMapper, never()).deleteById(org.mockito.ArgumentMatchers.any(java.io.Serializable.class));
+    }
+
+    /**
+     * 验证分配线索负责人时会按当前租户校验成员身份并真实更新负责人。
+     */
+    @Test
+    void shouldAssignLeadToMemberWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Lead lead = new Lead(301L, 1L, "待分配线索", "官网表单", 1L);
+        when(leadMapper.selectOne(any())).thenReturn(lead);
+        when(tenantMemberMapper.selectOne(any())).thenReturn(new TenantMember(701L, 1L, 20L, "member"));
+        when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售B", "sales-b@example.com", "[REDACTED]"));
+        doAnswer(invocation -> 1).when(leadMapper).updateById(any(Lead.class));
+
+        mockMvc.perform(post("/api/tenant/crm/leads/301/assign")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"ownerUserId\":20}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.id").value(301))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.ownerUserId").value(20));
+
+        verify(leadMapper).updateById(any(Lead.class));
+    }
+
+    /**
+     * 验证线索分配成功后会写入审计日志，便于追踪销售负责人调整。
+     */
+    @Test
+    void shouldWriteAuditLogAfterAssigningLead() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Lead lead = new Lead(301L, 1L, "待分配线索", "官网表单", 1L);
+        when(leadMapper.selectOne(any())).thenReturn(lead);
+        when(tenantMemberMapper.selectOne(any())).thenReturn(new TenantMember(701L, 1L, 20L, "member"));
+        when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售B", "sales-b@example.com", "[REDACTED]"));
+        doAnswer(invocation -> 1).when(leadMapper).updateById(any(Lead.class));
+
+        mockMvc.perform(post("/api/tenant/crm/leads/301/assign")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"ownerUserId\":20}"))
+                .andExpect(status().isOk());
+
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertEquals(1L, auditLog.getTenantId());
+        Assertions.assertEquals(1L, auditLog.getActorUserId());
+        Assertions.assertEquals("lead.assigned", auditLog.getAction());
+        Assertions.assertEquals("线索 301 分配给成员 20", auditLog.getDetail());
+    }
+
+    /**
+     * 验证租户客户列表优先读取真实 crm_customer 表，并按当前登录租户隔离。
+     */
+    @Test
+    void shouldLoadTenantCustomersFromCustomerMapper() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(customerMapper.selectList(any())).thenReturn(Arrays.asList(
+                new Customer(901L, 1L, "真实客户", 1L, 301L, "陈总")
+        ));
+
+        mockMvc.perform(get("/api/tenant/crm/customers")
+                        .param("tenantId", "999")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[0].id").value(901))
+                .andExpect(jsonPath("$.data[0].tenantId").value(1))
+                .andExpect(jsonPath("$.data[0].name").value("真实客户"))
+                .andExpect(jsonPath("$.data[0].ownerUserId").value(1))
+                .andExpect(jsonPath("$.data[0].sourceLeadId").value(301))
+                .andExpect(jsonPath("$.data[0].contactName").value("陈总"));
+    }
+
+    /**
+     * 验证客户列表搜索会在当前租户范围内按客户名称或联系人查询，不能丢失 tenant_id 隔离条件。
+     */
+    @Test
+    void shouldSearchTenantCustomersWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(customerMapper.selectList(argThat(wrapper -> {
+            String sqlSegment = ((QueryWrapper<Customer>) wrapper).getSqlSegment();
+            return sqlSegment.contains("tenant_id")
+                    && sqlSegment.contains("name")
+                    && sqlSegment.contains("contact_name");
+        }))).thenReturn(Arrays.asList(
+                new Customer(901L, 1L, "真实客户", 1L, 301L, "陈总")
+        ));
+
+        mockMvc.perform(get("/api/tenant/crm/customers")
+                        .param("tenantId", "999")
+                        .param("keyword", "陈")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[0].id").value(901))
+                .andExpect(jsonPath("$.data[0].tenantId").value(1))
+                .andExpect(jsonPath("$.data[0].contactName").value("陈总"));
+
+        verify(customerMapper).selectList(any());
+    }
+
+    /**
+     * 验证租户客户详情按当前登录租户读取，前端伪造 tenantId 不能切换查询范围。
+     */
+    @Test
+    void shouldLoadTenantCustomerDetailWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "真实客户", 1L, 301L, "陈总"));
+
+        mockMvc.perform(get("/api/tenant/crm/customers/901")
+                        .param("tenantId", "999")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.id").value(901))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.name").value("真实客户"))
+                .andExpect(jsonPath("$.data.ownerUserId").value(1))
+                .andExpect(jsonPath("$.data.sourceLeadId").value(301))
+                .andExpect(jsonPath("$.data.contactName").value("陈总"));
+    }
+
+    /**
+     * 验证租户可直接新增客户，租户编号来自登录态且客户容量由服务端套餐权益校验。
+     */
+    @Test
+    void shouldCreateCustomerFromCurrentTenantAndPersistIt() throws Exception {
+        String token = login("tenant-admin@example.com");
+        stubCustomerCapacity(1L, 20, 18L);
+        when(tenantMemberMapper.selectOne(any())).thenReturn(new TenantMember(702L, 1L, 20L, "member"));
+        when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售B", "sales-b@example.com", "[REDACTED]"));
+        doAnswer(invocation -> {
+            Customer customer = invocation.getArgument(0);
+            ReflectionTestUtils.setField(customer, "id", 902L);
+            return 1;
+        }).when(customerMapper).insert(any(Customer.class));
+
+        mockMvc.perform(post("/api/tenant/crm/customers")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"name\":\"直增客户\",\"contactName\":\"李总\",\"ownerUserId\":20}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.id").value(902))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.name").value("直增客户"))
+                .andExpect(jsonPath("$.data.contactName").value("李总"))
+                .andExpect(jsonPath("$.data.ownerUserId").value(20))
+                .andExpect(jsonPath("$.data.sourceLeadId").doesNotExist());
+
+        verify(customerMapper).insert(any(Customer.class));
+    }
+
+    /**
+     * 验证客户新增成功后会写入审计日志，便于追踪客户池来源和负责人。
+     */
+    @Test
+    void shouldWriteAuditLogAfterCreatingCustomer() throws Exception {
+        String token = login("tenant-admin@example.com");
+        stubCustomerCapacity(1L, 20, 18L);
+        when(tenantMemberMapper.selectOne(any())).thenReturn(new TenantMember(702L, 1L, 20L, "member"));
+        when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售B", "sales-b@example.com", "[REDACTED]"));
+        doAnswer(invocation -> {
+            Customer customer = invocation.getArgument(0);
+            ReflectionTestUtils.setField(customer, "id", 902L);
+            return 1;
+        }).when(customerMapper).insert(any(Customer.class));
+
+        mockMvc.perform(post("/api/tenant/crm/customers")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"name\":\"直增客户\",\"contactName\":\"李总\",\"ownerUserId\":20}"))
+                .andExpect(status().isOk());
+
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertEquals(1L, auditLog.getTenantId());
+        Assertions.assertEquals(1L, auditLog.getActorUserId());
+        Assertions.assertEquals("customer.created", auditLog.getAction());
+        Assertions.assertEquals("新增客户 902，名称=直增客户，联系人=李总，负责人=20", auditLog.getDetail());
+    }
+
+    /**
+     * 验证租户可删除当前企业内的直接新增客户，删除范围必须由 JWT 租户限定。
+     */
+    @Test
+    void shouldDeleteCustomerWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Customer customer = new Customer(902L, 1L, "直增客户", 20L, null, "李总");
+        when(customerMapper.selectOne(any())).thenReturn(customer);
+        when(customerMapper.deleteById(org.mockito.ArgumentMatchers.eq(902L))).thenReturn(1);
+
+        mockMvc.perform(delete("/api/tenant/crm/customers/902")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.customerId").value(902))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.deleted").value(true));
+
+        verify(customerMapper).deleteById(902L);
+    }
+
+    /**
+     * 验证拒绝删除由线索转化来的客户，避免破坏线索到客户的来源追溯链路。
+     */
+    @Test
+    void shouldRejectDeletingCustomerConvertedFromLead() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Customer customer = new Customer(901L, 1L, "转化客户", 1L, 301L, "陈总");
+        when(customerMapper.selectOne(any())).thenReturn(customer);
+
+        mockMvc.perform(delete("/api/tenant/crm/customers/901")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("来源线索客户不允许直接删除"));
+
+        verify(customerMapper, never()).deleteById(org.mockito.ArgumentMatchers.any(java.io.Serializable.class));
+    }
+
+    /**
+     * 验证客户删除成功后会写入审计日志，便于追踪客户池数据删除动作。
+     */
+    @Test
+    void shouldWriteAuditLogAfterDeletingCustomer() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Customer customer = new Customer(902L, 1L, "直增客户", 20L, null, "李总");
+        when(customerMapper.selectOne(any())).thenReturn(customer);
+        when(customerMapper.deleteById(org.mockito.ArgumentMatchers.eq(902L))).thenReturn(1);
+
+        mockMvc.perform(delete("/api/tenant/crm/customers/902")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertEquals(1L, auditLog.getTenantId());
+        Assertions.assertEquals(1L, auditLog.getActorUserId());
+        Assertions.assertEquals("customer.deleted", auditLog.getAction());
+        Assertions.assertEquals("客户 902 已删除", auditLog.getDetail());
+    }
+
+    /**
+     * 验证客户编辑会在当前租户边界内真实更新 crm_customer，并校验新负责人必须属于当前企业。
+     */
+    @Test
+    void shouldUpdateCustomerWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Customer customer = new Customer(901L, 1L, "旧客户", 1L, 301L, "旧联系人");
+        when(customerMapper.selectOne(any())).thenReturn(customer);
+        when(tenantMemberMapper.selectOne(any())).thenReturn(new TenantMember(702L, 1L, 20L, "member"));
+        when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售B", "sales-b@example.com", "[REDACTED]"));
+        doAnswer(invocation -> 1).when(customerMapper).updateById(any(Customer.class));
+
+        mockMvc.perform(patch("/api/tenant/crm/customers/901")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"name\":\"新客户\",\"contactName\":\"王总\",\"ownerUserId\":20}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.id").value(901))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.name").value("新客户"))
+                .andExpect(jsonPath("$.data.contactName").value("王总"))
+                .andExpect(jsonPath("$.data.ownerUserId").value(20))
+                .andExpect(jsonPath("$.data.sourceLeadId").value(301));
+
+        verify(customerMapper).updateById(any(Customer.class));
+    }
+
+    /**
+     * 验证客户编辑成功后会写入审计日志，便于追踪客户资料和负责人变更。
+     */
+    @Test
+    void shouldWriteAuditLogAfterUpdatingCustomer() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Customer customer = new Customer(901L, 1L, "旧客户", 1L, 301L, "旧联系人");
+        when(customerMapper.selectOne(any())).thenReturn(customer);
+        when(tenantMemberMapper.selectOne(any())).thenReturn(new TenantMember(702L, 1L, 20L, "member"));
+        when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售B", "sales-b@example.com", "[REDACTED]"));
+        doAnswer(invocation -> 1).when(customerMapper).updateById(any(Customer.class));
+
+        mockMvc.perform(patch("/api/tenant/crm/customers/901")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"name\":\"新客户\",\"contactName\":\"王总\",\"ownerUserId\":20}"))
+                .andExpect(status().isOk());
+
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertEquals(1L, auditLog.getTenantId());
+        Assertions.assertEquals(1L, auditLog.getActorUserId());
+        Assertions.assertEquals("customer.updated", auditLog.getAction());
+        Assertions.assertEquals("客户 901 更新为名称=新客户，联系人=王总，负责人=20", auditLog.getDetail());
+    }
+
+    /**
+     * 验证租户创建套餐订单时会按 JWT 租户落库，并使用服务端套餐金额而不是前端传价。
+     */
+    @Test
+    void shouldCreateBillingOrderFromCurrentTenantAndPersistIt() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        doAnswer(invocation -> 1).when(orderMapper).insert(any(Order.class));
+
+        mockMvc.perform(post("/api/tenant/billing/orders")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"planCode\":\"basic\",\"channel\":\"wechat\",\"amountCent\":1}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.planCode").value("basic"))
+                .andExpect(jsonPath("$.data.channel").value("wechat"))
+                .andExpect(jsonPath("$.data.amountCent").value(9900))
+                .andExpect(jsonPath("$.data.status").value("pending"))
+                .andExpect(jsonPath("$.data.orderNo", not(blankOrNullString())));
+
+        verify(orderMapper).insert(any(Order.class));
+    }
+
+    /**
+     * 验证租户模拟支付成功后会更新订单状态，并激活对应套餐订阅。
+     */
+    @Test
+    void shouldMarkBillingOrderPaidAndActivateSubscription() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Order order = new Order(501L, 1L, "SO-REAL-001", "professional", "wechat", 29900);
+        when(orderMapper.selectOne(any())).thenReturn(order);
+        when(subscriptionMapper.selectOne(any())).thenReturn(null);
+        doAnswer(invocation -> 1).when(orderMapper).updateById(any(Order.class));
+        doAnswer(invocation -> 1).when(subscriptionMapper).insert(any(Subscription.class));
+
+        mockMvc.perform(post("/api/tenant/billing/orders/SO-REAL-001/pay-success")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"providerTradeNo\":\"wx-test-001\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.orderNo").value("SO-REAL-001"))
+                .andExpect(jsonPath("$.data.status").value("paid"))
+                .andExpect(jsonPath("$.data.providerTradeNo").value("wx-test-001"))
+                .andExpect(jsonPath("$.data.subscription.planCode").value("professional"))
+                .andExpect(jsonPath("$.data.subscription.status").value("active"));
+
+        verify(orderMapper).updateById(any(Order.class));
+        verify(subscriptionMapper).insert(any(Subscription.class));
+    }
+
+    /**
+     * 验证租户模拟支付成功后会写入支付成功审计日志，便于平台追踪订单到账与订阅开通链路。
+     */
+    @Test
+    void shouldWriteAuditLogAfterMarkingBillingOrderPaid() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Order order = new Order(501L, 1L, "SO-REAL-001", "professional", "wechat", 29900);
+        when(orderMapper.selectOne(any())).thenReturn(order);
+        when(subscriptionMapper.selectOne(any())).thenReturn(null);
+        doAnswer(invocation -> 1).when(orderMapper).updateById(any(Order.class));
+        doAnswer(invocation -> 1).when(subscriptionMapper).insert(any(Subscription.class));
+
+        mockMvc.perform(post("/api/tenant/billing/orders/SO-REAL-001/pay-success")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"providerTradeNo\":\"wx-test-001\"}"))
+                .andExpect(status().isOk());
+
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertEquals(1L, auditLog.getTenantId());
+        Assertions.assertEquals(1L, auditLog.getActorUserId());
+        Assertions.assertEquals("payment.succeeded", auditLog.getAction());
+        Assertions.assertEquals("订单 SO-REAL-001 支付成功，开通套餐 professional", auditLog.getDetail());
+    }
+
+    /**
+     * 验证重复支付成功回调具备幂等性，已支付订单不会重复更新订单或订阅。
+     */
+    @Test
+    void shouldIgnoreDuplicatePaidOrderCallback() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Order order = new Order(502L, 1L, "SO-PAID-001", "professional", "wechat", 29900);
+        order.markPaid("wx-paid-001");
+        Subscription subscription = new Subscription(601L, 1L, "professional", "payment");
+        when(orderMapper.selectOne(any())).thenReturn(order);
+        when(subscriptionMapper.selectOne(any())).thenReturn(subscription);
+
+        mockMvc.perform(post("/api/tenant/billing/orders/SO-PAID-001/pay-success")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"providerTradeNo\":\"wx-duplicate-001\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.orderNo").value("SO-PAID-001"))
+                .andExpect(jsonPath("$.data.status").value("paid"))
+                .andExpect(jsonPath("$.data.providerTradeNo").value("wx-paid-001"))
+                .andExpect(jsonPath("$.data.subscription.planCode").value("professional"))
+                .andExpect(jsonPath("$.data.subscription.status").value("active"));
+
+        verify(orderMapper, never()).updateById(any(Order.class));
+        verify(subscriptionMapper, never()).insert(any(Subscription.class));
+        verify(subscriptionMapper, never()).updateById(any(Subscription.class));
+    }
+
+    private String login(String email) throws Exception {
+        return mockMvc.perform(post("/api/auth/login")
+                        .contentType("application/json")
+                        .content("{\"email\":\"" + email + "\",\"password\":\"12345678\"}"))
+                .andReturn()
+                .getResponse()
+                .getContentAsString()
+                .replaceAll(".*\"token\":\"([^\"]+)\".*", "$1");
+    }
+
+    /**
+     * 准备套餐容量相关 Mapper 返回值，让 CRM 写入测试只关注权益校验结果。
+     */
+    private void stubCustomerCapacity(Long tenantId, int customerLimit, Long customerUsage) {
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, tenantId, "free", "register"));
+        when(planMapper.selectById("free")).thenReturn(new Plan("free", "免费版", 0, 3, customerLimit, false, false));
+        when(customerMapper.selectCount(any())).thenReturn(customerUsage);
+        when(tenantMemberMapper.selectCount(any())).thenReturn(1L);
+    }
+
+    /**
+     * 准备成员容量相关 Mapper 返回值，让成员邀请测试只关注容量校验和成员写入行为。
+     */
+    private void stubMemberCapacity(Long tenantId, int memberLimit, Long memberUsage) {
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, tenantId, "free", "register"));
+        when(planMapper.selectById("free")).thenReturn(new Plan("free", "免费版", 0, memberLimit, 20, false, false));
+        when(customerMapper.selectCount(any())).thenReturn(1L);
+        when(tenantMemberMapper.selectCount(any())).thenReturn(memberUsage);
+    }
+}

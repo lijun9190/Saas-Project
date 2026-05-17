@@ -1,0 +1,108 @@
+package com.aicode.saas;
+
+import com.aicode.saas.module.billing.mapper.PlanMapper;
+import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
+import com.aicode.saas.module.billing.model.Plan;
+import com.aicode.saas.module.billing.model.Subscription;
+import com.aicode.saas.module.crm.mapper.CustomerMapper;
+import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
+import com.aicode.saas.service.PlanEntitlementService;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * 套餐权益服务测试，验证租户业务额度和功能开关优先来自真实订阅与套餐表。
+ */
+class PlanEntitlementServiceTest {
+
+    /**
+     * 验证服务按服务端传入的租户编号查询当前 active 订阅，并汇总套餐额度、客户用量和成员用量。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldLoadCurrentTenantEntitlementFromSubscriptionAndPlanMappers() {
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(1L, 88L, "basic", "manual"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(19L);
+        when(tenantMemberMapper.selectCount(any(QueryWrapper.class))).thenReturn(3L);
+        PlanEntitlementService service = new PlanEntitlementService(provider(subscriptionMapper), provider(planMapper),
+                provider(customerMapper), provider(tenantMemberMapper));
+
+        PlanEntitlementService.PlanEntitlement entitlement = service.currentEntitlement(88L);
+
+        assertEquals(88L, entitlement.getTenantId());
+        assertEquals("basic", entitlement.getPlanCode());
+        assertEquals("基础版", entitlement.getPlanName());
+        assertEquals(500, entitlement.getCustomerLimit());
+        assertEquals(19L, entitlement.getCustomerUsage());
+        assertEquals(20, entitlement.getMemberLimit());
+        assertEquals(3L, entitlement.getMemberUsage());
+        assertTrue(entitlement.isExportEnabled());
+        assertFalse(entitlement.isAnalyticsEnabled());
+    }
+
+    /**
+     * 验证客户数达到套餐上限时阻止继续新增，避免 CRM 写入绕过套餐容量控制。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectCustomerCreationWhenCustomerLimitReached() {
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(2L, 66L, "free", "system_default"));
+        when(planMapper.selectById("free")).thenReturn(new Plan("free", "免费版", 0, 3, 20, false, false));
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(20L);
+        when(tenantMemberMapper.selectCount(any(QueryWrapper.class))).thenReturn(2L);
+        PlanEntitlementService service = new PlanEntitlementService(provider(subscriptionMapper), provider(planMapper),
+                provider(customerMapper), provider(tenantMemberMapper));
+
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> service.ensureCustomerCapacity(66L));
+
+        assertEquals("客户容量已达套餐上限", error.getMessage());
+    }
+
+    /**
+     * 验证功能开关由套餐定义控制，后续导出和看板接口可统一复用该校验。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectDisabledFeatureByPlanDefinition() {
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(3L, 77L, "basic", "manual"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(12L);
+        when(tenantMemberMapper.selectCount(any(QueryWrapper.class))).thenReturn(4L);
+        PlanEntitlementService service = new PlanEntitlementService(provider(subscriptionMapper), provider(planMapper),
+                provider(customerMapper), provider(tenantMemberMapper));
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.ensureFeatureEnabled(77L, "analytics"));
+
+        assertEquals("当前套餐未开通该功能", error.getMessage());
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> ObjectProvider<T> provider(T bean) {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(bean);
+        return provider;
+    }
+}

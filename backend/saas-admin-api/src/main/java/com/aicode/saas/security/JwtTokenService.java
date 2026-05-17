@@ -1,0 +1,57 @@
+package com.aicode.saas.security;
+
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.SignatureAlgorithm;
+import io.jsonwebtoken.security.Keys;
+import org.springframework.stereotype.Service;
+
+import javax.crypto.SecretKey;
+import java.nio.charset.StandardCharsets;
+import java.util.Date;
+
+/**
+ * JWT 服务，负责签发和解析前后端分离登录令牌。
+ */
+@Service
+public class JwtTokenService {
+    private static final long EXPIRE_MILLIS = 24L * 60L * 60L * 1000L;
+    private final SecretKey secretKey = Keys.hmacShaKeyFor(
+            "saas-project-commercial-mvp-jwt-secret-key-2026".getBytes(StandardCharsets.UTF_8));
+
+    /**
+     * 根据登录用户生成 JWT，令牌中只放非敏感身份与权限信息。
+     */
+    public String createToken(LoginUser user) {
+        Date now = new Date();
+        return Jwts.builder()
+                .setSubject(String.valueOf(user.getUserId()))
+                .claim("tenantId", user.getTenantId())
+                .claim("email", user.getEmail())
+                .claim("userType", user.getUserType())
+                .claim("roleCode", user.getRoleCode())
+                .setIssuedAt(now)
+                .setExpiration(new Date(now.getTime() + EXPIRE_MILLIS))
+                .signWith(secretKey, SignatureAlgorithm.HS256)
+                .compact();
+    }
+
+    /**
+     * 解析 JWT 并还原登录用户上下文，解析失败会抛出异常交给过滤器处理。
+     */
+    public LoginUser parseToken(String token) {
+        Claims claims = Jwts.parserBuilder()
+                .setSigningKey(secretKey)
+                .build()
+                .parseClaimsJws(token)
+                .getBody();
+        Number tenantId = claims.get("tenantId", Number.class);
+        return new LoginUser(
+                Long.valueOf(claims.getSubject()),
+                tenantId == null ? null : tenantId.longValue(),
+                claims.get("email", String.class),
+                claims.get("userType", String.class),
+                claims.get("roleCode", String.class)
+        );
+    }
+}

@@ -1,0 +1,73 @@
+package com.aicode.saas.module.crm.model;
+
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+
+import java.time.LocalDateTime;
+
+/**
+ * 销售线索模型，表示尚未成为正式客户的潜在商机。
+ */
+@TableName("crm_lead")
+public class Lead {
+    @TableId
+    private Long id;
+    private Long tenantId;
+    private String name;
+    private String source;
+    private Long ownerUserId;
+    private String status;
+    private Long convertedCustomerId;
+    private LocalDateTime createdAt;
+
+    /**
+     * 提供 MyBatis-Plus 反射实例化入口，查询 crm_lead 表时由框架填充字段。
+     */
+    public Lead() {
+    }
+
+    /**
+     * 创建线索并绑定租户与负责人，确保后续权限过滤和转化流程有依据。
+     */
+    public Lead(Long id, Long tenantId, String name, String source, Long ownerUserId) {
+        this.id = id;
+        this.tenantId = tenantId;
+        this.name = name;
+        this.source = source;
+        this.ownerUserId = ownerUserId;
+        this.status = "new";
+        this.createdAt = LocalDateTime.now();
+    }
+
+    /**
+     * 将线索标记为已转化，保留生成的客户编号方便追溯来源。
+     */
+    public void markConverted(Long customerId) {
+        this.status = "converted";
+        this.convertedCustomerId = customerId;
+    }
+
+    /**
+     * 更新线索基础信息，供租户后台编辑名称和来源等可维护字段。
+     */
+    public void updateBasicInfo(String name, String source) {
+        this.name = name;
+        this.source = source;
+    }
+
+    /**
+     * 重新分配线索负责人，后续数据权限会基于新的负责人重新计算可见范围。
+     */
+    public void assignOwner(Long ownerUserId) {
+        this.ownerUserId = ownerUserId;
+    }
+
+    public Long getId() { return id; }
+    public Long getTenantId() { return tenantId; }
+    public String getName() { return name; }
+    public String getSource() { return source; }
+    public Long getOwnerUserId() { return ownerUserId; }
+    public String getStatus() { return status; }
+    public Long getConvertedCustomerId() { return convertedCustomerId; }
+    public LocalDateTime getCreatedAt() { return createdAt; }
+}

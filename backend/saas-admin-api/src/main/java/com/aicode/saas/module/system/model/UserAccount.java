@@ -1,0 +1,51 @@
+package com.aicode.saas.module.system.model;
+
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+
+import java.time.LocalDateTime;
+
+/**
+ * 用户账号模型，表示可登录系统并加入企业空间的自然人账号。
+ */
+@TableName("sys_user")
+public class UserAccount {
+    @TableId
+    private Long id;
+    private String name;
+    private String email;
+    private String passwordHash;
+    private String userType;
+    private String roleCode;
+    private String status;
+    private LocalDateTime createdAt;
+
+    /**
+     * 提供 MyBatis-Plus 反射实例化入口，查询 sys_user 表时由框架填充字段。
+     */
+    public UserAccount() {
+    }
+
+    /**
+     * 创建用户账号并保存脱敏后的密码摘要，避免业务层持有明文密码。
+     */
+    public UserAccount(Long id, String name, String email, String passwordHash) {
+        this.id = id;
+        this.name = name;
+        this.email = email;
+        this.passwordHash = passwordHash;
+        this.userType = "tenant";
+        this.roleCode = "member";
+        this.status = "active";
+        this.createdAt = LocalDateTime.now();
+    }
+
+    public Long getId() { return id; }
+    public String getName() { return name; }
+    public String getEmail() { return email; }
+    public String getPasswordHash() { return passwordHash; }
+    public String getUserType() { return userType; }
+    public String getRoleCode() { return roleCode; }
+    public String getStatus() { return status; }
+    public LocalDateTime getCreatedAt() { return createdAt; }
+}

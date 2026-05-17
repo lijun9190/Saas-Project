@@ -1,0 +1,227 @@
+package com.aicode.saas.api;
+
+import com.aicode.saas.common.ApiResponse;
+import com.aicode.saas.security.CurrentUser;
+import com.aicode.saas.security.LoginUser;
+import com.aicode.saas.service.SaasConsoleQueryService;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 租户后台接口，所有数据都以当前登录用户所属租户为边界。
+ */
+@RestController
+@RequestMapping("/api/tenant")
+public class TenantConsoleController {
+    private final SaasConsoleQueryService queryService;
+
+    /**
+     * 注入查询服务，用于返回租户后台首批页面数据。
+     */
+    public TenantConsoleController(SaasConsoleQueryService queryService) {
+        this.queryService = queryService;
+    }
+
+    /**
+     * 查询当前租户摘要，供工作台展示套餐和使用量。
+     */
+    @GetMapping("/current")
+    public ApiResponse<Map<String, Object>> current(Authentication authentication) {
+        LoginUser user = (LoginUser) authentication.getPrincipal();
+        return ApiResponse.success(queryService.currentTenant(user.getTenantId()));
+    }
+
+    /**
+     * 查询租户成员列表。
+     */
+    @GetMapping("/members")
+    public ApiResponse<List<Map<String, Object>>> members(Authentication authentication) {
+        return ApiResponse.success(queryService.tenantMembers(CurrentUser.tenantId(authentication)));
+    }
+
+    /**
+     * 邀请租户成员，租户编号来自登录态，并由服务层完成容量校验和真实成员关系写入。
+     */
+    @PostMapping("/members")
+    public ApiResponse<Map<String, Object>> inviteMember(Authentication authentication, @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.inviteTenantMember(CurrentUser.tenantId(authentication),
+                CurrentUser.userId(authentication), body));
+    }
+
+    /**
+     * 启用或停用成员，租户编号来自登录态，避免跨企业修改成员状态。
+     */
+    @PatchMapping("/members/{memberId}/status")
+    public ApiResponse<Map<String, Object>> updateMemberStatus(Authentication authentication,
+                                                               @PathVariable Long memberId,
+                                                               @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.updateTenantMemberStatus(CurrentUser.tenantId(authentication),
+                CurrentUser.userId(authentication), memberId, body));
+    }
+
+    /**
+     * 调整成员角色，租户编号来自登录态，后续 RBAC 将基于角色编码计算权限。
+     */
+    @PatchMapping("/members/{memberId}/role")
+    public ApiResponse<Map<String, Object>> updateMemberRole(Authentication authentication,
+                                                             @PathVariable Long memberId,
+                                                             @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.updateTenantMemberRole(CurrentUser.tenantId(authentication),
+                CurrentUser.userId(authentication), memberId, body));
+    }
+
+    /**
+     * 查询租户线索列表，可按线索名称或来源搜索，租户范围始终来自登录态。
+     */
+    @GetMapping("/crm/leads")
+    public ApiResponse<List<Map<String, Object>>> leads(Authentication authentication,
+                                                        @RequestParam(required = false) String keyword) {
+        return ApiResponse.success(queryService.tenantLeads(CurrentUser.tenantId(authentication), keyword));
+    }
+
+    /**
+     * 新增线索，租户和负责人都来自当前登录态，防止前端伪造业务归属。
+     */
+    @PostMapping("/crm/leads")
+    public ApiResponse<Map<String, Object>> createLead(Authentication authentication, @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.createTenantLead(CurrentUser.tenantId(authentication),
+                CurrentUser.userId(authentication), body));
+    }
+
+    /**
+     * 编辑线索基础信息，租户编号与操作者都来自登录态，避免跨企业修改。
+     */
+    @PatchMapping("/crm/leads/{leadId}")
+    public ApiResponse<Map<String, Object>> updateLead(Authentication authentication,
+                                                       @PathVariable Long leadId,
+                                                       @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.updateTenantLead(CurrentUser.tenantId(authentication),
+                CurrentUser.userId(authentication), leadId, body));
+    }
+
+    /**
+     * 删除未转化线索，租户编号来自登录态，避免误删其他企业销售数据。
+     */
+    @DeleteMapping("/crm/leads/{leadId}")
+    public ApiResponse<Map<String, Object>> deleteLead(Authentication authentication, @PathVariable Long leadId) {
+        return ApiResponse.success(queryService.deleteTenantLead(CurrentUser.tenantId(authentication),
+                CurrentUser.userId(authentication), leadId));
+    }
+
+    /**
+     * 分配线索负责人，后续落库时需要校验负责人必须属于当前租户。
+     */
+    @PostMapping("/crm/leads/{leadId}/assign")
+    public ApiResponse<Map<String, Object>> assignLead(Authentication authentication, @PathVariable Long leadId, @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.assignTenantLead(CurrentUser.tenantId(authentication),
+                CurrentUser.userId(authentication), leadId, body));
+    }
+
+    /**
+     * 线索转客户接口，在当前租户边界内写客户表并更新原线索状态。
+     */
+    @PostMapping("/crm/leads/{leadId}/convert")
+    public ApiResponse<Map<String, Object>> convertLead(Authentication authentication, @PathVariable Long leadId, @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.convertTenantLead(CurrentUser.tenantId(authentication),
+                CurrentUser.userId(authentication), leadId, body));
+    }
+
+    /**
+     * 查询客户列表，可按客户名称或联系人搜索，租户范围始终来自登录态。
+     */
+    @GetMapping("/crm/customers")
+    public ApiResponse<List<Map<String, Object>>> customers(Authentication authentication,
+                                                            @RequestParam(required = false) String keyword) {
+        return ApiResponse.success(queryService.tenantCustomers(CurrentUser.tenantId(authentication), keyword));
+    }
+
+    /**
+     * 查询客户详情，租户编号来自登录态，避免前端通过参数读取其他企业客户。
+     */
+    @GetMapping("/crm/customers/{customerId}")
+    public ApiResponse<Map<String, Object>> customerDetail(Authentication authentication, @PathVariable Long customerId) {
+        return ApiResponse.success(queryService.tenantCustomerDetail(CurrentUser.tenantId(authentication), customerId));
+    }
+
+    /**
+     * 直接新增客户，租户编号来自登录态，并由服务层完成容量和负责人归属校验。
+     */
+    @PostMapping("/crm/customers")
+    public ApiResponse<Map<String, Object>> createCustomer(Authentication authentication,
+                                                           @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.createTenantCustomer(CurrentUser.tenantId(authentication),
+                CurrentUser.userId(authentication), body));
+    }
+
+    /**
+     * 编辑客户基础资料，租户编号来自登录态，负责人变更由服务层校验成员归属。
+     */
+    @PatchMapping("/crm/customers/{customerId}")
+    public ApiResponse<Map<String, Object>> updateCustomer(Authentication authentication,
+                                                           @PathVariable Long customerId,
+                                                           @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.updateTenantCustomer(CurrentUser.tenantId(authentication),
+                CurrentUser.userId(authentication), customerId, body));
+    }
+
+    /**
+     * 删除直接新增客户，租户编号来自登录态，服务层会保护线索转化客户的追溯链路。
+     */
+    @DeleteMapping("/crm/customers/{customerId}")
+    public ApiResponse<Map<String, Object>> deleteCustomer(Authentication authentication, @PathVariable Long customerId) {
+        return ApiResponse.success(queryService.deleteTenantCustomer(CurrentUser.tenantId(authentication),
+                CurrentUser.userId(authentication), customerId));
+    }
+
+    /**
+     * 查询可购买套餐列表。
+     */
+    @GetMapping("/billing/plans")
+    public ApiResponse<List<Map<String, Object>>> plans() {
+        return ApiResponse.success(queryService.plans());
+    }
+
+    /**
+     * 查询当前企业订阅摘要。
+     */
+    @GetMapping("/billing/subscription")
+    public ApiResponse<Map<String, Object>> subscription(Authentication authentication) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("tenantId", CurrentUser.tenantId(authentication));
+        data.put("planCode", "free");
+        data.put("planName", "免费版");
+        data.put("status", "active");
+        return ApiResponse.success(data);
+    }
+
+    /**
+     * 创建套餐订单，租户编号来自 JWT，金额由服务端套餐配置决定，避免前端伪造价格。
+     */
+    @PostMapping("/billing/orders")
+    public ApiResponse<Map<String, Object>> createOrder(Authentication authentication, @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.createTenantOrder(CurrentUser.tenantId(authentication), body));
+    }
+
+    /**
+     * 模拟订单支付成功，真实更新订单状态并激活当前租户订阅。
+     */
+    @PostMapping("/billing/orders/{orderNo}/pay-success")
+    public ApiResponse<Map<String, Object>> payOrderSuccess(Authentication authentication,
+                                                            @PathVariable String orderNo,
+                                                            @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.markTenantOrderPaid(CurrentUser.tenantId(authentication),
+                CurrentUser.userId(authentication), orderNo, body));
+    }
+}

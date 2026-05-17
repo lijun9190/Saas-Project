@@ -1,0 +1,329 @@
+package com.aicode.saas;
+
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.billing.mapper.OrderMapper;
+import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
+import com.aicode.saas.module.billing.mapper.PlanMapper;
+import com.aicode.saas.module.billing.model.Order;
+import com.aicode.saas.module.billing.model.Plan;
+import com.aicode.saas.module.billing.model.Subscription;
+import com.aicode.saas.module.crm.mapper.CustomerMapper;
+import com.aicode.saas.module.crm.mapper.LeadMapper;
+import com.aicode.saas.module.system.mapper.UserAccountMapper;
+import com.aicode.saas.module.system.model.UserAccount;
+import com.aicode.saas.module.tenant.mapper.TenantMapper;
+import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
+import com.aicode.saas.module.tenant.model.Tenant;
+import com.aicode.saas.module.tenant.model.TenantMember;
+import com.aicode.saas.security.SecurityUsers;
+import com.aicode.saas.service.SaasConsoleQueryService;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * 控制台查询服务测试，验证后台页面数据优先来自真实持久化查询。
+ */
+class SaasConsoleQueryServiceTest {
+
+    /**
+     * 验证套餐列表在 Mapper 可用时优先读取 billing_plan 表，避免继续依赖硬编码演示数据。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldLoadPlansFromPlanMapperWhenAvailable() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(planMapper.selectList(null)).thenReturn(Arrays.asList(
+                new Plan("enterprise", "企业版", 99900, 300, 20000, true, true)
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        List<Map<String, Object>> plans = service.plans();
+
+        assertEquals(1, plans.size());
+        assertEquals("enterprise", plans.get(0).get("code"));
+        assertEquals("企业版", plans.get(0).get("name"));
+        assertEquals(99900, plans.get(0).get("priceCent"));
+        assertEquals(300, plans.get(0).get("memberLimit"));
+        assertEquals(20000, plans.get(0).get("customerLimit"));
+        assertEquals(true, plans.get(0).get("exportEnabled"));
+        assertEquals(true, plans.get(0).get("analyticsEnabled"));
+    }
+
+    /**
+     * 验证当前租户摘要在 Mapper 可用时从真实业务表聚合，避免工作台继续展示固定演示数据。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldLoadCurrentTenantSummaryFromMappersWhenAvailable() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(tenantMemberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(tenantMapper.selectById(99L)).thenReturn(new Tenant(99L, "真实企业"));
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(1L, 99L, "basic", "manual"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(tenantMemberMapper.selectCount(any(QueryWrapper.class))).thenReturn(4L);
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(18L);
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(7L);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                tenantMapperProvider, tenantMemberMapperProvider, subscriptionMapperProvider,
+                customerMapperProvider, leadMapperProvider, missingProvider(), missingProvider(), missingProvider(),
+                missingProvider());
+
+        Map<String, Object> summary = service.currentTenant(99L);
+
+        assertEquals(99L, summary.get("tenantId"));
+        assertEquals("真实企业", summary.get("name"));
+        assertEquals("基础版", summary.get("planName"));
+        assertEquals(4L, summary.get("memberCount"));
+        assertEquals(18L, summary.get("customerUsage"));
+        assertEquals(500, summary.get("customerLimit"));
+        assertEquals(7L, summary.get("leadCount"));
+    }
+
+    /**
+     * 验证当前租户摘要查询真实表异常时回落演示数据，避免数据库未配置好时工作台接口 500。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldFallbackCurrentTenantSummaryWhenTenantMapperFails() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(tenantMapper.selectById(1L)).thenThrow(new RuntimeException("database access denied"));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        Map<String, Object> summary = service.currentTenant(1L);
+
+        assertEquals(1L, summary.get("tenantId"));
+        assertEquals("星河科技", summary.get("name"));
+        assertEquals("免费版", summary.get("planName"));
+        assertEquals(3, summary.get("memberCount"));
+    }
+
+    /**
+     * 验证平台租户列表在 Mapper 可用时读取真实租户、订阅、套餐和客户用量。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldLoadPlatformTenantsFromMappersWhenAvailable() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(tenantMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(new Tenant(88L, "真实企业")));
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(1L, 88L, "basic", "manual"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(12L);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                tenantMapperProvider, missingProvider(), subscriptionMapperProvider, customerMapperProvider,
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        List<Map<String, Object>> tenants = service.platformTenants();
+
+        assertEquals(1, tenants.size());
+        assertEquals(88L, tenants.get(0).get("tenantId"));
+        assertEquals("真实企业", tenants.get(0).get("name"));
+        assertEquals("basic", tenants.get(0).get("planCode"));
+        assertEquals("基础版", tenants.get(0).get("planName"));
+        assertEquals("active", tenants.get(0).get("status"));
+        assertEquals("12/500", tenants.get(0).get("usage"));
+    }
+
+    /**
+     * 验证平台用户列表在 Mapper 可用时读取 sys_user 表，并且不返回密码摘要。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldLoadPlatformUsersFromUserMapperWithoutPasswordHash() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(userAccountMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new UserAccount(10L, "真实用户", "real-user@example.com", "[REDACTED]")
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
+
+        List<Map<String, Object>> users = service.platformUsers();
+
+        assertEquals(1, users.size());
+        assertEquals(10L, users.get(0).get("userId"));
+        assertEquals("real-user@example.com", users.get(0).get("email"));
+        assertEquals("真实用户", users.get(0).get("name"));
+        assertEquals("tenant", users.get(0).get("userType"));
+        assertEquals("member", users.get(0).get("roleCode"));
+        assertEquals("active", users.get(0).get("status"));
+        assertFalse(users.get(0).containsKey("passwordHash"));
+    }
+
+    /**
+     * 验证平台审计日志在 Mapper 可用时读取 audit_log 表，并补齐租户名称和操作者名称。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldLoadAuditLogsFromAuditMapperWhenAvailable() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new AuditLog(301L, 88L, 10L, "auth.login", "用户登录成功")
+        ));
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "真实企业"));
+        when(userAccountMapper.selectById(10L)).thenReturn(new UserAccount(10L, "真实用户",
+                "real-user@example.com", "[REDACTED]"));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                userAccountMapperProvider, auditLogMapperProvider, missingProvider(), missingProvider());
+
+        List<Map<String, Object>> logs = service.auditLogs();
+
+        assertEquals(1, logs.size());
+        assertEquals(301L, logs.get(0).get("id"));
+        assertEquals(88L, logs.get(0).get("tenantId"));
+        assertEquals("真实企业", logs.get(0).get("tenantName"));
+        assertEquals(10L, logs.get(0).get("actorUserId"));
+        assertEquals("真实用户", logs.get(0).get("actor"));
+        assertEquals("auth.login", logs.get(0).get("action"));
+        assertEquals("用户登录成功", logs.get(0).get("detail"));
+    }
+
+    /**
+     * 验证平台订单列表在 Mapper 可用时读取 billing_order 表，并补齐租户和套餐展示字段。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldLoadPlatformOrdersFromOrderMapperWhenAvailable() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(orderMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Order(501L, 88L, "SO-REAL-001", "professional", "wechat", 29900)
+        ));
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "真实企业"));
+        when(planMapper.selectById("professional")).thenReturn(new Plan("professional", "专业版",
+                29900, 100, 5000, true, true));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), orderMapperProvider, missingProvider());
+
+        List<Map<String, Object>> orders = service.platformOrders();
+
+        assertEquals(1, orders.size());
+        assertEquals(501L, orders.get(0).get("orderId"));
+        assertEquals(88L, orders.get(0).get("tenantId"));
+        assertEquals("SO-REAL-001", orders.get(0).get("orderNo"));
+        assertEquals("真实企业", orders.get(0).get("tenantName"));
+        assertEquals("professional", orders.get(0).get("planCode"));
+        assertEquals("专业版", orders.get(0).get("planName"));
+        assertEquals("wechat", orders.get(0).get("channel"));
+        assertEquals(29900, orders.get(0).get("amountCent"));
+        assertEquals("pending", orders.get(0).get("status"));
+    }
+
+    /**
+     * 验证租户成员列表在 Mapper 可用时按当前租户读取真实成员关系，并补齐用户基础信息。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldLoadTenantMembersFromMappersWhenAvailable() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        when(tenantMemberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(tenantMemberMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new TenantMember(701L, 88L, 10L, "owner"),
+                new TenantMember(702L, 88L, 11L, "member")
+        ));
+        when(userAccountMapper.selectById(10L)).thenReturn(new UserAccount(10L, "企业负责人",
+                "owner@example.com", "[REDACTED]"));
+        when(userAccountMapper.selectById(11L)).thenReturn(new UserAccount(11L, "销售成员",
+                "sales@example.com", "[REDACTED]"));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), tenantMemberMapperProvider, missingProvider(), missingProvider(), missingProvider(),
+                userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
+
+        List<Map<String, Object>> members = service.tenantMembers(88L);
+
+        assertEquals(2, members.size());
+        assertEquals(701L, members.get(0).get("memberId"));
+        assertEquals(88L, members.get(0).get("tenantId"));
+        assertEquals(10L, members.get(0).get("userId"));
+        assertEquals("企业负责人", members.get(0).get("name"));
+        assertEquals("owner@example.com", members.get(0).get("email"));
+        assertEquals("owner", members.get(0).get("roleCode"));
+        assertEquals("active", members.get(0).get("status"));
+        assertFalse(members.get(0).containsKey("passwordHash"));
+        assertEquals("销售成员", members.get(1).get("name"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> ObjectProvider<T> missingProvider() {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(null);
+        return provider;
+    }
+}

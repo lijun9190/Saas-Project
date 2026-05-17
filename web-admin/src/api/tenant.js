@@ -1,0 +1,26 @@
+import request from './request'
+
+// 查询租户工作台摘要。
+export function fetchTenantCurrent() {
+  return request.get('/api/tenant/current')
+}
+
+// 查询租户成员列表。
+export function fetchTenantMembers() {
+  return request.get('/api/tenant/members')
+}
+
+// 查询租户线索列表，支持按线索名称或来源搜索。
+export function fetchTenantLeads(params = {}) {
+  return request.get('/api/tenant/crm/leads', { params })
+}
+
+// 查询租户客户列表，支持按客户名称或联系人搜索。
+export function fetchTenantCustomers(params = {}) {
+  return request.get('/api/tenant/crm/customers', { params })
+}
+
+// 查询租户可购买套餐。
+export function fetchTenantPlans() {
+  return request.get('/api/tenant/billing/plans')
+}

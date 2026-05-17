@@ -1,0 +1,55 @@
+import Vue from 'vue'
+import Router from 'vue-router'
+import Login from '../views/Login.vue'
+import Dashboard from '../views/Dashboard.vue'
+import TenantMembers from '../views/TenantMembers.vue'
+import TenantLeads from '../views/TenantLeads.vue'
+import TenantCustomers from '../views/TenantCustomers.vue'
+import BillingCenter from '../views/BillingCenter.vue'
+import PlatformDashboard from '../views/PlatformDashboard.vue'
+import PlatformTenants from '../views/PlatformTenants.vue'
+import PlatformUsers from '../views/PlatformUsers.vue'
+import PlatformOrders from '../views/PlatformOrders.vue'
+import PlatformPlans from '../views/PlatformPlans.vue'
+import PlatformAuditLogs from '../views/PlatformAuditLogs.vue'
+
+Vue.use(Router)
+
+const router = new Router({
+  routes: [
+    { path: '/', redirect: '/tenant/dashboard' },
+    { path: '/login', component: Login },
+    { path: '/tenant/dashboard', component: Dashboard, meta: { requiresAuth: true, space: 'tenant' } },
+    { path: '/tenant/members', component: TenantMembers, meta: { requiresAuth: true, space: 'tenant' } },
+    { path: '/tenant/crm/leads', component: TenantLeads, meta: { requiresAuth: true, space: 'tenant' } },
+    { path: '/tenant/crm/customers', component: TenantCustomers, meta: { requiresAuth: true, space: 'tenant' } },
+    { path: '/tenant/billing', component: BillingCenter, meta: { requiresAuth: true, space: 'tenant' } },
+    { path: '/platform/dashboard', component: PlatformDashboard, meta: { requiresAuth: true, space: 'platform' } },
+    { path: '/platform/tenants', component: PlatformTenants, meta: { requiresAuth: true, space: 'platform' } },
+    { path: '/platform/users', component: PlatformUsers, meta: { requiresAuth: true, space: 'platform' } },
+    { path: '/platform/orders', component: PlatformOrders, meta: { requiresAuth: true, space: 'platform' } },
+    { path: '/platform/plans', component: PlatformPlans, meta: { requiresAuth: true, space: 'platform' } },
+    { path: '/platform/audit-logs', component: PlatformAuditLogs, meta: { requiresAuth: true, space: 'platform' } }
+  ]
+})
+
+// 路由守卫负责登录态校验和双后台空间隔离。
+router.beforeEach((to, from, next) => {
+  const token = window.localStorage.getItem('saas_token')
+  const user = JSON.parse(window.localStorage.getItem('saas_user') || 'null')
+  if (to.meta.requiresAuth && !token) {
+    next('/login')
+    return
+  }
+  if (to.meta.space === 'platform' && user && user.userType !== 'platform') {
+    next('/tenant/dashboard')
+    return
+  }
+  if (to.path === '/login' && token && user) {
+    next(user.userType === 'platform' ? '/platform/dashboard' : '/tenant/dashboard')
+    return
+  }
+  next()
+})
+
+export default router

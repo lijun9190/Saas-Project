@@ -1,0 +1,114 @@
+package com.aicode.saas.api;
+
+import com.aicode.saas.common.ApiResponse;
+import com.aicode.saas.service.SaasConsoleQueryService;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 平台管理后台接口，供 SaaS 厂商运营人员跨租户管理使用。
+ */
+@RestController
+@RequestMapping("/api/platform")
+public class PlatformConsoleController {
+    private final SaasConsoleQueryService queryService;
+
+    /**
+     * 注入查询服务，用于平台后台列表和审计数据展示。
+     */
+    public PlatformConsoleController(SaasConsoleQueryService queryService) {
+        this.queryService = queryService;
+    }
+
+    /**
+     * 查询平台运营概览。
+     */
+    @GetMapping("/overview")
+    public ApiResponse<Map<String, Object>> overview() {
+        return ApiResponse.success(queryService.platformOverview());
+    }
+
+    /**
+     * 查询平台租户列表。
+     */
+    @GetMapping("/tenants")
+    public ApiResponse<List<Map<String, Object>>> tenants() {
+        return ApiResponse.success(queryService.platformTenants());
+    }
+
+    /**
+     * 创建平台演示租户，后续会替换为写入 tenant、tenant_member 和 billing_subscription 表。
+     */
+    @PostMapping("/tenants")
+    public ApiResponse<Map<String, Object>> createTenant(@RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.createPlatformTenant(
+                String.valueOf(body.get("name")),
+                body.get("planCode") == null ? "free" : String.valueOf(body.get("planCode"))
+        ));
+    }
+
+    /**
+     * 查询平台用户列表。
+     */
+    @GetMapping("/users")
+    public ApiResponse<List<Map<String, Object>>> users() {
+        return ApiResponse.success(queryService.platformUsers());
+    }
+
+    /**
+     * 查询平台订单列表。
+     */
+    @GetMapping("/orders")
+    public ApiResponse<List<Map<String, Object>>> orders() {
+        return ApiResponse.success(queryService.platformOrders());
+    }
+
+    /**
+     * 查询平台套餐配置。
+     */
+    @GetMapping("/plans")
+    public ApiResponse<List<Map<String, Object>>> plans() {
+        return ApiResponse.success(queryService.plans());
+    }
+
+    /**
+     * 更新套餐配置，后续落库时会写入套餐表并记录平台审计日志。
+     */
+    @PutMapping("/plans/{planCode}")
+    public ApiResponse<Map<String, Object>> updatePlan(@PathVariable String planCode, @RequestBody Map<String, Object> body) {
+        Map<String, Object> data = new LinkedHashMap<>(body);
+        data.put("planCode", planCode);
+        return ApiResponse.success(data);
+    }
+
+    /**
+     * 平台手动开通或调整租户订阅，必须填写原因以满足审计要求。
+     */
+    @PostMapping("/tenants/{tenantId}/subscriptions/manual")
+    public ApiResponse<Map<String, Object>> manualSubscription(@PathVariable Long tenantId, @RequestBody Map<String, Object> body) {
+        if (body.get("reason") == null || String.valueOf(body.get("reason")).trim().isEmpty()) {
+            throw new IllegalArgumentException("手动调整原因不能为空");
+        }
+        Map<String, Object> data = new LinkedHashMap<>(body);
+        data.put("tenantId", tenantId);
+        data.put("status", "active");
+        return ApiResponse.success(data);
+    }
+
+    /**
+     * 查询平台审计日志。
+     */
+    @GetMapping("/audit-logs")
+    public ApiResponse<List<Map<String, Object>>> auditLogs() {
+        return ApiResponse.success(queryService.auditLogs());
+    }
+}

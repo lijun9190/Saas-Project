@@ -1,0 +1,1175 @@
+package com.aicode.saas.service;
+
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.billing.mapper.OrderMapper;
+import com.aicode.saas.module.billing.mapper.PlanMapper;
+import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
+import com.aicode.saas.module.billing.model.Order;
+import com.aicode.saas.module.billing.model.Plan;
+import com.aicode.saas.module.billing.model.Subscription;
+import com.aicode.saas.module.crm.mapper.CustomerMapper;
+import com.aicode.saas.module.crm.mapper.LeadMapper;
+import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.Lead;
+import com.aicode.saas.module.system.mapper.UserAccountMapper;
+import com.aicode.saas.module.system.model.UserAccount;
+import com.aicode.saas.module.tenant.mapper.TenantMapper;
+import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
+import com.aicode.saas.module.tenant.model.Tenant;
+import com.aicode.saas.module.tenant.model.TenantMember;
+import com.aicode.saas.security.SecurityUserRecord;
+import com.aicode.saas.security.SecurityUsers;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.stereotype.Service;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * 控制台查询服务，提供租户后台和平台后台首批可展示数据。
+ */
+@Service
+public class SaasConsoleQueryService {
+    private static final Logger log = LoggerFactory.getLogger(SaasConsoleQueryService.class);
+
+    private final SecurityUsers securityUsers;
+    private final ObjectProvider<PlanMapper> planMapperProvider;
+    private final ObjectProvider<TenantMapper> tenantMapperProvider;
+    private final ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
+    private final ObjectProvider<SubscriptionMapper> subscriptionMapperProvider;
+    private final ObjectProvider<CustomerMapper> customerMapperProvider;
+    private final ObjectProvider<LeadMapper> leadMapperProvider;
+    private final ObjectProvider<UserAccountMapper> userAccountMapperProvider;
+    private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private final ObjectProvider<OrderMapper> orderMapperProvider;
+    private final ObjectProvider<PlanEntitlementService> planEntitlementServiceProvider;
+    private final AtomicLong tenantIdGenerator = new AtomicLong(2L);
+    private final AtomicLong orderNoGenerator = new AtomicLong(1000L);
+    private final List<Map<String, Object>> demoTenants = new ArrayList<>();
+
+    /**
+     * 注入安全用户服务和可选 Mapper，用于优先读取真实业务表并兼容无数据库测试场景。
+     */
+    public SaasConsoleQueryService(SecurityUsers securityUsers,
+                                   ObjectProvider<PlanMapper> planMapperProvider,
+                                   ObjectProvider<TenantMapper> tenantMapperProvider,
+                                   ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                                   ObjectProvider<SubscriptionMapper> subscriptionMapperProvider,
+                                   ObjectProvider<CustomerMapper> customerMapperProvider,
+                                   ObjectProvider<LeadMapper> leadMapperProvider,
+                                   ObjectProvider<UserAccountMapper> userAccountMapperProvider,
+                                   ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                   ObjectProvider<OrderMapper> orderMapperProvider,
+                                   ObjectProvider<PlanEntitlementService> planEntitlementServiceProvider) {
+        this.securityUsers = securityUsers;
+        this.planMapperProvider = planMapperProvider;
+        this.tenantMapperProvider = tenantMapperProvider;
+        this.tenantMemberMapperProvider = tenantMemberMapperProvider;
+        this.subscriptionMapperProvider = subscriptionMapperProvider;
+        this.customerMapperProvider = customerMapperProvider;
+        this.leadMapperProvider = leadMapperProvider;
+        this.userAccountMapperProvider = userAccountMapperProvider;
+        this.auditLogMapperProvider = auditLogMapperProvider;
+        this.orderMapperProvider = orderMapperProvider;
+        this.planEntitlementServiceProvider = planEntitlementServiceProvider;
+        demoTenants.add(row("tenantId", 1L, "name", "星河科技", "planCode", "free", "planName", "免费版", "status", "active", "usage", "18/20"));
+        demoTenants.add(row("tenantId", 2L, "name", "北辰咨询", "planCode", "professional", "planName", "专业版", "status", "active", "usage", "316/5000"));
+    }
+
+    /**
+     * 查询当前租户摘要，展示套餐、成员数和客户容量等关键运营指标。
+     */
+    public Map<String, Object> currentTenant(Long tenantId) {
+        Map<String, Object> persistedTenant = null;
+        try {
+            persistedTenant = currentTenantFromMappers(tenantId);
+        } catch (RuntimeException ex) {
+            // 当前企业摘要是登录后的首屏接口，数据库未配置完成时回落演示数据，避免阻断前端进入系统。
+            log.warn("当前租户摘要真实查询失败，已回落演示数据: tenantId={}, errorType={}, message={}",
+                    tenantId, ex.getClass().getSimpleName(), ex.getMessage());
+        }
+        if (persistedTenant != null) {
+            return persistedTenant;
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("tenantId", tenantId);
+        data.put("name", "星河科技");
+        data.put("planName", "免费版");
+        data.put("memberCount", 3);
+        data.put("customerUsage", 18);
+        data.put("customerLimit", 20);
+        data.put("leadCount", 12);
+        return data;
+    }
+
+    /**
+     * 从真实租户、订阅、套餐和业务数据表聚合当前租户工作台摘要。
+     */
+    private Map<String, Object> currentTenantFromMappers(Long tenantId) {
+        TenantMapper tenantMapper = tenantMapperProvider.getIfAvailable();
+        if (tenantMapper == null) {
+            return null;
+        }
+        Tenant tenant = tenantMapper.selectById(tenantId);
+        if (tenant == null) {
+            return null;
+        }
+        Subscription subscription = loadActiveSubscription(tenantId);
+        Plan plan = loadPlan(subscription);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("tenantId", tenant.getId());
+        data.put("name", tenant.getName());
+        data.put("planName", plan == null ? "免费版" : plan.getName());
+        data.put("memberCount", countTenantMembers(tenantId));
+        data.put("customerUsage", countCustomers(tenantId));
+        data.put("customerLimit", plan == null ? 20 : plan.getCustomerLimit());
+        data.put("leadCount", countLeads(tenantId));
+        return data;
+    }
+
+    /**
+     * 查询当前租户的生效订阅，套餐摘要以这条记录为准。
+     */
+    private Subscription loadActiveSubscription(Long tenantId) {
+        SubscriptionMapper subscriptionMapper = subscriptionMapperProvider.getIfAvailable();
+        if (subscriptionMapper == null) {
+            return null;
+        }
+        return subscriptionMapper.selectOne(new QueryWrapper<Subscription>()
+                .eq("tenant_id", tenantId)
+                .eq("status", "active"));
+    }
+
+    /**
+     * 根据订阅套餐编码查询套餐权益，用于展示客户容量等额度。
+     */
+    private Plan loadPlan(Subscription subscription) {
+        if (subscription == null) {
+            return null;
+        }
+        PlanMapper planMapper = planMapperProvider.getIfAvailable();
+        if (planMapper == null) {
+            return null;
+        }
+        return planMapper.selectById(subscription.getPlanCode());
+    }
+
+    /**
+     * 按租户统计业务数据数量，Mapper 缺失时返回 0 以兼容演示和单元测试场景。
+     */
+    private Long countTenantMembers(Long tenantId) {
+        TenantMemberMapper tenantMemberMapper = tenantMemberMapperProvider.getIfAvailable();
+        if (tenantMemberMapper == null) {
+            return 0L;
+        }
+        return tenantMemberMapper.selectCount(new QueryWrapper<TenantMember>().eq("tenant_id", tenantId));
+    }
+
+    /**
+     * 统计当前租户客户数量，用于展示套餐客户容量使用情况。
+     */
+    private Long countCustomers(Long tenantId) {
+        CustomerMapper customerMapper = customerMapperProvider.getIfAvailable();
+        if (customerMapper == null) {
+            return 0L;
+        }
+        return customerMapper.selectCount(new QueryWrapper<Customer>().eq("tenant_id", tenantId));
+    }
+
+    /**
+     * 统计当前租户线索数量，用于租户工作台展示销售漏斗入口数据。
+     */
+    private Long countLeads(Long tenantId) {
+        LeadMapper leadMapper = leadMapperProvider.getIfAvailable();
+        if (leadMapper == null) {
+            return 0L;
+        }
+        return leadMapper.selectCount(new QueryWrapper<Lead>().eq("tenant_id", tenantId));
+    }
+
+    /**
+     * 查询租户成员列表，供租户后台成员管理页使用。
+     */
+    public List<Map<String, Object>> tenantMembers(Long tenantId) {
+        TenantMemberMapper tenantMemberMapper = tenantMemberMapperProvider.getIfAvailable();
+        if (tenantMemberMapper != null) {
+            List<TenantMember> persistedMembers = tenantMemberMapper.selectList(new QueryWrapper<TenantMember>()
+                    .eq("tenant_id", tenantId)
+                    .orderByDesc("joined_at"));
+            if (persistedMembers != null && !persistedMembers.isEmpty()) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                for (TenantMember member : persistedMembers) {
+                    rows.add(tenantMemberRow(member));
+                }
+                return rows;
+            }
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        rows.add(row("tenantId", tenantId, "name", "林一", "email", "tenant-admin@example.com", "roleCode", "owner", "status", "active"));
+        rows.add(row("tenantId", tenantId, "name", "销售A", "email", "sales-a@example.com", "roleCode", "member", "status", "active"));
+        return rows;
+    }
+
+    /**
+     * 将真实成员关系转换为租户后台成员列表字段，并只暴露账号基础信息。
+     */
+    private Map<String, Object> tenantMemberRow(TenantMember member) {
+        UserAccount account = loadUserAccount(member.getUserId());
+        return tenantMemberRow(member, account);
+    }
+
+    /**
+     * 将成员关系和已查询到的账号信息合并为接口字段，避免成员邀请后再次查询账号。
+     */
+    private Map<String, Object> tenantMemberRow(TenantMember member, UserAccount account) {
+        return row(
+                "memberId", member.getId(),
+                "tenantId", member.getTenantId(),
+                "userId", member.getUserId(),
+                "name", account == null ? "用户-" + member.getUserId() : account.getName(),
+                "email", account == null ? "" : account.getEmail(),
+                "roleCode", member.getRoleCode(),
+                "status", member.getStatus()
+        );
+    }
+
+    /**
+     * 邀请已有用户加入当前租户，真实写入 tenant_member，并在写入前执行套餐成员容量校验。
+     */
+    public Map<String, Object> inviteTenantMember(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        String email = stringValue(body.get("email"), "成员邮箱不能为空");
+        String roleCode = normalizeTenantRole(body.get("roleCode"));
+        ensureMemberCapacity(tenantId);
+        UserAccountMapper userAccountMapper = requireUserAccountMapper();
+        TenantMemberMapper tenantMemberMapper = requireTenantMemberMapper();
+        UserAccount account = userAccountMapper.selectOne(new QueryWrapper<UserAccount>().eq("email", email));
+        if (account == null) {
+            throw new IllegalArgumentException("用户账号不存在，请先完成注册");
+        }
+        if (!"active".equals(account.getStatus())) {
+            throw new IllegalStateException("用户账号不可用");
+        }
+        TenantMember existingMember = tenantMemberMapper.selectOne(new QueryWrapper<TenantMember>()
+                .eq("tenant_id", tenantId)
+                .eq("user_id", account.getId()));
+        if (existingMember != null) {
+            throw new IllegalStateException("成员已在当前企业");
+        }
+        TenantMember member = new TenantMember(null, tenantId, account.getId(), roleCode);
+        tenantMemberMapper.insert(member);
+        writeTenantAuditLog(tenantId, actorUserId, "member.invited",
+                "邀请成员 " + email + " 加入企业，角色为 " + roleCode);
+        return tenantMemberRow(member, account);
+    }
+
+    /**
+     * 更新当前租户内成员启停状态，查询条件同时包含成员编号和租户编号以避免跨租户修改。
+     */
+    public Map<String, Object> updateTenantMemberStatus(Long tenantId, Long actorUserId, Long memberId, Map<String, Object> body) {
+        String status = normalizeMemberStatus(body.get("status"));
+        TenantMemberMapper tenantMemberMapper = requireTenantMemberMapper();
+        TenantMember member = loadTenantMemberForUpdate(tenantMemberMapper, tenantId, memberId);
+        member.changeStatus(status);
+        tenantMemberMapper.updateById(member);
+        writeTenantAuditLog(tenantId, actorUserId, "member.status_changed",
+                "成员 " + memberId + " 状态更新为 " + status);
+        return tenantMemberRow(member);
+    }
+
+    /**
+     * 更新当前租户内成员角色，角色值先做白名单校验，避免写入未知权限编码。
+     */
+    public Map<String, Object> updateTenantMemberRole(Long tenantId, Long actorUserId, Long memberId, Map<String, Object> body) {
+        String roleCode = normalizeTenantRole(body.get("roleCode"));
+        TenantMemberMapper tenantMemberMapper = requireTenantMemberMapper();
+        TenantMember member = loadTenantMemberForUpdate(tenantMemberMapper, tenantId, memberId);
+        member.changeRole(roleCode);
+        tenantMemberMapper.updateById(member);
+        writeTenantAuditLog(tenantId, actorUserId, "member.role_changed",
+                "成员 " + memberId + " 角色调整为 " + roleCode);
+        return tenantMemberRow(member);
+    }
+
+    /**
+     * 按当前租户和成员编号读取成员关系，确保租户后台不能修改其他企业成员。
+     */
+    private TenantMember loadTenantMemberForUpdate(TenantMemberMapper tenantMemberMapper, Long tenantId, Long memberId) {
+        TenantMember member = tenantMemberMapper.selectOne(new QueryWrapper<TenantMember>()
+                .eq("tenant_id", tenantId)
+                .eq("id", memberId));
+        if (member == null) {
+            throw new IllegalArgumentException("成员不存在或不属于当前企业");
+        }
+        return member;
+    }
+
+    /**
+     * 查询租户线索列表，优先从 crm_lead 表按当前租户读取，避免继续依赖固定演示数据。
+     */
+    public List<Map<String, Object>> tenantLeads(Long tenantId) {
+        return tenantLeads(tenantId, null);
+    }
+
+    /**
+     * 查询租户线索列表，可在当前租户范围内按线索名称或来源做关键字搜索。
+     */
+    public List<Map<String, Object>> tenantLeads(Long tenantId, String keyword) {
+        LeadMapper leadMapper = leadMapperProvider.getIfAvailable();
+        if (leadMapper != null) {
+            QueryWrapper<Lead> query = new QueryWrapper<Lead>().eq("tenant_id", tenantId);
+            String normalizedKeyword = keyword == null ? "" : keyword.trim();
+            if (!normalizedKeyword.isEmpty()) {
+                // 搜索只在当前租户条件内展开，避免按名称或来源匹配到其他企业线索。
+                query.and(wrapper -> wrapper.like("name", normalizedKeyword).or().like("source", normalizedKeyword));
+            }
+            query.orderByDesc("created_at");
+            List<Lead> persistedLeads = leadMapper.selectList(query);
+            if (persistedLeads != null && !persistedLeads.isEmpty()) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                for (Lead lead : persistedLeads) {
+                    rows.add(leadRow(lead));
+                }
+                return rows;
+            }
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        rows.add(row("tenantId", tenantId, "id", 1L, "name", "海风制造", "source", "官网表单", "owner", "林一", "status", "new"));
+        rows.add(row("tenantId", tenantId, "id", 2L, "name", "云杉贸易", "source", "展会", "owner", "销售A", "status", "following"));
+        return rows;
+    }
+
+    /**
+     * 新增租户线索，真实 Mapper 可用时写入 crm_lead，租户与负责人都来自服务端登录态。
+     */
+    public Map<String, Object> createTenantLead(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        String name = stringValue(body.get("name"), "线索名称不能为空");
+        String source = stringValue(body.get("source"), "线索来源不能为空");
+        ensureCustomerCapacity(tenantId);
+        Lead lead = new Lead(null, tenantId, name, source, actorUserId);
+        LeadMapper leadMapper = leadMapperProvider.getIfAvailable();
+        if (leadMapper != null) {
+            leadMapper.insert(lead);
+        }
+        return leadRow(lead);
+    }
+
+    /**
+     * 编辑当前租户线索基础信息，按租户与线索编号查询后真实更新 crm_lead。
+     */
+    public Map<String, Object> updateTenantLead(Long tenantId, Long actorUserId, Long leadId, Map<String, Object> body) {
+        String name = stringValue(body.get("name"), "线索名称不能为空");
+        String source = stringValue(body.get("source"), "线索来源不能为空");
+        LeadMapper leadMapper = requireLeadMapper();
+        Lead lead = loadTenantLeadForUpdate(leadMapper, tenantId, leadId);
+        lead.updateBasicInfo(name, source);
+        leadMapper.updateById(lead);
+        writeTenantAuditLog(tenantId, actorUserId, "lead.updated",
+                "线索 " + leadId + " 更新为名称=" + name + "，来源=" + source);
+        return leadRow(lead);
+    }
+
+    /**
+     * 删除当前租户内未转化线索，避免破坏客户来源追溯链路。
+     */
+    public Map<String, Object> deleteTenantLead(Long tenantId, Long actorUserId, Long leadId) {
+        LeadMapper leadMapper = requireLeadMapper();
+        Lead lead = loadTenantLeadForUpdate(leadMapper, tenantId, leadId);
+        if ("converted".equals(lead.getStatus())) {
+            throw new IllegalStateException("已转化线索不允许删除");
+        }
+        leadMapper.deleteById(leadId);
+        writeTenantAuditLog(tenantId, actorUserId, "lead.deleted", "线索 " + leadId + " 已删除");
+        return row("leadId", leadId, "tenantId", tenantId, "deleted", true);
+    }
+
+    /**
+     * 分配当前租户线索负责人，负责人必须是当前企业内可用成员。
+     */
+    public Map<String, Object> assignTenantLead(Long tenantId, Long actorUserId, Long leadId, Map<String, Object> body) {
+        Long ownerUserId = longValue(body.get("ownerUserId"), "负责人不能为空");
+        LeadMapper leadMapper = requireLeadMapper();
+        Lead lead = loadTenantLeadForUpdate(leadMapper, tenantId, leadId);
+        ensureAssignableTenantMember(tenantId, ownerUserId);
+        lead.assignOwner(ownerUserId);
+        leadMapper.updateById(lead);
+        writeTenantAuditLog(tenantId, actorUserId, "lead.assigned", "线索 " + leadId + " 分配给成员 " + ownerUserId);
+        return leadRow(lead);
+    }
+
+    /**
+     * 将当前租户内的线索转化为客户，写入客户表后回写线索转化状态。
+     */
+    public Map<String, Object> convertTenantLead(Long tenantId, Long actorUserId, Long leadId, Map<String, Object> body) {
+        ensureCustomerCapacity(tenantId);
+        LeadMapper leadMapper = requireLeadMapper();
+        CustomerMapper customerMapper = requireCustomerMapper();
+        Lead lead = leadMapper.selectOne(new QueryWrapper<Lead>()
+                .eq("tenant_id", tenantId)
+                .eq("id", leadId));
+        if (lead == null) {
+            throw new IllegalArgumentException("线索不存在或不属于当前企业");
+        }
+        if ("converted".equals(lead.getStatus())) {
+            throw new IllegalStateException("线索已转化");
+        }
+        // 客户继承线索的租户、负责人和来源线索，保证 CRM 流转链路可审计。
+        Customer customer = new Customer(null, tenantId, lead.getName(), lead.getOwnerUserId(),
+                lead.getId(), optionalString(body.get("contactName")));
+        customerMapper.insert(customer);
+        lead.markConverted(customer.getId());
+        leadMapper.updateById(lead);
+        Map<String, Object> data = customerRow(customer);
+        data.put("customerId", customer.getId());
+        data.put("status", lead.getStatus());
+        data.put("actorUserId", actorUserId);
+        return data;
+    }
+
+    /**
+     * 在 CRM 写入客户相关数据前执行套餐容量校验，避免业务入口绕过套餐权益限制。
+     */
+    private void ensureCustomerCapacity(Long tenantId) {
+        PlanEntitlementService entitlementService = planEntitlementServiceProvider.getIfAvailable();
+        if (entitlementService != null) {
+            entitlementService.ensureCustomerCapacity(tenantId);
+        }
+    }
+
+    /**
+     * 在邀请成员前执行套餐成员容量校验，避免成员管理入口绕过套餐权益限制。
+     */
+    private void ensureMemberCapacity(Long tenantId) {
+        PlanEntitlementService entitlementService = planEntitlementServiceProvider.getIfAvailable();
+        if (entitlementService != null) {
+            entitlementService.ensureMemberCapacity(tenantId);
+        }
+    }
+
+    /**
+     * 查询租户客户列表，优先从 crm_customer 表按当前租户读取。
+     */
+    public List<Map<String, Object>> tenantCustomers(Long tenantId) {
+        return tenantCustomers(tenantId, null);
+    }
+
+    /**
+     * 查询租户客户列表，可在当前租户范围内按客户名称或联系人做关键字搜索。
+     */
+    public List<Map<String, Object>> tenantCustomers(Long tenantId, String keyword) {
+        CustomerMapper customerMapper = customerMapperProvider.getIfAvailable();
+        if (customerMapper != null) {
+            QueryWrapper<Customer> query = new QueryWrapper<Customer>().eq("tenant_id", tenantId);
+            String normalizedKeyword = keyword == null ? "" : keyword.trim();
+            if (!normalizedKeyword.isEmpty()) {
+                // 搜索条件必须附着在当前租户条件之后，避免关键字查询扩大到其他企业客户。
+                query.and(wrapper -> wrapper.like("name", normalizedKeyword).or().like("contact_name", normalizedKeyword));
+            }
+            query.orderByDesc("created_at");
+            List<Customer> persistedCustomers = customerMapper.selectList(query);
+            if (persistedCustomers != null && !persistedCustomers.isEmpty()) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                for (Customer customer : persistedCustomers) {
+                    rows.add(customerRow(customer));
+                }
+                return rows;
+            }
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        rows.add(row("tenantId", tenantId, "id", 1L, "name", "未来客户", "contactName", "陈总", "owner", "林一"));
+        return rows;
+    }
+
+    /**
+     * 查询当前租户客户详情，按租户编号和客户编号联合过滤以防止跨企业读取客户资料。
+     */
+    public Map<String, Object> tenantCustomerDetail(Long tenantId, Long customerId) {
+        CustomerMapper customerMapper = requireCustomerMapper();
+        Customer customer = loadTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
+        return customerRow(customer);
+    }
+
+    /**
+     * 直接新增当前租户客户，写入前校验套餐客户容量和负责人归属，避免绕过线索转化流程造成越权数据。
+     */
+    public Map<String, Object> createTenantCustomer(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        String name = stringValue(body.get("name"), "客户名称不能为空");
+        String contactName = optionalString(body.get("contactName"));
+        Long ownerUserId = optionalLongValue(body.get("ownerUserId"), actorUserId);
+        ensureCustomerCapacity(tenantId);
+        ensureAssignableTenantMember(tenantId, ownerUserId);
+        CustomerMapper customerMapper = requireCustomerMapper();
+        Customer customer = new Customer(null, tenantId, name, ownerUserId, null, contactName);
+        customerMapper.insert(customer);
+        writeTenantAuditLog(tenantId, actorUserId, "customer.created",
+                "新增客户 " + customer.getId() + "，名称=" + name + "，联系人=" + contactName + "，负责人=" + ownerUserId);
+        return customerRow(customer);
+    }
+
+    /**
+     * 编辑当前租户客户资料，按租户和客户编号查询后更新，负责人必须属于当前企业。
+     */
+    public Map<String, Object> updateTenantCustomer(Long tenantId, Long actorUserId, Long customerId, Map<String, Object> body) {
+        String name = stringValue(body.get("name"), "客户名称不能为空");
+        String contactName = optionalString(body.get("contactName"));
+        Long ownerUserId = longValue(body.get("ownerUserId"), "负责人不能为空");
+        CustomerMapper customerMapper = requireCustomerMapper();
+        Customer customer = loadTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
+        ensureAssignableTenantMember(tenantId, ownerUserId);
+        customer.updateBasicInfo(name, contactName);
+        customer.assignOwner(ownerUserId);
+        customerMapper.updateById(customer);
+        writeTenantAuditLog(tenantId, actorUserId, "customer.updated",
+                "客户 " + customerId + " 更新为名称=" + name + "，联系人=" + contactName + "，负责人=" + ownerUserId);
+        return customerRow(customer);
+    }
+
+    /**
+     * 删除当前租户内直接新增客户，来源线索客户保留以避免破坏线索转化追溯链路。
+     */
+    public Map<String, Object> deleteTenantCustomer(Long tenantId, Long actorUserId, Long customerId) {
+        CustomerMapper customerMapper = requireCustomerMapper();
+        Customer customer = loadTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
+        if (customer.getSourceLeadId() != null) {
+            throw new IllegalStateException("来源线索客户不允许直接删除");
+        }
+        customerMapper.deleteById(customerId);
+        writeTenantAuditLog(tenantId, actorUserId, "customer.deleted", "客户 " + customerId + " 已删除");
+        return row("customerId", customerId, "tenantId", tenantId, "deleted", true);
+    }
+
+    /**
+     * 将线索实体转换为租户 CRM 列表字段，保留负责人编号用于后续权限和分配展示。
+     */
+    private Map<String, Object> leadRow(Lead lead) {
+        return row(
+                "id", lead.getId(),
+                "tenantId", lead.getTenantId(),
+                "name", lead.getName(),
+                "source", lead.getSource(),
+                "ownerUserId", lead.getOwnerUserId(),
+                "status", lead.getStatus(),
+                "convertedCustomerId", lead.getConvertedCustomerId()
+        );
+    }
+
+    /**
+     * 将客户实体转换为租户 CRM 列表字段，保留来源线索用于追溯销售转化链路。
+     */
+    private Map<String, Object> customerRow(Customer customer) {
+        return row(
+                "id", customer.getId(),
+                "tenantId", customer.getTenantId(),
+                "name", customer.getName(),
+                "ownerUserId", customer.getOwnerUserId(),
+                "sourceLeadId", customer.getSourceLeadId(),
+                "contactName", customer.getContactName()
+        );
+    }
+
+    /**
+     * 获取线索 Mapper，转客户必须真实读取和更新线索状态。
+     */
+    private LeadMapper requireLeadMapper() {
+        LeadMapper leadMapper = leadMapperProvider.getIfAvailable();
+        if (leadMapper == null) {
+            throw new IllegalStateException("线索查询组件不可用");
+        }
+        return leadMapper;
+    }
+
+    /**
+     * 按当前租户和线索编号读取线索，确保租户后台不能修改其他企业销售数据。
+     */
+    private Lead loadTenantLeadForUpdate(LeadMapper leadMapper, Long tenantId, Long leadId) {
+        Lead lead = leadMapper.selectOne(new QueryWrapper<Lead>()
+                .eq("tenant_id", tenantId)
+                .eq("id", leadId));
+        if (lead == null) {
+            throw new IllegalArgumentException("线索不存在或不属于当前企业");
+        }
+        return lead;
+    }
+
+    /**
+     * 获取客户 Mapper，转客户必须真实写入客户表。
+     */
+    private CustomerMapper requireCustomerMapper() {
+        CustomerMapper customerMapper = customerMapperProvider.getIfAvailable();
+        if (customerMapper == null) {
+            throw new IllegalStateException("客户查询组件不可用");
+        }
+        return customerMapper;
+    }
+
+    /**
+     * 按当前租户和客户编号读取客户，确保租户后台不能读取或修改其他企业客户资料。
+     */
+    private Customer loadTenantCustomerWithinTenant(CustomerMapper customerMapper, Long tenantId, Long customerId) {
+        Customer customer = customerMapper.selectOne(new QueryWrapper<Customer>()
+                .eq("tenant_id", tenantId)
+                .eq("id", customerId));
+        if (customer == null) {
+            throw new IllegalArgumentException("客户不存在或不属于当前企业");
+        }
+        return customer;
+    }
+
+    /**
+     * 获取成员 Mapper，成员邀请必须真实写入租户成员关系。
+     */
+    private TenantMemberMapper requireTenantMemberMapper() {
+        TenantMemberMapper tenantMemberMapper = tenantMemberMapperProvider.getIfAvailable();
+        if (tenantMemberMapper == null) {
+            throw new IllegalStateException("成员查询组件不可用");
+        }
+        return tenantMemberMapper;
+    }
+
+    /**
+     * 获取用户账号 Mapper，成员邀请只允许把已注册账号加入企业。
+     */
+    private UserAccountMapper requireUserAccountMapper() {
+        UserAccountMapper userAccountMapper = userAccountMapperProvider.getIfAvailable();
+        if (userAccountMapper == null) {
+            throw new IllegalStateException("用户查询组件不可用");
+        }
+        return userAccountMapper;
+    }
+
+    /**
+     * 规范化租户成员角色，避免前端传入未定义角色破坏后续 RBAC 规则。
+     */
+    private String normalizeTenantRole(Object value) {
+        String roleCode = optionalString(value);
+        if (roleCode == null) {
+            return "member";
+        }
+        if ("admin".equals(roleCode) || "member".equals(roleCode) || "owner".equals(roleCode)) {
+            return roleCode;
+        }
+        throw new IllegalArgumentException("成员角色无效");
+    }
+
+    /**
+     * 规范化成员状态，只允许写入启用和停用两种业务状态。
+     */
+    private String normalizeMemberStatus(Object value) {
+        String status = optionalString(value);
+        if ("active".equals(status) || "inactive".equals(status)) {
+            return status;
+        }
+        throw new IllegalArgumentException("成员状态无效");
+    }
+
+    /**
+     * 读取必填文本参数并做基础清洗，避免空名称写入 CRM 核心表。
+     */
+    private String stringValue(Object value, String message) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            throw new IllegalArgumentException(message);
+        }
+        return String.valueOf(value).trim();
+    }
+
+    /**
+     * 读取可选文本参数，空白值统一转换为 null，便于数据库表达未填写。
+     */
+    private String optionalString(Object value) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return null;
+        }
+        return String.valueOf(value).trim();
+    }
+
+    /**
+     * 读取必填数字参数，供负责人分配等需要服务端可信编号的业务动作使用。
+     */
+    private Long longValue(Object value, String message) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            throw new IllegalArgumentException(message);
+        }
+        try {
+            return Long.valueOf(String.valueOf(value).trim());
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+
+    /**
+     * 读取可选数字参数，未传值时使用服务端默认编号，避免前端必须传入当前操作者编号。
+     */
+    private Long optionalLongValue(Object value, Long defaultValue) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return defaultValue;
+        }
+        return longValue(value, "编号格式无效");
+    }
+
+    /**
+     * 校验线索负责人必须是当前租户内 active 成员，避免把业务数据分配给停用或外部账号。
+     */
+    private void ensureAssignableTenantMember(Long tenantId, Long ownerUserId) {
+        TenantMemberMapper tenantMemberMapper = requireTenantMemberMapper();
+        TenantMember member = tenantMemberMapper.selectOne(new QueryWrapper<TenantMember>()
+                .eq("tenant_id", tenantId)
+                .eq("user_id", ownerUserId));
+        if (member == null) {
+            throw new IllegalArgumentException("负责人不存在或不属于当前企业");
+        }
+        if (!"active".equals(member.getStatus())) {
+            throw new IllegalStateException("负责人不可用");
+        }
+        UserAccount account = loadUserAccount(ownerUserId);
+        if (account == null || !"active".equals(account.getStatus())) {
+            throw new IllegalStateException("负责人账号不可用");
+        }
+    }
+
+    /**
+     * 查询套餐列表，供租户订阅页和平台套餐配置页复用。
+     */
+    public List<Map<String, Object>> plans() {
+        PlanMapper planMapper = planMapperProvider.getIfAvailable();
+        if (planMapper != null) {
+            List<Plan> persistedPlans = planMapper.selectList(null);
+            if (persistedPlans != null && !persistedPlans.isEmpty()) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                for (Plan plan : persistedPlans) {
+                    rows.add(planRow(plan));
+                }
+                return rows;
+            }
+        }
+        return demoPlans();
+    }
+
+    /**
+     * 创建租户套餐订单，真实 Mapper 可用时写入 billing_order，金额始终来自服务端套餐配置。
+     */
+    public Map<String, Object> createTenantOrder(Long tenantId, Map<String, Object> body) {
+        String planCode = String.valueOf(body.getOrDefault("planCode", "free"));
+        String channel = String.valueOf(body.getOrDefault("channel", "manual"));
+        Plan plan = findPlan(planCode);
+        if (plan == null) {
+            throw new IllegalArgumentException("套餐不存在");
+        }
+        Order order = new Order(null, tenantId, nextOrderNo(), plan.getCode(), channel, plan.getPriceCent());
+        OrderMapper orderMapper = orderMapperProvider.getIfAvailable();
+        if (orderMapper != null) {
+            orderMapper.insert(order);
+        }
+        return orderRow(order);
+    }
+
+    /**
+     * 模拟订单支付成功，更新订单状态并激活当前租户订阅，作为接入真实支付前的业务闭环。
+     */
+    public Map<String, Object> markTenantOrderPaid(Long tenantId, Long actorUserId, String orderNo, Map<String, Object> body) {
+        OrderMapper orderMapper = requireOrderMapper();
+        SubscriptionMapper subscriptionMapper = requireSubscriptionMapper();
+        Order order = orderMapper.selectOne(new QueryWrapper<Order>()
+                .eq("tenant_id", tenantId)
+                .eq("order_no", orderNo));
+        if (order == null) {
+            throw new IllegalArgumentException("订单不存在");
+        }
+        if ("paid".equals(order.getStatus())) {
+            // 支付平台可能重复回调，已支付订单只返回当前订阅，避免重复写账务状态。
+            Subscription subscription = loadSubscriptionForPaymentResult(subscriptionMapper, order.getTenantId());
+            Map<String, Object> data = orderRow(order);
+            data.put("providerTradeNo", order.getProviderTradeNo());
+            data.put("subscription", subscriptionRow(subscription));
+            return data;
+        }
+        String providerTradeNo = String.valueOf(body.getOrDefault("providerTradeNo", "manual-" + orderNo));
+        order.markPaid(providerTradeNo);
+        orderMapper.updateById(order);
+        Subscription subscription = activateSubscription(subscriptionMapper, order.getTenantId(), order.getPlanCode());
+        writeTenantAuditLog(tenantId, actorUserId, "payment.succeeded",
+                "订单 " + orderNo + " 支付成功，开通套餐 " + order.getPlanCode());
+        Map<String, Object> data = orderRow(order);
+        data.put("providerTradeNo", order.getProviderTradeNo());
+        data.put("subscription", subscriptionRow(subscription));
+        return data;
+    }
+
+    /**
+     * 支付成功后激活租户订阅，已有订阅则更新套餐，暂无订阅则创建新记录。
+     */
+    private Subscription activateSubscription(SubscriptionMapper subscriptionMapper, Long tenantId, String planCode) {
+        Subscription subscription = subscriptionMapper.selectOne(new QueryWrapper<Subscription>()
+                .eq("tenant_id", tenantId));
+        if (subscription == null) {
+            subscription = new Subscription(null, tenantId, planCode, "payment");
+            subscriptionMapper.insert(subscription);
+            return subscription;
+        }
+        subscription.activate(planCode, "payment");
+        subscriptionMapper.updateById(subscription);
+        return subscription;
+    }
+
+    /**
+     * 读取支付结果对应订阅，重复回调只查询不写入，避免破坏支付幂等性。
+     */
+    private Subscription loadSubscriptionForPaymentResult(SubscriptionMapper subscriptionMapper, Long tenantId) {
+        Subscription subscription = subscriptionMapper.selectOne(new QueryWrapper<Subscription>()
+                .eq("tenant_id", tenantId));
+        if (subscription == null) {
+            throw new IllegalStateException("已支付订单缺少订阅记录");
+        }
+        return subscription;
+    }
+
+    /**
+     * 将订阅实体转换为接口返回字段，便于前端支付后刷新当前套餐状态。
+     */
+    private Map<String, Object> subscriptionRow(Subscription subscription) {
+        return row(
+                "subscriptionId", subscription.getId(),
+                "tenantId", subscription.getTenantId(),
+                "planCode", subscription.getPlanCode(),
+                "status", subscription.getStatus(),
+                "source", subscription.getSource()
+        );
+    }
+
+    /**
+     * 获取订单 Mapper，支付成功必须真实更新订单，避免只返回前端假状态。
+     */
+    private OrderMapper requireOrderMapper() {
+        OrderMapper orderMapper = orderMapperProvider.getIfAvailable();
+        if (orderMapper == null) {
+            throw new IllegalStateException("订单查询组件不可用");
+        }
+        return orderMapper;
+    }
+
+    /**
+     * 获取订阅 Mapper，支付成功必须真实激活订阅权益。
+     */
+    private SubscriptionMapper requireSubscriptionMapper() {
+        SubscriptionMapper subscriptionMapper = subscriptionMapperProvider.getIfAvailable();
+        if (subscriptionMapper == null) {
+            throw new IllegalStateException("订阅查询组件不可用");
+        }
+        return subscriptionMapper;
+    }
+
+    /**
+     * 按套餐编码查询服务端套餐定义，优先读取真实套餐表，缺失时使用演示套餐兜底。
+     */
+    private Plan findPlan(String planCode) {
+        PlanMapper planMapper = planMapperProvider.getIfAvailable();
+        if (planMapper != null) {
+            Plan plan = planMapper.selectById(planCode);
+            if (plan != null) {
+                return plan;
+            }
+        }
+        for (Map<String, Object> demoPlan : demoPlans()) {
+            if (planCode.equals(demoPlan.get("code"))) {
+                return new Plan(
+                        String.valueOf(demoPlan.get("code")),
+                        String.valueOf(demoPlan.get("name")),
+                        (Integer) demoPlan.get("priceCent"),
+                        (Integer) demoPlan.get("memberLimit"),
+                        (Integer) demoPlan.get("customerLimit"),
+                        Boolean.TRUE.equals(demoPlan.get("exportEnabled")),
+                        Boolean.TRUE.equals(demoPlan.get("analyticsEnabled"))
+                );
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 生成业务订单号，先保证本地唯一性，后续接入数据库唯一约束冲突重试。
+     */
+    private String nextOrderNo() {
+        return "SO" + System.currentTimeMillis() + orderNoGenerator.incrementAndGet();
+    }
+
+    /**
+     * 返回演示套餐数据，作为数据库未启用或套餐表尚未初始化时的页面兜底。
+     */
+    private List<Map<String, Object>> demoPlans() {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        rows.add(row("code", "free", "name", "免费版", "priceCent", 0, "memberLimit", 3, "customerLimit", 20));
+        rows.add(row("code", "basic", "name", "基础版", "priceCent", 9900, "memberLimit", 20, "customerLimit", 500));
+        rows.add(row("code", "professional", "name", "专业版", "priceCent", 29900, "memberLimit", 100, "customerLimit", 5000));
+        return rows;
+    }
+
+    /**
+     * 将套餐实体转换为前端页面需要的统一字段结构。
+     */
+    private Map<String, Object> planRow(Plan plan) {
+        return row(
+                "code", plan.getCode(),
+                "name", plan.getName(),
+                "priceCent", plan.getPriceCent(),
+                "memberLimit", plan.getMemberLimit(),
+                "customerLimit", plan.getCustomerLimit(),
+                "exportEnabled", plan.isExportEnabled(),
+                "analyticsEnabled", plan.isAnalyticsEnabled()
+        );
+    }
+
+    /**
+     * 查询平台租户列表，平台运营可跨租户查看但必须通过平台权限校验。
+     */
+    public List<Map<String, Object>> platformTenants() {
+        TenantMapper tenantMapper = tenantMapperProvider.getIfAvailable();
+        if (tenantMapper != null) {
+            List<Tenant> persistedTenants = tenantMapper.selectList(new QueryWrapper<Tenant>().orderByDesc("created_at"));
+            if (persistedTenants != null && !persistedTenants.isEmpty()) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                for (Tenant tenant : persistedTenants) {
+                    rows.add(platformTenantRow(tenant));
+                }
+                return rows;
+            }
+        }
+        return new ArrayList<>(demoTenants);
+    }
+
+    /**
+     * 将真实租户记录转换为平台租户列表字段，并聚合当前订阅和客户用量。
+     */
+    private Map<String, Object> platformTenantRow(Tenant tenant) {
+        Subscription subscription = loadActiveSubscription(tenant.getId());
+        Plan plan = loadPlan(subscription);
+        String planCode = subscription == null ? "free" : subscription.getPlanCode();
+        int customerLimit = plan == null ? 20 : plan.getCustomerLimit();
+        return row(
+                "tenantId", tenant.getId(),
+                "name", tenant.getName(),
+                "planCode", planCode,
+                "planName", plan == null ? "免费版" : plan.getName(),
+                "status", tenant.getStatus(),
+                "usage", countCustomers(tenant.getId()) + "/" + customerLimit
+        );
+    }
+
+    /**
+     * 创建平台演示租户，模拟 SaaS 厂商后台新增企业客户的运营动作。
+     */
+    public Map<String, Object> createPlatformTenant(String name, String planCode) {
+        if (name == null || name.trim().isEmpty()) {
+            throw new IllegalArgumentException("租户名称不能为空");
+        }
+        String normalizedPlanCode = planCode == null || planCode.trim().isEmpty() ? "free" : planCode;
+        Map<String, Object> plan = plans().stream()
+                .filter(item -> normalizedPlanCode.equals(item.get("code")))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("套餐不存在"));
+        Map<String, Object> tenant = row(
+                "tenantId", tenantIdGenerator.incrementAndGet(),
+                "name", name.trim(),
+                "planCode", normalizedPlanCode,
+                "planName", plan.get("name"),
+                "status", "active",
+                "usage", "0/" + plan.get("customerLimit")
+        );
+        demoTenants.add(tenant);
+        return tenant;
+    }
+
+    /**
+     * 查询平台运营概览，统计当前演示租户数和订单状态分布。
+     */
+    public Map<String, Object> platformOverview() {
+        List<Map<String, Object>> tenants = platformTenants();
+        List<Map<String, Object>> orders = platformOrders();
+        long paidOrderCount = orders.stream()
+                .filter(order -> "paid".equals(order.get("status")))
+                .count();
+        long pendingOrderCount = orders.stream()
+                .filter(order -> "pending".equals(order.get("status")))
+                .count();
+        return row("tenantCount", tenants.size(), "paidOrderCount", paidOrderCount, "pendingOrderCount", pendingOrderCount);
+    }
+
+    /**
+     * 查询平台用户列表，隐藏密码摘要等敏感字段。
+     */
+    public List<Map<String, Object>> platformUsers() {
+        UserAccountMapper userAccountMapper = userAccountMapperProvider.getIfAvailable();
+        if (userAccountMapper != null) {
+            List<UserAccount> persistedUsers = userAccountMapper.selectList(new QueryWrapper<UserAccount>().orderByDesc("created_at"));
+            if (persistedUsers != null && !persistedUsers.isEmpty()) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                for (UserAccount account : persistedUsers) {
+                    rows.add(userAccountRow(account));
+                }
+                return rows;
+            }
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (SecurityUserRecord record : securityUsers.listUsers()) {
+            rows.add(row("userId", record.getUserId(), "email", record.getEmail(), "name", record.getName(),
+                    "userType", record.getUserType(), "roleCode", record.getRoleCode()));
+        }
+        return rows;
+    }
+
+    /**
+     * 将真实用户账号转换为平台用户列表字段，明确排除 password_hash 等敏感字段。
+     */
+    private Map<String, Object> userAccountRow(UserAccount account) {
+        return row(
+                "userId", account.getId(),
+                "email", account.getEmail(),
+                "name", account.getName(),
+                "userType", account.getUserType(),
+                "roleCode", account.getRoleCode(),
+                "status", account.getStatus()
+        );
+    }
+
+    /**
+     * 查询平台订单列表，展示支付和订阅运营状态。
+     */
+    public List<Map<String, Object>> platformOrders() {
+        OrderMapper orderMapper = orderMapperProvider.getIfAvailable();
+        if (orderMapper != null) {
+            List<Order> persistedOrders = orderMapper.selectList(new QueryWrapper<Order>().orderByDesc("created_at"));
+            if (persistedOrders != null && !persistedOrders.isEmpty()) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                for (Order order : persistedOrders) {
+                    rows.add(orderRow(order));
+                }
+                return rows;
+            }
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        rows.add(row("orderNo", "SO-DEMO-001", "tenantName", "星河科技", "planName", "基础版", "status", "pending"));
+        rows.add(row("orderNo", "SO-DEMO-002", "tenantName", "北辰咨询", "planName", "专业版", "status", "paid"));
+        return rows;
+    }
+
+    /**
+     * 将真实订单记录转换为平台运营列表字段，并补齐租户名称和套餐名称方便人工核对。
+     */
+    private Map<String, Object> orderRow(Order order) {
+        return row(
+                "orderId", order.getId(),
+                "tenantId", order.getTenantId(),
+                "orderNo", order.getOrderNo(),
+                "tenantName", tenantName(order.getTenantId()),
+                "planCode", order.getPlanCode(),
+                "planName", planName(order.getPlanCode()),
+                "channel", order.getChannel(),
+                "amountCent", order.getAmountCent(),
+                "status", order.getStatus()
+        );
+    }
+
+    /**
+     * 查询套餐名称，真实套餐缺失时保留套餐编码方便平台发现历史订单脏数据。
+     */
+    private String planName(String planCode) {
+        PlanMapper planMapper = planMapperProvider.getIfAvailable();
+        if (planMapper == null || planCode == null) {
+            return "套餐-" + planCode;
+        }
+        Plan plan = planMapper.selectById(planCode);
+        return plan == null ? "套餐-" + planCode : plan.getName();
+    }
+
+    /**
+     * 查询审计日志列表，平台可按租户和动作追踪关键变更。
+     */
+    public List<Map<String, Object>> auditLogs() {
+        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
+        if (auditLogMapper != null) {
+            List<AuditLog> persistedLogs = auditLogMapper.selectList(new QueryWrapper<AuditLog>()
+                    .orderByDesc("created_at")
+                    .last("limit 50"));
+            if (persistedLogs != null && !persistedLogs.isEmpty()) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                for (AuditLog auditLog : persistedLogs) {
+                    rows.add(auditLogRow(auditLog));
+                }
+                return rows;
+            }
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        rows.add(row("tenantName", "星河科技", "actor", "林一", "action", "tenant.created", "detail", "创建企业空间"));
+        rows.add(row("tenantName", "北辰咨询", "actor", "平台管理员", "action", "subscription.manual_adjusted", "detail", "手动开通专业版"));
+        return rows;
+    }
+
+    /**
+     * 将真实审计日志转换为平台后台展示字段，并用租户和用户表补齐可读名称。
+     */
+    private Map<String, Object> auditLogRow(AuditLog auditLog) {
+        return row(
+                "id", auditLog.getId(),
+                "tenantId", auditLog.getTenantId(),
+                "tenantName", tenantName(auditLog.getTenantId()),
+                "actorUserId", auditLog.getActorUserId(),
+                "actor", actorName(auditLog.getActorUserId()),
+                "action", auditLog.getAction(),
+                "detail", auditLog.getDetail()
+        );
+    }
+
+    /**
+     * 查询租户名称，真实记录缺失时保留 ID 文案方便平台排查脏数据。
+     */
+    private String tenantName(Long tenantId) {
+        TenantMapper tenantMapper = tenantMapperProvider.getIfAvailable();
+        if (tenantMapper == null || tenantId == null) {
+            return "租户-" + tenantId;
+        }
+        Tenant tenant = tenantMapper.selectById(tenantId);
+        return tenant == null ? "租户-" + tenantId : tenant.getName();
+    }
+
+    /**
+     * 查询操作者姓名，避免平台页面展示密码摘要或其他敏感账号字段。
+     */
+    private String actorName(Long userId) {
+        UserAccount account = loadUserAccount(userId);
+        return account == null ? "用户-" + userId : account.getName();
+    }
+
+    /**
+     * 查询用户账号基础信息，调用方只使用姓名和邮箱等非敏感展示字段。
+     */
+    private UserAccount loadUserAccount(Long userId) {
+        UserAccountMapper userAccountMapper = userAccountMapperProvider.getIfAvailable();
+        if (userAccountMapper == null || userId == null) {
+            return null;
+        }
+        return userAccountMapper.selectById(userId);
+    }
+
+    /**
+     * 写入租户侧关键动作审计日志，Mapper 缺失时保持静默兼容无数据库测试场景。
+     */
+    private void writeTenantAuditLog(Long tenantId, Long actorUserId, String action, String detail) {
+        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
+        if (auditLogMapper == null) {
+            return;
+        }
+        auditLogMapper.insert(new AuditLog(null, tenantId, actorUserId, action, detail));
+    }
+
+    private Map<String, Object> row(Object... values) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        for (int i = 0; i < values.length; i += 2) {
+            data.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return data;
+    }
+}

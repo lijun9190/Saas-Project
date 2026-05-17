@@ -1,0 +1,88 @@
+package com.aicode.saas.api;
+
+import com.aicode.saas.common.ApiResponse;
+import com.aicode.saas.security.JwtTokenService;
+import com.aicode.saas.security.LoginUser;
+import com.aicode.saas.security.SecurityUserRecord;
+import com.aicode.saas.security.SecurityUsers;
+import com.aicode.saas.service.AuthRegistrationService;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * 认证接口，提供注册、登录和当前用户信息能力。
+ */
+@RestController
+@RequestMapping("/api/auth")
+public class AuthController {
+    private final SecurityUsers securityUsers;
+    private final JwtTokenService jwtTokenService;
+    private final AuthRegistrationService authRegistrationService;
+
+    /**
+     * 注入安全用户和 JWT 服务，用于完成登录闭环。
+     */
+    public AuthController(SecurityUsers securityUsers,
+                          JwtTokenService jwtTokenService,
+                          AuthRegistrationService authRegistrationService) {
+        this.securityUsers = securityUsers;
+        this.jwtTokenService = jwtTokenService;
+        this.authRegistrationService = authRegistrationService;
+    }
+
+    /**
+     * 租户用户注册接口，注册成功后直接创建企业 owner 身份并返回 JWT。
+     */
+    @PostMapping("/register")
+    public ApiResponse<Map<String, Object>> register(@RequestBody Map<String, String> body) {
+        SecurityUserRecord record = authRegistrationService.registerTenantOwner(
+                body.getOrDefault("name", "新用户"),
+                body.get("email"),
+                body.get("password"),
+                body.getOrDefault("tenantName", body.getOrDefault("name", "新用户") + "的企业"));
+        LoginUser loginUser = new LoginUser(record.getUserId(), record.getTenantId(),
+                record.getEmail(), record.getUserType(), record.getRoleCode());
+        Map<String, Object> data = toUserMap(record);
+        data.put("token", jwtTokenService.createToken(loginUser));
+        return ApiResponse.success(data);
+    }
+
+    /**
+     * 登录接口，校验密码后返回 JWT 和用户身份信息。
+     */
+    @PostMapping("/login")
+    public ApiResponse<Map<String, Object>> login(@RequestBody Map<String, String> body) {
+        SecurityUserRecord record = securityUsers.login(body.get("email"), body.get("password"));
+        LoginUser loginUser = new LoginUser(record.getUserId(), record.getTenantId(),
+                record.getEmail(), record.getUserType(), record.getRoleCode());
+        Map<String, Object> data = toUserMap(record);
+        data.put("token", jwtTokenService.createToken(loginUser));
+        return ApiResponse.success(data);
+    }
+
+    /**
+     * 当前用户接口，前端刷新页面时可恢复用户身份和后台空间。
+     */
+    @GetMapping("/me")
+    public ApiResponse<LoginUser> me(Authentication authentication) {
+        return ApiResponse.success((LoginUser) authentication.getPrincipal());
+    }
+
+    private Map<String, Object> toUserMap(SecurityUserRecord record) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("userId", record.getUserId());
+        data.put("tenantId", record.getTenantId());
+        data.put("email", record.getEmail());
+        data.put("name", record.getName());
+        data.put("userType", record.getUserType());
+        data.put("roleCode", record.getRoleCode());
+        return data;
+    }
+}

@@ -1,0 +1,36 @@
+import request from './request'
+
+// 查询平台运营概览统计。
+export function fetchPlatformOverview() {
+  return request.get('/api/platform/overview')
+}
+
+// 查询平台租户列表。
+export function fetchPlatformTenants() {
+  return request.get('/api/platform/tenants')
+}
+
+// 创建平台演示租户。
+export function createPlatformTenant(data) {
+  return request.post('/api/platform/tenants', data)
+}
+
+// 查询平台用户列表。
+export function fetchPlatformUsers() {
+  return request.get('/api/platform/users')
+}
+
+// 查询平台订单列表。
+export function fetchPlatformOrders() {
+  return request.get('/api/platform/orders')
+}
+
+// 查询平台套餐列表。
+export function fetchPlatformPlans() {
+  return request.get('/api/platform/plans')
+}
+
+// 查询平台审计日志。
+export function fetchPlatformAuditLogs() {
+  return request.get('/api/platform/audit-logs')
+}
