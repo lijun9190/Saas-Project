@@ -16,8 +16,13 @@ export function createPlatformTenant(data) {
 }
 
 // 查询平台用户列表。
-export function fetchPlatformUsers() {
-  return request.get('/api/platform/users')
+export function fetchPlatformUsers(params = {}) {
+  return request.get('/api/platform/users', { params })
+}
+
+// 批量更新平台用户状态。
+export function updatePlatformUsersStatus(data) {
+  return request.patch('/api/platform/users/status', data)
 }
 
 // 查询平台订单列表。

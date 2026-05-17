@@ -313,6 +313,64 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台用户列表支持按状态和关键字过滤，便于运营快速定位目标账号。
+     */
+    @Test
+    void shouldFilterPlatformUsersByStatusAndKeyword() throws Exception {
+        String token = login("platform-admin@example.com");
+        UserAccount inactiveUser = new UserAccount(10L, "张三", "zhangsan@example.com", "[REDACTED]");
+        inactiveUser.changeStatus("inactive");
+        when(userAccountMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                inactiveUser,
+                new UserAccount(11L, "李四", "lisi@example.com", "[REDACTED]")
+        ));
+
+        mockMvc.perform(get("/api/platform/users")
+                        .param("status", "inactive")
+                        .param("keyword", "zhang")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[0].userId").value(10))
+                .andExpect(jsonPath("$.data[0].email").value("zhangsan@example.com"))
+                .andExpect(jsonPath("$.data[0].status").value("inactive"));
+    }
+
+    /**
+     * 验证平台支持批量启停用用户账号，并写入批量状态变更审计。
+     */
+    @Test
+    void shouldUpdatePlatformUsersStatusInBatch() throws Exception {
+        String token = login("platform-admin@example.com");
+        UserAccount account10 = new UserAccount(10L, "用户A", "user-a@example.com", "[REDACTED]");
+        UserAccount account11 = new UserAccount(11L, "用户B", "user-b@example.com", "[REDACTED]");
+        when(userAccountMapper.selectById(10L)).thenReturn(account10);
+        when(userAccountMapper.selectById(11L)).thenReturn(account11);
+
+        mockMvc.perform(patch("/api/platform/users/status")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"userIds\":[10,11],\"status\":\"inactive\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.updatedCount").value(2))
+                .andExpect(jsonPath("$.data.status").value("inactive"))
+                .andExpect(jsonPath("$.data.userIds[0]").value(10))
+                .andExpect(jsonPath("$.data.userIds[1]").value(11));
+
+        verify(userAccountMapper).updateById(account10);
+        verify(userAccountMapper).updateById(account11);
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertNull(auditLog.getTenantId());
+        Assertions.assertEquals(2L, auditLog.getActorUserId());
+        Assertions.assertEquals("user.status_changed_batch", auditLog.getAction());
+        Assertions.assertEquals("批量更新平台用户状态为 inactive，用户=10,11", auditLog.getDetail());
+    }
+
+    /**
      * 验证租户邀请成员时会按当前登录租户真实写入成员关系，并忽略前端伪造的 tenantId。
      */
     @Test

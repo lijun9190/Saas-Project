@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.LinkedHashMap;
@@ -63,8 +64,9 @@ public class PlatformConsoleController {
      * 查询平台用户列表。
      */
     @GetMapping("/users")
-    public ApiResponse<List<Map<String, Object>>> users() {
-        return ApiResponse.success(queryService.platformUsers());
+    public ApiResponse<List<Map<String, Object>>> users(@RequestParam(required = false) String status,
+                                                        @RequestParam(required = false) String keyword) {
+        return ApiResponse.success(queryService.platformUsers(status, keyword));
     }
 
     /**
@@ -75,6 +77,15 @@ public class PlatformConsoleController {
                                                              @PathVariable Long userId,
                                                              @RequestBody Map<String, Object> body) {
         return ApiResponse.success(queryService.updatePlatformUserStatus(CurrentUser.userId(authentication), userId, body));
+    }
+
+    /**
+     * 批量启用或停用平台用户账号，平台运营可一次处理多个账号状态。
+     */
+    @PatchMapping("/users/status")
+    public ApiResponse<Map<String, Object>> updateUsersStatus(Authentication authentication,
+                                                              @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.updatePlatformUsersStatus(CurrentUser.userId(authentication), body));
     }
 
     /**

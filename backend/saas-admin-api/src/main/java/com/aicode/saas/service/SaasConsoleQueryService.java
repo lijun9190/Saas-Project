@@ -31,6 +31,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Collectors;
 
 /**
  * 控制台查询服务，提供租户后台和平台后台首批可展示数据。
@@ -1093,21 +1094,59 @@ public class SaasConsoleQueryService {
      * 查询平台用户列表，隐藏密码摘要等敏感字段。
      */
     public List<Map<String, Object>> platformUsers() {
+        return platformUsers(null, null);
+    }
+
+    /**
+     * 查询平台用户列表，支持按状态筛选和按姓名、邮箱关键字搜索。
+     */
+    public List<Map<String, Object>> platformUsers(String status, String keyword) {
+        String normalizedStatus = optionalString(status);
+        String normalizedKeyword = optionalString(keyword);
         UserAccountMapper userAccountMapper = userAccountMapperProvider.getIfAvailable();
         if (userAccountMapper != null) {
-            List<UserAccount> persistedUsers = userAccountMapper.selectList(new QueryWrapper<UserAccount>().orderByDesc("created_at"));
+            QueryWrapper<UserAccount> query = new QueryWrapper<UserAccount>().orderByDesc("created_at");
+            if (normalizedStatus != null) {
+                query.eq("status", normalizedStatus);
+            }
+            if (normalizedKeyword != null) {
+                // 搜索只在平台用户基础字段内展开，避免本轮把查询语义扩散到更多关联表。
+                query.and(wrapper -> wrapper.like("name", normalizedKeyword).or().like("email", normalizedKeyword));
+            }
+            List<UserAccount> persistedUsers = userAccountMapper.selectList(query);
             if (persistedUsers != null && !persistedUsers.isEmpty()) {
                 List<Map<String, Object>> rows = new ArrayList<>();
                 for (UserAccount account : persistedUsers) {
                     rows.add(userAccountRow(account));
                 }
-                return rows;
+                return filterPlatformUsers(rows, normalizedStatus, normalizedKeyword);
             }
         }
         List<Map<String, Object>> rows = new ArrayList<>();
         for (SecurityUserRecord record : securityUsers.listUsers()) {
             rows.add(row("userId", record.getUserId(), "email", record.getEmail(), "name", record.getName(),
-                    "userType", record.getUserType(), "roleCode", record.getRoleCode()));
+                    "userType", record.getUserType(), "roleCode", record.getRoleCode(), "status", "active"));
+        }
+        return filterPlatformUsers(rows, normalizedStatus, normalizedKeyword);
+    }
+
+    /**
+     * 统一过滤平台用户列表，保证真实查询和演示兜底路径拥有一致的筛选与搜索语义。
+     */
+    private List<Map<String, Object>> filterPlatformUsers(List<Map<String, Object>> rows,
+                                                          String normalizedStatus,
+                                                          String normalizedKeyword) {
+        if (normalizedStatus != null) {
+            rows = rows.stream()
+                    .filter(item -> normalizedStatus.equals(item.get("status")))
+                    .collect(Collectors.toList());
+        }
+        if (normalizedKeyword != null) {
+            String loweredKeyword = normalizedKeyword.toLowerCase();
+            rows = rows.stream()
+                    .filter(item -> containsKeyword(item.get("name"), loweredKeyword)
+                            || containsKeyword(item.get("email"), loweredKeyword))
+                    .collect(Collectors.toList());
         }
         return rows;
     }
@@ -1141,6 +1180,30 @@ public class SaasConsoleQueryService {
         writePlatformAuditLog(actorUserId, "user.status_changed",
                 "平台用户 " + userId + " 状态更新为 " + status);
         return userAccountRow(account);
+    }
+
+    /**
+     * 平台批量启用或停用用户账号，批量动作统一记录一条平台审计日志。
+     */
+    public Map<String, Object> updatePlatformUsersStatus(Long actorUserId, Map<String, Object> body) {
+        List<Long> userIds = longListValue(body.get("userIds"), "用户列表不能为空");
+        String status = normalizePlatformUserStatus(body.get("status"));
+        UserAccountMapper userAccountMapper = requireUserAccountMapper();
+        for (Long userId : userIds) {
+            UserAccount account = userAccountMapper.selectById(userId);
+            if (account == null) {
+                throw new IllegalArgumentException("用户账号不存在");
+            }
+            account.changeStatus(status);
+            userAccountMapper.updateById(account);
+        }
+        writePlatformAuditLog(actorUserId, "user.status_changed_batch",
+                "批量更新平台用户状态为 " + status + "，用户=" + joinUserIds(userIds));
+        return row(
+                "updatedCount", userIds.size(),
+                "status", status,
+                "userIds", userIds
+        );
     }
 
     /**
@@ -1293,6 +1356,38 @@ public class SaasConsoleQueryService {
             return status;
         }
         throw new IllegalArgumentException("用户状态只能是 active 或 inactive");
+    }
+
+    /**
+     * 读取批量用户编号列表，平台批量操作必须明确目标用户集合。
+     */
+    private List<Long> longListValue(Object value, String message) {
+        if (!(value instanceof List) || ((List<?>) value).isEmpty()) {
+            throw new IllegalArgumentException(message);
+        }
+        List<?> rawValues = (List<?>) value;
+        List<Long> userIds = new ArrayList<>();
+        for (Object rawValue : rawValues) {
+            userIds.add(longValue(rawValue, message));
+        }
+        return userIds;
+    }
+
+    /**
+     * 判断文本是否包含关键字，统一做小写比较以兼容演示数据过滤。
+     */
+    private boolean containsKeyword(Object value, String loweredKeyword) {
+        if (value == null) {
+            return false;
+        }
+        return String.valueOf(value).toLowerCase().contains(loweredKeyword);
+    }
+
+    /**
+     * 拼接批量状态变更用户编号，便于平台审计追踪本次影响范围。
+     */
+    private String joinUserIds(List<Long> userIds) {
+        return userIds.stream().map(String::valueOf).collect(Collectors.joining(","));
     }
 
     private Map<String, Object> row(Object... values) {

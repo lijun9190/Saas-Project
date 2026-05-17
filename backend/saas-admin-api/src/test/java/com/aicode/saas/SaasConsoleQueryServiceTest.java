@@ -208,6 +208,140 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台用户列表支持按账号状态筛选，便于运营快速区分启用和停用账号。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldFilterPlatformUsersByStatus() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(userAccountMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new UserAccount(10L, "启用用户", "active-user@example.com", "[REDACTED]"),
+                new UserAccount(11L, "停用用户", "inactive-user@example.com", "[REDACTED]")
+        ));
+        UserAccount inactiveUser = new UserAccount(11L, "停用用户", "inactive-user@example.com", "[REDACTED]");
+        inactiveUser.changeStatus("inactive");
+        when(userAccountMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new UserAccount(10L, "启用用户", "active-user@example.com", "[REDACTED]"),
+                inactiveUser
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
+
+        List<Map<String, Object>> users = service.platformUsers("inactive", null);
+
+        assertEquals(1, users.size());
+        assertEquals(11L, users.get(0).get("userId"));
+        assertEquals("inactive", users.get(0).get("status"));
+    }
+
+    /**
+     * 验证平台用户列表支持按姓名或邮箱关键字搜索，便于运营快速定位账号。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSearchPlatformUsersByKeyword() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(userAccountMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new UserAccount(10L, "张三", "zhangsan@example.com", "[REDACTED]"),
+                new UserAccount(11L, "李四", "lisi@example.com", "[REDACTED]")
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
+
+        List<Map<String, Object>> users = service.platformUsers(null, "lisi");
+
+        assertEquals(1, users.size());
+        assertEquals(11L, users.get(0).get("userId"));
+        assertEquals("lisi@example.com", users.get(0).get("email"));
+    }
+
+    /**
+     * 验证平台可批量启停用用户账号，并写入批量状态变更审计。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUpdatePlatformUsersStatusInBatch() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        UserAccount account10 = new UserAccount(10L, "用户A", "user-a@example.com", "[REDACTED]");
+        UserAccount account11 = new UserAccount(11L, "用户B", "user-b@example.com", "[REDACTED]");
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectById(10L)).thenReturn(account10);
+        when(userAccountMapper.selectById(11L)).thenReturn(account11);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                userAccountMapperProvider, auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> result = service.updatePlatformUsersStatus(2L, map(
+                "userIds", Arrays.asList(10L, 11L),
+                "status", "inactive"
+        ));
+
+        assertEquals(2, result.get("updatedCount"));
+        assertEquals("inactive", result.get("status"));
+        assertEquals(Arrays.asList(10L, 11L), result.get("userIds"));
+        verify(userAccountMapper).updateById(account10);
+        verify(userAccountMapper).updateById(account11);
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals("user.status_changed_batch", auditLog.getAction());
+        assertEquals("批量更新平台用户状态为 inactive，用户=10,11", auditLog.getDetail());
+    }
+
+    /**
+     * 验证批量启停用会拒绝空用户列表，避免形成无意义平台审计。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectEmptyPlatformUserIdsForBatchStatusUpdate() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.updatePlatformUsersStatus(2L, map(
+                        "userIds", Arrays.asList(),
+                        "status", "inactive"
+                )));
+
+        assertEquals("用户列表不能为空", exception.getMessage());
+    }
+
+    /**
+     * 验证批量启停用同样只允许 active 和 inactive 两种账号状态。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectInvalidBatchPlatformUserStatus() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.updatePlatformUsersStatus(2L, map(
+                        "userIds", Arrays.asList(10L, 11L),
+                        "status", "locked"
+                )));
+
+        assertEquals("用户状态只能是 active 或 inactive", exception.getMessage());
+    }
+
+    /**
      * 验证平台可启停用真实用户账号，并写入平台操作审计日志。
      */
     @Test
