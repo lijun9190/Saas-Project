@@ -14,13 +14,50 @@
           <strong>套餐列表</strong>
           <span>价格和权益以后以平台配置为准。</span>
         </div>
-        <el-table :data="plans" border>
+        <el-alert
+          v-if="loadError"
+          class="billing-alert"
+          type="error"
+          :title="loadError"
+          show-icon
+        />
+        <el-table v-loading="loading" :data="plans" border>
           <el-table-column prop="name" label="套餐" />
           <el-table-column prop="price" label="价格" />
           <el-table-column prop="members" label="成员上限" />
           <el-table-column prop="customers" label="客户上限" />
           <el-table-column prop="rights" label="权益" />
         </el-table>
+      </el-card>
+
+      <el-card shadow="never" class="billing-card">
+        <div slot="header" class="card-head">
+          <strong>当前订阅续费</strong>
+          <span>续费套餐由服务端当前订阅决定，前端只发起续费订单。</span>
+        </div>
+        <div v-loading="loading" class="renewal-box">
+          <div class="renewal-summary">
+            <span>当前套餐</span>
+            <strong>{{ tenantSummary.planName || '-' }}</strong>
+          </div>
+          <el-button type="primary" :loading="renewSubmitting" @click="createRenewalOrder">
+            创建续费订单
+          </el-button>
+        </div>
+        <el-alert
+          v-if="renewalError"
+          class="billing-alert"
+          type="error"
+          :title="renewalError"
+          show-icon
+        />
+        <div class="renewal-result" v-if="renewalOrder">
+          <el-tag type="success" size="small">续费订单已创建</el-tag>
+          <p><strong>订单号：</strong>{{ renewalOrder.orderNo }}</p>
+          <p><strong>套餐：</strong>{{ renewalOrder.planCode }}</p>
+          <p><strong>金额：</strong>{{ formatPrice(renewalOrder.amountCent) }}</p>
+          <p><strong>状态：</strong>{{ renewalOrder.status }}</p>
+        </div>
       </el-card>
 
       <el-card shadow="never" class="billing-card">
@@ -45,21 +82,45 @@
 </template>
 
 <script>
-import { createTenantOrder, fetchTenantPlans, markTenantOrderFailed } from '../api/tenant'
+import {
+  createTenantOrder,
+  createTenantRenewalOrder,
+  fetchTenantCurrent,
+  fetchTenantPlans,
+  markTenantOrderFailed
+} from '../api/tenant'
 
 export default {
   name: 'BillingCenter',
   data() {
     return {
       plans: [],
+      loading: false,
+      loadError: '',
       submitting: false,
+      renewSubmitting: false,
+      tenantSummary: {},
+      renewalOrder: null,
+      renewalError: '',
       lastFailure: null
     }
   },
   async created() {
-    await this.loadPlans()
+    await this.loadBillingData()
   },
   methods: {
+    // 加载套餐和当前租户摘要，续费入口需要展示当前订阅套餐。
+    async loadBillingData() {
+      this.loading = true
+      this.loadError = ''
+      try {
+        await Promise.all([this.loadPlans(), this.loadTenantSummary()])
+      } catch (error) {
+        this.loadError = this.extractErrorMessage(error, '账单数据加载失败')
+      } finally {
+        this.loading = false
+      }
+    },
     // 加载套餐列表，价格和权益以后以平台配置为准。
     async loadPlans() {
       const response = await fetchTenantPlans()
@@ -71,6 +132,26 @@ export default {
         customers: item.customerLimit,
         rights: item.code === 'professional' ? '数据看板' : item.code === 'basic' ? '导入导出' : '基础 CRM'
       }))
+    },
+    // 加载当前企业摘要，后端会按登录态返回当前套餐名称。
+    async loadTenantSummary() {
+      const response = await fetchTenantCurrent()
+      this.tenantSummary = response.data.data || {}
+    },
+    // 创建续费订单时不提交套餐编码，避免前端决定续费金额和套餐范围。
+    async createRenewalOrder() {
+      this.renewSubmitting = true
+      this.renewalError = ''
+      try {
+        const response = await createTenantRenewalOrder({ channel: 'wechat' })
+        this.renewalOrder = response.data.data
+        this.$message.success(`续费订单已创建：${this.renewalOrder.orderNo}`)
+      } catch (error) {
+        this.renewalError = this.extractErrorMessage(error, '续费订单创建失败')
+        this.$message.error(this.renewalError)
+      } finally {
+        this.renewSubmitting = false
+      }
     },
     // 创建一笔订单并立即模拟支付失败，用于验证失败状态和失败原因展示闭环。
     async simulatePaymentFailure() {
@@ -95,6 +176,17 @@ export default {
       } finally {
         this.submitting = false
       }
+    },
+    // 统一提取后端业务错误，避免页面只显示网络异常。
+    extractErrorMessage(error, fallback) {
+      return (error.response && error.response.data && error.response.data.message) || fallback
+    },
+    // 金额统一按分转元展示，续费结果可直接核对订单金额。
+    formatPrice(amountCent) {
+      if (amountCent === null || amountCent === undefined || amountCent === '') {
+        return '-'
+      }
+      return `${Number(amountCent) / 100} 元`
     }
   }
 }
@@ -123,14 +215,48 @@ export default {
 }
 
 .failure-box p,
+.renewal-result p,
 .empty-state {
   margin: 12px 0 0;
   color: #334155;
 }
 
+.billing-alert {
+  margin-bottom: 16px;
+}
+
+.renewal-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 58px;
+}
+
+.renewal-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #64748b;
+}
+
+.renewal-summary strong {
+  color: #0f172a;
+  font-size: 18px;
+}
+
+.renewal-result {
+  margin-top: 16px;
+}
+
 @media (max-width: 960px) {
   .billing-layout {
     grid-template-columns: 1fr;
+  }
+
+  .renewal-box {
+    align-items: stretch;
+    flex-direction: column;
   }
 }
 </style>

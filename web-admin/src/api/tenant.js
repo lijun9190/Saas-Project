@@ -90,6 +90,11 @@ export function createTenantOrder(data) {
   return request.post('/api/tenant/billing/orders', data)
 }
 
+// 创建当前租户订阅的续费订单，续费套餐由后端当前订阅决定，前端只提交支付渠道。
+export function createTenantRenewalOrder(data) {
+  return request.post('/api/tenant/billing/renewal-orders', data)
+}
+
 // 模拟当前租户套餐订单支付失败。
 export function markTenantOrderFailed(orderNo, data) {
   return request.post(`/api/tenant/billing/orders/${orderNo}/pay-failed`, data)
