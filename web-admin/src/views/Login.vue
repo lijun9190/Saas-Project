@@ -4,6 +4,14 @@
       <p class="eyebrow">团队型 CRM SaaS</p>
       <h1>登录工作台</h1>
       <p class="login-hint">租户账号进入企业后台，平台账号进入 SaaS 厂商管理后台。</p>
+      <el-alert
+        v-if="$route.query.reason === 'tenant-inactive'"
+        class="login-alert"
+        title="企业已停用，请联系平台运营处理后再登录。"
+        type="warning"
+        :closable="false"
+        show-icon
+      />
       <el-form :model="form" label-position="top" @submit.native.prevent>
         <el-form-item label="邮箱">
           <el-input v-model="form.email" placeholder="tenant-admin@example.com" />
@@ -55,6 +63,9 @@ export default {
         window.localStorage.setItem('saas_token', data.token)
         this.$store.commit('setUser', data)
         this.$router.replace(data.userType === 'platform' ? '/platform/dashboard' : '/tenant/dashboard')
+      } catch (error) {
+        const message = error.response && error.response.data && error.response.data.message
+        this.$message.error(message || '登录失败，请检查账号和密码')
       } finally {
         this.loading = false
       }
@@ -62,3 +73,9 @@ export default {
   }
 }
 </script>
+
+<style scoped>
+.login-alert {
+  margin-bottom: 16px;
+}
+</style>

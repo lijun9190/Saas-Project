@@ -10,11 +10,34 @@
     <el-table :data="tenants" stripe v-loading="loading">
       <el-table-column prop="name" label="企业" />
       <el-table-column prop="planName" label="套餐" />
-      <el-table-column prop="status" label="状态" />
+      <el-table-column label="状态" width="110">
+        <template slot-scope="{ row }">
+          <el-tag :type="row.status === 'active' ? 'success' : 'info'" size="small">
+            {{ statusText(row.status) }}
+          </el-tag>
+        </template>
+      </el-table-column>
       <el-table-column prop="usage" label="客户使用量" />
-      <el-table-column label="操作" width="140">
+      <el-table-column label="操作" width="240">
         <template slot-scope="{ row }">
           <el-button type="text" @click="openManualSubscription(row)">调整套餐</el-button>
+          <el-button
+            v-if="row.status === 'active'"
+            type="text"
+            class="danger-action"
+            :loading="statusLoading[row.tenantId]"
+            @click="changeTenantStatus(row, 'inactive')"
+          >
+            停用
+          </el-button>
+          <el-button
+            v-else
+            type="text"
+            :loading="statusLoading[row.tenantId]"
+            @click="changeTenantStatus(row, 'active')"
+          >
+            启用
+          </el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -58,7 +81,8 @@ import {
   createPlatformTenant,
   fetchPlatformPlans,
   fetchPlatformTenants,
-  manualAdjustTenantSubscription
+  manualAdjustTenantSubscription,
+  updatePlatformTenantStatus
 } from '../api/platform'
 
 export default {
@@ -69,6 +93,7 @@ export default {
       plans: [],
       loading: false,
       savingManual: false,
+      statusLoading: {},
       manualDialogVisible: false,
       manualForm: {
         tenantId: null,
@@ -109,6 +134,31 @@ export default {
       })
       await this.loadTenants()
     },
+    // 将租户启停用操作显式交给平台运营触发，后端负责校验平台角色并记录审计。
+    async changeTenantStatus(row, status) {
+      const actionText = status === 'active' ? '启用' : '停用'
+      try {
+        await this.$confirm(`确认${actionText}企业「${row.name}」？`, '租户状态确认', {
+          confirmButtonText: actionText,
+          cancelButtonText: '取消',
+          type: status === 'active' ? 'info' : 'warning'
+        })
+      } catch (error) {
+        return
+      }
+      this.$set(this.statusLoading, row.tenantId, true)
+      try {
+        await updatePlatformTenantStatus(row.tenantId, { status })
+        this.$message.success(`租户已${actionText}`)
+        await this.loadTenants()
+      } finally {
+        this.$set(this.statusLoading, row.tenantId, false)
+      }
+    },
+    // 将后端状态码转换为平台运营可读文本，避免直接展示内部枚举。
+    statusText(status) {
+      return status === 'active' ? '启用中' : '已停用'
+    },
     // 打开手动调整弹窗，操作必须记录原因以便后续审计追踪。
     openManualSubscription(row) {
       this.manualForm = {
@@ -143,3 +193,9 @@ export default {
   }
 }
 </script>
+
+<style scoped>
+.danger-action {
+  color: #f56c6c;
+}
+</style>

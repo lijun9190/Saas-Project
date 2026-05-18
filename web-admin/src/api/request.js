@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { Message } from 'element-ui'
 import router from '../router'
 
 const request = axios.create({
@@ -24,8 +25,25 @@ request.interceptors.response.use(
       window.localStorage.removeItem('saas_user')
       router.replace('/login')
     }
+    if (isInactiveTenantError(error)) {
+      window.localStorage.removeItem('saas_token')
+      window.localStorage.removeItem('saas_user')
+      Message.error('企业已停用，请联系平台运营')
+      router.replace({ path: '/login', query: { reason: 'tenant-inactive' } })
+    }
     return Promise.reject(error)
   }
 )
+
+// 识别租户后台旧 Token 被企业停用状态拦截的业务错误，统一清理会话并给出明确提示。
+function isInactiveTenantError(error) {
+  const response = error.response
+  if (!response || response.status !== 400) {
+    return false
+  }
+  const url = response.config && response.config.url
+  const message = response.data && response.data.message
+  return typeof url === 'string' && url.indexOf('/api/tenant/') === 0 && message === '企业已停用，请联系平台运营'
+}
 
 export default request

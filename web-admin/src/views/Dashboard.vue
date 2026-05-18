@@ -71,10 +71,13 @@ export default {
           customerLimit: data.customerLimit
         }
       } catch (error) {
-        if (error.response && error.response.status === 400) {
+        const message = error.response && error.response.data && error.response.data.message
+        if (message === '当前套餐未开通该功能') {
           this.featureLocked = true
+        } else if (message === '企业已停用，请联系平台运营') {
+          return
         } else {
-          throw error
+          this.$message.error(message || '工作台加载失败')
         }
       } finally {
         this.loading = false

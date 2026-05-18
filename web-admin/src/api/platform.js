@@ -15,6 +15,11 @@ export function createPlatformTenant(data) {
   return request.post('/api/platform/tenants', data)
 }
 
+// 更新租户启停用状态，平台操作会由后端写入审计日志。
+export function updatePlatformTenantStatus(tenantId, data) {
+  return request.patch(`/api/platform/tenants/${tenantId}/status`, data)
+}
+
 // 平台手动调整租户订阅。
 export function manualAdjustTenantSubscription(tenantId, data) {
   return request.post(`/api/platform/tenants/${tenantId}/subscriptions/manual`, data)
