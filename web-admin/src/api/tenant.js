@@ -55,6 +55,21 @@ export function fetchTenantCustomersPage(params = {}) {
   return request.get('/api/tenant/crm/customers/page', { params })
 }
 
+// 查询当前租户内客户详情，后端按登录态租户校验客户归属。
+export function fetchTenantCustomerDetail(customerId) {
+  return request.get(`/api/tenant/crm/customers/${customerId}`)
+}
+
+// 新增当前租户客户，客户联系人写入 crm_customer.contact_name。
+export function createTenantCustomer(data) {
+  return request.post('/api/tenant/crm/customers', data)
+}
+
+// 编辑当前租户客户，后端按登录态租户和客户编号限定更新范围。
+export function updateTenantCustomer(customerId, data) {
+  return request.patch(`/api/tenant/crm/customers/${customerId}`, data)
+}
+
 // 导出当前租户客户列表，后端会校验当前套餐是否开通导出权益。
 export function exportTenantCustomers() {
   return request.get('/api/tenant/crm/customers/export')

@@ -1350,7 +1350,11 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.sourceLeadId").value(301))
                 .andExpect(jsonPath("$.data.status").value("converted"));
 
-        verify(customerMapper).insert(any(Customer.class));
+        org.mockito.ArgumentCaptor<Customer> customerCaptor = org.mockito.ArgumentCaptor.forClass(Customer.class);
+        verify(customerMapper).insert(customerCaptor.capture());
+        Customer insertedCustomer = customerCaptor.getValue();
+        Assertions.assertEquals(1L, insertedCustomer.getTenantId());
+        Assertions.assertEquals("陈总", insertedCustomer.getContactName());
         verify(leadMapper).updateById(any(Lead.class));
         Assertions.assertEquals("converted", lead.getStatus());
         Assertions.assertEquals(901L, lead.getConvertedCustomerId());
@@ -1690,7 +1694,11 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.ownerUserId").value(20))
                 .andExpect(jsonPath("$.data.sourceLeadId").doesNotExist());
 
-        verify(customerMapper).insert(any(Customer.class));
+        org.mockito.ArgumentCaptor<Customer> customerCaptor = org.mockito.ArgumentCaptor.forClass(Customer.class);
+        verify(customerMapper).insert(customerCaptor.capture());
+        Customer insertedCustomer = customerCaptor.getValue();
+        Assertions.assertEquals(1L, insertedCustomer.getTenantId());
+        Assertions.assertEquals("李总", insertedCustomer.getContactName());
     }
 
     /**
@@ -1812,7 +1820,11 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.ownerUserId").value(20))
                 .andExpect(jsonPath("$.data.sourceLeadId").value(301));
 
-        verify(customerMapper).updateById(any(Customer.class));
+        org.mockito.ArgumentCaptor<Customer> customerCaptor = org.mockito.ArgumentCaptor.forClass(Customer.class);
+        verify(customerMapper).updateById(customerCaptor.capture());
+        Customer updatedCustomer = customerCaptor.getValue();
+        Assertions.assertEquals(1L, updatedCustomer.getTenantId());
+        Assertions.assertEquals("王总", updatedCustomer.getContactName());
     }
 
     /**

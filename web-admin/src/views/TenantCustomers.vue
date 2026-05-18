@@ -16,6 +16,7 @@
           @keyup.enter.native="searchCustomers"
         />
         <el-button type="primary" icon="el-icon-search" @click="searchCustomers">搜索</el-button>
+        <el-button type="primary" plain icon="el-icon-plus" @click="openCreateDialog">新增客户</el-button>
         <el-button :loading="exporting" @click="exportCustomers">导出客户</el-button>
       </div>
     </div>
@@ -23,6 +24,12 @@
       <el-table-column prop="name" label="客户名称" />
       <el-table-column prop="contactName" label="联系人" />
       <el-table-column prop="owner" label="负责人" />
+      <el-table-column label="操作" width="180">
+        <template slot-scope="scope">
+          <el-button type="text" size="small" @click="showCustomerDetail(scope.row)">详情</el-button>
+          <el-button type="text" size="small" @click="openEditDialog(scope.row)">编辑</el-button>
+        </template>
+      </el-table-column>
     </el-table>
     <el-pagination
       class="pagination"
@@ -35,11 +42,44 @@
       @current-change="handlePageChange"
       @size-change="handlePageSizeChange"
     />
+
+    <el-dialog :title="customerDialogTitle" :visible.sync="customerDialogVisible" width="420px">
+      <el-form ref="customerForm" :model="customerForm" :rules="customerRules" label-width="88px">
+        <el-form-item label="客户名称" prop="name">
+          <el-input v-model.trim="customerForm.name" maxlength="64" placeholder="请输入客户名称" />
+        </el-form-item>
+        <el-form-item label="联系人" prop="contactName">
+          <el-input v-model.trim="customerForm.contactName" maxlength="64" placeholder="请输入联系人姓名" />
+        </el-form-item>
+        <el-form-item label="负责人ID" prop="ownerUserId">
+          <el-input-number v-model="customerForm.ownerUserId" :min="1" controls-position="right" />
+        </el-form-item>
+      </el-form>
+      <span slot="footer" class="dialog-footer">
+        <el-button @click="customerDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="savingCustomer" @click="saveCustomer">保存</el-button>
+      </span>
+    </el-dialog>
+
+    <el-dialog title="客户详情" :visible.sync="detailDialogVisible" width="420px">
+      <el-descriptions v-if="customerDetail" :column="1" border>
+        <el-descriptions-item label="客户名称">{{ customerDetail.name || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="联系人">{{ customerDetail.contactName || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="负责人ID">{{ customerDetail.ownerUserId || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="来源线索ID">{{ customerDetail.sourceLeadId || '-' }}</el-descriptions-item>
+      </el-descriptions>
+    </el-dialog>
   </section>
 </template>
 
 <script>
-import { exportTenantCustomers, fetchTenantCustomersPage } from '../api/tenant'
+import {
+  createTenantCustomer,
+  exportTenantCustomers,
+  fetchTenantCustomerDetail,
+  fetchTenantCustomersPage,
+  updateTenantCustomer
+} from '../api/tenant'
 
 export default {
   name: 'TenantCustomers',
@@ -55,7 +95,21 @@ export default {
         total: 0
       },
       loading: false,
-      exporting: false
+      exporting: false,
+      customerDialogVisible: false,
+      detailDialogVisible: false,
+      savingCustomer: false,
+      editingCustomerId: null,
+      customerDetail: null,
+      customerForm: {
+        name: '',
+        contactName: '',
+        ownerUserId: null
+      },
+      customerRules: {
+        name: [{ required: true, message: '请输入客户名称', trigger: 'blur' }],
+        ownerUserId: [{ required: true, message: '请输入负责人ID', trigger: 'change' }]
+      }
     }
   },
   async created() {
@@ -104,6 +158,65 @@ export default {
         this.exporting = false
       }
     },
+    // 打开新增弹窗，联系人字段会随客户一起提交到后端 contactName。
+    openCreateDialog() {
+      this.editingCustomerId = null
+      this.customerForm = {
+        name: '',
+        contactName: '',
+        ownerUserId: null
+      }
+      this.customerDialogVisible = true
+      this.$nextTick(() => {
+        if (this.$refs.customerForm) {
+          this.$refs.customerForm.clearValidate()
+        }
+      })
+    },
+    // 打开编辑弹窗，只回填客户基础字段，不改变页面原有列表结构。
+    openEditDialog(customer) {
+      this.editingCustomerId = customer.id
+      this.customerForm = {
+        name: customer.name || '',
+        contactName: customer.contactName || '',
+        ownerUserId: customer.ownerUserId || null
+      }
+      this.customerDialogVisible = true
+      this.$nextTick(() => {
+        if (this.$refs.customerForm) {
+          this.$refs.customerForm.clearValidate()
+        }
+      })
+    },
+    // 保存客户时复用同一表单，新建和编辑都提交 contactName。
+    async saveCustomer() {
+      await this.$refs.customerForm.validate()
+      this.savingCustomer = true
+      try {
+        const payload = {
+          name: this.customerForm.name,
+          contactName: this.customerForm.contactName || null,
+          ownerUserId: this.customerForm.ownerUserId
+        }
+        if (this.editingCustomerId) {
+          await updateTenantCustomer(this.editingCustomerId, payload)
+          this.$message.success('客户已更新')
+        } else {
+          await createTenantCustomer(payload)
+          this.$message.success('客户已新增')
+        }
+        this.customerDialogVisible = false
+        await this.loadCustomers()
+      } finally {
+        this.savingCustomer = false
+      }
+    },
+    // 读取当前租户客户详情，确认详情页展示后端返回的联系人字段。
+    async showCustomerDetail(customer) {
+      const response = await fetchTenantCustomerDetail(customer.id)
+      this.customerDetail = response.data.data
+      this.detailDialogVisible = true
+    },
     // 切换页码时重新读取当前租户范围内的客户数据。
     async handlePageChange(page) {
       this.pagination.page = page
@@ -114,6 +227,11 @@ export default {
       this.pagination.pageSize = pageSize
       this.pagination.page = 1
       await this.loadCustomers()
+    }
+  },
+  computed: {
+    customerDialogTitle() {
+      return this.editingCustomerId ? '编辑客户' : '新增客户'
     }
   }
 }
@@ -133,6 +251,10 @@ export default {
 .pagination {
   margin-top: 16px;
   text-align: right;
+}
+
+.el-input-number {
+  width: 100%;
 }
 
 @media (max-width: 720px) {

@@ -10,10 +10,13 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -43,6 +46,35 @@ class RbacPermissionServiceTest {
         assertTrue(permissions.contains("crm.assignment.manage"));
         assertTrue(permissions.contains("billing.manage"));
         assertTrue(permissions.contains("customer.export"));
+    }
+
+    /**
+     * 验证当前权限摘要会从已有权限码推导按钮权限分组，owner、admin 和 member 呈现不同按钮集合。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldDeriveButtonPermissionsForTenantRoles() {
+        RbacPermissionService service = new RbacPermissionService(emptyProvider(), emptyProvider());
+
+        Map<String, List<String>> ownerButtons = (Map<String, List<String>>)
+                service.currentPermissions("tenant", "owner").get("buttonPermissions");
+        Map<String, List<String>> adminButtons = (Map<String, List<String>>)
+                service.currentPermissions("tenant", "admin").get("buttonPermissions");
+        Map<String, List<String>> memberButtons = (Map<String, List<String>>)
+                service.currentPermissions("tenant", "member").get("buttonPermissions");
+
+        assertNotNull(ownerButtons);
+        assertNotNull(adminButtons);
+        assertNotNull(memberButtons);
+        assertEquals(Arrays.asList("member.invite", "member.status", "member.role"), ownerButtons.get("member"));
+        assertTrue(ownerButtons.get("crm").contains("crm.lead.assign"));
+        assertTrue(ownerButtons.get("crm").contains("crm.customer.export"));
+        assertEquals(Arrays.asList("member.invite", "member.status", "member.role"), adminButtons.get("member"));
+        assertTrue(adminButtons.get("crm").contains("crm.lead.assign"));
+        assertTrue(adminButtons.get("crm").contains("crm.customer.export"));
+        assertFalse(memberButtons.containsKey("member"));
+        assertFalse(memberButtons.getOrDefault("crm", Collections.emptyList()).contains("crm.lead.assign"));
+        assertFalse(memberButtons.getOrDefault("crm", Collections.emptyList()).contains("crm.customer.export"));
     }
 
     /**

@@ -68,6 +68,7 @@ public class RbacPermissionService {
         data.put("roleScope", normalize(roleScope, "tenant"));
         data.put("roleCode", normalize(roleCode, "member"));
         data.put("permissions", permissions);
+        data.put("buttonPermissions", deriveButtonPermissions(permissions));
         return data;
     }
 
@@ -86,6 +87,27 @@ public class RbacPermissionService {
      */
     private boolean isCoveredByLegacyCrmPermission(String permissionCode, List<String> permissions) {
         return permissionCode != null && permissionCode.startsWith("crm.") && permissions.contains("crm.manage");
+    }
+
+    /**
+     * 从现有权限码推导前端按钮权限，避免为按钮级控制新增表结构并保持授权来源单一。
+     */
+    private Map<String, List<String>> deriveButtonPermissions(List<String> permissions) {
+        Map<String, List<String>> buttonPermissions = new LinkedHashMap<>();
+        if (permissions.contains("member.manage")) {
+            buttonPermissions.put("member", Arrays.asList("member.invite", "member.status", "member.role"));
+        }
+        List<String> crmButtons = new ArrayList<>();
+        if (permissions.contains("crm.assignment.manage") || permissions.contains("crm.manage")) {
+            crmButtons.add("crm.lead.assign");
+        }
+        if (permissions.contains("customer.export")) {
+            crmButtons.add("crm.customer.export");
+        }
+        if (!crmButtons.isEmpty()) {
+            buttonPermissions.put("crm", crmButtons);
+        }
+        return buttonPermissions;
     }
 
     /**

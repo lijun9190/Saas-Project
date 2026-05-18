@@ -10,6 +10,9 @@ import com.aicode.saas.service.PlanEntitlementService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -97,6 +100,54 @@ class PlanEntitlementServiceTest {
                 () -> service.ensureFeatureEnabled(77L, "analytics"));
 
         assertEquals("当前套餐未开通该功能", error.getMessage());
+    }
+
+    /**
+     * 验证非 active 订阅即使被 Mapper 返回，也不能继续通过权益校验。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectExpiredSubscriptionStatus() {
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        Subscription subscription = new Subscription(4L, 88L, "basic", "manual");
+        ReflectionTestUtils.setField(subscription, "status", "expired");
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(subscription);
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(12L);
+        when(tenantMemberMapper.selectCount(any(QueryWrapper.class))).thenReturn(4L);
+        PlanEntitlementService service = new PlanEntitlementService(provider(subscriptionMapper), provider(planMapper),
+                provider(customerMapper), provider(tenantMemberMapper));
+
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> service.currentEntitlement(88L));
+
+        assertEquals("当前租户订阅已失效", error.getMessage());
+    }
+
+    /**
+     * 验证缺少 expires_at 前的演示周期兜底：started_at 过早的订阅不能继续享受权益。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectSubscriptionStartedBeforeDemoCycle() {
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        Subscription subscription = new Subscription(5L, 88L, "basic", "manual");
+        ReflectionTestUtils.setField(subscription, "startedAt", LocalDateTime.now().minusDays(31));
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(subscription);
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(12L);
+        when(tenantMemberMapper.selectCount(any(QueryWrapper.class))).thenReturn(4L);
+        PlanEntitlementService service = new PlanEntitlementService(provider(subscriptionMapper), provider(planMapper),
+                provider(customerMapper), provider(tenantMemberMapper));
+
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> service.currentEntitlement(88L));
+
+        assertEquals("当前租户订阅已过期，请续费后继续使用", error.getMessage());
     }
 
     @SuppressWarnings("unchecked")

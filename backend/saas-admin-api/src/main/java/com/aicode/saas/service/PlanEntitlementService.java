@@ -12,11 +12,15 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
+
 /**
  * 套餐权益校验服务，统一根据租户当前订阅判断容量额度和功能开关。
  */
 @Service
 public class PlanEntitlementService {
+    private static final long DEMO_SUBSCRIPTION_DAYS = 30L;
+
     private final ObjectProvider<SubscriptionMapper> subscriptionMapperProvider;
     private final ObjectProvider<PlanMapper> planMapperProvider;
     private final ObjectProvider<CustomerMapper> customerMapperProvider;
@@ -103,7 +107,25 @@ public class PlanEntitlementService {
         if (subscription == null) {
             throw new IllegalStateException("当前租户未开通有效订阅");
         }
+        validateSubscriptionUsable(subscription);
         return subscription;
+    }
+
+    /**
+     * 校验订阅状态和演示周期兜底有效期，避免异常数据或缺少 expires_at 时继续放行商业权益。
+     */
+    private void validateSubscriptionUsable(Subscription subscription) {
+        if (!"active".equals(subscription.getStatus())) {
+            throw new IllegalStateException("当前租户订阅已失效");
+        }
+        if (subscription.getStartedAt() == null) {
+            throw new IllegalStateException("当前租户订阅开始时间缺失");
+        }
+        // 当前表结构尚无 expires_at，先用 started_at + 30 天作为演示期兜底，防止长期无限使用。
+        LocalDateTime earliestUsableStartedAt = LocalDateTime.now().minusDays(DEMO_SUBSCRIPTION_DAYS);
+        if (subscription.getStartedAt().isBefore(earliestUsableStartedAt)) {
+            throw new IllegalStateException("当前租户订阅已过期，请续费后继续使用");
+        }
     }
 
     /**
