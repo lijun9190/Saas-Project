@@ -412,6 +412,75 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证客户 CSV 导入会按服务端当前租户写入 crm_customer，并在全部成功后写入审计日志。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldImportTenantCustomersFromCsvWithinCurrentTenantAndWriteAuditLog() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider, missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> result = service.importTenantCustomers(88L, 10L, map(
+                "tenantId", 999,
+                "ownerUserId", 777,
+                "content", "name,contactName\n未来客户,陈总\n北辰客户,李总\n"
+        ));
+
+        assertEquals(2, result.get("count"));
+        ArgumentCaptor<Customer> customerCaptor = ArgumentCaptor.forClass(Customer.class);
+        verify(customerMapper, org.mockito.Mockito.times(2)).insert(customerCaptor.capture());
+        List<Customer> customers = customerCaptor.getAllValues();
+        assertEquals(88L, customers.get(0).getTenantId());
+        assertEquals("未来客户", customers.get(0).getName());
+        assertEquals("陈总", customers.get(0).getContactName());
+        assertEquals(10L, customers.get(0).getOwnerUserId());
+        assertEquals(88L, customers.get(1).getTenantId());
+        assertEquals(10L, customers.get(1).getOwnerUserId());
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(88L, auditLog.getTenantId());
+        assertEquals(10L, auditLog.getActorUserId());
+        assertEquals("customer.imported", auditLog.getAction());
+        assertEquals("导入客户 2 条", auditLog.getDetail());
+    }
+
+    /**
+     * 验证客户 CSV 导入遇到必填字段缺失时返回清晰行号错误，并且不会写入部分脏数据或审计成功日志。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectCustomerImportWhenCsvRowMissesRequiredContactName() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider, missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.importTenantCustomers(88L, 10L, map(
+                        "content", "name,contactName\n未来客户,\n"
+                )));
+
+        assertEquals("第 2 行联系人姓名不能为空", exception.getMessage());
+        verify(customerMapper, never()).insert(any(Customer.class));
+        verify(auditLogMapper, never()).insert(any(AuditLog.class));
+    }
+
+    /**
      * 验证客户分页查询会保留租户隔离和关键字搜索，并返回分页元数据。
      */
     @Test

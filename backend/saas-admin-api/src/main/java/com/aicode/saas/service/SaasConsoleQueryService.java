@@ -729,6 +729,33 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 导入当前租户客户 CSV，先完整校验所有行再写入，租户和负责人强制来自服务端登录态。
+     */
+    @Transactional
+    public Map<String, Object> importTenantCustomers(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        String content = stringValue(body.get("content"), "导入 CSV 内容不能为空");
+        CustomerMapper customerMapper = requireCustomerMapper();
+        List<Customer> customers = parseCustomerImportCsv(tenantId, actorUserId, content);
+        if (customers.isEmpty()) {
+            throw new IllegalArgumentException("导入 CSV 至少需要一条客户数据");
+        }
+        try {
+            for (Customer customer : customers) {
+                customerMapper.insert(customer);
+            }
+        } catch (RuntimeException ex) {
+            // 导入异常只返回业务可理解的通用提示，避免 SQL、驱动堆栈或表结构细节暴露给前端。
+            throw new IllegalStateException("客户导入失败，请稍后重试");
+        }
+        writeTenantAuditLog(tenantId, actorUserId, "customer.imported",
+                "导入客户 " + customers.size() + " 条");
+        return row(
+                "tenantId", tenantId,
+                "count", customers.size()
+        );
+    }
+
+    /**
      * 查询当前租户客户详情，按租户编号和客户编号联合过滤以防止跨企业读取客户资料。
      */
     public Map<String, Object> tenantCustomerDetail(Long tenantId, Long customerId) {
@@ -885,6 +912,30 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 解析客户导入 CSV，支持英文或中文表头，并忽略前端伪造的租户和负责人字段。
+     */
+    private List<Customer> parseCustomerImportCsv(Long tenantId, Long actorUserId, String content) {
+        List<String> lines = csvLines(content);
+        if (lines.isEmpty()) {
+            throw new IllegalArgumentException("导入 CSV 至少需要表头");
+        }
+        Map<String, Integer> headerIndexes = customerImportHeaderIndexes(csvColumns(lines.get(0), 1));
+        List<Customer> customers = new ArrayList<>();
+        for (int i = 1; i < lines.size(); i++) {
+            int lineNumber = i + 1;
+            List<String> columns = csvColumns(lines.get(i), lineNumber);
+            if (isBlankCsvRow(columns)) {
+                continue;
+            }
+            String name = requiredCsvColumn(columns, headerIndexes.get("name"), lineNumber, "客户名称不能为空");
+            String contactName = requiredCsvColumn(columns, headerIndexes.get("contactName"), lineNumber,
+                    "联系人姓名不能为空");
+            customers.add(new Customer(null, tenantId, name, actorUserId, null, contactName));
+        }
+        return customers;
+    }
+
+    /**
      * 读取线索导入表头位置，缺少必填列时提前返回清晰错误。
      */
     private Map<String, Integer> leadImportHeaderIndexes(List<String> headers) {
@@ -903,6 +954,29 @@ public class SaasConsoleQueryService {
         }
         if (!indexes.containsKey("source")) {
             throw new IllegalArgumentException("导入 CSV 缺少线索来源列");
+        }
+        return indexes;
+    }
+
+    /**
+     * 读取客户导入表头位置，缺少客户名称或联系人姓名时提前返回中文错误。
+     */
+    private Map<String, Integer> customerImportHeaderIndexes(List<String> headers) {
+        Map<String, Integer> indexes = new LinkedHashMap<>();
+        for (int i = 0; i < headers.size(); i++) {
+            String header = optionalString(headers.get(i));
+            if ("name".equalsIgnoreCase(header) || "客户名称".equals(header)) {
+                indexes.put("name", i);
+            }
+            if ("contactName".equalsIgnoreCase(header) || "联系人".equals(header) || "联系人姓名".equals(header)) {
+                indexes.put("contactName", i);
+            }
+        }
+        if (!indexes.containsKey("name")) {
+            throw new IllegalArgumentException("导入 CSV 缺少客户名称列");
+        }
+        if (!indexes.containsKey("contactName")) {
+            throw new IllegalArgumentException("导入 CSV 缺少联系人姓名列");
         }
         return indexes;
     }
