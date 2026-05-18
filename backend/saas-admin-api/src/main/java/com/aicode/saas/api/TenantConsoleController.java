@@ -80,6 +80,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> updateCurrent(Authentication authentication,
                                                           @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "tenant.profile.manage");
         return ApiResponse.success(queryService.updateCurrentTenantProfile(context.getTenantId(),
                 context.getUserId(), body));
     }
@@ -99,6 +100,7 @@ public class TenantConsoleController {
     @PostMapping("/members")
     public ApiResponse<Map<String, Object>> inviteMember(Authentication authentication, @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "member.manage");
         return ApiResponse.success(queryService.inviteTenantMember(context.getTenantId(),
                 context.getUserId(), body));
     }
@@ -111,6 +113,7 @@ public class TenantConsoleController {
                                                                @PathVariable Long memberId,
                                                                @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "member.manage");
         return ApiResponse.success(queryService.updateTenantMemberStatus(context.getTenantId(),
                 context.getUserId(), memberId, body));
     }
@@ -123,6 +126,7 @@ public class TenantConsoleController {
                                                              @PathVariable Long memberId,
                                                              @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "member.manage");
         return ApiResponse.success(queryService.updateTenantMemberRole(context.getTenantId(),
                 context.getUserId(), memberId, body));
     }
@@ -256,6 +260,7 @@ public class TenantConsoleController {
     @GetMapping("/crm/customers/export")
     public ApiResponse<Map<String, Object>> exportCustomers(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "customer.export");
         return ApiResponse.success(queryService.exportTenantCustomers(context.getTenantId(),
                 context.getUserId()));
     }
@@ -330,6 +335,7 @@ public class TenantConsoleController {
     @PostMapping("/billing/orders")
     public ApiResponse<Map<String, Object>> createOrder(Authentication authentication, @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "billing.manage");
         return ApiResponse.success(queryService.createTenantOrder(context.getTenantId(), body));
     }
 
@@ -341,6 +347,7 @@ public class TenantConsoleController {
                                                             @PathVariable String orderNo,
                                                             @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "billing.manage");
         return ApiResponse.success(queryService.markTenantOrderPaid(context.getTenantId(),
                 context.getUserId(), orderNo, body));
     }
@@ -353,7 +360,15 @@ public class TenantConsoleController {
                                                            @PathVariable String orderNo,
                                                            @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "billing.manage");
         return ApiResponse.success(queryService.markTenantOrderFailed(context.getTenantId(),
                 context.getUserId(), orderNo, body));
+    }
+
+    /**
+     * 租户关键操作统一走服务端权限断言，前端菜单隐藏只作为体验优化。
+     */
+    private void requireTenantPermission(TenantContext context, String permissionCode) {
+        rbacPermissionService.requirePermission("tenant", context.getRoleCode(), permissionCode);
     }
 }

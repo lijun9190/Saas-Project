@@ -1,6 +1,7 @@
 package com.aicode.saas.common;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -18,5 +19,14 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ApiResponse<Void> handleBusinessException(RuntimeException exception) {
         return ApiResponse.fail(400, exception.getMessage());
+    }
+
+    /**
+     * 处理服务端权限断言失败，保持租户和平台接口的 JSON 错误结构一致。
+     */
+    @ExceptionHandler(AccessDeniedException.class)
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    public ApiResponse<Void> handleAccessDenied(AccessDeniedException exception) {
+        return ApiResponse.fail(403, exception.getMessage());
     }
 }

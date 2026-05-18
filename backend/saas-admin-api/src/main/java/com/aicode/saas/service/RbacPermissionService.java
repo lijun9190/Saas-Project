@@ -6,6 +6,7 @@ import com.aicode.saas.module.rbac.model.Permission;
 import com.aicode.saas.module.rbac.model.RolePermission;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -65,6 +66,15 @@ public class RbacPermissionService {
         data.put("roleCode", normalize(roleCode, "member"));
         data.put("permissions", permissions);
         return data;
+    }
+
+    /**
+     * 校验指定角色是否具备目标权限，关键租户操作必须在服务端完成最终权限判断。
+     */
+    public void requirePermission(String roleScope, String roleCode, String permissionCode) {
+        if (!permissionCodes(roleScope, roleCode).contains(permissionCode)) {
+            throw new AccessDeniedException("当前角色无权执行该操作");
+        }
     }
 
     /**

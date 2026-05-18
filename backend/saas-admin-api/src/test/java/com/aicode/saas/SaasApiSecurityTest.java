@@ -24,6 +24,8 @@ import com.aicode.saas.module.tenant.mapper.TenantMapper;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.Tenant;
 import com.aicode.saas.module.tenant.model.TenantMember;
+import com.aicode.saas.security.JwtTokenService;
+import com.aicode.saas.security.LoginUser;
 import com.aicode.saas.service.SaasMvpService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -73,6 +75,9 @@ class SaasApiSecurityTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private JwtTokenService jwtTokenService;
 
     @MockBean
     private SaasMvpService legacyService;
@@ -230,6 +235,49 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.roleCode").value("owner"))
                 .andExpect(jsonPath("$.data.permissions[1]").value("member.manage"))
                 .andExpect(jsonPath("$.data.permissions[3]").value("billing.manage"));
+    }
+
+    /**
+     * 验证普通成员不能绕过前端菜单直接调用成员管理接口。
+     */
+    @Test
+    void shouldRejectTenantMemberFromManagingMembers() throws Exception {
+        String token = tenantToken("member");
+
+        mockMvc.perform(post("/api/tenant/members")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"email\":\"new-member@example.com\",\"roleCode\":\"member\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+    }
+
+    /**
+     * 验证普通成员不能绕过前端菜单直接创建套餐订单。
+     */
+    @Test
+    void shouldRejectTenantMemberFromCreatingBillingOrder() throws Exception {
+        String token = tenantToken("member");
+
+        mockMvc.perform(post("/api/tenant/billing/orders")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"planCode\":\"basic\",\"channel\":\"wechat\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+    }
+
+    /**
+     * 验证普通成员不能绕过前端菜单直接导出客户。
+     */
+    @Test
+    void shouldRejectTenantMemberFromExportingCustomers() throws Exception {
+        String token = tenantToken("member");
+
+        mockMvc.perform(get("/api/tenant/crm/customers/export")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
     }
 
     /**
@@ -1912,6 +1960,13 @@ class SaasApiSecurityTest {
     /**
      * 准备套餐容量相关 Mapper 返回值，让 CRM 写入测试只关注权益校验结果。
      */
+    /**
+     * 构造指定租户角色的测试 Token，用于验证服务端权限断言不依赖前端菜单隐藏。
+     */
+    private String tenantToken(String roleCode) {
+        return jwtTokenService.createToken(new LoginUser(10L, 1L, "tenant-member@example.com", "tenant", roleCode));
+    }
+
     private void stubCustomerCapacity(Long tenantId, int customerLimit, Long customerUsage) {
         when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, tenantId, "free", "register"));
         when(planMapper.selectById("free")).thenReturn(new Plan("free", "免费版", 0, 3, customerLimit, false, false));
