@@ -281,6 +281,51 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证无 CRM 权限的租户角色不能绕过前端菜单直接新增线索。
+     */
+    @Test
+    void shouldRejectTenantViewerFromCreatingLead() throws Exception {
+        String token = tenantToken("viewer");
+
+        mockMvc.perform(post("/api/tenant/crm/leads")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"name\":\"无权限线索\",\"source\":\"官网\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+    }
+
+    /**
+     * 验证无 CRM 权限的租户角色不能绕过前端菜单直接分配线索。
+     */
+    @Test
+    void shouldRejectTenantViewerFromAssigningLead() throws Exception {
+        String token = tenantToken("viewer");
+
+        mockMvc.perform(post("/api/tenant/crm/leads/301/assign")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"ownerUserId\":20}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+    }
+
+    /**
+     * 验证无 CRM 权限的租户角色不能绕过前端菜单直接编辑客户。
+     */
+    @Test
+    void shouldRejectTenantViewerFromUpdatingCustomer() throws Exception {
+        String token = tenantToken("viewer");
+
+        mockMvc.perform(patch("/api/tenant/crm/customers/901")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"name\":\"无权限客户\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+    }
+
+    /**
      * 验证租户看板接口会在套餐开通看板权益时返回当前企业摘要。
      */
     @Test

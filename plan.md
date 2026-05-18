@@ -115,20 +115,20 @@
 - 前端租户 API 已新增当前权限摘要请求方法，后续页面可逐步按权限控制菜单和按钮。
 - 已在初始化脚本中补齐内置租户角色、平台角色、权限编码和角色权限关系种子数据。
 - 租户前端侧边栏已接入服务端权限摘要，按权限编码进行菜单级软过滤。
-- 服务端已对企业资料维护、成员管理、客户导出、套餐订单创建和订单支付模拟接入 RBAC 权限断言。
+- 服务端已对企业资料维护、成员管理、CRM 写操作、客户导出、套餐订单创建和订单支付模拟接入 RBAC 权限断言。
 - 无权限访问关键租户操作时会返回统一 403 JSON 响应，避免只依赖前端菜单隐藏。
 
 未完成：
 
-- 后端尚未对全部 CRM 写操作、按钮权限和数据权限做统一拦截。
+- 后端尚未对按钮权限和数据权限做更细粒度拦截。
 - RBAC 变更尚未全部接入强制审计。
 - 尚未提供平台侧角色、权限和授权关系维护页面。
 - 平台运营账号管理仍不完整。
 
 下一步：
 
-- 将 CRM 新增、编辑、删除、分配和转化等写操作接入服务端权限断言。
 - 增加租户侧按钮权限和数据权限校验。
+- 继续拆分 `crm.manage` 为线索、客户、跟进、分配等更细粒度权限。
 - 补齐 RBAC 变更审计，并推进平台侧角色权限维护入口。
 
 ## 4. 多租户数据隔离
@@ -316,7 +316,7 @@
 - 用户已明确说明前后端由用户手动启动，后续默认不主动启动服务。
 - 本轮未启动后端和前端服务，未做真实 MySQL 联调。
 
-## 本轮迭代总结：RBAC 服务端权限断言
+## 本轮迭代总结：CRM 写操作权限断言
 
 当前整体完成度：约 90%
 
@@ -328,17 +328,17 @@
    - 本轮未调整企业资料、多企业切换和停用申诉流程；租户权限接口继续从服务端租户上下文读取当前企业角色。
    - 下一步：停用企业续费/申诉入口、平台处置指引、多企业切换和状态原因历史记录。
 
-3. 成员与权限：60%
-   - `RbacPermissionService` 新增服务端权限断言，企业资料维护、成员管理、客户导出、套餐订单创建和订单支付模拟已接入 RBAC 校验。
-   - 下一步：补齐 CRM 写操作权限断言、按钮权限、数据权限、平台授权维护入口和 RBAC 变更审计。
+3. 成员与权限：61%
+   - CRM 线索新增、编辑、删除、跟进写入、分配、转化，以及客户新增、编辑、删除已接入服务端 `crm.manage` 权限断言。
+   - 下一步：补齐按钮权限、数据权限、平台授权维护入口和 RBAC 变更审计，并继续拆分更细粒度 CRM 权限。
 
 4. 多租户数据隔离：61%
    - 关键租户操作现在同时依赖服务端租户上下文和角色权限断言，不信任前端菜单隐藏或传入角色。
    - 下一步：覆盖剩余租户查询，增加真实数据库越权测试，评估 MyBatis-Plus 全局租户拦截。
 
 5. 核心 CRM 业务：64%
-   - 本轮未调整 CRM 字段、联系人、导入导出能力。
-   - 下一步：联系人、导入、线索导出和更多跟进协作能力。
+   - 本轮未调整 CRM 字段、联系人、导入导出能力；CRM 写接口已增加服务端角色权限边界。
+   - 下一步：联系人、导入、线索导出、更多跟进协作能力，以及线索/客户/跟进的细粒度权限。
 
 6. 套餐权益：60%
    - 本轮未调整 `PlanEntitlementService`、套餐容量和功能开关规则。
@@ -354,8 +354,8 @@
 
 验证情况：
 
-- 已新增 `SaasApiSecurityTest#shouldRejectTenantMemberFromManagingMembers`、`shouldRejectTenantMemberFromCreatingBillingOrder` 和 `shouldRejectTenantMemberFromExportingCustomers`。
-- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasApiSecurityTest#shouldRejectTenantMemberFromManagingMembers+shouldRejectTenantMemberFromCreatingBillingOrder+shouldRejectTenantMemberFromExportingCustomers,RbacPermissionServiceTest" test`，目标 5 个测试通过。
-- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api test`，后端 165 个测试全部通过。
+- 已新增 `SaasApiSecurityTest#shouldRejectTenantViewerFromCreatingLead`、`shouldRejectTenantViewerFromAssigningLead` 和 `shouldRejectTenantViewerFromUpdatingCustomer`。
+- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasApiSecurityTest#shouldRejectTenantViewerFromCreatingLead+shouldRejectTenantViewerFromAssigningLead+shouldRejectTenantViewerFromUpdatingCustomer" test`，目标 3 个测试通过。
+- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api test`，后端 168 个测试全部通过。
 - 本轮未修改前端代码，未重复执行 `npm run build`。
-- 本轮按项目规则未启动或重启后端、前端服务；本轮未做真实 MySQL 联调，用户手动启动后可重点验证普通成员直接调用成员管理、客户导出和订单接口会被服务端拒绝。
+- 本轮按项目规则未启动或重启后端、前端服务；本轮未做真实 MySQL 联调，用户手动启动后可重点验证无 CRM 权限角色直接调用 CRM 写接口会被服务端拒绝。
