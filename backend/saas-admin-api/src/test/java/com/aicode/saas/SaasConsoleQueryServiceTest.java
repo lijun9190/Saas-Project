@@ -535,12 +535,17 @@ class SaasConsoleQueryServiceTest {
                 tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
                 missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
 
-        Map<String, Object> result = service.updatePlatformTenantStatus(2L, 88L, map("status", "inactive"));
+        Map<String, Object> result = service.updatePlatformTenantStatus(2L, 88L, map(
+                "status", "inactive",
+                "statusReason", "客户长期欠费，暂停服务"
+        ));
 
         assertEquals(88L, result.get("tenantId"));
         assertEquals("真实企业", result.get("name"));
         assertEquals("inactive", result.get("status"));
+        assertEquals("客户长期欠费，暂停服务", result.get("statusReason"));
         assertEquals("inactive", tenant.getStatus());
+        assertEquals("客户长期欠费，暂停服务", tenant.getStatusReason());
         verify(tenantMapper).updateById(tenant);
         ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
         verify(auditLogMapper).insert(auditLogCaptor.capture());
@@ -548,7 +553,7 @@ class SaasConsoleQueryServiceTest {
         assertEquals(null, auditLog.getTenantId());
         assertEquals(2L, auditLog.getActorUserId());
         assertEquals("tenant.status_changed", auditLog.getAction());
-        assertEquals("平台租户 88 状态更新为 inactive", auditLog.getDetail());
+        assertEquals("平台租户 88 状态更新为 inactive，原因=客户长期欠费，暂停服务", auditLog.getDetail());
     }
 
     /**

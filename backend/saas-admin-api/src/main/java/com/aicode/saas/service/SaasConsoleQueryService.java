@@ -1025,6 +1025,18 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 按顺序读取请求体中的候选字段，用于兼容前端新旧参数名但仍保持服务端统一语义。
+     */
+    private Object firstPresent(Map<String, Object> body, String... keys) {
+        for (String key : keys) {
+            if (body.containsKey(key)) {
+                return body.get(key);
+            }
+        }
+        return null;
+    }
+
+    /**
      * 规范化企业联系邮箱，未填写时允许为空，填写时至少满足基础邮箱格式要求。
      */
     private String normalizeTenantContactEmail(Object value) {
@@ -1478,6 +1490,7 @@ public class SaasConsoleQueryService {
                 "planCode", planCode,
                 "planName", plan == null ? "免费版" : plan.getName(),
                 "status", tenant.getStatus(),
+                "statusReason", tenant.getStatusReason(),
                 "usage", countCustomers(tenant.getId()) + "/" + customerLimit
         );
     }
@@ -1498,6 +1511,7 @@ public class SaasConsoleQueryService {
                 "tenantId", tenant.getId(),
                 "name", tenant.getName(),
                 "status", tenant.getStatus(),
+                "statusReason", tenant.getStatusReason(),
                 "industry", tenant.getIndustry(),
                 "companySize", tenant.getCompanySize(),
                 "contactName", tenant.getContactName(),
@@ -1557,16 +1571,24 @@ public class SaasConsoleQueryService {
      */
     public Map<String, Object> updatePlatformTenantStatus(Long actorUserId, Long tenantId, Map<String, Object> body) {
         String status = normalizePlatformTenantStatus(body.get("status"));
+        String statusReason = stringValue(firstPresent(body, "statusReason", "reason"), "状态变更原因不能为空");
         TenantMapper tenantMapper = requireTenantMapper();
         Tenant tenant = tenantMapper.selectById(tenantId);
         if (tenant == null) {
             throw new IllegalArgumentException("企业不存在");
         }
-        tenant.changeStatus(status);
+        tenant.changeStatus(status, statusReason);
         tenantMapper.updateById(tenant);
         writePlatformAuditLog(actorUserId, "tenant.status_changed",
-                "平台租户 " + tenantId + " 状态更新为 " + status);
+                "平台租户 " + tenantId + " 状态更新为 " + status + statusReasonAuditSuffix(statusReason));
         return platformTenantRow(tenant);
+    }
+
+    /**
+     * 生成租户状态变更审计中的原因摘要，让审计列表直接展示本次处置依据。
+     */
+    private String statusReasonAuditSuffix(String statusReason) {
+        return "，原因=" + statusReason;
     }
 
     /**

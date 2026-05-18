@@ -19,6 +19,7 @@ CREATE TABLE tenant (
   contact_email VARCHAR(128) NULL COMMENT '联系邮箱',
   address VARCHAR(255) NULL COMMENT '联系地址',
   status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
+  status_reason VARCHAR(255) NULL COMMENT '状态变更原因',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间'
 ) COMMENT='企业租户表';
 

@@ -20,6 +20,7 @@ public class Tenant {
     private String contactEmail;
     private String address;
     private String status;
+    private String statusReason;
     private LocalDateTime createdAt;
 
     /**
@@ -53,6 +54,14 @@ public class Tenant {
     }
 
     /**
+     * 更新企业租户启停状态和结构化原因，平台运营处置企业时必须保留可追溯依据。
+     */
+    public void changeStatus(String status, String statusReason) {
+        this.status = status;
+        this.statusReason = statusReason;
+    }
+
+    /**
      * 批量更新企业基础资料，便于租户后台维护行业、规模和联系人等真实档案信息。
      */
     public void updateProfile(String name, String industry, String companySize,
@@ -76,5 +85,6 @@ public class Tenant {
     public String getContactEmail() { return contactEmail; }
     public String getAddress() { return address; }
     public String getStatus() { return status; }
+    public String getStatusReason() { return statusReason; }
     public LocalDateTime getCreatedAt() { return createdAt; }
 }

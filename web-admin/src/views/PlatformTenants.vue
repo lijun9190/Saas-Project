@@ -17,6 +17,9 @@
           </el-tag>
         </template>
       </el-table-column>
+      <el-table-column prop="statusReason" label="状态原因" min-width="180">
+        <template slot-scope="{ row }">{{ row.statusReason || '-' }}</template>
+      </el-table-column>
       <el-table-column prop="usage" label="客户使用量" />
       <el-table-column label="操作" width="300">
         <template slot-scope="{ row }">
@@ -48,6 +51,7 @@
         <el-descriptions v-if="tenantDetail" :column="2" border size="small">
           <el-descriptions-item label="企业名称">{{ tenantDetail.name }}</el-descriptions-item>
           <el-descriptions-item label="状态">{{ statusText(tenantDetail.status) }}</el-descriptions-item>
+          <el-descriptions-item label="状态原因" :span="2">{{ tenantDetail.statusReason || '-' }}</el-descriptions-item>
           <el-descriptions-item label="行业">{{ tenantDetail.industry || '-' }}</el-descriptions-item>
           <el-descriptions-item label="规模">{{ tenantDetail.companySize || '-' }}</el-descriptions-item>
           <el-descriptions-item label="联系人">{{ tenantDetail.contactName || '-' }}</el-descriptions-item>
@@ -175,18 +179,31 @@ export default {
     // 将租户启停用操作显式交给平台运营触发，后端负责校验平台角色并记录审计。
     async changeTenantStatus(row, status) {
       const actionText = status === 'active' ? '启用' : '停用'
+      let statusReason = ''
       try {
-        await this.$confirm(`确认${actionText}企业「${row.name}」？`, '租户状态确认', {
+        const result = await this.$prompt(`请输入${actionText}企业「${row.name}」的原因`, '租户状态确认', {
           confirmButtonText: actionText,
           cancelButtonText: '取消',
+          inputType: 'textarea',
+          inputPlaceholder: status === 'active' ? '例如：客户续费后恢复服务' : '例如：客户长期欠费，暂停服务',
+          inputValidator: value => {
+            if (!value || !value.trim()) {
+              return '请输入状态变更原因'
+            }
+            if (value.trim().length > 120) {
+              return '状态变更原因不能超过 120 个字符'
+            }
+            return true
+          },
           type: status === 'active' ? 'info' : 'warning'
         })
+        statusReason = result.value.trim()
       } catch (error) {
         return
       }
       this.$set(this.statusLoading, row.tenantId, true)
       try {
-        await updatePlatformTenantStatus(row.tenantId, { status })
+        await updatePlatformTenantStatus(row.tenantId, { status, statusReason })
         this.$message.success(`租户已${actionText}`)
         await this.loadTenants()
       } finally {

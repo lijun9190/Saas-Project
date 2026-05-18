@@ -393,12 +393,13 @@ class SaasApiSecurityTest {
         mockMvc.perform(patch("/api/platform/tenants/88/status")
                         .header("Authorization", "Bearer " + token)
                         .contentType("application/json")
-                        .content("{\"status\":\"inactive\"}"))
+                        .content("{\"status\":\"inactive\",\"statusReason\":\"客户长期欠费，暂停服务\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.tenantId").value(88))
                 .andExpect(jsonPath("$.data.name").value("真实企业"))
-                .andExpect(jsonPath("$.data.status").value("inactive"));
+                .andExpect(jsonPath("$.data.status").value("inactive"))
+                .andExpect(jsonPath("$.data.statusReason").value("客户长期欠费，暂停服务"));
 
         verify(tenantMapper).updateById(any(Tenant.class));
         org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
@@ -408,7 +409,7 @@ class SaasApiSecurityTest {
         Assertions.assertNull(auditLog.getTenantId());
         Assertions.assertEquals(2L, auditLog.getActorUserId());
         Assertions.assertEquals("tenant.status_changed", auditLog.getAction());
-        Assertions.assertEquals("平台租户 88 状态更新为 inactive", auditLog.getDetail());
+        Assertions.assertEquals("平台租户 88 状态更新为 inactive，原因=客户长期欠费，暂停服务", auditLog.getDetail());
     }
 
     /**

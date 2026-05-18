@@ -42,6 +42,28 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证租户表包含结构化状态原因，平台停用或恢复企业时能沉淀可查询的运营处置依据。
+     */
+    @Test
+    void shouldPersistTenantStatusReason() throws IOException {
+        String tenantDefinition = tenantDefinition();
+
+        assertTrue(Pattern.compile("status_reason\\s+VARCHAR\\(255\\)\\s+NULL\\s+COMMENT\\s+'状态变更原因'", Pattern.CASE_INSENSITIVE)
+                .matcher(tenantDefinition)
+                .find());
+    }
+
+    /**
+     * 截取租户表定义块，让测试只约束 tenant，避免其他表的状态字段干扰。
+     */
+    private String tenantDefinition() throws IOException {
+        Matcher matcher = Pattern.compile("CREATE TABLE tenant \\((.*?)\\) COMMENT='企业租户表';",
+                Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(schemaSql());
+        assertTrue(matcher.find());
+        return matcher.group(1);
+    }
+
+    /**
      * 截取审计日志表定义块，让测试只约束 audit_log，避免被其他业务表的同名字段干扰。
      */
     private String auditLogDefinition() throws IOException {
