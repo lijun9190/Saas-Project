@@ -663,6 +663,27 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台账号可导出登录日志，导出内容只包含脱敏账号和安全审计字段。
+     */
+    @Test
+    void shouldExportPlatformLoginLogsForPlatformUser() throws Exception {
+        String token = login("platform-admin@example.com");
+        when(loginLogMapper.selectList(any())).thenReturn(Arrays.asList(new LoginLog(99L, 10L,
+                "r***@example.com", "tenant", "failed", "账号或密码错误", "10.0.0.8", "Mozilla/5.0")));
+
+        mockMvc.perform(get("/api/platform/login-logs/export")
+                        .param("loginResult", "failed")
+                        .param("userType", "tenant")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.filename").value("platform-login-logs.csv"))
+                .andExpect(jsonPath("$.data.count").value(1))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("r***@example.com")))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("token"))));
+    }
+
+    /**
      * 验证平台支持批量启停用用户账号，并写入批量状态变更审计。
      */
     @Test

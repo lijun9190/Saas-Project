@@ -2157,6 +2157,19 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 导出平台登录日志，复用列表筛选和风险识别结果，字段只包含脱敏账号与审计排查信息。
+     */
+    public Map<String, Object> exportPlatformLoginLogs(String loginResult, String userType,
+                                                       String startTime, String endTime) {
+        List<Map<String, Object>> rows = loginLogs(loginResult, userType, startTime, endTime);
+        return row(
+                "filename", "platform-login-logs.csv",
+                "content", loginLogExportCsv(rows),
+                "count", rows.size()
+        );
+    }
+
+    /**
      * 解析登录日志时间筛选参数，兼容日期和日期时间输入，结束日期默认扩展到当天最后一秒。
      */
     private LocalDateTime parseLoginLogTime(String value, boolean endOfDay) {
@@ -2196,6 +2209,28 @@ public class SaasConsoleQueryService {
                 .filter(row -> loginResult == null || loginResult.equals(row.get("loginResult")))
                 .filter(row -> userType == null || userType.equals(row.get("userType")))
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * 生成平台登录日志 CSV，刻意不包含密码、Token、证书等敏感字段。
+     */
+    private String loginLogExportCsv(List<Map<String, Object>> rows) {
+        StringBuilder content = new StringBuilder("时间,企业,用户,登录账号,用户类型,结果,风险,失败次数,风险原因,失败原因,IP,UA\n");
+        for (Map<String, Object> row : rows) {
+            content.append(csvValue(row.get("createdAt"))).append(',')
+                    .append(csvValue(row.get("tenantName"))).append(',')
+                    .append(csvValue(row.get("actor"))).append(',')
+                    .append(csvValue(row.get("loginAccount"))).append(',')
+                    .append(csvValue(row.get("userType"))).append(',')
+                    .append(csvValue(row.get("loginResult"))).append(',')
+                    .append(csvValue(row.get("riskLabel"))).append(',')
+                    .append(csvValue(row.get("ipFailureCount"))).append(',')
+                    .append(csvValue(row.get("riskReason"))).append(',')
+                    .append(csvValue(row.get("failureReason"))).append(',')
+                    .append(csvValue(row.get("ipAddress"))).append(',')
+                    .append(csvValue(row.get("userAgent"))).append('\n');
+        }
+        return content.toString();
     }
 
     /**

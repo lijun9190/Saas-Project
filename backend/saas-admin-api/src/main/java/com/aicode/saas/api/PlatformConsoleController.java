@@ -190,4 +190,15 @@ public class PlatformConsoleController {
                                                             @RequestParam(required = false) String endTime) {
         return ApiResponse.success(queryService.loginLogs(loginResult, userType, startTime, endTime));
     }
+
+    /**
+     * 导出平台登录日志，复用当前筛选条件并只返回脱敏后的安全审计字段。
+     */
+    @GetMapping("/login-logs/export")
+    public ApiResponse<Map<String, Object>> exportLoginLogs(@RequestParam(required = false) String loginResult,
+                                                            @RequestParam(required = false) String userType,
+                                                            @RequestParam(required = false) String startTime,
+                                                            @RequestParam(required = false) String endTime) {
+        return ApiResponse.success(queryService.exportPlatformLoginLogs(loginResult, userType, startTime, endTime));
+    }
 }

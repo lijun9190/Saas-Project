@@ -29,6 +29,7 @@
           @change="loadLogs"
         />
         <el-button size="small" @click="resetFilters">重置</el-button>
+        <el-button size="small" :loading="exporting" @click="exportLogs">导出</el-button>
       </div>
 
       <el-table v-loading="loading" :data="logs" stripe>
@@ -75,13 +76,14 @@
 </template>
 
 <script>
-import { fetchPlatformLoginLogs } from '../api/platform'
+import { exportPlatformLoginLogs, fetchPlatformLoginLogs } from '../api/platform'
 
 export default {
   name: 'PlatformLoginLogs',
   data() {
     return {
       loading: false,
+      exporting: false,
       logs: [],
       filters: {
         loginResult: '',
@@ -123,6 +125,25 @@ export default {
       const range = Array.isArray(this.loginTimeRange) ? this.loginTimeRange : []
       this.filters.startTime = range[0] || ''
       this.filters.endTime = range[1] || ''
+    },
+    // 导出当前筛选条件下的登录日志，后端只返回脱敏后的安全审计字段。
+    async exportLogs() {
+      this.exporting = true
+      try {
+        this.syncTimeRange()
+        const response = await exportPlatformLoginLogs(this.filters)
+        const data = response.data.data
+        const blob = new Blob([`\uFEFF${data.content}`], { type: 'text/csv;charset=utf-8;' })
+        const url = window.URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = data.filename
+        link.click()
+        window.URL.revokeObjectURL(url)
+        this.$message.success(`已导出 ${data.count} 条登录日志`)
+      } finally {
+        this.exporting = false
+      }
     },
     resultLabel(result) {
       return result === 'success' ? '成功' : '失败'

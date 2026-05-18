@@ -79,3 +79,8 @@ export function fetchPlatformAuditLogs() {
 export function fetchPlatformLoginLogs(params = {}) {
   return request.get('/api/platform/login-logs', { params })
 }
+
+// 导出平台登录日志，后端只返回脱敏账号和安全审计字段。
+export function exportPlatformLoginLogs(params = {}) {
+  return request.get('/api/platform/login-logs/export', { params })
+}

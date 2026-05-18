@@ -1096,6 +1096,36 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台登录日志导出复用筛选和风险字段，且只输出脱敏账号等审计信息。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldExportPlatformLoginLogsAsSafeCsv() {
+        LoginLogMapper loginLogMapper = mock(LoginLogMapper.class);
+        LoginLog loginLog = new LoginLog(99L, 10L, "r***@example.com", "tenant",
+                "failed", "账号或密码错误", "10.0.0.9", "Mozilla/5.0");
+        ReflectionTestUtils.setField(loginLog, "createdAt", LocalDateTime.of(2026, 5, 18, 10, 30));
+        when(loginLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(loginLog));
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "loginLogMapper", loginLogMapper);
+
+        Map<String, Object> exportResult = service.exportPlatformLoginLogs("failed", "tenant",
+                "2026-05-18", "2026-05-18");
+
+        assertEquals("platform-login-logs.csv", exportResult.get("filename"));
+        assertEquals(1, exportResult.get("count"));
+        String content = String.valueOf(exportResult.get("content"));
+        assertTrue(content.startsWith("时间,企业,用户,登录账号,用户类型,结果,风险,失败次数,风险原因,失败原因,IP,UA"));
+        assertTrue(content.contains("r***@example.com"));
+        assertTrue(content.contains("中风险"));
+        assertFalse(content.toLowerCase().contains("token"));
+        assertFalse(content.contains("[REDACTED]"));
+    }
+
+    /**
      * 验证平台登录日志时间范围筛选会下推到真实查询条件，避免平台运营只能在前端过滤最近记录。
      */
     @Test
