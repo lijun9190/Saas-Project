@@ -1,3 +1,11 @@
+-- 本地需要全量重建时可手动取消下一行注释后执行
+-- DROP DATABASE IF EXISTS saas_project;
+CREATE DATABASE IF NOT EXISTS saas_project DEFAULT CHARACTER SET utf8mb4 DEFAULT COLLATE utf8mb4_unicode_ci;
+
+USE saas_project;
+
+SET NAMES utf8mb4;
+
 CREATE TABLE sys_user (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '用户ID',
   name VARCHAR(64) NOT NULL COMMENT '用户姓名',

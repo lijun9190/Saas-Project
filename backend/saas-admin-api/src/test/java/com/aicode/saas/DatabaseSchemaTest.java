@@ -18,6 +18,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DatabaseSchemaTest {
 
     /**
+     * 验证建表脚本自带建库和选库语句，便于本地环境从空 MySQL 实例一条龙初始化。
+     */
+    @Test
+    void shouldCreateAndUseProjectDatabaseBeforeTables() throws IOException {
+        String schemaSql = schemaSql();
+
+        assertTrue(Pattern.compile("CREATE\\s+DATABASE\\s+IF\\s+NOT\\s+EXISTS\\s+saas_project\\s+DEFAULT\\s+CHARACTER\\s+SET\\s+utf8mb4",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(schemaSql)
+                .find());
+        assertTrue(Pattern.compile("USE\\s+saas_project\\s*;", Pattern.CASE_INSENSITIVE)
+                .matcher(schemaSql)
+                .find());
+    }
+
+    /**
      * 验证平台审计日志允许不绑定租户，避免平台运营动作在真实 MySQL 下因 tenant_id 为空写入失败。
      */
     @Test

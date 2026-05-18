@@ -25,6 +25,7 @@
 - 套餐权益校验已开始识别非 active 订阅和基于现有 `started_at` 的演示期过期订阅，避免异常订阅继续使用商业功能。
 - 租户后台主要接口已通过统一 `TenantContext` 从 JWT 登录态获取 `tenantId` 和操作者，不信任前端传入的租户编号。
 - 审计日志建表脚本已同步支持平台级审计和匿名登录失败审计，避免真实 MySQL 下因租户或操作者为空导致关键审计留痕失败。
+- 建表脚本已支持本地空 MySQL 实例一条龙初始化，脚本会自动创建并选择 `saas_project` 数据库；全量重建语句默认注释，避免误删本地数据。
 - 平台用户管理已支持创建真实平台账号，账号运营从查询、启停用进一步扩展到新增闭环。
 - 当前仍处于 Demo 到真实商业能力迁移阶段，完整 RBAC、全局租户拦截、真实支付、运营统计和真实 MySQL 集成验证仍未完成。
 
@@ -340,47 +341,48 @@
 - 用户已明确说明前后端由用户手动启动，后续默认不主动启动服务。
 - 本轮未启动后端和前端服务，未做真实 MySQL 联调。
 
-## 本轮迭代总结：按钮权限、线索导出和订阅到期
+## 本轮迭代总结：建库建表脚本一体化
 
 当前整体完成度：约 68%
 
 1. 用户账号：72%
-   - 本轮未调整注册、登录、退出和密码管理主流程。
+   - 本轮未调整注册、登录、退出和密码管理主流程；`sys_user` 与登录日志相关表继续由统一 schema 初始化。
    - 下一步：平台用户重置密码、登录日志地理位置、设备指纹、跨窗口异常频率统计和注册链路真实数据库集成测试。
 
 2. 企业租户：63%
-   - 本轮未调整企业资料、多企业切换和停用申诉流程。
+   - 本轮未调整企业资料、多企业切换和停用申诉流程；`tenant` 和 `tenant_member` 仍包含在统一初始化脚本中。
    - 下一步：停用企业续费/申诉入口、平台处置指引、多企业切换和状态原因历史记录。
 
 3. 成员与权限：67%
-   - 前端新增按钮权限 helper，成员页按 `buttonPermissions` 控制邀请、启停用、角色调整入口，客户页按按钮权限控制客户导出入口。
+   - 本轮未调整 RBAC 业务逻辑；统一 schema 继续包含 `sys_role`、`sys_permission` 和 `sys_role_permission` 表结构。
    - 下一步：继续把按钮权限接入线索分配等更多操作，并补齐数据权限和平台侧角色权限维护。
 
 4. 多租户数据隔离：61%
-   - 线索导出接口只从登录态解析租户，不接收前端 `tenantId` 决定导出范围。
+   - 本轮未调整租户隔离代码；统一 schema 保持核心租户业务表的 `tenant_id` 字段。
    - 下一步：覆盖剩余租户查询，增加真实数据库越权测试，评估 MyBatis-Plus 全局租户拦截。
 
 5. 核心 CRM 业务：68%
-   - 新增租户线索导出接口和前端入口，导出真实 `crm_lead` CSV，复用导出权益并写入 `lead.exported` 审计日志。
+   - 本轮未调整 CRM 接口和页面；`crm_lead`、`crm_customer` 和 `crm_lead_follow_record` 继续由统一 schema 创建。
    - 下一步：补齐线索导入、客户导入、独立联系人表和联系人导入导出。
 
 6. 套餐权益：66%
-   - `billing_subscription` 新增 `expires_at`，权益服务优先按正式到期时间判断；历史空字段继续按 `started_at + 30 天` 过渡。
+   - 本轮未调整套餐权益逻辑；统一 schema 保持 `billing_subscription.expires_at` 字段，用于正式订阅到期判断。
    - 下一步：补充真实 MySQL 迁移验证，明确历史订阅 `expires_at` 回填策略。
 
 7. 订单订阅：68%
-   - 模拟支付成功更新已有订阅时会按当前未过期 `expires_at` 顺延 30 天，过期或空字段从当前时间重新续 30 天；重复支付幂等路径不会重复续期。
+   - 本轮未调整订单订阅业务逻辑；`billing_order`、`billing_subscription` 和 `billing_payment_callback` 继续由统一 schema 创建。
    - 下一步：补齐订单类型、续费订单入口、到期任务、升级降级和退款能力。
 
 8. 运营后台与审计日志：78%
-   - 线索导出成功会写入 `lead.exported` 审计日志；本轮未新增平台运营页面。
+   - 本轮未新增平台运营页面；统一 schema 继续支持 `audit_log` 平台级审计和 `auth_login_log` 登录日志。
    - 下一步：登录日志跨窗口异常频率统计、地理位置、设备指纹、独立运营统计查询服务、平台操作审计服务或切面。
 
 验证情况：
 
-- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=PlanEntitlementServiceTest,SaasConsoleQueryServiceTest,SaasApiSecurityTest#shouldRejectTenantMemberFromExportingLeads+shouldExportLeadsWhenPlanAllowsExport+shouldRejectLeadExportWhenPlanDisablesExport" test`，目标 66 个测试通过。
-- 已执行 `node web-admin\tests\buttonPermissions.test.js`，按钮权限 helper 4 组断言通过。
-- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api test`，后端 187 个测试全部通过。
-- 已执行 `npm run build`，前端生产构建通过；仍有既有 webpack 包体积 warning：`chunk-vendors` 约 949 KiB，后续可通过路由懒加载优化。
-- 本轮修改了 SQL schema：`billing_subscription` 新增 `expires_at DATETIME NULL`。真实 MySQL 环境需要执行迁移或更新 schema；历史数据可先允许为空，由服务端过渡规则兜底，但建议后续集中回填正式到期时间。
-- 本轮按项目规则未启动或重启后端、前端服务；本轮未做真实 MySQL 联调。
+- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=DatabaseSchemaTest#shouldCreateAndUseProjectDatabaseBeforeTables" test`，先验证新增测试在 schema 未补建库选库语句时失败。
+- 已更新 `backend/saas-admin-api/src/main/resources/db/schema.sql`，脚本顶部新增 `CREATE DATABASE IF NOT EXISTS saas_project`、`USE saas_project` 和 `SET NAMES utf8mb4`，支持本地空库一条龙初始化。
+- 已在 schema 顶部保留默认注释的 `DROP DATABASE IF EXISTS saas_project;`，仅作为本地全量重建提示，不会默认执行清库或删库。
+- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=DatabaseSchemaTest" test`，7 个 schema 测试全部通过。
+- 本轮未执行 `DROP DATABASE`、`DROP TABLE`、`TRUNCATE` 或任何真实数据库清空操作；未做真实 MySQL 联调。
+- 本轮未运行前端 `npm run build`，因为本轮只修改后端 schema 脚本和后端 schema 测试，不涉及前端代码。
+- 本轮按项目规则未启动或重启后端、前端服务。
