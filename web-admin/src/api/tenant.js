@@ -5,6 +5,11 @@ export function fetchTenantCurrent() {
   return request.get('/api/tenant/current')
 }
 
+// 查询租户经营看板摘要，后端会校验当前套餐是否开通数据看板。
+export function fetchTenantDashboard() {
+  return request.get('/api/tenant/dashboard')
+}
+
 // 维护当前企业基础资料，更新范围只由后端登录态租户决定。
 export function updateTenantCurrent(data) {
   return request.patch('/api/tenant/current', data)

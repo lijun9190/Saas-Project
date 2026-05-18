@@ -122,6 +122,14 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 查询当前租户看板摘要，经营看板属于套餐功能，读取摘要前必须先校验功能开关。
+     */
+    public Map<String, Object> tenantDashboard(Long tenantId) {
+        ensureAnalyticsFeatureEnabled(tenantId);
+        return currentTenant(tenantId);
+    }
+
+    /**
      * 维护当前企业基础资料，租户编号只来自登录态，避免前端通过 tenantId 修改其他企业。
      */
     public Map<String, Object> updateCurrentTenantProfile(Long tenantId, Long actorUserId, Map<String, Object> body) {
@@ -517,6 +525,16 @@ public class SaasConsoleQueryService {
         PlanEntitlementService entitlementService = planEntitlementServiceProvider.getIfAvailable();
         if (entitlementService != null) {
             entitlementService.ensureFeatureEnabled(tenantId, "export");
+        }
+    }
+
+    /**
+     * 校验当前套餐是否允许访问经营看板，避免未开通套餐继续读取看板数据。
+     */
+    private void ensureAnalyticsFeatureEnabled(Long tenantId) {
+        PlanEntitlementService entitlementService = planEntitlementServiceProvider.getIfAvailable();
+        if (entitlementService != null) {
+            entitlementService.ensureFeatureEnabled(tenantId, "analytics");
         }
     }
 

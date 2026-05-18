@@ -205,6 +205,47 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证租户看板接口会在套餐开通看板权益时返回当前企业摘要。
+     */
+    @Test
+    void shouldReturnTenantDashboardWhenPlanAllowsAnalytics() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 1L, "professional", "payment"));
+        when(planMapper.selectById("professional")).thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        when(tenantMapper.selectById(1L)).thenReturn(new Tenant(1L, "星河科技"));
+        when(tenantMemberMapper.selectCount(any())).thenReturn(3L);
+        when(customerMapper.selectCount(any())).thenReturn(18L);
+        when(leadMapper.selectCount(any())).thenReturn(12L);
+
+        mockMvc.perform(get("/api/tenant/dashboard")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.name").value("星河科技"))
+                .andExpect(jsonPath("$.data.planName").value("专业版"))
+                .andExpect(jsonPath("$.data.customerUsage").value(18));
+    }
+
+    /**
+     * 验证套餐未开通看板功能时，租户看板接口返回业务错误并停止查询摘要数据。
+     */
+    @Test
+    void shouldRejectTenantDashboardWhenPlanDisablesAnalytics() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 1L, "free", "register"));
+        when(planMapper.selectById("free")).thenReturn(new Plan("free", "免费版", 0, 3, 20, false, false));
+
+        mockMvc.perform(get("/api/tenant/dashboard")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("当前套餐未开通该功能"));
+
+        verify(tenantMapper, never()).selectById(1L);
+    }
+
+    /**
      * 验证当前企业资料维护只使用登录态租户编号，前端伪造 tenantId 不能修改其他企业资料。
      */
     @Test

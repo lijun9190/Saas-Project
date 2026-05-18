@@ -8,7 +8,16 @@
       <el-button type="primary">邀请成员</el-button>
     </div>
 
-    <div class="metric-grid">
+    <el-alert
+      v-if="featureLocked"
+      class="feature-alert"
+      title="当前套餐未开通数据看板"
+      type="warning"
+      :closable="false"
+      show-icon
+    />
+
+    <div class="metric-grid" v-loading="loading">
       <div class="metric">
         <span>当前套餐</span>
         <strong>{{ tenant.plan }}</strong>
@@ -26,12 +35,14 @@
 </template>
 
 <script>
-import { fetchTenantCurrent } from '../api/tenant'
+import { fetchTenantDashboard } from '../api/tenant'
 
 export default {
   name: 'Dashboard',
   data() {
     return {
+      loading: false,
+      featureLocked: false,
       tenant: {
         name: '-',
         plan: '-',
@@ -45,18 +56,36 @@ export default {
     await this.loadTenant()
   },
   methods: {
-    // 加载当前租户摘要，用于工作台展示套餐和使用量。
+    // 加载当前租户看板摘要，用于工作台展示套餐和使用量，未开通看板时展示升级提示。
     async loadTenant() {
-      const response = await fetchTenantCurrent()
-      const data = response.data.data
-      this.tenant = {
-        name: data.name,
-        plan: data.planName,
-        members: data.memberCount,
-        customerUsage: data.customerUsage,
-        customerLimit: data.customerLimit
+      this.loading = true
+      this.featureLocked = false
+      try {
+        const response = await fetchTenantDashboard()
+        const data = response.data.data
+        this.tenant = {
+          name: data.name,
+          plan: data.planName,
+          members: data.memberCount,
+          customerUsage: data.customerUsage,
+          customerLimit: data.customerLimit
+        }
+      } catch (error) {
+        if (error.response && error.response.status === 400) {
+          this.featureLocked = true
+        } else {
+          throw error
+        }
+      } finally {
+        this.loading = false
       }
     }
   }
 }
 </script>
+
+<style scoped>
+.feature-alert {
+  margin-bottom: 16px;
+}
+</style>

@@ -337,6 +337,72 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证租户看板摘要会先校验套餐看板权益，再读取当前租户摘要数据。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldLoadTenantDashboardWhenPlanAllowsAnalytics() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        PlanEntitlementService entitlementService = mock(PlanEntitlementService.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<PlanEntitlementService> entitlementServiceProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(tenantMemberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(entitlementServiceProvider.getIfAvailable()).thenReturn(entitlementService);
+        when(tenantMapper.selectById(99L)).thenReturn(new Tenant(99L, "真实企业"));
+        when(tenantMemberMapper.selectCount(any(QueryWrapper.class))).thenReturn(4L);
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(18L);
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(7L);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, tenantMemberMapperProvider, missingProvider(), customerMapperProvider,
+                leadMapperProvider, missingProvider(), missingProvider(), missingProvider(), entitlementServiceProvider);
+
+        Map<String, Object> summary = service.tenantDashboard(99L);
+
+        assertEquals(99L, summary.get("tenantId"));
+        assertEquals("真实企业", summary.get("name"));
+        assertEquals(4L, summary.get("memberCount"));
+        assertEquals(18L, summary.get("customerUsage"));
+        assertEquals(7L, summary.get("leadCount"));
+        verify(entitlementService).ensureFeatureEnabled(99L, "analytics");
+    }
+
+    /**
+     * 验证套餐未开通看板时直接拒绝，不继续读取租户摘要数据。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectTenantDashboardWhenPlanDisablesAnalytics() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        PlanEntitlementService entitlementService = mock(PlanEntitlementService.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<PlanEntitlementService> entitlementServiceProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(entitlementServiceProvider.getIfAvailable()).thenReturn(entitlementService);
+        doThrow(new IllegalStateException("当前套餐未开通该功能"))
+                .when(entitlementService).ensureFeatureEnabled(99L, "analytics");
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), entitlementServiceProvider);
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> service.tenantDashboard(99L));
+
+        assertEquals("当前套餐未开通该功能", exception.getMessage());
+        verify(tenantMapper, never()).selectById(99L);
+    }
+
+    /**
      * 验证平台租户列表在 Mapper 可用时读取真实租户、订阅、套餐和客户用量。
      */
     @Test

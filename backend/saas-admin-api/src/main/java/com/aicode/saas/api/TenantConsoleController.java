@@ -44,6 +44,14 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询租户经营看板摘要，入口会校验当前套餐是否开通数据看板。
+     */
+    @GetMapping("/dashboard")
+    public ApiResponse<Map<String, Object>> dashboard(Authentication authentication) {
+        return ApiResponse.success(queryService.tenantDashboard(CurrentUser.tenantId(authentication)));
+    }
+
+    /**
      * 维护当前企业基础资料，租户编号来自登录态，前端传入的 tenantId 不参与更新范围判断。
      */
     @PatchMapping("/current")
