@@ -23,6 +23,7 @@ import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.security.SecurityUserRecord;
 import com.aicode.saas.security.SecurityUsers;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -551,13 +552,7 @@ public class SaasConsoleQueryService {
     public List<Map<String, Object>> tenantCustomers(Long tenantId, String keyword) {
         CustomerMapper customerMapper = customerMapperProvider.getIfAvailable();
         if (customerMapper != null) {
-            QueryWrapper<Customer> query = new QueryWrapper<Customer>().eq("tenant_id", tenantId);
-            String normalizedKeyword = keyword == null ? "" : keyword.trim();
-            if (!normalizedKeyword.isEmpty()) {
-                // 搜索条件必须附着在当前租户条件之后，避免关键字查询扩大到其他企业客户。
-                query.and(wrapper -> wrapper.like("name", normalizedKeyword).or().like("contact_name", normalizedKeyword));
-            }
-            query.orderByDesc("created_at");
+            QueryWrapper<Customer> query = tenantCustomerQuery(tenantId, keyword).orderByDesc("created_at");
             List<Customer> persistedCustomers = customerMapper.selectList(query);
             if (persistedCustomers != null && !persistedCustomers.isEmpty()) {
                 List<Map<String, Object>> rows = new ArrayList<>();
@@ -570,6 +565,27 @@ public class SaasConsoleQueryService {
         List<Map<String, Object>> rows = new ArrayList<>();
         rows.add(row("tenantId", tenantId, "id", 1L, "name", "未来客户", "contactName", "陈总", "owner", "林一"));
         return rows;
+    }
+
+    /**
+     * 分页查询当前租户客户列表，分页查询仍必须携带 tenant_id 条件，避免翻页时扩大数据范围。
+     */
+    public Map<String, Object> tenantCustomersPage(Long tenantId, String keyword, long page, long pageSize) {
+        CustomerMapper customerMapper = requireCustomerMapper();
+        long normalizedPage = normalizePageNumber(page);
+        long normalizedPageSize = normalizePageSize(pageSize);
+        QueryWrapper<Customer> query = tenantCustomerQuery(tenantId, keyword).orderByDesc("created_at");
+        Page<Customer> pageResult = customerMapper.selectPage(new Page<Customer>(normalizedPage, normalizedPageSize), query);
+        List<Map<String, Object>> records = new ArrayList<>();
+        for (Customer customer : pageResult.getRecords()) {
+            records.add(customerRow(customer));
+        }
+        return row(
+                "records", records,
+                "total", pageResult.getTotal(),
+                "page", pageResult.getCurrent(),
+                "pageSize", pageResult.getSize()
+        );
     }
 
     /**
@@ -705,6 +721,36 @@ public class SaasConsoleQueryService {
             return "\"" + text.replace("\"", "\"\"") + "\"";
         }
         return text;
+    }
+
+    /**
+     * 构造客户查询条件，列表、分页等入口共用同一套租户隔离和关键字搜索语义。
+     */
+    private QueryWrapper<Customer> tenantCustomerQuery(Long tenantId, String keyword) {
+        QueryWrapper<Customer> query = new QueryWrapper<Customer>().eq("tenant_id", tenantId);
+        String normalizedKeyword = keyword == null ? "" : keyword.trim();
+        if (!normalizedKeyword.isEmpty()) {
+            // 搜索条件必须附着在当前租户条件之后，避免关键字查询扩大到其他企业客户。
+            query.and(wrapper -> wrapper.like("name", normalizedKeyword).or().like("contact_name", normalizedKeyword));
+        }
+        return query;
+    }
+
+    /**
+     * 规范化分页页码，避免前端传入 0 或负数导致分页插件行为不可控。
+     */
+    private long normalizePageNumber(long page) {
+        return page < 1 ? 1 : page;
+    }
+
+    /**
+     * 规范化分页大小，限制最大 100 条，避免单次请求拉取过多租户业务数据。
+     */
+    private long normalizePageSize(long pageSize) {
+        if (pageSize < 1) {
+            return 10;
+        }
+        return Math.min(pageSize, 100);
     }
 
     /**

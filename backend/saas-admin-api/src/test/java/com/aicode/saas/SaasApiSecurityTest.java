@@ -22,6 +22,7 @@ import com.aicode.saas.module.tenant.model.Tenant;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.service.SaasMvpService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -1173,6 +1174,37 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data[0].contactName").value("陈总"));
 
         verify(customerMapper).selectList(any());
+    }
+
+    /**
+     * 验证客户分页接口按当前登录租户分页查询，并返回分页元数据。
+     */
+    @Test
+    void shouldPageTenantCustomersWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Page<Customer> pageResult = new Page<>(2, 10);
+        pageResult.setTotal(21);
+        pageResult.setRecords(Arrays.asList(new Customer(901L, 1L, "真实客户", 1L, 301L, "陈总")));
+        when(customerMapper.selectPage(any(Page.class), argThat(wrapper -> {
+            String sqlSegment = ((QueryWrapper<Customer>) wrapper).getSqlSegment();
+            return sqlSegment.contains("tenant_id")
+                    && sqlSegment.contains("name")
+                    && sqlSegment.contains("contact_name");
+        }))).thenReturn(pageResult);
+
+        mockMvc.perform(get("/api/tenant/crm/customers/page")
+                        .param("keyword", "真实")
+                        .param("page", "2")
+                        .param("pageSize", "10")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.page").value(2))
+                .andExpect(jsonPath("$.data.pageSize").value(10))
+                .andExpect(jsonPath("$.data.total").value(21))
+                .andExpect(jsonPath("$.data.records[0].id").value(901))
+                .andExpect(jsonPath("$.data.records[0].tenantId").value(1))
+                .andExpect(jsonPath("$.data.records[0].name").value("真实客户"));
     }
 
     /**

@@ -30,6 +30,11 @@ export function fetchTenantCustomers(params = {}) {
   return request.get('/api/tenant/crm/customers', { params })
 }
 
+// 分页查询当前租户客户列表，后端会始终使用登录态租户范围。
+export function fetchTenantCustomersPage(params = {}) {
+  return request.get('/api/tenant/crm/customers/page', { params })
+}
+
 // 导出当前租户客户列表，后端会校验当前套餐是否开通导出权益。
 export function exportTenantCustomers() {
   return request.get('/api/tenant/crm/customers/export')

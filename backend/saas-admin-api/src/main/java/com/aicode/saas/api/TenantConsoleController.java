@@ -166,6 +166,18 @@ public class TenantConsoleController {
     }
 
     /**
+     * 分页查询客户列表，租户范围始终来自登录态，避免前端伪造 tenantId 切换数据范围。
+     */
+    @GetMapping("/crm/customers/page")
+    public ApiResponse<Map<String, Object>> customersPage(Authentication authentication,
+                                                          @RequestParam(required = false) String keyword,
+                                                          @RequestParam(defaultValue = "1") long page,
+                                                          @RequestParam(defaultValue = "10") long pageSize) {
+        return ApiResponse.success(queryService.tenantCustomersPage(CurrentUser.tenantId(authentication),
+                keyword, page, pageSize));
+    }
+
+    /**
      * 导出当前租户客户列表，导出前由服务层校验当前套餐功能开关。
      */
     @GetMapping("/crm/customers/export")

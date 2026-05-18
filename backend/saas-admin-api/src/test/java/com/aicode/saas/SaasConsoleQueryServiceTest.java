@@ -23,6 +23,7 @@ import com.aicode.saas.security.SecurityUsers;
 import com.aicode.saas.service.PlanEntitlementService;
 import com.aicode.saas.service.SaasConsoleQueryService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -264,6 +265,40 @@ class SaasConsoleQueryServiceTest {
 
         assertEquals("当前套餐未开通该功能", exception.getMessage());
         verify(customerMapper, never()).selectList(any(QueryWrapper.class));
+    }
+
+    /**
+     * 验证客户分页查询会保留租户隔离和关键字搜索，并返回分页元数据。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldPageTenantCustomersWithinCurrentTenant() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        Page<Customer> pageResult = new Page<>(2, 10);
+        pageResult.setTotal(21);
+        pageResult.setRecords(Arrays.asList(new Customer(901L, 88L, "未来客户", 10L, null, "陈总")));
+        when(customerMapper.selectPage(any(Page.class), any(QueryWrapper.class))).thenReturn(pageResult);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        Map<String, Object> result = service.tenantCustomersPage(88L, "未来", 2, 10);
+
+        assertEquals(2L, result.get("page"));
+        assertEquals(10L, result.get("pageSize"));
+        assertEquals(21L, result.get("total"));
+        List<Map<String, Object>> records = (List<Map<String, Object>>) result.get("records");
+        assertEquals(1, records.size());
+        assertEquals(901L, records.get(0).get("id"));
+        ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(customerMapper).selectPage(any(Page.class), queryCaptor.capture());
+        String sqlSegment = queryCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("name"));
+        assertTrue(sqlSegment.contains("contact_name"));
     }
 
     /**
