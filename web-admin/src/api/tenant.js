@@ -30,6 +30,16 @@ export function fetchTenantLeadsPage(params = {}) {
   return request.get('/api/tenant/crm/leads/page', { params })
 }
 
+// 查询当前租户内指定线索的跟进记录，后端会先校验线索归属。
+export function fetchTenantLeadFollowRecords(leadId) {
+  return request.get(`/api/tenant/crm/leads/${leadId}/follow-records`)
+}
+
+// 新增当前租户内指定线索的跟进记录，租户、线索和操作者由后端登录态决定。
+export function createTenantLeadFollowRecord(leadId, data) {
+  return request.post(`/api/tenant/crm/leads/${leadId}/follow-records`, data)
+}
+
 // 查询租户客户列表，支持按客户名称或联系人搜索。
 export function fetchTenantCustomers(params = {}) {
   return request.get('/api/tenant/crm/customers', { params })

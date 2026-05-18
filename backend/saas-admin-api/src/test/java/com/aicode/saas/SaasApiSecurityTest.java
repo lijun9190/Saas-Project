@@ -11,9 +11,11 @@ import com.aicode.saas.module.billing.model.PaymentCallbackRecord;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
+import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Lead;
+import com.aicode.saas.module.crm.model.LeadFollowRecord;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
@@ -87,6 +89,9 @@ class SaasApiSecurityTest {
 
     @MockBean
     private LeadMapper leadMapper;
+
+    @MockBean
+    private LeadFollowRecordMapper leadFollowRecordMapper;
 
     @MockBean
     private CustomerMapper customerMapper;
@@ -891,6 +896,64 @@ class SaasApiSecurityTest {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("线索状态只能是 new、following 或 converted"));
+    }
+
+    /**
+     * 验证租户只能查询当前企业内线索的跟进记录，前端伪造 tenantId 不能扩大读取范围。
+     */
+    @Test
+    void shouldLoadLeadFollowRecordsWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(leadMapper.selectOne(any())).thenReturn(new Lead(301L, 1L, "真实线索", "官网表单", 1L));
+        when(leadFollowRecordMapper.selectList(argThat(wrapper -> {
+            String sqlSegment = ((QueryWrapper<LeadFollowRecord>) wrapper).getSqlSegment();
+            return sqlSegment.contains("tenant_id")
+                    && sqlSegment.contains("lead_id");
+        }))).thenReturn(Arrays.asList(
+                new LeadFollowRecord(701L, 1L, 301L, 1L, "phone", "已电话沟通")
+        ));
+
+        mockMvc.perform(get("/api/tenant/crm/leads/301/follow-records")
+                        .param("tenantId", "999")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[0].id").value(701))
+                .andExpect(jsonPath("$.data[0].tenantId").value(1))
+                .andExpect(jsonPath("$.data[0].leadId").value(301))
+                .andExpect(jsonPath("$.data[0].actorUserId").value(1))
+                .andExpect(jsonPath("$.data[0].followType").value("phone"))
+                .andExpect(jsonPath("$.data[0].content").value("已电话沟通"));
+    }
+
+    /**
+     * 验证新增线索跟进记录时租户、线索和操作者都来自服务端登录态与当前线索归属。
+     */
+    @Test
+    void shouldCreateLeadFollowRecordWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(leadMapper.selectOne(any())).thenReturn(new Lead(301L, 1L, "真实线索", "官网表单", 1L));
+        doAnswer(invocation -> {
+            LeadFollowRecord record = invocation.getArgument(0);
+            ReflectionTestUtils.setField(record, "id", 702L);
+            return 1;
+        }).when(leadFollowRecordMapper).insert(any(LeadFollowRecord.class));
+
+        mockMvc.perform(post("/api/tenant/crm/leads/301/follow-records")
+                        .param("tenantId", "999")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"leadId\":999,\"actorUserId\":999,\"followType\":\"phone\",\"content\":\"已电话沟通\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.id").value(702))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.leadId").value(301))
+                .andExpect(jsonPath("$.data.actorUserId").value(1))
+                .andExpect(jsonPath("$.data.followType").value("phone"))
+                .andExpect(jsonPath("$.data.content").value("已电话沟通"));
+
+        verify(leadFollowRecordMapper).insert(any(LeadFollowRecord.class));
     }
 
     /**

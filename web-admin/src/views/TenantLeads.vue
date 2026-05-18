@@ -64,8 +64,9 @@
       <el-table-column prop="source" label="来源" />
       <el-table-column prop="owner" label="负责人" />
       <el-table-column prop="status" label="状态" />
-      <el-table-column label="操作" width="160">
-        <template>
+      <el-table-column label="操作" width="200">
+        <template slot-scope="scope">
+          <el-button type="text" @click="openFollowDialog(scope.row)">跟进</el-button>
           <el-button type="text">分配</el-button>
           <el-button type="text">转客户</el-button>
         </template>
@@ -82,11 +83,59 @@
       @current-change="handlePageChange"
       @size-change="handlePageSizeChange"
     />
+    <el-dialog
+      :visible.sync="followDialog.visible"
+      :title="followDialog.lead ? `跟进记录：${followDialog.lead.name}` : '跟进记录'"
+      width="90%"
+      custom-class="follow-dialog"
+    >
+      <div v-loading="followDialog.loading">
+        <div v-if="followDialog.records.length" class="follow-list">
+          <div v-for="record in followDialog.records" :key="record.id" class="follow-record">
+            <div class="follow-record__meta">
+              <span>{{ followTypeLabel(record.followType) }}</span>
+              <span>{{ record.followedAt || '-' }}</span>
+            </div>
+            <p>{{ record.content }}</p>
+          </div>
+        </div>
+        <el-empty v-else description="暂无跟进记录" />
+        <el-form label-position="top" class="follow-form">
+          <el-form-item label="跟进方式">
+            <el-select v-model="followDialog.form.followType" class="follow-type-select">
+              <el-option label="备注" value="note" />
+              <el-option label="电话" value="phone" />
+              <el-option label="微信" value="wechat" />
+              <el-option label="面谈" value="meeting" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="跟进内容">
+            <el-input
+              v-model="followDialog.form.content"
+              type="textarea"
+              :rows="4"
+              maxlength="1000"
+              show-word-limit
+              placeholder="记录本次沟通要点、客户意向和下一步动作"
+            />
+          </el-form-item>
+        </el-form>
+      </div>
+      <span slot="footer">
+        <el-button @click="followDialog.visible = false">关闭</el-button>
+        <el-button type="primary" :loading="followDialog.submitting" @click="submitFollowRecord">保存跟进</el-button>
+      </span>
+    </el-dialog>
   </section>
 </template>
 
 <script>
-import { fetchTenantLeadsPage, fetchTenantMembers } from '../api/tenant'
+import {
+  createTenantLeadFollowRecord,
+  fetchTenantLeadFollowRecords,
+  fetchTenantLeadsPage,
+  fetchTenantMembers
+} from '../api/tenant'
 
 export default {
   name: 'TenantLeads',
@@ -104,6 +153,17 @@ export default {
         page: 1,
         pageSize: 10,
         total: 0
+      },
+      followDialog: {
+        visible: false,
+        loading: false,
+        submitting: false,
+        lead: null,
+        records: [],
+        form: {
+          followType: 'note',
+          content: ''
+        }
       },
       loading: false
     }
@@ -158,6 +218,59 @@ export default {
       this.pagination.pageSize = pageSize
       this.pagination.page = 1
       await this.loadLeads()
+    },
+    // 打开线索跟进弹窗时实时读取当前线索记录，避免列表页携带过多历史数据。
+    async openFollowDialog(lead) {
+      this.followDialog.visible = true
+      this.followDialog.lead = lead
+      this.followDialog.records = []
+      this.followDialog.form = {
+        followType: 'note',
+        content: ''
+      }
+      await this.loadFollowRecords()
+    },
+    // 读取跟进记录时只传线索编号，租户边界由后端登录态和线索归属共同校验。
+    async loadFollowRecords() {
+      if (!this.followDialog.lead) {
+        return
+      }
+      this.followDialog.loading = true
+      try {
+        const response = await fetchTenantLeadFollowRecords(this.followDialog.lead.id)
+        this.followDialog.records = response.data.data || []
+      } finally {
+        this.followDialog.loading = false
+      }
+    },
+    // 保存跟进记录时只提交业务内容，租户、线索和操作者不信任前端传值。
+    async submitFollowRecord() {
+      const content = this.followDialog.form.content.trim()
+      if (!content) {
+        this.$message.warning('请输入跟进内容')
+        return
+      }
+      this.followDialog.submitting = true
+      try {
+        await createTenantLeadFollowRecord(this.followDialog.lead.id, {
+          followType: this.followDialog.form.followType,
+          content
+        })
+        this.$message.success('跟进记录已保存')
+        this.followDialog.form.content = ''
+        await this.loadFollowRecords()
+      } finally {
+        this.followDialog.submitting = false
+      }
+    },
+    followTypeLabel(type) {
+      const labels = {
+        note: '备注',
+        phone: '电话',
+        wechat: '微信',
+        meeting: '面谈'
+      }
+      return labels[type] || type
     }
   }
 }
@@ -183,6 +296,47 @@ export default {
 .pagination {
   margin-top: 16px;
   text-align: right;
+}
+
+.follow-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 16px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.follow-record {
+  border-bottom: 1px solid #ebeef5;
+  padding-bottom: 10px;
+}
+
+.follow-record__meta {
+  display: flex;
+  justify-content: space-between;
+  color: #909399;
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+
+.follow-record p {
+  color: #303133;
+  line-height: 1.6;
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.follow-form {
+  margin-top: 8px;
+}
+
+.follow-type-select {
+  width: 160px;
+}
+
+::v-deep .follow-dialog {
+  max-width: 560px;
 }
 
 @media (max-width: 720px) {

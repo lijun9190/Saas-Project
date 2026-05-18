@@ -11,9 +11,11 @@ import com.aicode.saas.module.billing.model.PaymentCallbackRecord;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
+import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Lead;
+import com.aicode.saas.module.crm.model.LeadFollowRecord;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
@@ -57,6 +59,8 @@ public class SaasConsoleQueryService {
     private final ObjectProvider<PlanEntitlementService> planEntitlementServiceProvider;
     @Autowired(required = false)
     private PaymentCallbackRecordMapper paymentCallbackRecordMapper;
+    @Autowired(required = false)
+    private LeadFollowRecordMapper leadFollowRecordMapper;
     private final AtomicLong tenantIdGenerator = new AtomicLong(2L);
     private final AtomicLong orderNoGenerator = new AtomicLong(1000L);
     private final List<Map<String, Object>> demoTenants = new ArrayList<>();
@@ -473,6 +477,38 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 查询当前租户线索跟进记录，先校验线索归属，再按租户和线索联合读取记录。
+     */
+    public List<Map<String, Object>> tenantLeadFollowRecords(Long tenantId, Long leadId) {
+        LeadMapper leadMapper = requireLeadMapper();
+        loadTenantLeadForUpdate(leadMapper, tenantId, leadId);
+        List<LeadFollowRecord> records = requireLeadFollowRecordMapper().selectList(new QueryWrapper<LeadFollowRecord>()
+                .eq("tenant_id", tenantId)
+                .eq("lead_id", leadId)
+                .orderByDesc("followed_at"));
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (LeadFollowRecord record : records) {
+            rows.add(leadFollowRecordRow(record));
+        }
+        return rows;
+    }
+
+    /**
+     * 新增当前租户线索跟进记录，忽略前端伪造的租户、线索和操作者字段。
+     */
+    public Map<String, Object> createTenantLeadFollowRecord(Long tenantId, Long actorUserId, Long leadId, Map<String, Object> body) {
+        LeadMapper leadMapper = requireLeadMapper();
+        loadTenantLeadForUpdate(leadMapper, tenantId, leadId);
+        String followType = normalizeLeadFollowType(body.get("followType"));
+        String content = stringValue(body.get("content"), "跟进内容不能为空");
+        LeadFollowRecord record = new LeadFollowRecord(null, tenantId, leadId, actorUserId, followType, content);
+        requireLeadFollowRecordMapper().insert(record);
+        writeTenantAuditLog(tenantId, actorUserId, "lead.follow_record_created",
+                "线索 " + leadId + " 新增跟进记录，类型=" + followType);
+        return leadFollowRecordRow(record);
+    }
+
+    /**
      * 分配当前租户线索负责人，负责人必须是当前企业内可用成员。
      */
     public Map<String, Object> assignTenantLead(Long tenantId, Long actorUserId, Long leadId, Map<String, Object> body) {
@@ -697,6 +733,21 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 将线索跟进记录转换为租户 CRM 展示字段，保留跟进人用于后续审计和协作查看。
+     */
+    private Map<String, Object> leadFollowRecordRow(LeadFollowRecord record) {
+        return row(
+                "id", record.getId(),
+                "tenantId", record.getTenantId(),
+                "leadId", record.getLeadId(),
+                "actorUserId", record.getActorUserId(),
+                "followType", record.getFollowType(),
+                "content", record.getContent(),
+                "followedAt", record.getFollowedAt()
+        );
+    }
+
+    /**
      * 将客户实体转换为租户 CRM 列表字段，保留来源线索用于追溯销售转化链路。
      */
     private Map<String, Object> customerRow(Customer customer) {
@@ -825,6 +876,16 @@ public class SaasConsoleQueryService {
             throw new IllegalStateException("线索查询组件不可用");
         }
         return leadMapper;
+    }
+
+    /**
+     * 获取线索跟进记录 Mapper，跟进记录必须真实落库，不再回落演示数据。
+     */
+    private LeadFollowRecordMapper requireLeadFollowRecordMapper() {
+        if (leadFollowRecordMapper == null) {
+            throw new IllegalStateException("线索跟进记录组件不可用");
+        }
+        return leadFollowRecordMapper;
     }
 
     /**
@@ -1852,6 +1913,21 @@ public class SaasConsoleQueryService {
             return status;
         }
         throw new IllegalArgumentException("线索状态只能是 new、following 或 converted");
+    }
+
+    /**
+     * 规范化线索跟进类型，只允许写入系统可识别的沟通方式，避免列表筛选和统计口径失真。
+     */
+    private String normalizeLeadFollowType(Object value) {
+        String followType = optionalString(value);
+        if (followType == null) {
+            return "note";
+        }
+        if ("note".equals(followType) || "phone".equals(followType)
+                || "wechat".equals(followType) || "meeting".equals(followType)) {
+            return followType;
+        }
+        throw new IllegalArgumentException("跟进类型只能是 note、phone、wechat 或 meeting");
     }
 
     /**

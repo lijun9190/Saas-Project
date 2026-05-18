@@ -55,6 +55,17 @@ CREATE TABLE crm_customer (
   INDEX idx_tenant_owner (tenant_id, owner_user_id)
 ) COMMENT='CRM客户表';
 
+CREATE TABLE crm_lead_follow_record (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '跟进记录ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  lead_id BIGINT NOT NULL COMMENT '线索ID',
+  actor_user_id BIGINT NOT NULL COMMENT '跟进人用户ID',
+  follow_type VARCHAR(32) NOT NULL DEFAULT 'note' COMMENT '跟进类型',
+  content VARCHAR(1000) NOT NULL COMMENT '跟进内容',
+  followed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '跟进时间',
+  INDEX idx_tenant_lead_time (tenant_id, lead_id, followed_at)
+) COMMENT='CRM线索跟进记录表';
+
 CREATE TABLE billing_plan (
   code VARCHAR(32) PRIMARY KEY COMMENT '套餐编码',
   name VARCHAR(64) NOT NULL COMMENT '套餐名称',

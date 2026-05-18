@@ -154,6 +154,26 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询当前租户线索跟进记录，线索归属先由服务端租户边界校验。
+     */
+    @GetMapping("/crm/leads/{leadId}/follow-records")
+    public ApiResponse<List<Map<String, Object>>> leadFollowRecords(Authentication authentication,
+                                                                    @PathVariable Long leadId) {
+        return ApiResponse.success(queryService.tenantLeadFollowRecords(CurrentUser.tenantId(authentication), leadId));
+    }
+
+    /**
+     * 新增当前租户线索跟进记录，租户、线索和操作者都来自服务端可信上下文。
+     */
+    @PostMapping("/crm/leads/{leadId}/follow-records")
+    public ApiResponse<Map<String, Object>> createLeadFollowRecord(Authentication authentication,
+                                                                   @PathVariable Long leadId,
+                                                                   @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.createTenantLeadFollowRecord(CurrentUser.tenantId(authentication),
+                CurrentUser.userId(authentication), leadId, body));
+    }
+
+    /**
      * 分配线索负责人，后续落库时需要校验负责人必须属于当前租户。
      */
     @PostMapping("/crm/leads/{leadId}/assign")
