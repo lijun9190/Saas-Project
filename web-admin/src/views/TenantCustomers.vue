@@ -16,7 +16,7 @@
           @keyup.enter.native="loadCustomers"
         />
         <el-button type="primary" icon="el-icon-search" @click="loadCustomers">搜索</el-button>
-        <el-button>导出客户</el-button>
+        <el-button :loading="exporting" @click="exportCustomers">导出客户</el-button>
       </div>
     </div>
     <el-table :data="customers" stripe v-loading="loading">
@@ -28,7 +28,7 @@
 </template>
 
 <script>
-import { fetchTenantCustomers } from '../api/tenant'
+import { exportTenantCustomers, fetchTenantCustomers } from '../api/tenant'
 
 export default {
   name: 'TenantCustomers',
@@ -38,7 +38,8 @@ export default {
       filters: {
         keyword: ''
       },
-      loading: false
+      loading: false,
+      exporting: false
     }
   },
   async created() {
@@ -54,6 +55,24 @@ export default {
         this.customers = response.data.data
       } finally {
         this.loading = false
+      }
+    },
+    // 导出当前租户客户列表，后端会按套餐权益开关决定是否允许导出。
+    async exportCustomers() {
+      this.exporting = true
+      try {
+        const response = await exportTenantCustomers()
+        const data = response.data.data
+        const blob = new Blob([`\uFEFF${data.content}`], { type: 'text/csv;charset=utf-8;' })
+        const url = window.URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = data.filename
+        link.click()
+        window.URL.revokeObjectURL(url)
+        this.$message.success(`已导出 ${data.count} 条客户`)
+      } finally {
+        this.exporting = false
       }
     }
   }

@@ -46,6 +46,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.blankOrNullString;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -1065,6 +1066,44 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data[0].ownerUserId").value(1))
                 .andExpect(jsonPath("$.data[0].sourceLeadId").value(301))
                 .andExpect(jsonPath("$.data[0].contactName").value("陈总"));
+    }
+
+    /**
+     * 验证客户导出接口只按当前登录租户导出，并受套餐导出权益控制。
+     */
+    @Test
+    void shouldExportCustomersWhenPlanAllowsExport() throws Exception {
+        String token = login("tenant-admin@example.com");
+        stubCustomerCapacity(1L, 500, 1L);
+        when(planMapper.selectById("free")).thenReturn(new Plan("free", "免费版", 0, 3, 500, true, false));
+        when(customerMapper.selectList(any())).thenReturn(Arrays.asList(
+                new Customer(901L, 1L, "真实客户", 1L, 301L, "陈总")
+        ));
+
+        mockMvc.perform(get("/api/tenant/crm/customers/export")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.filename").value("customers-1.csv"))
+                .andExpect(jsonPath("$.data.content").value(containsString("真实客户")));
+    }
+
+    /**
+     * 验证套餐未开通导出功能时，客户导出接口返回业务错误。
+     */
+    @Test
+    void shouldRejectCustomerExportWhenPlanDisablesExport() throws Exception {
+        String token = login("tenant-admin@example.com");
+        stubCustomerCapacity(1L, 500, 1L);
+        when(planMapper.selectById("free")).thenReturn(new Plan("free", "免费版", 0, 3, 500, false, false));
+
+        mockMvc.perform(get("/api/tenant/crm/customers/export")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("当前套餐未开通该功能"));
+
+        verify(customerMapper, never()).selectList(any());
     }
 
     /**

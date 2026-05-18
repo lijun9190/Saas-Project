@@ -12,6 +12,7 @@ import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
+import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
@@ -19,6 +20,7 @@ import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.Tenant;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.security.SecurityUsers;
+import com.aicode.saas.service.PlanEntitlementService;
 import com.aicode.saas.service.SaasConsoleQueryService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.mockito.ArgumentCaptor;
@@ -33,7 +35,9 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -193,6 +197,73 @@ class SaasConsoleQueryServiceTest {
         assertEquals(2L, auditLog.getActorUserId());
         assertEquals("subscription.manual_adjusted", auditLog.getAction());
         assertEquals("平台手动调整租户 88 套餐为 professional，原因=客户线下续费", auditLog.getDetail());
+    }
+
+    /**
+     * 验证客户导出会先校验套餐导出权益，再按当前租户导出客户 CSV 并写入审计日志。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldExportTenantCustomersWhenPlanAllowsExport() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        PlanEntitlementService entitlementService = mock(PlanEntitlementService.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<PlanEntitlementService> entitlementServiceProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(entitlementServiceProvider.getIfAvailable()).thenReturn(entitlementService);
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Customer(901L, 88L, "未来客户", 10L, null, "陈总"),
+                new Customer(902L, 88L, "北辰客户", 11L, 301L, "李总")
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider, missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), entitlementServiceProvider);
+
+        Map<String, Object> exportResult = service.exportTenantCustomers(88L, 10L);
+
+        assertEquals("customers-88.csv", exportResult.get("filename"));
+        String content = String.valueOf(exportResult.get("content"));
+        assertTrue(content.contains("客户ID,客户名称,联系人,负责人ID,来源线索ID"));
+        assertTrue(content.contains("901,未来客户,陈总,10,"));
+        assertTrue(content.contains("902,北辰客户,李总,11,301"));
+        verify(entitlementService).ensureFeatureEnabled(88L, "export");
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(88L, auditLog.getTenantId());
+        assertEquals(10L, auditLog.getActorUserId());
+        assertEquals("customer.exported", auditLog.getAction());
+        assertEquals("导出客户 2 条", auditLog.getDetail());
+    }
+
+    /**
+     * 验证套餐未开通导出时会直接拒绝，不继续读取客户列表。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectCustomerExportWhenPlanDisablesExport() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        PlanEntitlementService entitlementService = mock(PlanEntitlementService.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<PlanEntitlementService> entitlementServiceProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(entitlementServiceProvider.getIfAvailable()).thenReturn(entitlementService);
+        doThrow(new IllegalStateException("当前套餐未开通该功能"))
+                .when(entitlementService).ensureFeatureEnabled(88L, "export");
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), entitlementServiceProvider);
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> service.exportTenantCustomers(88L, 10L));
+
+        assertEquals("当前套餐未开通该功能", exception.getMessage());
+        verify(customerMapper, never()).selectList(any(QueryWrapper.class));
     }
 
     /**

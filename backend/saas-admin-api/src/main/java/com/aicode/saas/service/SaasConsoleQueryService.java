@@ -511,6 +511,16 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 校验当前套餐是否允许导出，导出属于商业权益，不能在功能开关关闭时继续读取数据。
+     */
+    private void ensureExportFeatureEnabled(Long tenantId) {
+        PlanEntitlementService entitlementService = planEntitlementServiceProvider.getIfAvailable();
+        if (entitlementService != null) {
+            entitlementService.ensureFeatureEnabled(tenantId, "export");
+        }
+    }
+
+    /**
      * 查询租户客户列表，优先从 crm_customer 表按当前租户读取。
      */
     public List<Map<String, Object>> tenantCustomers(Long tenantId) {
@@ -542,6 +552,25 @@ public class SaasConsoleQueryService {
         List<Map<String, Object>> rows = new ArrayList<>();
         rows.add(row("tenantId", tenantId, "id", 1L, "name", "未来客户", "contactName", "陈总", "owner", "林一"));
         return rows;
+    }
+
+    /**
+     * 导出当前租户客户列表，先校验套餐导出权益，再按租户边界生成 CSV 内容并写入审计。
+     */
+    public Map<String, Object> exportTenantCustomers(Long tenantId, Long actorUserId) {
+        ensureExportFeatureEnabled(tenantId);
+        CustomerMapper customerMapper = requireCustomerMapper();
+        List<Customer> customers = customerMapper.selectList(new QueryWrapper<Customer>()
+                .eq("tenant_id", tenantId)
+                .orderByDesc("created_at"));
+        String content = customerExportCsv(customers);
+        writeTenantAuditLog(tenantId, actorUserId, "customer.exported",
+                "导出客户 " + customers.size() + " 条");
+        return row(
+                "filename", "customers-" + tenantId + ".csv",
+                "content", content,
+                "count", customers.size()
+        );
     }
 
     /**
@@ -629,6 +658,35 @@ public class SaasConsoleQueryService {
                 "sourceLeadId", customer.getSourceLeadId(),
                 "contactName", customer.getContactName()
         );
+    }
+
+    /**
+     * 生成客户导出 CSV，字段限定为 CRM 基础信息，避免输出账号密码、Token 等敏感数据。
+     */
+    private String customerExportCsv(List<Customer> customers) {
+        StringBuilder content = new StringBuilder("客户ID,客户名称,联系人,负责人ID,来源线索ID\n");
+        for (Customer customer : customers) {
+            content.append(csvValue(customer.getId())).append(',')
+                    .append(csvValue(customer.getName())).append(',')
+                    .append(csvValue(customer.getContactName())).append(',')
+                    .append(csvValue(customer.getOwnerUserId())).append(',')
+                    .append(csvValue(customer.getSourceLeadId())).append('\n');
+        }
+        return content.toString();
+    }
+
+    /**
+     * 转义 CSV 字段，处理逗号、引号和换行，避免导出内容破坏表格结构。
+     */
+    private String csvValue(Object value) {
+        if (value == null) {
+            return "";
+        }
+        String text = String.valueOf(value);
+        if (text.contains(",") || text.contains("\"") || text.contains("\n") || text.contains("\r")) {
+            return "\"" + text.replace("\"", "\"\"") + "\"";
+        }
+        return text;
     }
 
     /**

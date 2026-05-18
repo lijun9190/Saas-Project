@@ -158,6 +158,15 @@ public class TenantConsoleController {
     }
 
     /**
+     * 导出当前租户客户列表，导出前由服务层校验当前套餐功能开关。
+     */
+    @GetMapping("/crm/customers/export")
+    public ApiResponse<Map<String, Object>> exportCustomers(Authentication authentication) {
+        return ApiResponse.success(queryService.exportTenantCustomers(CurrentUser.tenantId(authentication),
+                CurrentUser.userId(authentication)));
+    }
+
+    /**
      * 查询客户详情，租户编号来自登录态，避免前端通过参数读取其他企业客户。
      */
     @GetMapping("/crm/customers/{customerId}")

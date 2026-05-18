@@ -25,6 +25,11 @@ export function fetchTenantCustomers(params = {}) {
   return request.get('/api/tenant/crm/customers', { params })
 }
 
+// 导出当前租户客户列表，后端会校验当前套餐是否开通导出权益。
+export function exportTenantCustomers() {
+  return request.get('/api/tenant/crm/customers/export')
+}
+
 // 查询租户可购买套餐。
 export function fetchTenantPlans() {
   return request.get('/api/tenant/billing/plans')
