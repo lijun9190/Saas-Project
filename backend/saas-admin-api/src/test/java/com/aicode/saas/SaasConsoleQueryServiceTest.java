@@ -516,6 +516,62 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台可停用真实租户，并写入平台操作审计，便于运营处理企业封禁或恢复。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUpdatePlatformTenantStatusAndWriteAuditLog() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        Tenant tenant = new Tenant(88L, "真实企业");
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(tenantMapper.selectById(88L)).thenReturn(tenant);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> result = service.updatePlatformTenantStatus(2L, 88L, map("status", "inactive"));
+
+        assertEquals(88L, result.get("tenantId"));
+        assertEquals("真实企业", result.get("name"));
+        assertEquals("inactive", result.get("status"));
+        assertEquals("inactive", tenant.getStatus());
+        verify(tenantMapper).updateById(tenant);
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(null, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("tenant.status_changed", auditLog.getAction());
+        assertEquals("平台租户 88 状态更新为 inactive", auditLog.getDetail());
+    }
+
+    /**
+     * 验证平台租户状态只允许 active/inactive，避免写入未知企业状态。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectInvalidPlatformTenantStatus() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.updatePlatformTenantStatus(2L, 88L, map("status", "locked")));
+
+        assertEquals("租户状态只能是 active 或 inactive", exception.getMessage());
+        verify(tenantMapper, never()).updateById(any(Tenant.class));
+    }
+
+    /**
      * 验证平台用户列表在 Mapper 可用时读取 sys_user 表，并且不返回密码摘要。
      */
     @Test

@@ -1461,6 +1461,23 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 平台启用或停用企业租户，跨租户运营动作必须记录平台审计，便于追踪封禁和恢复来源。
+     */
+    public Map<String, Object> updatePlatformTenantStatus(Long actorUserId, Long tenantId, Map<String, Object> body) {
+        String status = normalizePlatformTenantStatus(body.get("status"));
+        TenantMapper tenantMapper = requireTenantMapper();
+        Tenant tenant = tenantMapper.selectById(tenantId);
+        if (tenant == null) {
+            throw new IllegalArgumentException("企业不存在");
+        }
+        tenant.changeStatus(status);
+        tenantMapper.updateById(tenant);
+        writePlatformAuditLog(actorUserId, "tenant.status_changed",
+                "平台租户 " + tenantId + " 状态更新为 " + status);
+        return platformTenantRow(tenant);
+    }
+
+    /**
      * 创建平台演示租户，模拟 SaaS 厂商后台新增企业客户的运营动作。
      */
     public Map<String, Object> createPlatformTenant(String name, String planCode) {
@@ -1877,6 +1894,17 @@ public class SaasConsoleQueryService {
             return status;
         }
         throw new IllegalArgumentException("用户状态只能是 active 或 inactive");
+    }
+
+    /**
+     * 规范化平台租户启停状态，只允许运营写入系统识别的企业状态。
+     */
+    private String normalizePlatformTenantStatus(Object value) {
+        String status = optionalString(value);
+        if ("active".equals(status) || "inactive".equals(status)) {
+            return status;
+        }
+        throw new IllegalArgumentException("租户状态只能是 active 或 inactive");
     }
 
     /**

@@ -60,6 +60,17 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 平台启用或停用企业租户，操作者来自服务端登录态并写入平台审计。
+     */
+    @PatchMapping("/tenants/{tenantId}/status")
+    public ApiResponse<Map<String, Object>> updateTenantStatus(Authentication authentication,
+                                                               @PathVariable Long tenantId,
+                                                               @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.updatePlatformTenantStatus(CurrentUser.userId(authentication),
+                tenantId, body));
+    }
+
+    /**
      * 查询平台用户列表。
      */
     @GetMapping("/users")

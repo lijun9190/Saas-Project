@@ -46,6 +46,13 @@ public class Tenant {
     }
 
     /**
+     * 更新企业租户启停状态，平台运营停用企业时通过该状态控制后续访问策略。
+     */
+    public void changeStatus(String status) {
+        this.status = status;
+    }
+
+    /**
      * 批量更新企业基础资料，便于租户后台维护行业、规模和联系人等真实档案信息。
      */
     public void updateProfile(String name, String industry, String companySize,
