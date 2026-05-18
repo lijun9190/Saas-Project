@@ -345,6 +345,73 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证线索 CSV 导入会按服务端当前租户写入 crm_lead，并在全部成功后写入审计日志。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldImportTenantLeadsFromCsvWithinCurrentTenantAndWriteAuditLog() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> result = service.importTenantLeads(88L, 10L, map(
+                "tenantId", 999,
+                "content", "name,source\n未来线索,官网表单\n北辰线索,展会\n"
+        ));
+
+        assertEquals(2, result.get("count"));
+        ArgumentCaptor<Lead> leadCaptor = ArgumentCaptor.forClass(Lead.class);
+        verify(leadMapper, org.mockito.Mockito.times(2)).insert(leadCaptor.capture());
+        List<Lead> leads = leadCaptor.getAllValues();
+        assertEquals(88L, leads.get(0).getTenantId());
+        assertEquals("未来线索", leads.get(0).getName());
+        assertEquals("官网表单", leads.get(0).getSource());
+        assertEquals(10L, leads.get(0).getOwnerUserId());
+        assertEquals(88L, leads.get(1).getTenantId());
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(88L, auditLog.getTenantId());
+        assertEquals(10L, auditLog.getActorUserId());
+        assertEquals("lead.imported", auditLog.getAction());
+        assertEquals("导入线索 2 条", auditLog.getDetail());
+    }
+
+    /**
+     * 验证线索 CSV 导入遇到必填字段缺失时返回清晰行号错误，并且不会写入部分脏数据或审计成功日志。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectLeadImportWhenCsvRowMissesRequiredName() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.importTenantLeads(88L, 10L, map(
+                        "content", "name,source\n,官网表单\n"
+                )));
+
+        assertEquals("第 2 行线索名称不能为空", exception.getMessage());
+        verify(leadMapper, never()).insert(any(Lead.class));
+        verify(auditLogMapper, never()).insert(any(AuditLog.class));
+    }
+
+    /**
      * 验证客户分页查询会保留租户隔离和关键字搜索，并返回分页元数据。
      */
     @Test

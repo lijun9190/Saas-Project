@@ -34,6 +34,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -477,6 +478,33 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 导入当前租户线索 CSV，先完整校验所有行再写入，避免部分脏数据落库。
+     */
+    @Transactional
+    public Map<String, Object> importTenantLeads(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        String content = stringValue(body.get("content"), "导入 CSV 内容不能为空");
+        LeadMapper leadMapper = requireLeadMapper();
+        List<Lead> leads = parseLeadImportCsv(tenantId, actorUserId, content);
+        if (leads.isEmpty()) {
+            throw new IllegalArgumentException("导入 CSV 至少需要一条线索数据");
+        }
+        try {
+            for (Lead lead : leads) {
+                leadMapper.insert(lead);
+            }
+        } catch (RuntimeException ex) {
+            // 导入失败时只返回业务可理解的错误，避免把 SQL、表名或驱动堆栈暴露给前端。
+            throw new IllegalStateException("线索导入失败，请稍后重试");
+        }
+        writeTenantAuditLog(tenantId, actorUserId, "lead.imported",
+                "导入线索 " + leads.size() + " 条");
+        return row(
+                "tenantId", tenantId,
+                "count", leads.size()
+        );
+    }
+
+    /**
      * 新增租户线索，真实 Mapper 可用时写入 crm_lead，租户与负责人都来自服务端登录态。
      */
     public Map<String, Object> createTenantLead(Long tenantId, Long actorUserId, Map<String, Object> body) {
@@ -831,6 +859,143 @@ public class SaasConsoleQueryService {
                     .append(csvValue(lead.getConvertedCustomerId())).append('\n');
         }
         return content.toString();
+    }
+
+    /**
+     * 解析线索导入 CSV，支持英文或中文表头，并把租户和负责人强制绑定为服务端登录态。
+     */
+    private List<Lead> parseLeadImportCsv(Long tenantId, Long actorUserId, String content) {
+        List<String> lines = csvLines(content);
+        if (lines.isEmpty()) {
+            throw new IllegalArgumentException("导入 CSV 至少需要表头");
+        }
+        Map<String, Integer> headerIndexes = leadImportHeaderIndexes(csvColumns(lines.get(0), 1));
+        List<Lead> leads = new ArrayList<>();
+        for (int i = 1; i < lines.size(); i++) {
+            int lineNumber = i + 1;
+            List<String> columns = csvColumns(lines.get(i), lineNumber);
+            if (isBlankCsvRow(columns)) {
+                continue;
+            }
+            String name = requiredCsvColumn(columns, headerIndexes.get("name"), lineNumber, "线索名称不能为空");
+            String source = requiredCsvColumn(columns, headerIndexes.get("source"), lineNumber, "线索来源不能为空");
+            leads.add(new Lead(null, tenantId, name, source, actorUserId));
+        }
+        return leads;
+    }
+
+    /**
+     * 读取线索导入表头位置，缺少必填列时提前返回清晰错误。
+     */
+    private Map<String, Integer> leadImportHeaderIndexes(List<String> headers) {
+        Map<String, Integer> indexes = new LinkedHashMap<>();
+        for (int i = 0; i < headers.size(); i++) {
+            String header = optionalString(headers.get(i));
+            if ("name".equalsIgnoreCase(header) || "线索名称".equals(header)) {
+                indexes.put("name", i);
+            }
+            if ("source".equalsIgnoreCase(header) || "来源".equals(header) || "线索来源".equals(header)) {
+                indexes.put("source", i);
+            }
+        }
+        if (!indexes.containsKey("name")) {
+            throw new IllegalArgumentException("导入 CSV 缺少线索名称列");
+        }
+        if (!indexes.containsKey("source")) {
+            throw new IllegalArgumentException("导入 CSV 缺少线索来源列");
+        }
+        return indexes;
+    }
+
+    /**
+     * 将 CSV 文本按记录拆分，识别引号内换行，避免备注类字段导致行号错乱。
+     */
+    private List<String> csvLines(String content) {
+        List<String> lines = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        boolean quoted = false;
+        for (int i = 0; i < content.length(); i++) {
+            char ch = content.charAt(i);
+            if (ch == '"') {
+                if (quoted && i + 1 < content.length() && content.charAt(i + 1) == '"') {
+                    current.append(ch).append(content.charAt(i + 1));
+                    i++;
+                    continue;
+                }
+                quoted = !quoted;
+            }
+            if (!quoted && (ch == '\n' || ch == '\r')) {
+                lines.add(current.toString());
+                current.setLength(0);
+                if (ch == '\r' && i + 1 < content.length() && content.charAt(i + 1) == '\n') {
+                    i++;
+                }
+                continue;
+            }
+            current.append(ch);
+        }
+        if (quoted) {
+            throw new IllegalArgumentException("CSV 格式不正确：引号未闭合");
+        }
+        if (current.length() > 0) {
+            lines.add(current.toString());
+        }
+        return lines;
+    }
+
+    /**
+     * 解析单行 CSV 字段，处理逗号、双引号转义，并在格式错误时返回具体行号。
+     */
+    private List<String> csvColumns(String line, int lineNumber) {
+        List<String> columns = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        boolean quoted = false;
+        for (int i = 0; i < line.length(); i++) {
+            char ch = line.charAt(i);
+            if (ch == '"') {
+                if (quoted && i + 1 < line.length() && line.charAt(i + 1) == '"') {
+                    current.append('"');
+                    i++;
+                    continue;
+                }
+                quoted = !quoted;
+                continue;
+            }
+            if (!quoted && ch == ',') {
+                columns.add(current.toString());
+                current.setLength(0);
+                continue;
+            }
+            current.append(ch);
+        }
+        if (quoted) {
+            throw new IllegalArgumentException("CSV 格式不正确：第 " + lineNumber + " 行引号未闭合");
+        }
+        columns.add(current.toString());
+        return columns;
+    }
+
+    /**
+     * 判断 CSV 数据行是否为空行，空行跳过不参与导入计数。
+     */
+    private boolean isBlankCsvRow(List<String> columns) {
+        for (String column : columns) {
+            if (optionalString(column) != null) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 读取 CSV 必填字段，错误信息包含行号，便于运营人员快速修正源文件。
+     */
+    private String requiredCsvColumn(List<String> columns, int index, int lineNumber, String message) {
+        String value = index < columns.size() ? optionalString(columns.get(index)) : null;
+        if (value == null) {
+            throw new IllegalArgumentException("第 " + lineNumber + " 行" + message);
+        }
+        return value;
     }
 
     /**
