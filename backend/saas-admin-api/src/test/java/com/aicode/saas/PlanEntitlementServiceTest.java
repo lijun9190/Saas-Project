@@ -138,6 +138,57 @@ class PlanEntitlementServiceTest {
         TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
         Subscription subscription = new Subscription(5L, 88L, "basic", "manual");
         ReflectionTestUtils.setField(subscription, "startedAt", LocalDateTime.now().minusDays(31));
+        ReflectionTestUtils.setField(subscription, "expiresAt", null);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(subscription);
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(12L);
+        when(tenantMemberMapper.selectCount(any(QueryWrapper.class))).thenReturn(4L);
+        PlanEntitlementService service = new PlanEntitlementService(provider(subscriptionMapper), provider(planMapper),
+                provider(customerMapper), provider(tenantMemberMapper));
+
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> service.currentEntitlement(88L));
+
+        assertEquals("当前租户订阅已过期，请续费后继续使用", error.getMessage());
+    }
+
+    /**
+     * 验证正式到期字段优先于 started_at，历史开始时间较早但 expires_at 未到期时仍应允许使用。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldPreferExpiresAtOverStartedAtWhenSubscriptionStillValid() {
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        Subscription subscription = new Subscription(6L, 88L, "basic", "manual");
+        ReflectionTestUtils.setField(subscription, "startedAt", LocalDateTime.now().minusDays(90));
+        ReflectionTestUtils.setField(subscription, "expiresAt", LocalDateTime.now().plusDays(5));
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(subscription);
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(12L);
+        when(tenantMemberMapper.selectCount(any(QueryWrapper.class))).thenReturn(4L);
+        PlanEntitlementService service = new PlanEntitlementService(provider(subscriptionMapper), provider(planMapper),
+                provider(customerMapper), provider(tenantMemberMapper));
+
+        PlanEntitlementService.PlanEntitlement entitlement = service.currentEntitlement(88L);
+
+        assertEquals("basic", entitlement.getPlanCode());
+    }
+
+    /**
+     * 验证正式 expires_at 已过期时立即拒绝权益，即使 started_at 仍处于 30 天过渡兜底窗口内。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectSubscriptionExpiredByExpiresAtEvenWhenStartedAtIsRecent() {
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        Subscription subscription = new Subscription(7L, 88L, "basic", "manual");
+        ReflectionTestUtils.setField(subscription, "startedAt", LocalDateTime.now().minusDays(1));
+        ReflectionTestUtils.setField(subscription, "expiresAt", LocalDateTime.now().minusMinutes(1));
         when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(subscription);
         when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
         when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(12L);

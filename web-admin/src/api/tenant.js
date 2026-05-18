@@ -35,6 +35,11 @@ export function fetchTenantLeadsPage(params = {}) {
   return request.get('/api/tenant/crm/leads/page', { params })
 }
 
+// 导出当前租户线索列表，后端会校验当前套餐是否开通导出权益。
+export function exportTenantLeads() {
+  return request.get('/api/tenant/crm/leads/export')
+}
+
 // 查询当前租户内指定线索的跟进记录，后端会先校验线索归属。
 export function fetchTenantLeadFollowRecords(leadId) {
   return request.get(`/api/tenant/crm/leads/${leadId}/follow-records`)

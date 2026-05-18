@@ -112,16 +112,23 @@ public class PlanEntitlementService {
     }
 
     /**
-     * 校验订阅状态和演示周期兜底有效期，避免异常数据或缺少 expires_at 时继续放行商业权益。
+     * 校验订阅状态和有效期：新数据优先使用 expires_at，历史空字段继续用 started_at + 30 天过渡兜底。
      */
     private void validateSubscriptionUsable(Subscription subscription) {
         if (!"active".equals(subscription.getStatus())) {
             throw new IllegalStateException("当前租户订阅已失效");
         }
+        if (subscription.getExpiresAt() != null) {
+            // 正式到期字段一旦存在，就作为权益判断事实来源，避免 started_at 被重置后误放行过期订阅。
+            if (subscription.getExpiresAt().isBefore(LocalDateTime.now())) {
+                throw new IllegalStateException("当前租户订阅已过期，请续费后继续使用");
+            }
+            return;
+        }
         if (subscription.getStartedAt() == null) {
             throw new IllegalStateException("当前租户订阅开始时间缺失");
         }
-        // 当前表结构尚无 expires_at，先用 started_at + 30 天作为演示期兜底，防止长期无限使用。
+        // 兼容旧库中 expires_at 为空的历史数据，迁移窗口内仍按 started_at + 30 天判断。
         LocalDateTime earliestUsableStartedAt = LocalDateTime.now().minusDays(DEMO_SUBSCRIPTION_DAYS);
         if (subscription.getStartedAt().isBefore(earliestUsableStartedAt)) {
             throw new IllegalStateException("当前租户订阅已过期，请续费后继续使用");

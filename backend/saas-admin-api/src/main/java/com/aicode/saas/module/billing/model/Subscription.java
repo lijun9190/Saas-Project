@@ -17,6 +17,7 @@ public class Subscription {
     private String status;
     private String source;
     private LocalDateTime startedAt;
+    private LocalDateTime expiresAt;
 
     /**
      * 提供 MyBatis-Plus 反射实例化入口，查询 billing_subscription 表时由框架填充字段。
@@ -34,6 +35,7 @@ public class Subscription {
         this.source = source;
         this.status = "active";
         this.startedAt = LocalDateTime.now();
+        this.expiresAt = this.startedAt.plusDays(30);
     }
 
     /**
@@ -44,6 +46,20 @@ public class Subscription {
         this.source = source;
         this.status = "active";
         this.startedAt = LocalDateTime.now();
+        this.expiresAt = this.startedAt.plusDays(30);
+    }
+
+    /**
+     * 支付成功续费订阅，优先从当前未过期 expires_at 顺延，已过期或历史空字段则从当前时间重新计算。
+     */
+    public void renewByPayment(String planCode) {
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime baseTime = expiresAt != null && expiresAt.isAfter(now) ? expiresAt : now;
+        this.planCode = planCode;
+        this.source = "payment";
+        this.status = "active";
+        this.startedAt = now;
+        this.expiresAt = baseTime.plusDays(30);
     }
 
     public Long getId() { return id; }
@@ -52,4 +68,5 @@ public class Subscription {
     public String getStatus() { return status; }
     public String getSource() { return source; }
     public LocalDateTime getStartedAt() { return startedAt; }
+    public LocalDateTime getExpiresAt() { return expiresAt; }
 }

@@ -56,6 +56,7 @@
           />
         </el-select>
         <el-button type="primary" icon="el-icon-search" @click="searchLeads">搜索</el-button>
+        <el-button :loading="exporting" @click="exportLeads">导出线索</el-button>
         <el-button type="primary">新增线索</el-button>
       </div>
     </div>
@@ -132,6 +133,7 @@
 <script>
 import {
   createTenantLeadFollowRecord,
+  exportTenantLeads,
   fetchTenantLeadFollowRecords,
   fetchTenantLeadsPage,
   fetchTenantMembers
@@ -165,6 +167,7 @@ export default {
           content: ''
         }
       },
+      exporting: false,
       loading: false
     }
   },
@@ -207,6 +210,24 @@ export default {
     async searchLeads() {
       this.pagination.page = 1
       await this.loadLeads()
+    },
+    // 导出当前租户线索列表，后端会按登录态租户和套餐权益决定导出范围。
+    async exportLeads() {
+      this.exporting = true
+      try {
+        const response = await exportTenantLeads()
+        const data = response.data.data
+        const blob = new Blob([`\uFEFF${data.content}`], { type: 'text/csv;charset=utf-8;' })
+        const url = window.URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = data.filename
+        link.click()
+        window.URL.revokeObjectURL(url)
+        this.$message.success(`已导出 ${data.count} 条线索`)
+      } finally {
+        this.exporting = false
+      }
     },
     // 切换页码时重新读取当前租户范围内的线索数据。
     async handlePageChange(page) {

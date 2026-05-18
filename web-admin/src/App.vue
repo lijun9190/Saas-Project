@@ -82,6 +82,7 @@ export default {
         const response = await fetchTenantPermissions()
         const data = response.data.data || {}
         this.$store.commit('setTenantPermissions', data.permissions || [])
+        this.$store.commit('setTenantButtonPermissions', data.buttonPermissions)
       } catch (error) {
         // 权限接口异常不能替代后端鉴权，保留当前菜单并由具体接口继续返回错误。
       }

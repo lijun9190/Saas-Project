@@ -158,6 +158,17 @@ public class TenantConsoleController {
     }
 
     /**
+     * 导出当前租户线索列表，复用导出权限和套餐导出权益，不接收前端 tenantId。
+     */
+    @GetMapping("/crm/leads/export")
+    public ApiResponse<Map<String, Object>> exportLeads(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "customer.export");
+        return ApiResponse.success(queryService.exportTenantLeads(context.getTenantId(),
+                context.getUserId()));
+    }
+
+    /**
      * 新增线索，租户和负责人都来自当前登录态，防止前端伪造业务归属。
      */
     @PostMapping("/crm/leads")

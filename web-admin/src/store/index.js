@@ -7,6 +7,7 @@ export default new Vuex.Store({
   state: {
     user: JSON.parse(window.localStorage.getItem('saas_user') || 'null'),
     tenantPermissions: JSON.parse(window.localStorage.getItem('saas_tenant_permissions') || '[]'),
+    tenantButtonPermissions: JSON.parse(window.localStorage.getItem('saas_tenant_button_permissions') || 'null'),
     tenant: {
       name: '星河科技',
       plan: '免费版',
@@ -25,14 +26,21 @@ export default new Vuex.Store({
     clearUser(state) {
       state.user = null
       state.tenantPermissions = []
+      state.tenantButtonPermissions = null
       window.localStorage.removeItem('saas_user')
       window.localStorage.removeItem('saas_token')
       window.localStorage.removeItem('saas_tenant_permissions')
+      window.localStorage.removeItem('saas_tenant_button_permissions')
     },
     // 保存服务端返回的租户权限编码，前端菜单和按钮只做体验层过滤。
     setTenantPermissions(state, permissions) {
       state.tenantPermissions = Array.isArray(permissions) ? permissions : []
       window.localStorage.setItem('saas_tenant_permissions', JSON.stringify(state.tenantPermissions))
+    },
+    // 保存服务端推导的按钮权限分组，null 表示权限摘要暂不可用，页面会保留原按钮入口。
+    setTenantButtonPermissions(state, buttonPermissions) {
+      state.tenantButtonPermissions = buttonPermissions == null ? null : buttonPermissions
+      window.localStorage.setItem('saas_tenant_button_permissions', JSON.stringify(state.tenantButtonPermissions))
     },
     // 更新租户套餐摘要，用于套餐变更后刷新全局展示。
     setTenantPlan(state, planName) {

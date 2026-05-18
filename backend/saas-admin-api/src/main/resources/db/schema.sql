@@ -109,7 +109,8 @@ CREATE TABLE billing_subscription (
   plan_code VARCHAR(32) NOT NULL COMMENT '套餐编码',
   status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
   source VARCHAR(32) NOT NULL COMMENT '开通来源',
-  started_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '开始时间'
+  started_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '开始时间',
+  expires_at DATETIME NULL COMMENT '正式到期时间，历史数据为空时由服务端按 started_at 加 30 天过渡判断'
 ) COMMENT='企业订阅表';
 
 CREATE TABLE billing_order (

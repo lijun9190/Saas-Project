@@ -17,7 +17,7 @@
         />
         <el-button type="primary" icon="el-icon-search" @click="searchCustomers">搜索</el-button>
         <el-button type="primary" plain icon="el-icon-plus" @click="openCreateDialog">新增客户</el-button>
-        <el-button :loading="exporting" @click="exportCustomers">导出客户</el-button>
+        <el-button v-if="canUseTenantButton('crm.customer.export')" :loading="exporting" @click="exportCustomers">导出客户</el-button>
       </div>
     </div>
     <el-table :data="customers" stripe v-loading="loading">
@@ -80,6 +80,7 @@ import {
   fetchTenantCustomersPage,
   updateTenantCustomer
 } from '../api/tenant'
+import buttonPermissionHelper from '../utils/buttonPermissions'
 
 export default {
   name: 'TenantCustomers',
@@ -116,6 +117,14 @@ export default {
     await this.loadCustomers()
   },
   methods: {
+    // 按服务端按钮权限摘要控制导出入口，导出权益和租户边界仍以后端校验为准。
+    canUseTenantButton(buttonCode) {
+      return buttonPermissionHelper.canUseButton(
+        this.$store.state.tenantButtonPermissions,
+        buttonCode,
+        this.$store.state.tenantPermissions
+      )
+    },
     // 加载当前租户客户分页列表，关键词由后端在当前租户范围内匹配客户名称和联系人。
     async loadCustomers() {
       this.loading = true

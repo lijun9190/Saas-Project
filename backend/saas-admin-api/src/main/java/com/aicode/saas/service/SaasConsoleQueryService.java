@@ -459,6 +459,24 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 导出当前租户线索列表，导出前复用套餐导出权益，查询条件只使用服务端登录态租户编号。
+     */
+    public Map<String, Object> exportTenantLeads(Long tenantId, Long actorUserId) {
+        ensureExportFeatureEnabled(tenantId);
+        LeadMapper leadMapper = requireLeadMapper();
+        List<Lead> leads = leadMapper.selectList(tenantScope(tenantId).leadQuery()
+                .orderByDesc("created_at"));
+        String content = leadExportCsv(leads);
+        writeTenantAuditLog(tenantId, actorUserId, "lead.exported",
+                "导出线索 " + leads.size() + " 条");
+        return row(
+                "filename", "leads-" + tenantId + ".csv",
+                "content", content,
+                "count", leads.size()
+        );
+    }
+
+    /**
      * 新增租户线索，真实 Mapper 可用时写入 crm_lead，租户与负责人都来自服务端登录态。
      */
     public Map<String, Object> createTenantLead(Long tenantId, Long actorUserId, Map<String, Object> body) {
@@ -795,6 +813,22 @@ public class SaasConsoleQueryService {
                     .append(csvValue(customer.getContactName())).append(',')
                     .append(csvValue(customer.getOwnerUserId())).append(',')
                     .append(csvValue(customer.getSourceLeadId())).append('\n');
+        }
+        return content.toString();
+    }
+
+    /**
+     * 生成线索导出 CSV，只包含 CRM 线索基础字段，避免输出账号、Token 等敏感信息。
+     */
+    private String leadExportCsv(List<Lead> leads) {
+        StringBuilder content = new StringBuilder("线索ID,线索名称,来源,负责人ID,状态,转化客户ID\n");
+        for (Lead lead : leads) {
+            content.append(csvValue(lead.getId())).append(',')
+                    .append(csvValue(lead.getName())).append(',')
+                    .append(csvValue(lead.getSource())).append(',')
+                    .append(csvValue(lead.getOwnerUserId())).append(',')
+                    .append(csvValue(lead.getStatus())).append(',')
+                    .append(csvValue(lead.getConvertedCustomerId())).append('\n');
         }
         return content.toString();
     }
@@ -1318,7 +1352,7 @@ public class SaasConsoleQueryService {
     }
 
     /**
-     * 支付成功后激活租户订阅，已有订阅则更新套餐，暂无订阅则创建新记录。
+     * 支付成功后续费租户订阅，已有订阅按当前到期时间或当前时间延长 30 天，暂无订阅则创建新记录。
      */
     private Subscription activateSubscription(SubscriptionMapper subscriptionMapper, Long tenantId, String planCode) {
         Subscription subscription = subscriptionMapper.selectOne(tenantScope(tenantId).subscriptionQuery());
@@ -1327,7 +1361,8 @@ public class SaasConsoleQueryService {
             subscriptionMapper.insert(subscription);
             return subscription;
         }
-        subscription.activate(planCode, "payment");
+        // 支付成功只在订单首次进入 paid 时调用；重复 paid 回调会走只读路径，避免幂等场景重复续期。
+        subscription.renewByPayment(planCode);
         subscriptionMapper.updateById(subscription);
         return subscription;
     }
@@ -1352,7 +1387,8 @@ public class SaasConsoleQueryService {
                 "tenantId", subscription.getTenantId(),
                 "planCode", subscription.getPlanCode(),
                 "status", subscription.getStatus(),
-                "source", subscription.getSource()
+                "source", subscription.getSource(),
+                "expiresAt", subscription.getExpiresAt()
         );
     }
 
@@ -1548,7 +1584,8 @@ public class SaasConsoleQueryService {
                 "planCode", subscription.getPlanCode(),
                 "planName", plan == null ? "套餐-" + subscription.getPlanCode() : plan.getName(),
                 "status", subscription.getStatus(),
-                "source", subscription.getSource()
+                "source", subscription.getSource(),
+                "expiresAt", subscription.getExpiresAt()
         );
     }
 

@@ -274,6 +274,77 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证线索导出会复用套餐导出权益，按当前租户边界生成 CSV 并写入审计日志。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldExportTenantLeadsWhenPlanAllowsExport() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        PlanEntitlementService entitlementService = mock(PlanEntitlementService.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<PlanEntitlementService> entitlementServiceProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(entitlementServiceProvider.getIfAvailable()).thenReturn(entitlementService);
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Lead(301L, 88L, "未来线索", "官网表单", 10L),
+                new Lead(302L, 88L, "北辰线索", "展会", 11L)
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
+                missingProvider(), auditLogMapperProvider, missingProvider(), entitlementServiceProvider);
+
+        Map<String, Object> exportResult = service.exportTenantLeads(88L, 10L);
+
+        assertEquals("leads-88.csv", exportResult.get("filename"));
+        assertEquals(2, exportResult.get("count"));
+        String content = String.valueOf(exportResult.get("content"));
+        assertTrue(content.contains("线索ID,线索名称,来源,负责人ID,状态,转化客户ID"));
+        assertTrue(content.contains("301,未来线索,官网表单,10,new,"));
+        assertTrue(content.contains("302,北辰线索,展会,11,new,"));
+        verify(entitlementService).ensureFeatureEnabled(88L, "export");
+        ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(leadMapper).selectList(queryCaptor.capture());
+        assertTrue(queryCaptor.getValue().getSqlSegment().contains("tenant_id"));
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(88L, auditLog.getTenantId());
+        assertEquals(10L, auditLog.getActorUserId());
+        assertEquals("lead.exported", auditLog.getAction());
+        assertEquals("导出线索 2 条", auditLog.getDetail());
+    }
+
+    /**
+     * 验证套餐未开通导出时会直接拒绝线索导出，不继续读取线索列表。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectLeadExportWhenPlanDisablesExport() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        PlanEntitlementService entitlementService = mock(PlanEntitlementService.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<PlanEntitlementService> entitlementServiceProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(entitlementServiceProvider.getIfAvailable()).thenReturn(entitlementService);
+        doThrow(new IllegalStateException("当前套餐未开通该功能"))
+                .when(entitlementService).ensureFeatureEnabled(88L, "export");
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
+                missingProvider(), missingProvider(), missingProvider(), entitlementServiceProvider);
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> service.exportTenantLeads(88L, 10L));
+
+        assertEquals("当前套餐未开通该功能", exception.getMessage());
+        verify(leadMapper, never()).selectList(any(QueryWrapper.class));
+    }
+
+    /**
      * 验证客户分页查询会保留租户隔离和关键字搜索，并返回分页元数据。
      */
     @Test
@@ -1489,6 +1560,81 @@ class SaasConsoleQueryServiceTest {
         assertEquals("paid", callbackRecord.getCallbackStatus());
         assertEquals("tenant_mock_success", callbackRecord.getRawSource());
         assertEquals("state_changed", callbackRecord.getHandledResult());
+    }
+
+    /**
+     * 验证支付成功更新已有订阅时会从当前 expires_at 往后续 30 天，避免未到期续费损失剩余天数。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldExtendSubscriptionFromCurrentExpiresAtWhenPaidBeforeExpiry() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PaymentCallbackRecordMapper paymentCallbackRecordMapper = mock(PaymentCallbackRecordMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        Order order = new Order(507L, 88L, "SO-RENEW-ACTIVE", "professional", "wechat", 29900);
+        Subscription subscription = new Subscription(602L, 88L, "basic", "payment");
+        LocalDateTime currentExpiresAt = LocalDateTime.now().plusDays(8);
+        ReflectionTestUtils.setField(subscription, "expiresAt", currentExpiresAt);
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(orderMapper.selectOne(any(QueryWrapper.class))).thenReturn(order);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(subscription);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, orderMapperProvider, missingProvider());
+        ReflectionTestUtils.setField(service, "paymentCallbackRecordMapper", paymentCallbackRecordMapper);
+
+        Map<String, Object> result = service.markTenantOrderPaid(88L, 10L, "SO-RENEW-ACTIVE", map(
+                "providerTradeNo", "wx-renew-active"
+        ));
+
+        assertEquals("paid", result.get("status"));
+        assertEquals(currentExpiresAt.plusDays(30), subscription.getExpiresAt());
+        verify(subscriptionMapper).updateById(subscription);
+    }
+
+    /**
+     * 验证已过期或缺少 expires_at 的订阅从当前时间续 30 天，兼容历史旧数据平滑迁移。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldExtendSubscriptionFromNowWhenExpiresAtIsMissingOrExpired() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PaymentCallbackRecordMapper paymentCallbackRecordMapper = mock(PaymentCallbackRecordMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        Order order = new Order(508L, 88L, "SO-RENEW-MISSING", "professional", "wechat", 29900);
+        Subscription subscription = new Subscription(603L, 88L, "basic", "payment");
+        ReflectionTestUtils.setField(subscription, "expiresAt", null);
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(orderMapper.selectOne(any(QueryWrapper.class))).thenReturn(order);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(subscription);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, orderMapperProvider, missingProvider());
+        ReflectionTestUtils.setField(service, "paymentCallbackRecordMapper", paymentCallbackRecordMapper);
+        LocalDateTime beforePayment = LocalDateTime.now();
+
+        Map<String, Object> result = service.markTenantOrderPaid(88L, 10L, "SO-RENEW-MISSING", map(
+                "providerTradeNo", "wx-renew-missing"
+        ));
+
+        assertEquals("paid", result.get("status"));
+        assertTrue(!subscription.getExpiresAt().isBefore(beforePayment.plusDays(30)));
+        assertTrue(!subscription.getExpiresAt().isAfter(LocalDateTime.now().plusDays(30).plusSeconds(1)));
+        verify(subscriptionMapper).updateById(subscription);
     }
 
     /**
