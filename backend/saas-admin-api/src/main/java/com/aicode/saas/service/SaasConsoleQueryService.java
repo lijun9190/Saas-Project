@@ -918,6 +918,35 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 平台手动调整租户订阅，真实写入订阅表并记录租户审计，便于运营处理线下续费或补偿开通。
+     */
+    public Map<String, Object> manualAdjustTenantSubscription(Long actorUserId, Long tenantId, Map<String, Object> body) {
+        String planCode = stringValue(body.get("planCode"), "套餐编码不能为空");
+        String reason = stringValue(body.get("reason"), "手动调整原因不能为空");
+        TenantMapper tenantMapper = requireTenantMapper();
+        if (tenantMapper.selectById(tenantId) == null) {
+            throw new IllegalArgumentException("租户不存在");
+        }
+        PlanMapper planMapper = requirePlanMapper();
+        if (planMapper.selectById(planCode) == null) {
+            throw new IllegalArgumentException("套餐不存在");
+        }
+        SubscriptionMapper subscriptionMapper = requireSubscriptionMapper();
+        Subscription subscription = subscriptionMapper.selectOne(new QueryWrapper<Subscription>()
+                .eq("tenant_id", tenantId));
+        if (subscription == null) {
+            subscription = new Subscription(null, tenantId, planCode, "manual");
+            subscriptionMapper.insert(subscription);
+        } else {
+            subscription.activate(planCode, "manual");
+            subscriptionMapper.updateById(subscription);
+        }
+        writeTenantAuditLog(tenantId, actorUserId, "subscription.manual_adjusted",
+                "平台手动调整租户 " + tenantId + " 套餐为 " + planCode + "，原因=" + reason);
+        return subscriptionRow(subscription);
+    }
+
+    /**
      * 创建租户套餐订单，真实 Mapper 可用时写入 billing_order，金额始终来自服务端套餐配置。
      */
     public Map<String, Object> createTenantOrder(Long tenantId, Map<String, Object> body) {

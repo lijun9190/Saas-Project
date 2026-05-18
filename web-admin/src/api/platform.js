@@ -15,6 +15,11 @@ export function createPlatformTenant(data) {
   return request.post('/api/platform/tenants', data)
 }
 
+// 平台手动调整租户订阅。
+export function manualAdjustTenantSubscription(tenantId, data) {
+  return request.post(`/api/platform/tenants/${tenantId}/subscriptions/manual`, data)
+}
+
 // 查询平台用户列表。
 export function fetchPlatformUsers(params = {}) {
   return request.get('/api/platform/users', { params })

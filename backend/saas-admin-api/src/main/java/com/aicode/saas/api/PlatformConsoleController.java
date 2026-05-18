@@ -14,7 +14,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -130,14 +129,11 @@ public class PlatformConsoleController {
      * 平台手动开通或调整租户订阅，必须填写原因以满足审计要求。
      */
     @PostMapping("/tenants/{tenantId}/subscriptions/manual")
-    public ApiResponse<Map<String, Object>> manualSubscription(@PathVariable Long tenantId, @RequestBody Map<String, Object> body) {
-        if (body.get("reason") == null || String.valueOf(body.get("reason")).trim().isEmpty()) {
-            throw new IllegalArgumentException("手动调整原因不能为空");
-        }
-        Map<String, Object> data = new LinkedHashMap<>(body);
-        data.put("tenantId", tenantId);
-        data.put("status", "active");
-        return ApiResponse.success(data);
+    public ApiResponse<Map<String, Object>> manualSubscription(Authentication authentication,
+                                                               @PathVariable Long tenantId,
+                                                               @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.manualAdjustTenantSubscription(CurrentUser.userId(authentication),
+                tenantId, body));
     }
 
     /**

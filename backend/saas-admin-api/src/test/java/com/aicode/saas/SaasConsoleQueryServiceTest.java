@@ -148,6 +148,54 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台手动调整租户订阅会真实更新 billing_subscription，并写入租户审计日志。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldManuallyAdjustTenantSubscriptionAndWriteAuditLog() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        Subscription subscription = new Subscription(601L, 88L, "basic", "payment");
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "真实企业"));
+        when(planMapper.selectById("professional")).thenReturn(new Plan("professional", "专业版",
+                29900, 100, 5000, true, true));
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(subscription);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                tenantMapperProvider, missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> result = service.manualAdjustTenantSubscription(2L, 88L, map(
+                "planCode", "professional",
+                "reason", "客户线下续费"
+        ));
+
+        assertEquals(601L, result.get("subscriptionId"));
+        assertEquals(88L, result.get("tenantId"));
+        assertEquals("professional", result.get("planCode"));
+        assertEquals("active", result.get("status"));
+        assertEquals("manual", result.get("source"));
+        verify(subscriptionMapper).updateById(subscription);
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(88L, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("subscription.manual_adjusted", auditLog.getAction());
+        assertEquals("平台手动调整租户 88 套餐为 professional，原因=客户线下续费", auditLog.getDetail());
+    }
+
+    /**
      * 验证当前租户摘要在 Mapper 可用时从真实业务表聚合，避免工作台继续展示固定演示数据。
      */
     @Test

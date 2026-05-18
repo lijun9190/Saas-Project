@@ -464,6 +464,40 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台手动调整租户订阅会写入真实订阅表，并记录手动调整原因。
+     */
+    @Test
+    void shouldManuallyAdjustTenantSubscriptionAndWriteAuditLog() throws Exception {
+        String token = login("platform-admin@example.com");
+        Subscription subscription = new Subscription(601L, 88L, "basic", "payment");
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "真实企业"));
+        when(planMapper.selectById("professional")).thenReturn(new Plan("professional", "专业版",
+                29900, 100, 5000, true, true));
+        when(subscriptionMapper.selectOne(any())).thenReturn(subscription);
+
+        mockMvc.perform(post("/api/platform/tenants/88/subscriptions/manual")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"planCode\":\"professional\",\"reason\":\"客户线下续费\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.subscriptionId").value(601))
+                .andExpect(jsonPath("$.data.tenantId").value(88))
+                .andExpect(jsonPath("$.data.planCode").value("professional"))
+                .andExpect(jsonPath("$.data.status").value("active"))
+                .andExpect(jsonPath("$.data.source").value("manual"));
+
+        verify(subscriptionMapper).updateById(any(Subscription.class));
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertEquals(88L, auditLog.getTenantId());
+        Assertions.assertEquals(2L, auditLog.getActorUserId());
+        Assertions.assertEquals("subscription.manual_adjusted", auditLog.getAction());
+    }
+
+    /**
      * 验证租户邀请成员时会按当前登录租户真实写入成员关系，并忽略前端伪造的 tenantId。
      */
     @Test
