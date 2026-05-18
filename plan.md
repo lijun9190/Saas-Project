@@ -117,6 +117,9 @@
 - 租户前端侧边栏已接入服务端权限摘要，按权限编码进行菜单级软过滤。
 - 服务端已对企业资料维护、成员管理、CRM 写操作、客户导出、套餐订单创建和订单支付模拟接入 RBAC 权限断言。
 - 无权限访问关键租户操作时会返回统一 403 JSON 响应，避免只依赖前端菜单隐藏。
+- 已将 `crm.manage` 拆分出 `crm.lead.manage`、`crm.customer.manage`、`crm.follow.manage`、`crm.assignment.manage` 等细粒度权限。
+- 新初始化数据中普通成员仅拥有基础 CRM 写作权限，不再默认拥有线索分配权限；旧库仍通过 `crm.manage` 兼容覆盖细粒度权限。
+- 前端租户 CRM 菜单已改为按线索、客户细粒度权限展示，并兼容旧权限摘要。
 
 未完成：
 
@@ -128,7 +131,7 @@
 下一步：
 
 - 增加租户侧按钮权限和数据权限校验。
-- 继续拆分 `crm.manage` 为线索、客户、跟进、分配等更细粒度权限。
+- 继续把前端按钮级控制接入细粒度权限。
 - 补齐 RBAC 变更审计，并推进平台侧角色权限维护入口。
 
 ## 4. 多租户数据隔离
@@ -316,9 +319,9 @@
 - 用户已明确说明前后端由用户手动启动，后续默认不主动启动服务。
 - 本轮未启动后端和前端服务，未做真实 MySQL 联调。
 
-## 本轮迭代总结：CRM 写操作权限断言
+## 本轮迭代总结：CRM 细粒度权限拆分
 
-当前整体完成度：约 90%
+当前整体完成度：约 91%
 
 1. 用户账号：72%
    - 本轮未调整注册、登录和平台用户管理主流程；权限摘要继续复用服务端登录角色，避免前端伪造权限范围。
@@ -328,17 +331,17 @@
    - 本轮未调整企业资料、多企业切换和停用申诉流程；租户权限接口继续从服务端租户上下文读取当前企业角色。
    - 下一步：停用企业续费/申诉入口、平台处置指引、多企业切换和状态原因历史记录。
 
-3. 成员与权限：61%
-   - CRM 线索新增、编辑、删除、跟进写入、分配、转化，以及客户新增、编辑、删除已接入服务端 `crm.manage` 权限断言。
-   - 下一步：补齐按钮权限、数据权限、平台授权维护入口和 RBAC 变更审计，并继续拆分更细粒度 CRM 权限。
+3. 成员与权限：63%
+   - CRM 权限从 `crm.manage` 拆分出线索、客户、跟进和分配权限；普通成员默认不再拥有线索分配权限，旧库 `crm.manage` 仍兼容覆盖新细粒度权限。
+   - 下一步：补齐按钮权限、数据权限、平台授权维护入口和 RBAC 变更审计。
 
 4. 多租户数据隔离：61%
    - 关键租户操作现在同时依赖服务端租户上下文和角色权限断言，不信任前端菜单隐藏或传入角色。
    - 下一步：覆盖剩余租户查询，增加真实数据库越权测试，评估 MyBatis-Plus 全局租户拦截。
 
 5. 核心 CRM 业务：64%
-   - 本轮未调整 CRM 字段、联系人、导入导出能力；CRM 写接口已增加服务端角色权限边界。
-   - 下一步：联系人、导入、线索导出、更多跟进协作能力，以及线索/客户/跟进的细粒度权限。
+   - 本轮未调整 CRM 字段、联系人、导入导出能力；线索、客户、跟进和分配已具备更清晰的权限边界。
+   - 下一步：联系人、导入、线索导出、更多跟进协作能力，以及前端按钮级权限展示。
 
 6. 套餐权益：60%
    - 本轮未调整 `PlanEntitlementService`、套餐容量和功能开关规则。
@@ -354,8 +357,9 @@
 
 验证情况：
 
-- 已新增 `SaasApiSecurityTest#shouldRejectTenantViewerFromCreatingLead`、`shouldRejectTenantViewerFromAssigningLead` 和 `shouldRejectTenantViewerFromUpdatingCustomer`。
-- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasApiSecurityTest#shouldRejectTenantViewerFromCreatingLead+shouldRejectTenantViewerFromAssigningLead+shouldRejectTenantViewerFromUpdatingCustomer" test`，目标 3 个测试通过。
-- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api test`，后端 168 个测试全部通过。
-- 本轮未修改前端代码，未重复执行 `npm run build`。
-- 本轮按项目规则未启动或重启后端、前端服务；本轮未做真实 MySQL 联调，用户手动启动后可重点验证无 CRM 权限角色直接调用 CRM 写接口会被服务端拒绝。
+- 已新增/更新 `RbacPermissionServiceTest`、`DatabaseSchemaTest#shouldSeedBuiltInRbacRolesAndPermissions`、`SaasApiSecurityTest#shouldRejectTenantMemberFromAssigningLead` 等权限测试。
+- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=RbacPermissionServiceTest,DatabaseSchemaTest#shouldSeedBuiltInRbacRolesAndPermissions,SaasApiSecurityTest#shouldRejectTenantViewerFromCreatingLead+shouldRejectTenantViewerFromAssigningLead+shouldRejectTenantMemberFromAssigningLead+shouldRejectTenantViewerFromUpdatingCustomer" test`，目标 8 个测试通过。
+- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api test`，后端 170 个测试全部通过。
+- 已执行 `npm run build`，前端生产构建通过。
+- 构建存在 Vue CLI/webpack 默认包体积 warning：`chunk-vendors` 约 949 KiB，需后续通过路由懒加载等方式优化。
+- 本轮按项目规则未启动或重启后端、前端服务；本轮未做真实 MySQL 联调，用户手动启动后可重点验证普通成员不可分配线索、CRM 菜单按细粒度权限展示，以及旧 `crm.manage` 权限仍能兼容。

@@ -37,8 +37,35 @@ class RbacPermissionServiceTest {
         assertEquals("owner", data.get("roleCode"));
         List<String> permissions = (List<String>) data.get("permissions");
         assertTrue(permissions.contains("member.manage"));
+        assertTrue(permissions.contains("crm.lead.manage"));
+        assertTrue(permissions.contains("crm.customer.manage"));
+        assertTrue(permissions.contains("crm.follow.manage"));
+        assertTrue(permissions.contains("crm.assignment.manage"));
         assertTrue(permissions.contains("billing.manage"));
         assertTrue(permissions.contains("customer.export"));
+    }
+
+    /**
+     * 验证旧数据库只有 crm.manage 时，仍可覆盖新拆分出的 CRM 细粒度权限。
+     */
+    @Test
+    void shouldAllowLegacyCrmPermissionToCoverFineGrainedCrmPermissions() {
+        RolePermissionMapper rolePermissionMapper = mock(RolePermissionMapper.class);
+        PermissionMapper permissionMapper = mock(PermissionMapper.class);
+        ObjectProvider<RolePermissionMapper> rolePermissionProvider = mock(ObjectProvider.class);
+        ObjectProvider<PermissionMapper> permissionProvider = mock(ObjectProvider.class);
+        when(rolePermissionProvider.getIfAvailable()).thenReturn(rolePermissionMapper);
+        when(permissionProvider.getIfAvailable()).thenReturn(permissionMapper);
+        when(rolePermissionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new RolePermission(1L, "legacy_member", "tenant", "crm.manage")
+        ));
+        when(permissionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Permission(1L, "crm.manage", "CRM 管理", "CRM"));
+        RbacPermissionService service = new RbacPermissionService(rolePermissionProvider, permissionProvider);
+
+        service.requirePermission("tenant", "legacy_member", "crm.lead.manage");
+        service.requirePermission("tenant", "legacy_member", "crm.customer.manage");
+        service.requirePermission("tenant", "legacy_member", "crm.follow.manage");
     }
 
     /**

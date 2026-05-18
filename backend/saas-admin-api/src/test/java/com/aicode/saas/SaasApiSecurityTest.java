@@ -54,6 +54,7 @@ import static org.mockito.Mockito.when;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.blankOrNullString;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasItem;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -233,8 +234,9 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.roleScope").value("tenant"))
                 .andExpect(jsonPath("$.data.roleCode").value("owner"))
-                .andExpect(jsonPath("$.data.permissions[1]").value("member.manage"))
-                .andExpect(jsonPath("$.data.permissions[3]").value("billing.manage"));
+                .andExpect(jsonPath("$.data.permissions", hasItem("member.manage")))
+                .andExpect(jsonPath("$.data.permissions", hasItem("crm.lead.manage")))
+                .andExpect(jsonPath("$.data.permissions", hasItem("billing.manage")));
     }
 
     /**
@@ -301,6 +303,21 @@ class SaasApiSecurityTest {
     @Test
     void shouldRejectTenantViewerFromAssigningLead() throws Exception {
         String token = tenantToken("viewer");
+
+        mockMvc.perform(post("/api/tenant/crm/leads/301/assign")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"ownerUserId\":20}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+    }
+
+    /**
+     * 验证普通成员即使具备基础 CRM 权限，也不能执行线索分配。
+     */
+    @Test
+    void shouldRejectTenantMemberFromAssigningLead() throws Exception {
+        String token = tenantToken("member");
 
         mockMvc.perform(post("/api/tenant/crm/leads/301/assign")
                         .header("Authorization", "Bearer " + token)

@@ -32,10 +32,13 @@ public class RbacPermissionService {
         this.rolePermissionMapperProvider = rolePermissionMapperProvider;
         this.permissionMapperProvider = permissionMapperProvider;
         registerFallback("tenant", "owner", "tenant.profile.manage", "member.manage", "crm.manage",
+                "crm.lead.manage", "crm.customer.manage", "crm.follow.manage", "crm.assignment.manage",
                 "billing.manage", "customer.export", "dashboard.view");
         registerFallback("tenant", "admin", "tenant.profile.manage", "member.manage", "crm.manage",
+                "crm.lead.manage", "crm.customer.manage", "crm.follow.manage", "crm.assignment.manage",
                 "customer.export", "dashboard.view");
-        registerFallback("tenant", "member", "crm.manage", "dashboard.view");
+        registerFallback("tenant", "member", "crm.lead.manage", "crm.customer.manage",
+                "crm.follow.manage", "dashboard.view");
         registerFallback("platform", "platform_admin", "platform.tenant.manage", "platform.user.manage",
                 "platform.order.manage", "platform.plan.manage", "platform.audit.view");
         registerFallback("platform", "platform_operator", "platform.tenant.manage", "platform.order.manage",
@@ -72,9 +75,17 @@ public class RbacPermissionService {
      * 校验指定角色是否具备目标权限，关键租户操作必须在服务端完成最终权限判断。
      */
     public void requirePermission(String roleScope, String roleCode, String permissionCode) {
-        if (!permissionCodes(roleScope, roleCode).contains(permissionCode)) {
+        List<String> permissions = permissionCodes(roleScope, roleCode);
+        if (!permissions.contains(permissionCode) && !isCoveredByLegacyCrmPermission(permissionCode, permissions)) {
             throw new AccessDeniedException("当前角色无权执行该操作");
         }
+    }
+
+    /**
+     * 兼容已经初始化为粗粒度 CRM 权限的旧数据库，避免权限拆分后直接阻断既有角色。
+     */
+    private boolean isCoveredByLegacyCrmPermission(String permissionCode, List<String> permissions) {
+        return permissionCode != null && permissionCode.startsWith("crm.") && permissions.contains("crm.manage");
     }
 
     /**

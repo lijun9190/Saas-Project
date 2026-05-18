@@ -47,8 +47,8 @@ export default {
         { path: '/tenant/dashboard', label: '企业工作台', permission: 'dashboard.view' },
         { path: '/tenant/settings', label: '企业设置', permission: 'tenant.profile.manage' },
         { path: '/tenant/members', label: '成员管理', permission: 'member.manage' },
-        { path: '/tenant/crm/leads', label: '线索管理', permission: 'crm.manage' },
-        { path: '/tenant/crm/customers', label: '客户管理', permission: 'crm.manage' },
+        { path: '/tenant/crm/leads', label: '线索管理', permission: 'crm.lead.manage' },
+        { path: '/tenant/crm/customers', label: '客户管理', permission: 'crm.customer.manage' },
         { path: '/tenant/billing', label: '套餐订阅', permission: 'billing.manage' }
       ].filter(item => this.hasTenantPermission(item.permission))
     }
@@ -66,7 +66,11 @@ export default {
     // 判断前端是否展示租户菜单；空权限列表时保留菜单，避免接口短暂异常导致后台不可用。
     hasTenantPermission(permission) {
       const permissions = this.$store.state.tenantPermissions || []
-      return permissions.length === 0 || permissions.indexOf(permission) >= 0
+      return permissions.length === 0 || permissions.indexOf(permission) >= 0 || this.isCoveredByLegacyCrmPermission(permission, permissions)
+    },
+    // 兼容旧版本只返回 crm.manage 的权限摘要，避免权限拆分后隐藏已有 CRM 菜单。
+    isCoveredByLegacyCrmPermission(permission, permissions) {
+      return permission && permission.indexOf('crm.') === 0 && permissions.indexOf('crm.manage') >= 0
     },
     // 从服务端读取当前租户权限摘要，前端只使用权限编码做体验层过滤。
     async loadTenantPermissions() {

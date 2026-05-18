@@ -103,9 +103,13 @@ class DatabaseSchemaTest {
 
         assertTrue(dataSql.contains("('owner', '企业所有者', 'tenant', 1, 'active')"));
         assertTrue(dataSql.contains("('platform_admin', '平台管理员', 'platform', 1, 'active')"));
+        assertTrue(dataSql.contains("('crm.lead.manage', '线索管理', 'crm', 'active')"));
+        assertTrue(dataSql.contains("('crm.assignment.manage', '线索分配管理', 'crm', 'active')"));
         assertTrue(dataSql.contains("('billing.manage', '订阅账单管理', 'billing', 'active')"));
         assertTrue(dataSql.contains("('platform.audit.view', '平台审计查看', 'platform', 'active')"));
         assertTrue(dataSql.contains("('tenant', 'owner', 'billing.manage')"));
+        assertTrue(dataSql.contains("('tenant', 'admin', 'crm.assignment.manage')"));
+        assertTrue(dataSql.contains("('tenant', 'member', 'crm.follow.manage')"));
         assertTrue(dataSql.contains("('tenant', 'member', 'dashboard.view')"));
         assertTrue(dataSql.contains("('platform', 'platform_operator', 'platform.order.manage')"));
     }
