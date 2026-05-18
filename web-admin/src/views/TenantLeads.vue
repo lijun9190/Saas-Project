@@ -15,6 +15,18 @@
           @clear="searchLeads"
           @keyup.enter.native="searchLeads"
         />
+        <el-select
+          v-model="filters.status"
+          class="status-select"
+          clearable
+          placeholder="线索状态"
+          @change="searchLeads"
+          @clear="searchLeads"
+        >
+          <el-option label="新线索" value="new" />
+          <el-option label="跟进中" value="following" />
+          <el-option label="已转化" value="converted" />
+        </el-select>
         <el-button type="primary" icon="el-icon-search" @click="searchLeads">搜索</el-button>
         <el-button type="primary">新增线索</el-button>
       </div>
@@ -54,7 +66,8 @@ export default {
     return {
       leads: [],
       filters: {
-        keyword: ''
+        keyword: '',
+        status: ''
       },
       pagination: {
         page: 1,
@@ -68,13 +81,14 @@ export default {
     await this.loadLeads()
   },
   methods: {
-    // 加载当前用户可见线索，关键词由后端在当前租户范围内匹配线索名称和来源。
+    // 加载当前用户可见线索，关键词和状态由后端在当前租户范围内组合筛选。
     async loadLeads() {
       this.loading = true
       try {
         const keyword = this.filters.keyword.trim()
         const response = await fetchTenantLeadsPage({
           keyword: keyword || undefined,
+          status: this.filters.status || undefined,
           page: this.pagination.page,
           pageSize: this.pagination.pageSize
         })
@@ -118,6 +132,10 @@ export default {
   width: 240px;
 }
 
+.status-select {
+  width: 140px;
+}
+
 .pagination {
   margin-top: 16px;
   text-align: right;
@@ -130,6 +148,10 @@ export default {
   }
 
   .search-input {
+    width: 100%;
+  }
+
+  .status-select {
     width: 100%;
   }
 

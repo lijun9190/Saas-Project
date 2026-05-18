@@ -409,11 +409,11 @@ public class SaasConsoleQueryService {
     /**
      * 分页查询当前租户线索列表，分页查询仍必须携带 tenant_id 条件，避免翻页时扩大数据范围。
      */
-    public Map<String, Object> tenantLeadsPage(Long tenantId, String keyword, long page, long pageSize) {
+    public Map<String, Object> tenantLeadsPage(Long tenantId, String keyword, String status, long page, long pageSize) {
         LeadMapper leadMapper = requireLeadMapper();
         long normalizedPage = normalizePageNumber(page);
         long normalizedPageSize = normalizePageSize(pageSize);
-        QueryWrapper<Lead> query = tenantLeadQuery(tenantId, keyword).orderByDesc("created_at");
+        QueryWrapper<Lead> query = tenantLeadQuery(tenantId, keyword, status).orderByDesc("created_at");
         Page<Lead> pageResult = leadMapper.selectPage(new Page<Lead>(normalizedPage, normalizedPageSize), query);
         List<Map<String, Object>> records = new ArrayList<>();
         for (Lead lead : pageResult.getRecords()) {
@@ -742,11 +742,22 @@ public class SaasConsoleQueryService {
      * 构造线索查询条件，列表、分页等入口共用同一套租户隔离和关键字搜索语义。
      */
     private QueryWrapper<Lead> tenantLeadQuery(Long tenantId, String keyword) {
+        return tenantLeadQuery(tenantId, keyword, null);
+    }
+
+    /**
+     * 构造线索查询条件，状态筛选只能在当前租户边界内追加，避免筛选参数扩大数据范围。
+     */
+    private QueryWrapper<Lead> tenantLeadQuery(Long tenantId, String keyword, String status) {
         QueryWrapper<Lead> query = new QueryWrapper<Lead>().eq("tenant_id", tenantId);
         String normalizedKeyword = keyword == null ? "" : keyword.trim();
         if (!normalizedKeyword.isEmpty()) {
             // 搜索条件必须附着在当前租户条件之后，避免关键字查询扩大到其他企业线索。
             query.and(wrapper -> wrapper.like("name", normalizedKeyword).or().like("source", normalizedKeyword));
+        }
+        String normalizedStatus = normalizeLeadStatus(status);
+        if (normalizedStatus != null) {
+            query.eq("status", normalizedStatus);
         }
         return query;
     }
@@ -1803,6 +1814,20 @@ public class SaasConsoleQueryService {
             return false;
         }
         return String.valueOf(value).toLowerCase().contains(loweredKeyword);
+    }
+
+    /**
+     * 规范化线索状态筛选值，只允许查询系统已知状态，避免任意字段值污染查询语义。
+     */
+    private String normalizeLeadStatus(String value) {
+        String status = optionalString(value);
+        if (status == null) {
+            return null;
+        }
+        if ("new".equals(status) || "following".equals(status) || "converted".equals(status)) {
+            return status;
+        }
+        throw new IllegalArgumentException("线索状态只能是 new、following 或 converted");
     }
 
     /**

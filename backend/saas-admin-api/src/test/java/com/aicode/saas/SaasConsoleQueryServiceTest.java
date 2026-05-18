@@ -303,7 +303,7 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
-     * 验证线索分页查询会保留租户隔离和关键字搜索，并返回分页元数据。
+     * 验证线索分页查询会保留租户隔离、关键字搜索和状态筛选，并返回分页元数据。
      */
     @Test
     @SuppressWarnings("unchecked")
@@ -320,7 +320,7 @@ class SaasConsoleQueryServiceTest {
                 missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
                 missingProvider(), missingProvider(), missingProvider(), missingProvider());
 
-        Map<String, Object> result = service.tenantLeadsPage(88L, "官网", 2, 10);
+        Map<String, Object> result = service.tenantLeadsPage(88L, "官网", "following", 2, 10);
 
         assertEquals(2L, result.get("page"));
         assertEquals(10L, result.get("pageSize"));
@@ -334,6 +334,7 @@ class SaasConsoleQueryServiceTest {
         assertTrue(sqlSegment.contains("tenant_id"));
         assertTrue(sqlSegment.contains("name"));
         assertTrue(sqlSegment.contains("source"));
+        assertTrue(sqlSegment.contains("status"));
     }
 
     /**

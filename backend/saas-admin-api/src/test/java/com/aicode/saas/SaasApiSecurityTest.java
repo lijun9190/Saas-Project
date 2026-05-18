@@ -840,7 +840,7 @@ class SaasApiSecurityTest {
     }
 
     /**
-     * 验证线索分页接口按当前登录租户分页查询，并返回分页元数据。
+     * 验证线索分页接口按当前登录租户分页查询，支持状态筛选并返回分页元数据。
      */
     @Test
     void shouldPageTenantLeadsWithinCurrentTenant() throws Exception {
@@ -852,12 +852,14 @@ class SaasApiSecurityTest {
             String sqlSegment = ((QueryWrapper<Lead>) wrapper).getSqlSegment();
             return sqlSegment.contains("tenant_id")
                     && sqlSegment.contains("name")
-                    && sqlSegment.contains("source");
+                    && sqlSegment.contains("source")
+                    && sqlSegment.contains("status");
         }))).thenReturn(pageResult);
 
         mockMvc.perform(get("/api/tenant/crm/leads/page")
                         .param("tenantId", "999")
                         .param("keyword", "真实")
+                        .param("status", "following")
                         .param("page", "2")
                         .param("pageSize", "10")
                         .header("Authorization", "Bearer " + token))
@@ -870,6 +872,20 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.records[0].tenantId").value(1))
                 .andExpect(jsonPath("$.data.records[0].name").value("真实线索"))
                 .andExpect(jsonPath("$.data.records[0].source").value("官网表单"));
+    }
+
+    /**
+     * 验证线索状态筛选只接受系统已知状态，避免任意状态值污染查询语义。
+     */
+    @Test
+    void shouldRejectUnknownLeadStatusFilter() throws Exception {
+        String token = login("tenant-admin@example.com");
+
+        mockMvc.perform(get("/api/tenant/crm/leads/page")
+                        .param("status", "archived")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("线索状态只能是 new、following 或 converted"));
     }
 
     /**
