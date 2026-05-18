@@ -18,6 +18,10 @@ import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
+import com.aicode.saas.module.rbac.mapper.PermissionMapper;
+import com.aicode.saas.module.rbac.mapper.RolePermissionMapper;
+import com.aicode.saas.module.rbac.model.Permission;
+import com.aicode.saas.module.rbac.model.RolePermission;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
@@ -118,6 +122,12 @@ class SaasApiSecurityTest {
 
     @MockBean
     private LoginLogMapper loginLogMapper;
+
+    @MockBean
+    private RolePermissionMapper rolePermissionMapper;
+
+    @MockBean
+    private PermissionMapper permissionMapper;
 
     /**
      * 验证登录成功后返回 JWT，前端可用该凭证访问受保护接口。
@@ -252,6 +262,23 @@ class SaasApiSecurityTest {
                         .content("{\"email\":\"new-member@example.com\",\"roleCode\":\"member\"}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(403));
+    }
+
+    /**
+     * 验证普通成员不能绕过前端按钮隐藏直接启停用其他成员。
+     */
+    @Test
+    void shouldRejectTenantMemberFromUpdatingMemberStatus() throws Exception {
+        String token = tenantToken("member");
+
+        mockMvc.perform(patch("/api/tenant/members/701/status")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"status\":\"inactive\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+
+        verify(tenantMemberMapper, never()).updateById(any(TenantMember.class));
     }
 
     /**
@@ -1002,6 +1029,35 @@ class SaasApiSecurityTest {
         AuditLog auditLog = logs.get(logs.size() - 1);
         Assertions.assertEquals(1L, auditLog.getTenantId());
         Assertions.assertEquals(1L, auditLog.getActorUserId());
+        Assertions.assertEquals("member.status_changed", auditLog.getAction());
+        Assertions.assertEquals("成员 701 状态更新为 inactive", auditLog.getDetail());
+    }
+
+    /**
+     * 验证只拥有成员启停用按钮权限的角色可以执行状态调整，并继续保留成员状态审计语义。
+     */
+    @Test
+    void shouldAllowStatusButtonPermissionToUpdateTenantMemberStatusAndWriteAudit() throws Exception {
+        String token = tenantToken("status_operator");
+        stubTenantRolePermissions("status_operator", "member.status");
+        TenantMember member = new TenantMember(701L, 1L, 20L, "member");
+        when(tenantMemberMapper.selectOne(any())).thenReturn(member);
+        doAnswer(invocation -> 1).when(tenantMemberMapper).updateById(any(TenantMember.class));
+
+        mockMvc.perform(patch("/api/tenant/members/701/status")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"status\":\"inactive\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.status").value("inactive"));
+
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertEquals(1L, auditLog.getTenantId());
+        Assertions.assertEquals(10L, auditLog.getActorUserId());
         Assertions.assertEquals("member.status_changed", auditLog.getAction());
         Assertions.assertEquals("成员 701 状态更新为 inactive", auditLog.getDetail());
     }
@@ -2114,6 +2170,18 @@ class SaasApiSecurityTest {
      */
     private String tenantToken(String roleCode) {
         return jwtTokenService.createToken(new LoginUser(10L, 1L, "tenant-member@example.com", "tenant", roleCode));
+    }
+
+    /**
+     * 构造真实 RBAC 表返回值，用于验证按钮级权限直接驱动后端强拦截。
+     */
+    private void stubTenantRolePermissions(String roleCode, String permissionCode) {
+        when(rolePermissionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new RolePermission(1L, roleCode, "tenant", permissionCode)
+        ));
+        when(permissionMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Permission(1L, permissionCode, permissionCode, "member")
+        );
     }
 
     private void stubCustomerCapacity(Long tenantId, int customerLimit, Long customerUsage) {
