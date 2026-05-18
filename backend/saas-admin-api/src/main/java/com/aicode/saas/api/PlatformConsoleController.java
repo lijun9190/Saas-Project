@@ -49,6 +49,14 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 查询平台租户详情，供运营查看单个企业订阅、使用量和近期订单。
+     */
+    @GetMapping("/tenants/{tenantId}")
+    public ApiResponse<Map<String, Object>> tenantDetail(@PathVariable Long tenantId) {
+        return ApiResponse.success(queryService.platformTenantDetail(tenantId));
+    }
+
+    /**
      * 创建平台演示租户，后续会替换为写入 tenant、tenant_member 和 billing_subscription 表。
      */
     @PostMapping("/tenants")

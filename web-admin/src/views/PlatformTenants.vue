@@ -18,8 +18,9 @@
         </template>
       </el-table-column>
       <el-table-column prop="usage" label="客户使用量" />
-      <el-table-column label="操作" width="240">
+      <el-table-column label="操作" width="300">
         <template slot-scope="{ row }">
+          <el-button type="text" @click="openTenantDetail(row)">详情</el-button>
           <el-button type="text" @click="openManualSubscription(row)">调整套餐</el-button>
           <el-button
             v-if="row.status === 'active'"
@@ -41,6 +42,39 @@
         </template>
       </el-table-column>
     </el-table>
+
+    <el-dialog title="租户详情" :visible.sync="detailDialogVisible" width="720px">
+      <div v-loading="detailLoading">
+        <el-descriptions v-if="tenantDetail" :column="2" border size="small">
+          <el-descriptions-item label="企业名称">{{ tenantDetail.name }}</el-descriptions-item>
+          <el-descriptions-item label="状态">{{ statusText(tenantDetail.status) }}</el-descriptions-item>
+          <el-descriptions-item label="行业">{{ tenantDetail.industry || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="规模">{{ tenantDetail.companySize || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="联系人">{{ tenantDetail.contactName || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="联系邮箱">{{ tenantDetail.contactEmail || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="当前套餐">{{ tenantDetail.subscription.planName }}</el-descriptions-item>
+          <el-descriptions-item label="订阅来源">{{ tenantDetail.subscription.source }}</el-descriptions-item>
+          <el-descriptions-item label="成员数">{{ tenantDetail.memberCount }}</el-descriptions-item>
+          <el-descriptions-item label="客户容量">
+            {{ tenantDetail.customerUsage }} / {{ tenantDetail.customerLimit }}
+          </el-descriptions-item>
+          <el-descriptions-item label="线索数">{{ tenantDetail.leadCount }}</el-descriptions-item>
+          <el-descriptions-item label="地址">{{ tenantDetail.address || '-' }}</el-descriptions-item>
+        </el-descriptions>
+
+        <h3 class="detail-title">近期订单</h3>
+        <el-table :data="tenantDetail ? tenantDetail.recentOrders : []" size="small" empty-text="暂无订单">
+          <el-table-column prop="orderNo" label="订单号" min-width="140" />
+          <el-table-column prop="planName" label="套餐" />
+          <el-table-column prop="amountCent" label="金额（分）" width="100" />
+          <el-table-column prop="status" label="状态" width="90" />
+          <el-table-column prop="handlingStatus" label="处理状态" width="100" />
+        </el-table>
+      </div>
+      <span slot="footer">
+        <el-button @click="detailDialogVisible = false">关闭</el-button>
+      </span>
+    </el-dialog>
 
     <el-dialog title="手动调整套餐" :visible.sync="manualDialogVisible" width="520px">
       <el-form ref="manualForm" :model="manualForm" :rules="manualRules" label-width="100px">
@@ -79,6 +113,7 @@
 <script>
 import {
   createPlatformTenant,
+  fetchPlatformTenantDetail,
   fetchPlatformPlans,
   fetchPlatformTenants,
   manualAdjustTenantSubscription,
@@ -94,6 +129,9 @@ export default {
       loading: false,
       savingManual: false,
       statusLoading: {},
+      detailDialogVisible: false,
+      detailLoading: false,
+      tenantDetail: null,
       manualDialogVisible: false,
       manualForm: {
         tenantId: null,
@@ -159,6 +197,18 @@ export default {
     statusText(status) {
       return status === 'active' ? '启用中' : '已停用'
     },
+    // 打开租户详情弹窗，详情数据来自平台真实聚合接口，避免列表字段不足影响运营判断。
+    async openTenantDetail(row) {
+      this.detailDialogVisible = true
+      this.detailLoading = true
+      this.tenantDetail = null
+      try {
+        const response = await fetchPlatformTenantDetail(row.tenantId)
+        this.tenantDetail = response.data.data
+      } finally {
+        this.detailLoading = false
+      }
+    },
     // 打开手动调整弹窗，操作必须记录原因以便后续审计追踪。
     openManualSubscription(row) {
       this.manualForm = {
@@ -197,5 +247,10 @@ export default {
 <style scoped>
 .danger-action {
   color: #f56c6c;
+}
+
+.detail-title {
+  margin: 18px 0 10px;
+  font-size: 15px;
 }
 </style>

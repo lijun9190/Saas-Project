@@ -10,6 +10,11 @@ export function fetchPlatformTenants() {
   return request.get('/api/platform/tenants')
 }
 
+// 查询单个租户详情，供平台运营查看订阅、使用量和近期订单。
+export function fetchPlatformTenantDetail(tenantId) {
+  return request.get(`/api/platform/tenants/${tenantId}`)
+}
+
 // 创建平台演示租户。
 export function createPlatformTenant(data) {
   return request.post('/api/platform/tenants', data)

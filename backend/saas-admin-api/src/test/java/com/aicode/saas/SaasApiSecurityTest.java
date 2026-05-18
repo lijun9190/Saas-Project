@@ -335,6 +335,36 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台运营账号可以查看单个租户详情，详情聚合企业状态、订阅套餐和关键使用量。
+     */
+    @Test
+    void shouldAllowPlatformUserToViewTenantDetail() throws Exception {
+        String token = login("platform-admin@example.com");
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "真实企业"));
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(tenantMemberMapper.selectCount(any())).thenReturn(5L);
+        when(customerMapper.selectCount(any())).thenReturn(32L);
+        when(leadMapper.selectCount(any())).thenReturn(11L);
+        when(orderMapper.selectList(any())).thenReturn(Arrays.asList(
+                new Order(701L, 88L, "SO-REAL-701", "basic", "wechat", 9900)
+        ));
+
+        mockMvc.perform(get("/api/platform/tenants/88")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.tenantId").value(88))
+                .andExpect(jsonPath("$.data.name").value("真实企业"))
+                .andExpect(jsonPath("$.data.subscription.planCode").value("basic"))
+                .andExpect(jsonPath("$.data.subscription.planName").value("基础版"))
+                .andExpect(jsonPath("$.data.memberCount").value(5))
+                .andExpect(jsonPath("$.data.customerUsage").value(32))
+                .andExpect(jsonPath("$.data.leadCount").value(11))
+                .andExpect(jsonPath("$.data.recentOrders[0].orderNo").value("SO-REAL-701"));
+    }
+
+    /**
      * 验证已停用租户即使持有旧 Token，也不能继续访问租户后台接口。
      */
     @Test

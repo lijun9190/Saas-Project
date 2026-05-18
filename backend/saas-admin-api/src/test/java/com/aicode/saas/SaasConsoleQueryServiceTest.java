@@ -551,6 +551,91 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台租户详情会聚合企业、订阅、套餐、成员、客户、线索和近期订单，支撑运营查看单个企业状态。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldLoadPlatformTenantDetailFromMappersWhenAvailable() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        Tenant tenant = new Tenant(88L, "真实企业");
+        tenant.updateProfile("真实企业", "企业服务", "51-200人", "王经理",
+                "13800138000", "owner@example.com", "上海市浦东新区");
+        Order failedOrder = new Order(701L, 88L, "SO-FAIL-701", "basic", "wechat", 9900);
+        failedOrder.markFailed("wx-fail-701", "余额不足");
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(tenantMemberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(tenantMapper.selectById(88L)).thenReturn(tenant);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(601L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(tenantMemberMapper.selectCount(any(QueryWrapper.class))).thenReturn(5L);
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(32L);
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(11L);
+        when(orderMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(failedOrder));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                tenantMapperProvider, tenantMemberMapperProvider, subscriptionMapperProvider, customerMapperProvider,
+                leadMapperProvider, missingProvider(), missingProvider(), orderMapperProvider, missingProvider());
+
+        Map<String, Object> detail = service.platformTenantDetail(88L);
+
+        assertEquals(88L, detail.get("tenantId"));
+        assertEquals("真实企业", detail.get("name"));
+        assertEquals("企业服务", detail.get("industry"));
+        assertEquals("active", detail.get("status"));
+        assertEquals(5L, detail.get("memberCount"));
+        assertEquals(32L, detail.get("customerUsage"));
+        assertEquals(500, detail.get("customerLimit"));
+        assertEquals(11L, detail.get("leadCount"));
+        Map<String, Object> subscription = (Map<String, Object>) detail.get("subscription");
+        assertEquals(601L, subscription.get("subscriptionId"));
+        assertEquals("basic", subscription.get("planCode"));
+        assertEquals("基础版", subscription.get("planName"));
+        List<Map<String, Object>> recentOrders = (List<Map<String, Object>>) detail.get("recentOrders");
+        assertEquals(1, recentOrders.size());
+        assertEquals("SO-FAIL-701", recentOrders.get(0).get("orderNo"));
+        assertEquals("failed", recentOrders.get(0).get("status"));
+    }
+
+    /**
+     * 验证平台租户详情在企业不存在时返回清晰错误，避免平台页面展示空聚合数据。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectMissingPlatformTenantDetail() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(tenantMapper.selectById(404L)).thenReturn(null);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.platformTenantDetail(404L));
+
+        assertEquals("企业不存在", exception.getMessage());
+    }
+
+    /**
      * 验证平台租户状态只允许 active/inactive，避免写入未知企业状态。
      */
     @Test
