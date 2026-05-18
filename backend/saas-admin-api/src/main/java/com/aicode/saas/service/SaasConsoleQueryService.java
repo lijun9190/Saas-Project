@@ -128,6 +128,28 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 校验租户是否仍处于启用状态，租户后台所有入口都应在读取业务数据前调用该守卫。
+     */
+    public void ensureTenantActive(Long tenantId) {
+        TenantMapper tenantMapper = tenantMapperProvider.getIfAvailable();
+        if (tenantMapper == null) {
+            return;
+        }
+        Tenant tenant;
+        try {
+            tenant = tenantMapper.selectById(tenantId);
+        } catch (RuntimeException ex) {
+            // 租户状态守卫不能破坏无数据库或表结构未初始化时的演示兜底路径。
+            log.warn("租户状态校验失败，已跳过停用拦截: tenantId={}, errorType={}, message={}",
+                    tenantId, ex.getClass().getSimpleName(), ex.getMessage());
+            return;
+        }
+        if (tenant != null && !"active".equals(tenant.getStatus())) {
+            throw new IllegalStateException("企业已停用，请联系平台运营");
+        }
+    }
+
+    /**
      * 查询当前租户看板摘要，经营看板属于套餐功能，读取摘要前必须先校验功能开关。
      */
     public Map<String, Object> tenantDashboard(Long tenantId) {

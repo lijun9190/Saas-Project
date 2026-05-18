@@ -4,6 +4,8 @@ import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
+import com.aicode.saas.module.tenant.mapper.TenantMapper;
+import com.aicode.saas.module.tenant.model.Tenant;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.security.SecurityUserRecord;
@@ -149,6 +151,46 @@ class SecurityUsersTest {
                 () -> securityUsers.login("real-user@example.com", "12345678"));
 
         assertEquals("账号或密码错误", exception.getMessage());
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals("auth.login_failed", auditLog.getAction());
+        assertEquals("登录失败，账号=r***@example.com", auditLog.getDetail());
+    }
+
+    /**
+     * 验证真实租户已被平台停用时，租户成员即使账号和成员关系有效也不能登录。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectLoginWhenPersistedTenantIsInactive() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> memberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        UserAccount account = new UserAccount(10L, "真实用户", "real-user@example.com", passwordEncoder.encode("12345678"));
+        TenantMember member = new TenantMember(20L, 99L, 10L, "admin");
+        Tenant tenant = new Tenant(99L, "停用企业");
+        tenant.changeStatus("inactive");
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(memberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(member);
+        when(tenantMapper.selectById(99L)).thenReturn(tenant);
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, memberMapperProvider,
+                auditLogMapperProvider, tenantMapperProvider);
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> securityUsers.login("real-user@example.com", "12345678"));
+
+        assertEquals("企业已停用，请联系平台运营", exception.getMessage());
         ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
         verify(auditLogMapper).insert(auditLogCaptor.capture());
         AuditLog auditLog = auditLogCaptor.getValue();

@@ -247,8 +247,6 @@ class SaasApiSecurityTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(400))
                 .andExpect(jsonPath("$.message").value("当前套餐未开通该功能"));
-
-        verify(tenantMapper, never()).selectById(1L);
     }
 
     /**
@@ -334,6 +332,23 @@ class SaasApiSecurityTest {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0));
+    }
+
+    /**
+     * 验证已停用租户即使持有旧 Token，也不能继续访问租户后台接口。
+     */
+    @Test
+    void shouldRejectTenantApiWhenTenantIsInactive() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Tenant tenant = new Tenant(1L, "停用企业");
+        tenant.changeStatus("inactive");
+        when(tenantMapper.selectById(1L)).thenReturn(tenant);
+
+        mockMvc.perform(get("/api/tenant/current")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("企业已停用，请联系平台运营"));
     }
 
     /**

@@ -34,11 +34,20 @@ public class TenantConsoleController {
     }
 
     /**
+     * 解析租户登录上下文并校验企业仍处于启用状态，避免停用租户持旧 Token 继续访问后台。
+     */
+    private TenantContext tenantContext(Authentication authentication) {
+        TenantContext context = TenantContext.from(authentication);
+        queryService.ensureTenantActive(context.getTenantId());
+        return context;
+    }
+
+    /**
      * 查询当前租户摘要，供工作台展示套餐和使用量。
      */
     @GetMapping("/current")
     public ApiResponse<Map<String, Object>> current(Authentication authentication) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.currentTenant(context.getTenantId()));
     }
 
@@ -47,7 +56,7 @@ public class TenantConsoleController {
      */
     @GetMapping("/dashboard")
     public ApiResponse<Map<String, Object>> dashboard(Authentication authentication) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.tenantDashboard(context.getTenantId()));
     }
 
@@ -57,7 +66,7 @@ public class TenantConsoleController {
     @PatchMapping("/current")
     public ApiResponse<Map<String, Object>> updateCurrent(Authentication authentication,
                                                           @RequestBody Map<String, Object> body) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.updateCurrentTenantProfile(context.getTenantId(),
                 context.getUserId(), body));
     }
@@ -67,7 +76,7 @@ public class TenantConsoleController {
      */
     @GetMapping("/members")
     public ApiResponse<List<Map<String, Object>>> members(Authentication authentication) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.tenantMembers(context.getTenantId()));
     }
 
@@ -76,7 +85,7 @@ public class TenantConsoleController {
      */
     @PostMapping("/members")
     public ApiResponse<Map<String, Object>> inviteMember(Authentication authentication, @RequestBody Map<String, Object> body) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.inviteTenantMember(context.getTenantId(),
                 context.getUserId(), body));
     }
@@ -88,7 +97,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> updateMemberStatus(Authentication authentication,
                                                                @PathVariable Long memberId,
                                                                @RequestBody Map<String, Object> body) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.updateTenantMemberStatus(context.getTenantId(),
                 context.getUserId(), memberId, body));
     }
@@ -100,7 +109,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> updateMemberRole(Authentication authentication,
                                                              @PathVariable Long memberId,
                                                              @RequestBody Map<String, Object> body) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.updateTenantMemberRole(context.getTenantId(),
                 context.getUserId(), memberId, body));
     }
@@ -111,7 +120,7 @@ public class TenantConsoleController {
     @GetMapping("/crm/leads")
     public ApiResponse<List<Map<String, Object>>> leads(Authentication authentication,
                                                         @RequestParam(required = false) String keyword) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.tenantLeads(context.getTenantId(), keyword));
     }
 
@@ -126,7 +135,7 @@ public class TenantConsoleController {
                                                       @RequestParam(required = false) Long ownerUserId,
                                                       @RequestParam(defaultValue = "1") long page,
                                                       @RequestParam(defaultValue = "10") long pageSize) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.tenantLeadsPage(context.getTenantId(),
                 keyword, status, source, ownerUserId, page, pageSize));
     }
@@ -136,7 +145,7 @@ public class TenantConsoleController {
      */
     @PostMapping("/crm/leads")
     public ApiResponse<Map<String, Object>> createLead(Authentication authentication, @RequestBody Map<String, Object> body) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.createTenantLead(context.getTenantId(),
                 context.getUserId(), body));
     }
@@ -148,7 +157,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> updateLead(Authentication authentication,
                                                        @PathVariable Long leadId,
                                                        @RequestBody Map<String, Object> body) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.updateTenantLead(context.getTenantId(),
                 context.getUserId(), leadId, body));
     }
@@ -158,7 +167,7 @@ public class TenantConsoleController {
      */
     @DeleteMapping("/crm/leads/{leadId}")
     public ApiResponse<Map<String, Object>> deleteLead(Authentication authentication, @PathVariable Long leadId) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.deleteTenantLead(context.getTenantId(),
                 context.getUserId(), leadId));
     }
@@ -169,7 +178,7 @@ public class TenantConsoleController {
     @GetMapping("/crm/leads/{leadId}/follow-records")
     public ApiResponse<List<Map<String, Object>>> leadFollowRecords(Authentication authentication,
                                                                     @PathVariable Long leadId) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.tenantLeadFollowRecords(context.getTenantId(), leadId));
     }
 
@@ -180,7 +189,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> createLeadFollowRecord(Authentication authentication,
                                                                    @PathVariable Long leadId,
                                                                    @RequestBody Map<String, Object> body) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.createTenantLeadFollowRecord(context.getTenantId(),
                 context.getUserId(), leadId, body));
     }
@@ -190,7 +199,7 @@ public class TenantConsoleController {
      */
     @PostMapping("/crm/leads/{leadId}/assign")
     public ApiResponse<Map<String, Object>> assignLead(Authentication authentication, @PathVariable Long leadId, @RequestBody Map<String, Object> body) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.assignTenantLead(context.getTenantId(),
                 context.getUserId(), leadId, body));
     }
@@ -200,7 +209,7 @@ public class TenantConsoleController {
      */
     @PostMapping("/crm/leads/{leadId}/convert")
     public ApiResponse<Map<String, Object>> convertLead(Authentication authentication, @PathVariable Long leadId, @RequestBody Map<String, Object> body) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.convertTenantLead(context.getTenantId(),
                 context.getUserId(), leadId, body));
     }
@@ -211,7 +220,7 @@ public class TenantConsoleController {
     @GetMapping("/crm/customers")
     public ApiResponse<List<Map<String, Object>>> customers(Authentication authentication,
                                                             @RequestParam(required = false) String keyword) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.tenantCustomers(context.getTenantId(), keyword));
     }
 
@@ -223,7 +232,7 @@ public class TenantConsoleController {
                                                           @RequestParam(required = false) String keyword,
                                                           @RequestParam(defaultValue = "1") long page,
                                                           @RequestParam(defaultValue = "10") long pageSize) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.tenantCustomersPage(context.getTenantId(),
                 keyword, page, pageSize));
     }
@@ -233,7 +242,7 @@ public class TenantConsoleController {
      */
     @GetMapping("/crm/customers/export")
     public ApiResponse<Map<String, Object>> exportCustomers(Authentication authentication) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.exportTenantCustomers(context.getTenantId(),
                 context.getUserId()));
     }
@@ -243,7 +252,7 @@ public class TenantConsoleController {
      */
     @GetMapping("/crm/customers/{customerId}")
     public ApiResponse<Map<String, Object>> customerDetail(Authentication authentication, @PathVariable Long customerId) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.tenantCustomerDetail(context.getTenantId(), customerId));
     }
 
@@ -253,7 +262,7 @@ public class TenantConsoleController {
     @PostMapping("/crm/customers")
     public ApiResponse<Map<String, Object>> createCustomer(Authentication authentication,
                                                            @RequestBody Map<String, Object> body) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.createTenantCustomer(context.getTenantId(),
                 context.getUserId(), body));
     }
@@ -265,7 +274,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> updateCustomer(Authentication authentication,
                                                            @PathVariable Long customerId,
                                                            @RequestBody Map<String, Object> body) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.updateTenantCustomer(context.getTenantId(),
                 context.getUserId(), customerId, body));
     }
@@ -275,7 +284,7 @@ public class TenantConsoleController {
      */
     @DeleteMapping("/crm/customers/{customerId}")
     public ApiResponse<Map<String, Object>> deleteCustomer(Authentication authentication, @PathVariable Long customerId) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.deleteTenantCustomer(context.getTenantId(),
                 context.getUserId(), customerId));
     }
@@ -293,7 +302,7 @@ public class TenantConsoleController {
      */
     @GetMapping("/billing/subscription")
     public ApiResponse<Map<String, Object>> subscription(Authentication authentication) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("tenantId", context.getTenantId());
         data.put("planCode", "free");
@@ -307,7 +316,7 @@ public class TenantConsoleController {
      */
     @PostMapping("/billing/orders")
     public ApiResponse<Map<String, Object>> createOrder(Authentication authentication, @RequestBody Map<String, Object> body) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.createTenantOrder(context.getTenantId(), body));
     }
 
@@ -318,7 +327,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> payOrderSuccess(Authentication authentication,
                                                             @PathVariable String orderNo,
                                                             @RequestBody Map<String, Object> body) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.markTenantOrderPaid(context.getTenantId(),
                 context.getUserId(), orderNo, body));
     }
@@ -330,7 +339,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> payOrderFailed(Authentication authentication,
                                                            @PathVariable String orderNo,
                                                            @RequestBody Map<String, Object> body) {
-        TenantContext context = TenantContext.from(authentication);
+        TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.markTenantOrderFailed(context.getTenantId(),
                 context.getUserId(), orderNo, body));
     }

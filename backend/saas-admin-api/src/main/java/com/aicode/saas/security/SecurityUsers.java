@@ -4,12 +4,15 @@ import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
+import com.aicode.saas.module.tenant.mapper.TenantMapper;
+import com.aicode.saas.module.tenant.model.Tenant;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
@@ -29,6 +32,7 @@ public class SecurityUsers {
     private final ObjectProvider<UserAccountMapper> userAccountMapperProvider;
     private final ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private final ObjectProvider<TenantMapper> tenantMapperProvider;
     private final Map<String, SecurityUserRecord> users = new LinkedHashMap<>();
 
     /**
@@ -38,10 +42,23 @@ public class SecurityUsers {
                          ObjectProvider<UserAccountMapper> userAccountMapperProvider,
                          ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
                          ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
+        this(passwordEncoder, userAccountMapperProvider, tenantMemberMapperProvider, auditLogMapperProvider, null);
+    }
+
+    /**
+     * 注入密码编码器、账号 Mapper、成员 Mapper、审计 Mapper 和租户 Mapper，用于真实账号登录与租户状态拦截。
+     */
+    @Autowired
+    public SecurityUsers(PasswordEncoder passwordEncoder,
+                         ObjectProvider<UserAccountMapper> userAccountMapperProvider,
+                         ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                         ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                         ObjectProvider<TenantMapper> tenantMapperProvider) {
         this.passwordEncoder = passwordEncoder;
         this.userAccountMapperProvider = userAccountMapperProvider;
         this.tenantMemberMapperProvider = tenantMemberMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
+        this.tenantMapperProvider = tenantMapperProvider;
     }
 
     /**
@@ -135,9 +152,36 @@ public class SecurityUsers {
         if (member == null) {
             throw new IllegalArgumentException("账号未加入任何可用企业");
         }
+        ensureTenantActive(member.getTenantId(), email, ip, userAgent);
         writeTenantLoginAudit(member.getTenantId(), account.getId(), ip, userAgent);
         return new SecurityUserRecord(account.getId(), member.getTenantId(), account.getEmail(), account.getName(),
                 "tenant", member.getRoleCode(), account.getPasswordHash());
+    }
+
+    /**
+     * 校验租户启停状态，平台停用企业后必须阻止该企业成员继续登录。
+     */
+    private void ensureTenantActive(Long tenantId, String email, String ip, String userAgent) {
+        if (tenantMapperProvider == null) {
+            return;
+        }
+        TenantMapper tenantMapper = tenantMapperProvider.getIfAvailable();
+        if (tenantMapper == null) {
+            return;
+        }
+        Tenant tenant;
+        try {
+            tenant = tenantMapper.selectById(tenantId);
+        } catch (RuntimeException ex) {
+            // 租户状态表缺失或数据库未初始化时保持演示账号兜底，真实停用状态只在成功查到租户后拦截。
+            log.warn("租户登录状态校验失败，已跳过停用拦截: tenantId={}, errorType={}, message={}",
+                    tenantId, ex.getClass().getSimpleName(), ex.getMessage());
+            return;
+        }
+        if (tenant != null && !"active".equals(tenant.getStatus())) {
+            writeLoginFailedAudit(email, ip, userAgent);
+            throw new IllegalStateException("企业已停用，请联系平台运营");
+        }
     }
 
     /**
