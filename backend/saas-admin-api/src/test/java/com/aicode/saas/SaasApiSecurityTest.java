@@ -1621,6 +1621,31 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证租户导入线索时只使用 JWT 中的租户编号，前端伪造 tenantId 不能改变落库范围。
+     */
+    @Test
+    void shouldImportLeadsWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        doAnswer(invocation -> 1).when(leadMapper).insert(any(Lead.class));
+
+        mockMvc.perform(post("/api/tenant/crm/leads/import")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"content\":\"name,source\\n导入线索,官网表单\\n\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.count").value(1));
+
+        org.mockito.ArgumentCaptor<Lead> leadCaptor = org.mockito.ArgumentCaptor.forClass(Lead.class);
+        verify(leadMapper).insert(leadCaptor.capture());
+        Lead importedLead = leadCaptor.getValue();
+        Assertions.assertEquals(1L, importedLead.getTenantId());
+        Assertions.assertEquals(1L, importedLead.getOwnerUserId());
+        Assertions.assertEquals("导入线索", importedLead.getName());
+    }
+
+    /**
      * 验证套餐未开通导出功能时，线索导出接口返回业务错误。
      */
     @Test

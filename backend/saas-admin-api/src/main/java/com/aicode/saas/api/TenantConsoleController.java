@@ -169,6 +169,18 @@ public class TenantConsoleController {
     }
 
     /**
+     * 导入当前租户线索 CSV，租户编号和负责人来自登录态，前端传入的 tenantId 会被忽略。
+     */
+    @PostMapping("/crm/leads/import")
+    public ApiResponse<Map<String, Object>> importLeads(Authentication authentication,
+                                                        @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.lead.manage");
+        return ApiResponse.success(queryService.importTenantLeads(context.getTenantId(),
+                context.getUserId(), body));
+    }
+
+    /**
      * 新增线索，租户和负责人都来自当前登录态，防止前端伪造业务归属。
      */
     @PostMapping("/crm/leads")
