@@ -2,6 +2,8 @@ package com.aicode.saas;
 
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.auth.mapper.LoginLogMapper;
+import com.aicode.saas.module.auth.model.LoginLog;
 import com.aicode.saas.module.billing.mapper.OrderMapper;
 import com.aicode.saas.module.billing.mapper.PaymentCallbackRecordMapper;
 import com.aicode.saas.module.billing.mapper.PlanMapper;
@@ -30,6 +32,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -992,6 +995,49 @@ class SaasConsoleQueryServiceTest {
         assertEquals("真实用户", logs.get(0).get("actor"));
         assertEquals("auth.login", logs.get(0).get("action"));
         assertEquals("用户登录成功", logs.get(0).get("detail"));
+    }
+
+    /**
+     * 验证平台登录日志列表读取结构化登录日志，并补齐企业和用户可读名称。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldListStructuredLoginLogsWithReadableNames() {
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        LoginLogMapper loginLogMapper = mock(LoginLogMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(tenantMapper.selectById(99L)).thenReturn(new Tenant(99L, "真实企业"));
+        when(userAccountMapper.selectById(10L)).thenReturn(new UserAccount(10L, "真实用户",
+                "real-user@example.com", "[REDACTED]"));
+        LoginLog loginLog = new LoginLog(99L, 10L, "r***@example.com", "tenant",
+                "success", null, "10.0.0.8", "Mozilla/5.0");
+        ReflectionTestUtils.setField(loginLog, "id", 800L);
+        ReflectionTestUtils.setField(loginLog, "createdAt", LocalDateTime.of(2026, 5, 18, 10, 30));
+        when(loginLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(loginLog));
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "loginLogMapper", loginLogMapper);
+
+        List<Map<String, Object>> logs = service.loginLogs("success", "tenant");
+
+        assertEquals(1, logs.size());
+        Map<String, Object> first = logs.get(0);
+        assertEquals(800L, first.get("id"));
+        assertEquals(99L, first.get("tenantId"));
+        assertEquals("真实企业", first.get("tenantName"));
+        assertEquals(10L, first.get("actorUserId"));
+        assertEquals("真实用户", first.get("actor"));
+        assertEquals("r***@example.com", first.get("loginAccount"));
+        assertEquals("tenant", first.get("userType"));
+        assertEquals("success", first.get("loginResult"));
+        assertEquals("10.0.0.8", first.get("ipAddress"));
+        assertEquals("Mozilla/5.0", first.get("userAgent"));
     }
 
     /**

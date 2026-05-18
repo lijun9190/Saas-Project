@@ -2,6 +2,8 @@ package com.aicode.saas;
 
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.auth.mapper.LoginLogMapper;
+import com.aicode.saas.module.auth.model.LoginLog;
 import com.aicode.saas.module.billing.mapper.OrderMapper;
 import com.aicode.saas.module.billing.mapper.PaymentCallbackRecordMapper;
 import com.aicode.saas.module.billing.mapper.PlanMapper;
@@ -107,6 +109,9 @@ class SaasApiSecurityTest {
 
     @MockBean
     private AuditLogMapper auditLogMapper;
+
+    @MockBean
+    private LoginLogMapper loginLogMapper;
 
     /**
      * 验证登录成功后返回 JWT，前端可用该凭证访问受保护接口。
@@ -501,6 +506,31 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data[0].userId").value(10))
                 .andExpect(jsonPath("$.data[0].email").value("zhangsan@example.com"))
                 .andExpect(jsonPath("$.data[0].status").value("inactive"));
+    }
+
+    /**
+     * 验证平台账号可查询结构化登录日志，登录账号以脱敏形式展示。
+     */
+    @Test
+    void shouldListPlatformLoginLogsForPlatformUser() throws Exception {
+        String token = login("platform-admin@example.com");
+        when(tenantMapper.selectById(99L)).thenReturn(new Tenant(99L, "真实企业"));
+        when(userAccountMapper.selectById(10L)).thenReturn(new UserAccount(10L, "真实用户",
+                "real-user@example.com", "[REDACTED]"));
+        when(loginLogMapper.selectList(any())).thenReturn(Arrays.asList(new LoginLog(99L, 10L,
+                "r***@example.com", "tenant", "success", null, "10.0.0.8", "Mozilla/5.0")));
+
+        mockMvc.perform(get("/api/platform/login-logs")
+                        .param("loginResult", "success")
+                        .param("userType", "tenant")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[0].tenantName").value("真实企业"))
+                .andExpect(jsonPath("$.data[0].actor").value("真实用户"))
+                .andExpect(jsonPath("$.data[0].loginAccount").value("r***@example.com"))
+                .andExpect(jsonPath("$.data[0].loginResult").value("success"))
+                .andExpect(jsonPath("$.data[0].ipAddress").value("10.0.0.8"));
     }
 
     /**

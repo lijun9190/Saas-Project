@@ -2,6 +2,8 @@ package com.aicode.saas;
 
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.auth.mapper.LoginLogMapper;
+import com.aicode.saas.module.auth.model.LoginLog;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
@@ -126,6 +128,44 @@ class SecurityUsersTest {
         AuditLog auditLog = auditLogCaptor.getValue();
         assertEquals("auth.login", auditLog.getAction());
         assertEquals("用户登录成功，IP=10.0.0.8，UA=Mozilla/5.0", auditLog.getDetail());
+    }
+
+    /**
+     * 验证真实租户用户登录成功后写入结构化登录日志，便于平台按租户和用户追踪登录来源。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteStructuredLoginLogAfterTenantUserLogin() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        LoginLogMapper loginLogMapper = mock(LoginLogMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> memberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<LoginLogMapper> loginLogMapperProvider = mock(ObjectProvider.class);
+        UserAccount account = new UserAccount(10L, "真实用户", "real-user@example.com", passwordEncoder.encode("12345678"));
+        TenantMember member = new TenantMember(20L, 99L, 10L, "admin");
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(memberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(loginLogMapperProvider.getIfAvailable()).thenReturn(loginLogMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(member);
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, memberMapperProvider,
+                emptyProvider(), emptyProvider(), loginLogMapperProvider);
+
+        securityUsers.login("real-user@example.com", "12345678", "10.0.0.8", "Mozilla/5.0");
+
+        ArgumentCaptor<LoginLog> loginLogCaptor = ArgumentCaptor.forClass(LoginLog.class);
+        verify(loginLogMapper).insert(loginLogCaptor.capture());
+        LoginLog loginLog = loginLogCaptor.getValue();
+        assertEquals(99L, loginLog.getTenantId());
+        assertEquals(10L, loginLog.getActorUserId());
+        assertEquals("r***@example.com", loginLog.getLoginAccount());
+        assertEquals("tenant", loginLog.getUserType());
+        assertEquals("success", loginLog.getLoginResult());
+        assertNull(loginLog.getFailureReason());
+        assertEquals("10.0.0.8", loginLog.getIpAddress());
+        assertEquals("Mozilla/5.0", loginLog.getUserAgent());
     }
 
     /**
@@ -324,6 +364,40 @@ class SecurityUsersTest {
         assertNull(auditLog.getActorUserId());
         assertEquals("auth.login_failed", auditLog.getAction());
         assertEquals("登录失败，账号=w***@example.com", auditLog.getDetail());
+    }
+
+    /**
+     * 验证登录失败会写入结构化登录日志，失败原因独立成字段且账号保持脱敏。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteStructuredLoginLogAfterLoginFails() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        LoginLogMapper loginLogMapper = mock(LoginLogMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<LoginLogMapper> loginLogMapperProvider = mock(ObjectProvider.class);
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(loginLogMapperProvider.getIfAvailable()).thenReturn(loginLogMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, emptyProvider(),
+                emptyProvider(), emptyProvider(), loginLogMapperProvider);
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> securityUsers.login("wrong-user@example.com", "bad-password", "10.0.0.9", "Bad Bot"));
+
+        assertEquals("账号或密码错误", exception.getMessage());
+        ArgumentCaptor<LoginLog> loginLogCaptor = ArgumentCaptor.forClass(LoginLog.class);
+        verify(loginLogMapper).insert(loginLogCaptor.capture());
+        LoginLog loginLog = loginLogCaptor.getValue();
+        assertNull(loginLog.getTenantId());
+        assertNull(loginLog.getActorUserId());
+        assertEquals("w***@example.com", loginLog.getLoginAccount());
+        assertEquals("unknown", loginLog.getUserType());
+        assertEquals("failed", loginLog.getLoginResult());
+        assertEquals("账号或密码错误", loginLog.getFailureReason());
+        assertEquals("10.0.0.9", loginLog.getIpAddress());
+        assertEquals("Bad Bot", loginLog.getUserAgent());
     }
 
     /**

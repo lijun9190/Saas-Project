@@ -13,6 +13,7 @@ import PlatformUsers from '../views/PlatformUsers.vue'
 import PlatformOrders from '../views/PlatformOrders.vue'
 import PlatformPlans from '../views/PlatformPlans.vue'
 import PlatformAuditLogs from '../views/PlatformAuditLogs.vue'
+import PlatformLoginLogs from '../views/PlatformLoginLogs.vue'
 
 Vue.use(Router)
 
@@ -31,7 +32,8 @@ const router = new Router({
     { path: '/platform/users', component: PlatformUsers, meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/orders', component: PlatformOrders, meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/plans', component: PlatformPlans, meta: { requiresAuth: true, space: 'platform' } },
-    { path: '/platform/audit-logs', component: PlatformAuditLogs, meta: { requiresAuth: true, space: 'platform' } }
+    { path: '/platform/audit-logs', component: PlatformAuditLogs, meta: { requiresAuth: true, space: 'platform' } },
+    { path: '/platform/login-logs', component: PlatformLoginLogs, meta: { requiresAuth: true, space: 'platform' } }
   ]
 })
 

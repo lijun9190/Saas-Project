@@ -74,3 +74,8 @@ export function updatePlatformPlan(planCode, data) {
 export function fetchPlatformAuditLogs() {
   return request.get('/api/platform/audit-logs')
 }
+
+// 查询平台登录日志。
+export function fetchPlatformLoginLogs(params = {}) {
+  return request.get('/api/platform/login-logs', { params })
+}

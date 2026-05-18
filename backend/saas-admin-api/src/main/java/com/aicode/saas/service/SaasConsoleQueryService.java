@@ -2,6 +2,8 @@ package com.aicode.saas.service;
 
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.auth.mapper.LoginLogMapper;
+import com.aicode.saas.module.auth.model.LoginLog;
 import com.aicode.saas.module.billing.mapper.OrderMapper;
 import com.aicode.saas.module.billing.mapper.PaymentCallbackRecordMapper;
 import com.aicode.saas.module.billing.mapper.PlanMapper;
@@ -62,6 +64,8 @@ public class SaasConsoleQueryService {
     private PaymentCallbackRecordMapper paymentCallbackRecordMapper;
     @Autowired(required = false)
     private LeadFollowRecordMapper leadFollowRecordMapper;
+    @Autowired(required = false)
+    private LoginLogMapper loginLogMapper;
     private final AtomicLong tenantIdGenerator = new AtomicLong(2L);
     private final AtomicLong orderNoGenerator = new AtomicLong(1000L);
     private final List<Map<String, Object>> demoTenants = new ArrayList<>();
@@ -2112,6 +2116,72 @@ public class SaasConsoleQueryService {
         rows.add(row("tenantName", "星河科技", "actor", "林一", "action", "tenant.created", "detail", "创建企业空间"));
         rows.add(row("tenantName", "北辰咨询", "actor", "平台管理员", "action", "subscription.manual_adjusted", "detail", "手动开通专业版"));
         return rows;
+    }
+
+    /**
+     * 查询平台登录日志列表，结构化展示登录结果、来源和失败原因，便于安全排查。
+     */
+    public List<Map<String, Object>> loginLogs(String loginResult, String userType) {
+        String normalizedResult = optionalString(loginResult);
+        String normalizedUserType = optionalString(userType);
+        if (loginLogMapper != null) {
+            QueryWrapper<LoginLog> query = new QueryWrapper<LoginLog>().orderByDesc("created_at").last("limit 100");
+            if (normalizedResult != null) {
+                query.eq("login_result", normalizedResult);
+            }
+            if (normalizedUserType != null) {
+                query.eq("user_type", normalizedUserType);
+            }
+            List<LoginLog> persistedLogs = loginLogMapper.selectList(query);
+            if (persistedLogs != null && !persistedLogs.isEmpty()) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                for (LoginLog loginLog : persistedLogs) {
+                    rows.add(loginLogRow(loginLog));
+                }
+                return rows;
+            }
+        }
+        return demoLoginLogs(normalizedResult, normalizedUserType);
+    }
+
+    /**
+     * 生成演示登录日志，数据库未初始化时仍可让平台页面保持可用。
+     */
+    private List<Map<String, Object>> demoLoginLogs(String loginResult, String userType) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        rows.add(row("tenantName", "星河科技", "actor", "租户管理员", "loginAccount", "t***@example.com",
+                "userType", "tenant", "loginResult", "success", "failureReason", null,
+                "ipAddress", "127.0.0.1", "userAgent", "Demo Browser"));
+        rows.add(row("tenantName", "平台", "actor", "平台管理员", "loginAccount", "p***@example.com",
+                "userType", "platform", "loginResult", "success", "failureReason", null,
+                "ipAddress", "127.0.0.1", "userAgent", "Demo Browser"));
+        rows.add(row("tenantName", "平台", "actor", "-", "loginAccount", "w***@example.com",
+                "userType", "unknown", "loginResult", "failed", "failureReason", "账号或密码错误",
+                "ipAddress", "127.0.0.1", "userAgent", "Demo Browser"));
+        return rows.stream()
+                .filter(row -> loginResult == null || loginResult.equals(row.get("loginResult")))
+                .filter(row -> userType == null || userType.equals(row.get("userType")))
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * 将登录日志转换为平台展示字段，并补齐企业和用户名称方便运营排查。
+     */
+    private Map<String, Object> loginLogRow(LoginLog loginLog) {
+        return row(
+                "id", loginLog.getId(),
+                "tenantId", loginLog.getTenantId(),
+                "tenantName", loginLog.getTenantId() == null ? "平台" : tenantName(loginLog.getTenantId()),
+                "actorUserId", loginLog.getActorUserId(),
+                "actor", nullableActorName(loginLog.getActorUserId()),
+                "loginAccount", loginLog.getLoginAccount(),
+                "userType", loginLog.getUserType(),
+                "loginResult", loginLog.getLoginResult(),
+                "failureReason", loginLog.getFailureReason(),
+                "ipAddress", loginLog.getIpAddress(),
+                "userAgent", loginLog.getUserAgent(),
+                "createdAt", loginLog.getCreatedAt()
+        );
     }
 
     /**

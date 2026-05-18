@@ -54,6 +54,27 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证登录日志表包含结果、失败原因和请求来源字段，支撑独立登录安全审计。
+     */
+    @Test
+    void shouldPersistStructuredLoginLog() throws IOException {
+        String loginLogDefinition = loginLogDefinition();
+
+        assertTrue(Pattern.compile("login_result\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'登录结果'", Pattern.CASE_INSENSITIVE)
+                .matcher(loginLogDefinition)
+                .find());
+        assertTrue(Pattern.compile("failure_reason\\s+VARCHAR\\(128\\)\\s+NULL\\s+COMMENT\\s+'失败原因'", Pattern.CASE_INSENSITIVE)
+                .matcher(loginLogDefinition)
+                .find());
+        assertTrue(Pattern.compile("ip_address\\s+VARCHAR\\(64\\)\\s+NULL\\s+COMMENT\\s+'请求IP'", Pattern.CASE_INSENSITIVE)
+                .matcher(loginLogDefinition)
+                .find());
+        assertTrue(Pattern.compile("user_agent\\s+VARCHAR\\(255\\)\\s+NULL\\s+COMMENT\\s+'请求UA'", Pattern.CASE_INSENSITIVE)
+                .matcher(loginLogDefinition)
+                .find());
+    }
+
+    /**
      * 截取租户表定义块，让测试只约束 tenant，避免其他表的状态字段干扰。
      */
     private String tenantDefinition() throws IOException {
@@ -68,6 +89,16 @@ class DatabaseSchemaTest {
      */
     private String auditLogDefinition() throws IOException {
         Matcher matcher = Pattern.compile("CREATE TABLE audit_log \\((.*?)\\) COMMENT='审计日志表';",
+                Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(schemaSql());
+        assertTrue(matcher.find());
+        return matcher.group(1);
+    }
+
+    /**
+     * 截取登录日志表定义块，让测试只约束 auth_login_log 的结构化登录审计字段。
+     */
+    private String loginLogDefinition() throws IOException {
+        Matcher matcher = Pattern.compile("CREATE TABLE auth_login_log \\((.*?)\\) COMMENT='登录日志表';",
                 Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(schemaSql());
         assertTrue(matcher.find());
         return matcher.group(1);

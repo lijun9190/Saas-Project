@@ -179,4 +179,13 @@ public class PlatformConsoleController {
     public ApiResponse<List<Map<String, Object>>> auditLogs() {
         return ApiResponse.success(queryService.auditLogs());
     }
+
+    /**
+     * 查询平台登录日志，支持按登录结果和用户类型筛选。
+     */
+    @GetMapping("/login-logs")
+    public ApiResponse<List<Map<String, Object>>> loginLogs(@RequestParam(required = false) String loginResult,
+                                                            @RequestParam(required = false) String userType) {
+        return ApiResponse.success(queryService.loginLogs(loginResult, userType));
+    }
 }

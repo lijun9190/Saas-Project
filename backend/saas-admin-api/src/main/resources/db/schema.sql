@@ -127,3 +127,19 @@ CREATE TABLE audit_log (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   INDEX idx_tenant_action (tenant_id, action)
 ) COMMENT='审计日志表';
+
+CREATE TABLE auth_login_log (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '日志ID',
+  tenant_id BIGINT NULL COMMENT '租户ID',
+  actor_user_id BIGINT NULL COMMENT '用户ID',
+  login_account VARCHAR(128) NOT NULL COMMENT '脱敏登录账号',
+  user_type VARCHAR(32) NOT NULL DEFAULT 'unknown' COMMENT '用户类型',
+  login_result VARCHAR(32) NOT NULL COMMENT '登录结果',
+  failure_reason VARCHAR(128) NULL COMMENT '失败原因',
+  ip_address VARCHAR(64) NULL COMMENT '请求IP',
+  user_agent VARCHAR(255) NULL COMMENT '请求UA',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_login_result_time (login_result, created_at),
+  INDEX idx_login_tenant_time (tenant_id, created_at),
+  INDEX idx_login_actor_time (actor_user_id, created_at)
+) COMMENT='登录日志表';

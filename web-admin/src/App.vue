@@ -37,7 +37,8 @@ export default {
           { path: '/platform/users', label: '用户管理' },
           { path: '/platform/orders', label: '订单管理' },
           { path: '/platform/plans', label: '套餐配置' },
-          { path: '/platform/audit-logs', label: '审计日志' }
+          { path: '/platform/audit-logs', label: '审计日志' },
+          { path: '/platform/login-logs', label: '登录日志' }
         ]
       }
       return [

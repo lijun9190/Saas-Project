@@ -2,6 +2,8 @@ package com.aicode.saas.security;
 
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.auth.mapper.LoginLogMapper;
+import com.aicode.saas.module.auth.model.LoginLog;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
@@ -33,6 +35,7 @@ public class SecurityUsers {
     private final ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final ObjectProvider<TenantMapper> tenantMapperProvider;
+    private final ObjectProvider<LoginLogMapper> loginLogMapperProvider;
     private final Map<String, SecurityUserRecord> users = new LinkedHashMap<>();
 
     /**
@@ -42,23 +45,37 @@ public class SecurityUsers {
                          ObjectProvider<UserAccountMapper> userAccountMapperProvider,
                          ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
                          ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
-        this(passwordEncoder, userAccountMapperProvider, tenantMemberMapperProvider, auditLogMapperProvider, null);
+        this(passwordEncoder, userAccountMapperProvider, tenantMemberMapperProvider, auditLogMapperProvider, null, null);
     }
 
     /**
      * 注入密码编码器、账号 Mapper、成员 Mapper、审计 Mapper 和租户 Mapper，用于真实账号登录与租户状态拦截。
+     */
+    public SecurityUsers(PasswordEncoder passwordEncoder,
+                         ObjectProvider<UserAccountMapper> userAccountMapperProvider,
+                         ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                         ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                         ObjectProvider<TenantMapper> tenantMapperProvider) {
+        this(passwordEncoder, userAccountMapperProvider, tenantMemberMapperProvider, auditLogMapperProvider,
+                tenantMapperProvider, null);
+    }
+
+    /**
+     * 注入密码编码器、账号 Mapper、成员 Mapper、审计 Mapper、租户 Mapper 和登录日志 Mapper。
      */
     @Autowired
     public SecurityUsers(PasswordEncoder passwordEncoder,
                          ObjectProvider<UserAccountMapper> userAccountMapperProvider,
                          ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
                          ObjectProvider<AuditLogMapper> auditLogMapperProvider,
-                         ObjectProvider<TenantMapper> tenantMapperProvider) {
+                         ObjectProvider<TenantMapper> tenantMapperProvider,
+                         ObjectProvider<LoginLogMapper> loginLogMapperProvider) {
         this.passwordEncoder = passwordEncoder;
         this.userAccountMapperProvider = userAccountMapperProvider;
         this.tenantMemberMapperProvider = tenantMemberMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
         this.tenantMapperProvider = tenantMapperProvider;
+        this.loginLogMapperProvider = loginLogMapperProvider;
     }
 
     /**
@@ -98,9 +115,10 @@ public class SecurityUsers {
         }
         SecurityUserRecord record = users.get(email);
         if (record == null || !passwordEncoder.matches(password, record.getPasswordHash())) {
-            writeLoginFailedAudit(email, ip, userAgent);
+            writeLoginFailed(email, ip, userAgent, "账号或密码错误");
             throw new IllegalArgumentException("账号或密码错误");
         }
+        writeLoginSuccess(record.getTenantId(), record.getUserId(), record.getEmail(), record.getUserType(), ip, userAgent);
         return record;
     }
 
@@ -132,11 +150,12 @@ public class SecurityUsers {
             return null;
         }
         if (!"active".equals(account.getStatus()) || !passwordEncoder.matches(password, account.getPasswordHash())) {
-            writeLoginFailedAudit(email, ip, userAgent);
+            writeLoginFailed(email, ip, userAgent, "账号或密码错误");
             throw new IllegalArgumentException("账号或密码错误");
         }
         if ("platform".equals(account.getUserType())) {
             writePlatformLoginAudit(account.getId(), ip, userAgent);
+            writeLoginSuccess(null, account.getId(), account.getEmail(), account.getUserType(), ip, userAgent);
             return new SecurityUserRecord(account.getId(), null, account.getEmail(), account.getName(),
                     account.getUserType(), account.getRoleCode(), account.getPasswordHash());
         }
@@ -150,10 +169,12 @@ public class SecurityUsers {
             return null;
         }
         if (member == null) {
+            writeLoginFailed(email, ip, userAgent, "账号未加入任何可用企业");
             throw new IllegalArgumentException("账号未加入任何可用企业");
         }
         ensureTenantActive(member.getTenantId(), email, ip, userAgent);
         writeTenantLoginAudit(member.getTenantId(), account.getId(), ip, userAgent);
+        writeLoginSuccess(member.getTenantId(), account.getId(), account.getEmail(), "tenant", ip, userAgent);
         return new SecurityUserRecord(account.getId(), member.getTenantId(), account.getEmail(), account.getName(),
                 "tenant", member.getRoleCode(), account.getPasswordHash());
     }
@@ -179,9 +200,24 @@ public class SecurityUsers {
             return;
         }
         if (tenant != null && !"active".equals(tenant.getStatus())) {
-            writeLoginFailedAudit(email, ip, userAgent);
+            writeLoginFailed(email, ip, userAgent, "企业已停用");
             throw new IllegalStateException("企业已停用，请联系平台运营");
         }
+    }
+
+    /**
+     * 统一记录登录失败审计和结构化登录日志，两类日志互相独立，任一写入失败都不覆盖原认证错误。
+     */
+    private void writeLoginFailed(String email, String ip, String userAgent, String failureReason) {
+        writeLoginFailedAudit(email, ip, userAgent);
+        writeLoginLog(null, null, email, "unknown", "failed", failureReason, ip, userAgent);
+    }
+
+    /**
+     * 统一记录登录成功审计之外的结构化登录日志，便于平台按结果、租户和用户追踪登录行为。
+     */
+    private void writeLoginSuccess(Long tenantId, Long userId, String email, String userType, String ip, String userAgent) {
+        writeLoginLog(tenantId, userId, email, userType, "success", null, ip, userAgent);
     }
 
     /**
@@ -239,6 +275,28 @@ public class SecurityUsers {
     }
 
     /**
+     * 写入结构化登录日志，账号只保存脱敏值，避免未知账号原文进入日志表。
+     */
+    private void writeLoginLog(Long tenantId, Long userId, String email, String userType, String loginResult,
+                               String failureReason, String ip, String userAgent) {
+        if (loginLogMapperProvider == null) {
+            return;
+        }
+        LoginLogMapper loginLogMapper = loginLogMapperProvider.getIfAvailable();
+        if (loginLogMapper == null) {
+            return;
+        }
+        try {
+            loginLogMapper.insert(new LoginLog(tenantId, userId, maskEmail(email), normalizeUserType(userType),
+                    loginResult, failureReason, normalizeAuditText(ip), limitLengthNullable(normalizeAuditText(userAgent), 255)));
+        } catch (RuntimeException ex) {
+            // 登录日志是安全追踪增强能力，写入失败不能阻断用户登录或覆盖原认证错误。
+            log.warn("登录日志写入失败，已保留原登录流程: userId={}, tenantId={}, result={}, errorType={}, message={}",
+                    userId, tenantId, loginResult, ex.getClass().getSimpleName(), ex.getMessage());
+        }
+    }
+
+    /**
      * 脱敏登录账号，只保留首字符和邮箱域名，兼顾审计定位与隐私保护。
      */
     private String maskEmail(String email) {
@@ -281,6 +339,21 @@ public class SecurityUsers {
         }
         String normalized = value.trim().replace('\r', ' ').replace('\n', ' ');
         return normalized.isEmpty() ? null : normalized;
+    }
+
+    /**
+     * 规范化登录日志中的用户类型，避免空值进入结构化统计字段。
+     */
+    private String normalizeUserType(String userType) {
+        String normalized = normalizeAuditText(userType);
+        return normalized == null ? "unknown" : normalized;
+    }
+
+    /**
+     * 限制可为空文本长度，用于写入独立登录日志中的 UA 字段。
+     */
+    private String limitLengthNullable(String value, int maxLength) {
+        return value == null ? null : limitLength(value, maxLength);
     }
 
     /**
