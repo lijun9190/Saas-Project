@@ -27,6 +27,19 @@
           <el-option label="跟进中" value="following" />
           <el-option label="已转化" value="converted" />
         </el-select>
+        <el-select
+          v-model="filters.source"
+          class="source-select"
+          clearable
+          placeholder="线索来源"
+          @change="searchLeads"
+          @clear="searchLeads"
+        >
+          <el-option label="官网表单" value="官网表单" />
+          <el-option label="展会" value="展会" />
+          <el-option label="手动录入" value="手动录入" />
+          <el-option label="活动" value="活动" />
+        </el-select>
         <el-button type="primary" icon="el-icon-search" @click="searchLeads">搜索</el-button>
         <el-button type="primary">新增线索</el-button>
       </div>
@@ -67,7 +80,8 @@ export default {
       leads: [],
       filters: {
         keyword: '',
-        status: ''
+        status: '',
+        source: ''
       },
       pagination: {
         page: 1,
@@ -81,7 +95,7 @@ export default {
     await this.loadLeads()
   },
   methods: {
-    // 加载当前用户可见线索，关键词和状态由后端在当前租户范围内组合筛选。
+    // 加载当前用户可见线索，关键词、状态和来源由后端在当前租户范围内组合筛选。
     async loadLeads() {
       this.loading = true
       try {
@@ -89,6 +103,7 @@ export default {
         const response = await fetchTenantLeadsPage({
           keyword: keyword || undefined,
           status: this.filters.status || undefined,
+          source: this.filters.source || undefined,
           page: this.pagination.page,
           pageSize: this.pagination.pageSize
         })
@@ -132,7 +147,8 @@ export default {
   width: 240px;
 }
 
-.status-select {
+.status-select,
+.source-select {
   width: 140px;
 }
 
@@ -151,7 +167,8 @@ export default {
     width: 100%;
   }
 
-  .status-select {
+  .status-select,
+  .source-select {
     width: 100%;
   }
 
