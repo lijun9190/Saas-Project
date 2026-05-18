@@ -40,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -635,6 +636,82 @@ class SaasConsoleQueryServiceTest {
         AuditLog auditLog = auditLogCaptor.getValue();
         assertEquals("user.status_changed_batch", auditLog.getAction());
         assertEquals("批量更新平台用户状态为 inactive，用户=10,11", auditLog.getDetail());
+    }
+
+    /**
+     * 验证平台可创建真实平台账号，并写入平台用户创建审计日志。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCreatePlatformUserAndWriteAuditLog() throws Exception {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        doAnswer(invocation -> {
+            UserAccount account = invocation.getArgument(0);
+            java.lang.reflect.Field idField = UserAccount.class.getDeclaredField("id");
+            idField.setAccessible(true);
+            idField.set(account, 12L);
+            return 1;
+        }).when(userAccountMapper).insert(any(UserAccount.class));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                userAccountMapperProvider, auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> user = service.createPlatformUser(2L, map(
+                "name", "新运营",
+                "email", "platform-operator@example.com",
+                "password", "12345678",
+                "roleCode", "platform_operator"
+        ));
+
+        assertEquals(12L, user.get("userId"));
+        assertEquals("新运营", user.get("name"));
+        assertEquals("platform-operator@example.com", user.get("email"));
+        assertEquals("platform", user.get("userType"));
+        assertEquals("platform_operator", user.get("roleCode"));
+        assertEquals("active", user.get("status"));
+        ArgumentCaptor<UserAccount> accountCaptor = ArgumentCaptor.forClass(UserAccount.class);
+        verify(userAccountMapper).insert(accountCaptor.capture());
+        assertEquals("platform", accountCaptor.getValue().getUserType());
+        assertEquals("platform_operator", accountCaptor.getValue().getRoleCode());
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals("user.created", auditLog.getAction());
+        assertEquals("平台创建用户 platform-operator@example.com，角色=platform_operator", auditLog.getDetail());
+    }
+
+    /**
+     * 验证平台创建账号会拒绝重复邮箱，避免真实用户表出现重复可登录账号。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectCreatingPlatformUserWhenEmailExists() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new UserAccount(10L, "已存在账号", "platform-operator@example.com", "[REDACTED]"));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> service.createPlatformUser(2L, map(
+                        "name", "新运营",
+                        "email", "platform-operator@example.com",
+                        "password", "12345678"
+                )));
+
+        assertEquals("邮箱已注册", exception.getMessage());
+        verify(userAccountMapper, never()).insert(any(UserAccount.class));
     }
 
     /**

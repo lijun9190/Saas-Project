@@ -50,6 +50,14 @@ public class UserAccount {
     public LocalDateTime getCreatedAt() { return createdAt; }
 
     /**
+     * 切换用户账号类型和角色，供平台创建运营账号时显式标记平台身份。
+     */
+    public void changeIdentity(String userType, String roleCode) {
+        this.userType = userType;
+        this.roleCode = roleCode;
+    }
+
+    /**
      * 变更用户账号启停状态，由平台后台控制账号是否允许继续登录。
      */
     public void changeStatus(String status) {

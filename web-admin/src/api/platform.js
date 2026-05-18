@@ -25,6 +25,11 @@ export function fetchPlatformUsers(params = {}) {
   return request.get('/api/platform/users', { params })
 }
 
+// 创建平台运营账号。
+export function createPlatformUser(data) {
+  return request.post('/api/platform/users', data)
+}
+
 // 批量更新平台用户状态。
 export function updatePlatformUsersStatus(data) {
   return request.patch('/api/platform/users/status', data)

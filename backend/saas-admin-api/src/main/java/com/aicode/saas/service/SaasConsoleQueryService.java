@@ -30,6 +30,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -1547,6 +1548,27 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 平台创建可登录账号，当前先补齐平台运营账号创建闭环，避免生成未绑定企业的租户空账号。
+     */
+    public Map<String, Object> createPlatformUser(Long actorUserId, Map<String, Object> body) {
+        String name = stringValue(body.get("name"), "用户姓名不能为空");
+        String email = normalizePlatformUserEmail(body.get("email"));
+        String password = normalizePlatformUserPassword(body.get("password"));
+        String roleCode = normalizePlatformRole(body.get("roleCode"));
+        UserAccountMapper userAccountMapper = requireUserAccountMapper();
+        UserAccount existingAccount = userAccountMapper.selectOne(new QueryWrapper<UserAccount>().eq("email", email));
+        if (existingAccount != null) {
+            throw new IllegalStateException("邮箱已注册");
+        }
+        UserAccount account = new UserAccount(null, name, email, new BCryptPasswordEncoder().encode(password));
+        account.changeIdentity("platform", roleCode);
+        userAccountMapper.insert(account);
+        writePlatformAuditLog(actorUserId, "user.created",
+                "平台创建用户 " + email + "，角色=" + roleCode);
+        return userAccountRow(account);
+    }
+
+    /**
      * 统一过滤平台用户列表，保证真实查询和演示兜底路径拥有一致的筛选与搜索语义。
      */
     private List<Map<String, Object>> filterPlatformUsers(List<Map<String, Object>> rows,
@@ -1863,6 +1885,42 @@ public class SaasConsoleQueryService {
             return status;
         }
         throw new IllegalArgumentException("用户状态只能是 active 或 inactive");
+    }
+
+    /**
+     * 规范化平台用户邮箱，统一转为小写并要求满足基础邮箱格式，避免平台侧录入重复或脏账号。
+     */
+    private String normalizePlatformUserEmail(Object value) {
+        String email = stringValue(value, "邮箱不能为空").toLowerCase();
+        if (!email.matches("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")) {
+            throw new IllegalArgumentException("邮箱格式不正确");
+        }
+        return email;
+    }
+
+    /**
+     * 校验平台创建账号的初始密码长度，避免平台后台直接生成明显不安全的默认密码。
+     */
+    private String normalizePlatformUserPassword(Object value) {
+        String password = stringValue(value, "密码不能为空");
+        if (password.length() < 6) {
+            throw new IllegalArgumentException("密码长度不能少于 6 位");
+        }
+        return password;
+    }
+
+    /**
+     * 规范化平台账号角色，当前只开放平台管理员和平台运营两个运营后台身份。
+     */
+    private String normalizePlatformRole(Object value) {
+        String roleCode = optionalString(value);
+        if (roleCode == null) {
+            return "platform_operator";
+        }
+        if ("platform_admin".equals(roleCode) || "platform_operator".equals(roleCode)) {
+            return roleCode;
+        }
+        throw new IllegalArgumentException("平台角色无效");
     }
 
     /**

@@ -337,6 +337,43 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台账号可创建真实平台用户，并写入平台用户创建审计日志。
+     */
+    @Test
+    void shouldCreatePlatformUserAndWriteAuditLog() throws Exception {
+        String token = login("platform-admin@example.com");
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        doAnswer(invocation -> {
+            UserAccount account = invocation.getArgument(0);
+            ReflectionTestUtils.setField(account, "id", 12L);
+            return 1;
+        }).when(userAccountMapper).insert(any(UserAccount.class));
+
+        mockMvc.perform(post("/api/platform/users")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"name\":\"新运营\",\"email\":\"platform-operator@example.com\",\"password\":\"12345678\",\"roleCode\":\"platform_operator\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.userId").value(12))
+                .andExpect(jsonPath("$.data.name").value("新运营"))
+                .andExpect(jsonPath("$.data.email").value("platform-operator@example.com"))
+                .andExpect(jsonPath("$.data.userType").value("platform"))
+                .andExpect(jsonPath("$.data.roleCode").value("platform_operator"))
+                .andExpect(jsonPath("$.data.status").value("active"));
+
+        verify(userAccountMapper).insert(any(UserAccount.class));
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertNull(auditLog.getTenantId());
+        Assertions.assertEquals(2L, auditLog.getActorUserId());
+        Assertions.assertEquals("user.created", auditLog.getAction());
+        Assertions.assertEquals("平台创建用户 platform-operator@example.com，角色=platform_operator", auditLog.getDetail());
+    }
+
+    /**
      * 验证平台账号可启停用真实用户账号，并写入平台用户状态变更审计。
      */
     @Test

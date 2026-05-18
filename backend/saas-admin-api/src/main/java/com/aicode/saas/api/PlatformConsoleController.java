@@ -69,6 +69,15 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 平台创建运营账号，初始密码只在本次创建请求中使用，不回传给前端。
+     */
+    @PostMapping("/users")
+    public ApiResponse<Map<String, Object>> createUser(Authentication authentication,
+                                                       @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.createPlatformUser(CurrentUser.userId(authentication), body));
+    }
+
+    /**
      * 启用或停用平台用户账号，操作者来自服务端登录态并写入平台审计。
      */
     @PatchMapping("/users/{userId}/status")

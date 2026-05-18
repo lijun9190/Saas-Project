@@ -25,6 +25,9 @@
           <el-button @click="resetFilters">重置</el-button>
         </div>
         <div class="toolbar-actions">
+          <el-button type="primary" icon="el-icon-plus" :disabled="loading || batchLoading" @click="openCreateDialog">
+            新增平台账号
+          </el-button>
           <el-button type="success" :disabled="batchDisabled" :loading="batchLoading" @click="submitBatchStatus('active')">
             批量启用
           </el-button>
@@ -54,11 +57,47 @@
         </el-table-column>
       </el-table>
     </el-card>
+
+    <el-dialog
+      title="新增平台账号"
+      :visible.sync="createDialogVisible"
+      width="440px"
+      :close-on-click-modal="false"
+      @closed="resetCreateForm"
+    >
+      <el-form ref="createForm" :model="createForm" :rules="createRules" label-width="96px">
+        <el-form-item label="姓名" prop="name">
+          <el-input v-model.trim="createForm.name" maxlength="64" placeholder="请输入姓名" />
+        </el-form-item>
+        <el-form-item label="邮箱" prop="email">
+          <el-input v-model.trim="createForm.email" maxlength="128" placeholder="请输入登录邮箱" />
+        </el-form-item>
+        <el-form-item label="初始密码" prop="password">
+          <el-input
+            v-model="createForm.password"
+            type="password"
+            show-password
+            maxlength="64"
+            placeholder="至少 6 位"
+          />
+        </el-form-item>
+        <el-form-item label="角色" prop="roleCode">
+          <el-select v-model="createForm.roleCode" placeholder="请选择角色" class="dialog-select">
+            <el-option label="平台运营" value="platform_operator" />
+            <el-option label="平台管理员" value="platform_admin" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <span slot="footer">
+        <el-button @click="createDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="createLoading" @click="submitCreateUser">创建</el-button>
+      </span>
+    </el-dialog>
   </section>
 </template>
 
 <script>
-import { fetchPlatformUsers, updatePlatformUsersStatus } from '../api/platform'
+import { createPlatformUser, fetchPlatformUsers, updatePlatformUsersStatus } from '../api/platform'
 
 // 生成平台用户筛选默认值，避免重置时保留旧查询条件。
 function createDefaultFilters() {
@@ -68,15 +107,40 @@ function createDefaultFilters() {
   }
 }
 
+// 生成平台账号创建表单默认值，避免多次打开弹窗残留上一次录入结果。
+function createDefaultCreateForm() {
+  return {
+    name: '',
+    email: '',
+    password: '',
+    roleCode: 'platform_operator'
+  }
+}
+
 export default {
   name: 'PlatformUsers',
   data() {
     return {
       loading: false,
+      createLoading: false,
       batchLoading: false,
+      createDialogVisible: false,
       users: [],
       selectedRows: [],
-      filters: createDefaultFilters()
+      filters: createDefaultFilters(),
+      createForm: createDefaultCreateForm(),
+      createRules: {
+        name: [{ required: true, message: '请输入姓名', trigger: 'blur' }],
+        email: [
+          { required: true, message: '请输入邮箱', trigger: 'blur' },
+          { type: 'email', message: '邮箱格式不正确', trigger: 'blur' }
+        ],
+        password: [
+          { required: true, message: '请输入初始密码', trigger: 'blur' },
+          { min: 6, message: '密码长度不能少于 6 位', trigger: 'blur' }
+        ],
+        roleCode: [{ required: true, message: '请选择角色', trigger: 'change' }]
+      }
     }
   },
   computed: {
@@ -107,6 +171,39 @@ export default {
     async resetFilters() {
       this.filters = createDefaultFilters()
       await this.loadUsers()
+    },
+    // 打开创建平台账号弹窗，并重置上一次提交后的校验状态。
+    openCreateDialog() {
+      this.createDialogVisible = true
+      this.$nextTick(() => {
+        if (this.$refs.createForm) {
+          this.$refs.createForm.clearValidate()
+        }
+      })
+    },
+    // 关闭弹窗后重置表单，避免初始密码残留在页面内存中。
+    resetCreateForm() {
+      this.createForm = createDefaultCreateForm()
+      if (this.$refs.createForm) {
+        this.$refs.createForm.resetFields()
+      }
+    },
+    // 创建平台运营账号，成功后刷新用户列表并关闭弹窗。
+    submitCreateUser() {
+      this.$refs.createForm.validate(async valid => {
+        if (!valid) {
+          return
+        }
+        this.createLoading = true
+        try {
+          await createPlatformUser(this.createForm)
+          this.$message.success('已创建平台账号')
+          this.createDialogVisible = false
+          await this.loadUsers()
+        } finally {
+          this.createLoading = false
+        }
+      })
     },
     // 保存当前表格勾选结果，用于批量启停用。
     handleSelectionChange(rows) {
@@ -158,5 +255,9 @@ export default {
 
 .keyword-item {
   width: 260px;
+}
+
+.dialog-select {
+  width: 100%;
 }
 </style>
