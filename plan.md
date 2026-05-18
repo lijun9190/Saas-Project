@@ -113,18 +113,20 @@
 - 已新增 `RbacPermissionService`，优先读取真实 RBAC 表，数据库未初始化或未配置时使用内置角色权限兜底。
 - 租户后台已新增 `/api/tenant/permissions/me` 当前用户权限摘要接口，权限由服务端登录角色计算。
 - 前端租户 API 已新增当前权限摘要请求方法，后续页面可逐步按权限控制菜单和按钮。
+- 已在初始化脚本中补齐内置租户角色、平台角色、权限编码和角色权限关系种子数据。
+- 租户前端侧边栏已接入服务端权限摘要，按权限编码进行菜单级软过滤。
 
 未完成：
 
-- 未实现菜单权限、按钮权限和数据权限。
+- 后端尚未对菜单权限、按钮权限和数据权限做统一拦截。
 - RBAC 变更尚未全部接入强制审计。
 - 尚未提供平台侧角色、权限和授权关系维护页面。
 - 平台运营账号管理仍不完整。
 
 下一步：
 
-- 初始化内置角色与权限种子数据。
-- 增加租户侧菜单权限、按钮权限和数据权限校验。
+- 增加租户侧按钮权限和数据权限校验。
+- 将关键租户接口逐步接入服务端权限断言。
 - 补齐 RBAC 变更审计，并推进平台侧角色权限维护入口。
 
 ## 4. 多租户数据隔离
@@ -312,7 +314,7 @@
 - 用户已明确说明前后端由用户手动启动，后续默认不主动启动服务。
 - 本轮未启动后端和前端服务，未做真实 MySQL 联调。
 
-## 本轮迭代总结：RBAC 权限骨架闭环
+## 本轮迭代总结：RBAC 内置权限与菜单接入
 
 当前整体完成度：约 89%
 
@@ -325,11 +327,11 @@
    - 下一步：停用企业续费/申诉入口、平台处置指引、多企业切换和状态原因历史记录。
 
 3. 成员与权限：58%
-   - 新增 `sys_role`、`sys_permission`、`sys_role_permission` 三张 RBAC 基础表、对应 Mapper、`RbacPermissionService` 和租户当前权限摘要接口。
-   - 下一步：初始化内置权限种子数据，补齐菜单权限、按钮权限、数据权限、平台授权维护入口和 RBAC 变更审计。
+   - 在 RBAC 基础表之上新增内置角色、权限编码和角色权限关系初始化数据；租户前端侧边栏已按服务端权限摘要进行菜单级软过滤。
+   - 下一步：补齐按钮权限、数据权限、关键接口服务端权限断言、平台授权维护入口和 RBAC 变更审计。
 
 4. 多租户数据隔离：61%
-   - 租户权限摘要接口通过当前登录态解析租户角色，不信任前端传入 `tenantId` 或角色字段。
+   - 租户权限摘要和前端菜单过滤都来自当前登录态下的服务端权限结果，不读取前端传入的租户范围。
    - 下一步：覆盖剩余租户查询，增加真实数据库越权测试，评估 MyBatis-Plus 全局租户拦截。
 
 5. 核心 CRM 业务：64%
@@ -350,9 +352,9 @@
 
 验证情况：
 
-- 已新增 `DatabaseSchemaTest#shouldPersistRbacRolePermissionTables`、`RbacPermissionServiceTest` 和 `SaasApiSecurityTest#shouldReturnCurrentTenantPermissions`。
-- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=DatabaseSchemaTest#shouldPersistRbacRolePermissionTables,RbacPermissionServiceTest,SaasApiSecurityTest#shouldReturnCurrentTenantPermissions" test`，目标 4 个测试通过。
-- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api test`，后端 161 个测试全部通过。
+- 已新增 `DatabaseSchemaTest#shouldSeedBuiltInRbacRolesAndPermissions`，校验 RBAC 初始化脚本内置角色、权限和角色权限关系。
+- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=DatabaseSchemaTest#shouldSeedBuiltInRbacRolesAndPermissions,RbacPermissionServiceTest" test`，目标 3 个测试通过。
+- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api test`，后端 162 个测试全部通过。
 - 已执行 `npm run build`，前端生产构建通过。
 - 构建存在 Vue CLI/webpack 默认包体积 warning：`chunk-vendors` 约 949 KiB，需后续通过路由懒加载等方式优化。
-- 本轮按项目规则未启动或重启后端、前端服务；本轮未做真实 MySQL 联调，用户手动启动后可重点验证租户权限摘要接口和后续页面权限接入。
+- 本轮按项目规则未启动或重启后端、前端服务；本轮未做真实 MySQL 联调，用户手动启动后可重点验证内置权限初始化、租户权限摘要接口和侧边栏菜单过滤。

@@ -17,6 +17,8 @@
 </template>
 
 <script>
+import { fetchTenantPermissions } from './api/tenant'
+
 export default {
   name: 'App',
   computed: {
@@ -42,16 +44,44 @@ export default {
         ]
       }
       return [
-        { path: '/tenant/dashboard', label: '企业工作台' },
-        { path: '/tenant/settings', label: '企业设置' },
-        { path: '/tenant/members', label: '成员管理' },
-        { path: '/tenant/crm/leads', label: '线索管理' },
-        { path: '/tenant/crm/customers', label: '客户管理' },
-        { path: '/tenant/billing', label: '套餐订阅' }
-      ]
+        { path: '/tenant/dashboard', label: '企业工作台', permission: 'dashboard.view' },
+        { path: '/tenant/settings', label: '企业设置', permission: 'tenant.profile.manage' },
+        { path: '/tenant/members', label: '成员管理', permission: 'member.manage' },
+        { path: '/tenant/crm/leads', label: '线索管理', permission: 'crm.manage' },
+        { path: '/tenant/crm/customers', label: '客户管理', permission: 'crm.manage' },
+        { path: '/tenant/billing', label: '套餐订阅', permission: 'billing.manage' }
+      ].filter(item => this.hasTenantPermission(item.permission))
     }
   },
+  watch: {
+    // 路由切换到租户后台时刷新权限，保证角色调整后菜单能尽快跟随服务端结果。
+    '$route.path'() {
+      this.loadTenantPermissions()
+    }
+  },
+  created() {
+    this.loadTenantPermissions()
+  },
   methods: {
+    // 判断前端是否展示租户菜单；空权限列表时保留菜单，避免接口短暂异常导致后台不可用。
+    hasTenantPermission(permission) {
+      const permissions = this.$store.state.tenantPermissions || []
+      return permissions.length === 0 || permissions.indexOf(permission) >= 0
+    },
+    // 从服务端读取当前租户权限摘要，前端只使用权限编码做体验层过滤。
+    async loadTenantPermissions() {
+      const user = this.$store.state.user
+      if (this.isLoginPage || this.$route.path.indexOf('/tenant') !== 0 || !user || user.userType === 'platform') {
+        return
+      }
+      try {
+        const response = await fetchTenantPermissions()
+        const data = response.data.data || {}
+        this.$store.commit('setTenantPermissions', data.permissions || [])
+      } catch (error) {
+        // 权限接口异常不能替代后端鉴权，保留当前菜单并由具体接口继续返回错误。
+      }
+    },
     // 退出登录时清理本地凭证并回到登录页。
     logout() {
       this.$store.commit('clearUser')

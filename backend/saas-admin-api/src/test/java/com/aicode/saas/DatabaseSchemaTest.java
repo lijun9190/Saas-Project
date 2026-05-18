@@ -95,6 +95,22 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证初始化脚本内置租户和平台角色权限，避免真实表启用后权限语义与服务兜底不一致。
+     */
+    @Test
+    void shouldSeedBuiltInRbacRolesAndPermissions() throws IOException {
+        String dataSql = dataSql();
+
+        assertTrue(dataSql.contains("('owner', '企业所有者', 'tenant', 1, 'active')"));
+        assertTrue(dataSql.contains("('platform_admin', '平台管理员', 'platform', 1, 'active')"));
+        assertTrue(dataSql.contains("('billing.manage', '订阅账单管理', 'billing', 'active')"));
+        assertTrue(dataSql.contains("('platform.audit.view', '平台审计查看', 'platform', 'active')"));
+        assertTrue(dataSql.contains("('tenant', 'owner', 'billing.manage')"));
+        assertTrue(dataSql.contains("('tenant', 'member', 'dashboard.view')"));
+        assertTrue(dataSql.contains("('platform', 'platform_operator', 'platform.order.manage')"));
+    }
+
+    /**
      * 截取租户表定义块，让测试只约束 tenant，避免其他表的状态字段干扰。
      */
     private String tenantDefinition() throws IOException {
@@ -139,6 +155,22 @@ class DatabaseSchemaTest {
      */
     private String schemaSql() throws IOException {
         InputStream inputStream = getClass().getClassLoader().getResourceAsStream("db/schema.sql");
+        assertNotNull(inputStream);
+        try (InputStream input = inputStream; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[1024];
+            int length;
+            while ((length = input.read(buffer)) != -1) {
+                output.write(buffer, 0, length);
+            }
+            return new String(output.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    /**
+     * 按 UTF-8 读取初始化脚本，保证中文内置角色和权限名称可被稳定校验。
+     */
+    private String dataSql() throws IOException {
+        InputStream inputStream = getClass().getClassLoader().getResourceAsStream("db/data.sql");
         assertNotNull(inputStream);
         try (InputStream input = inputStream; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[1024];
