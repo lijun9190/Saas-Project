@@ -1,8 +1,12 @@
 package com.aicode.saas.service;
 
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.rbac.mapper.PermissionMapper;
+import com.aicode.saas.module.rbac.mapper.RoleMapper;
 import com.aicode.saas.module.rbac.mapper.RolePermissionMapper;
 import com.aicode.saas.module.rbac.model.Permission;
+import com.aicode.saas.module.rbac.model.Role;
 import com.aicode.saas.module.rbac.model.RolePermission;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
@@ -11,9 +15,12 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * RBAC 权限服务，优先读取真实权限表，数据库未初始化时返回内置角色权限兜底。
@@ -22,15 +29,21 @@ import java.util.Map;
 public class RbacPermissionService {
     private final ObjectProvider<RolePermissionMapper> rolePermissionMapperProvider;
     private final ObjectProvider<PermissionMapper> permissionMapperProvider;
+    private final ObjectProvider<RoleMapper> roleMapperProvider;
+    private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final Map<String, List<String>> fallbackPermissions = new LinkedHashMap<>();
 
     /**
      * 注入角色权限和权限 Mapper，构造内置租户/平台角色权限作为迁移期兜底。
      */
     public RbacPermissionService(ObjectProvider<RolePermissionMapper> rolePermissionMapperProvider,
-                                 ObjectProvider<PermissionMapper> permissionMapperProvider) {
+                                 ObjectProvider<PermissionMapper> permissionMapperProvider,
+                                 ObjectProvider<RoleMapper> roleMapperProvider,
+                                 ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
         this.rolePermissionMapperProvider = rolePermissionMapperProvider;
         this.permissionMapperProvider = permissionMapperProvider;
+        this.roleMapperProvider = roleMapperProvider;
+        this.auditLogMapperProvider = auditLogMapperProvider;
         registerFallback("tenant", "owner", "tenant.profile.manage", "member.manage", "crm.manage",
                 "crm.lead.manage", "crm.customer.manage", "crm.follow.manage", "crm.assignment.manage",
                 "billing.manage", "customer.export", "dashboard.view");
@@ -43,6 +56,70 @@ public class RbacPermissionService {
                 "platform.order.manage", "platform.plan.manage", "platform.audit.view");
         registerFallback("platform", "platform_operator", "platform.tenant.manage", "platform.order.manage",
                 "platform.audit.view");
+    }
+
+    /**
+     * 查询角色权限摘要，平台授权维护页可在变更前核对角色当前拥有的权限集合。
+     */
+    public List<Map<String, Object>> rolePermissionSummaries(String roleScope) {
+        String normalizedScope = normalize(roleScope, "platform");
+        RoleMapper roleMapper = roleMapperProvider.getIfAvailable();
+        if (roleMapper == null) {
+            return fallbackRolePermissionSummaries(normalizedScope);
+        }
+        List<Role> roles = roleMapper.selectList(new QueryWrapper<Role>()
+                .eq("role_scope", normalizedScope)
+                .eq("status", "active"));
+        List<Map<String, Object>> summaries = new ArrayList<>();
+        if (roles == null) {
+            return summaries;
+        }
+        for (Role role : roles) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            List<String> permissionCodes = persistedPermissionCodesWithoutFallback(role.getRoleScope(), role.getRoleCode());
+            row.put("roleCode", role.getRoleCode());
+            row.put("roleName", role.getRoleName());
+            row.put("roleScope", role.getRoleScope());
+            row.put("permissionCodes", permissionCodes);
+            row.put("permissions", permissionRows(permissionCodes));
+            summaries.add(row);
+        }
+        return summaries;
+    }
+
+    /**
+     * 更新指定角色的权限编码集合，先校验角色和权限都启用，再重建关系并写入平台审计。
+     */
+    public Map<String, Object> updateRolePermissions(Long actorUserId, String roleScope, String roleCode,
+                                                     List<String> permissionCodes) {
+        String normalizedScope = normalize(roleScope, "platform");
+        String normalizedRole = normalize(roleCode, "");
+        if (normalizedRole.isEmpty()) {
+            throw new IllegalArgumentException("角色编码不能为空");
+        }
+        Role role = activeRole(normalizedScope, normalizedRole);
+        List<String> normalizedPermissionCodes = normalizePermissionCodes(permissionCodes);
+        Map<String, Permission> activePermissions = activePermissions(normalizedPermissionCodes);
+        ensureAllPermissionsActive(normalizedPermissionCodes, activePermissions);
+        RolePermissionMapper rolePermissionMapper = requiredRolePermissionMapper();
+
+        // 授权集合以本次提交为准，先清理旧关系再重建，避免残留已取消的权限。
+        rolePermissionMapper.delete(new QueryWrapper<RolePermission>()
+                .eq("role_scope", normalizedScope)
+                .eq("role_code", normalizedRole));
+        for (String permissionCode : normalizedPermissionCodes) {
+            rolePermissionMapper.insert(new RolePermission(null, normalizedRole, normalizedScope, permissionCode));
+        }
+        writePlatformAuditLog(actorUserId, "rbac.role_permissions_updated",
+                "角色 " + normalizedRole + " 权限更新为 " + String.join(",", normalizedPermissionCodes));
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("roleCode", role.getRoleCode());
+        data.put("roleName", role.getRoleName());
+        data.put("roleScope", role.getRoleScope());
+        data.put("permissionCodes", normalizedPermissionCodes);
+        data.put("permissions", permissionRows(normalizedPermissionCodes, activePermissions));
+        return data;
     }
 
     /**
@@ -144,6 +221,182 @@ public class RbacPermissionService {
             }
         }
         return result;
+    }
+
+    /**
+     * 查询启用角色，平台维护授权时必须避免给不存在或停用角色写入关系。
+     */
+    private Role activeRole(String roleScope, String roleCode) {
+        RoleMapper roleMapper = roleMapperProvider.getIfAvailable();
+        if (roleMapper == null) {
+            throw new IllegalStateException("角色 Mapper 不可用，无法维护角色权限");
+        }
+        Role role = roleMapper.selectOne(new QueryWrapper<Role>()
+                .eq("role_scope", roleScope)
+                .eq("role_code", roleCode)
+                .eq("status", "active"));
+        if (role == null) {
+            throw new IllegalArgumentException("角色不存在或已停用");
+        }
+        return role;
+    }
+
+    /**
+     * 获取角色权限关系 Mapper，授权维护必须真实写入 sys_role_permission。
+     */
+    private RolePermissionMapper requiredRolePermissionMapper() {
+        RolePermissionMapper rolePermissionMapper = rolePermissionMapperProvider.getIfAvailable();
+        if (rolePermissionMapper == null) {
+            throw new IllegalStateException("角色权限 Mapper 不可用，无法维护角色权限");
+        }
+        return rolePermissionMapper;
+    }
+
+    /**
+     * 规范化权限编码集合，去掉空值并按请求顺序去重，保证最终授权集合稳定可审计。
+     */
+    private List<String> normalizePermissionCodes(List<String> permissionCodes) {
+        Set<String> deduplicated = new LinkedHashSet<>();
+        if (permissionCodes != null) {
+            for (String permissionCode : permissionCodes) {
+                String normalized = normalize(permissionCode, "");
+                if (!normalized.isEmpty()) {
+                    deduplicated.add(normalized);
+                }
+            }
+        }
+        return new ArrayList<>(deduplicated);
+    }
+
+    /**
+     * 读取启用权限定义，权限不存在或停用时不允许写入角色关系。
+     */
+    private Map<String, Permission> activePermissions(List<String> permissionCodes) {
+        PermissionMapper permissionMapper = permissionMapperProvider.getIfAvailable();
+        if (permissionMapper == null) {
+            throw new IllegalStateException("权限 Mapper 不可用，无法维护角色权限");
+        }
+        if (permissionCodes.isEmpty()) {
+            return new LinkedHashMap<>();
+        }
+        List<Permission> permissions = permissionMapper.selectList(new QueryWrapper<Permission>()
+                .in("permission_code", permissionCodes)
+                .eq("status", "active"));
+        Map<String, Permission> result = new HashMap<>();
+        if (permissions != null) {
+            for (Permission permission : permissions) {
+                result.put(permission.getPermissionCode(), permission);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 仅读取真实角色权限关系，不回落内置权限，避免平台授权摘要掩盖数据库中的实际配置。
+     */
+    private List<String> persistedPermissionCodesWithoutFallback(String roleScope, String roleCode) {
+        RolePermissionMapper rolePermissionMapper = rolePermissionMapperProvider.getIfAvailable();
+        PermissionMapper permissionMapper = permissionMapperProvider.getIfAvailable();
+        if (rolePermissionMapper == null || permissionMapper == null) {
+            return new ArrayList<>();
+        }
+        List<RolePermission> relations = rolePermissionMapper.selectList(new QueryWrapper<RolePermission>()
+                .eq("role_scope", roleScope)
+                .eq("role_code", roleCode));
+        if (relations == null || relations.isEmpty()) {
+            return new ArrayList<>();
+        }
+        List<String> relationCodes = new ArrayList<>();
+        for (RolePermission relation : relations) {
+            relationCodes.add(relation.getPermissionCode());
+        }
+        Map<String, Permission> activePermissions = activePermissions(relationCodes);
+        List<String> result = new ArrayList<>();
+        for (String permissionCode : relationCodes) {
+            if (activePermissions.containsKey(permissionCode)) {
+                result.add(permissionCode);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 校验请求中的每个权限编码都来自启用权限表，避免前端伪造不存在的权限。
+     */
+    private void ensureAllPermissionsActive(List<String> permissionCodes, Map<String, Permission> activePermissions) {
+        for (String permissionCode : permissionCodes) {
+            if (!activePermissions.containsKey(permissionCode)) {
+                throw new IllegalArgumentException("权限编码不存在或已停用：" + permissionCode);
+            }
+        }
+    }
+
+    /**
+     * 按权限编码查询权限展示信息，用于角色摘要返回可读的权限名称和分组。
+     */
+    private List<Map<String, Object>> permissionRows(List<String> permissionCodes) {
+        PermissionMapper permissionMapper = permissionMapperProvider.getIfAvailable();
+        if (permissionMapper == null || permissionCodes.isEmpty()) {
+            return new ArrayList<>();
+        }
+        List<Permission> permissions = permissionMapper.selectList(new QueryWrapper<Permission>()
+                .in("permission_code", permissionCodes)
+                .eq("status", "active"));
+        Map<String, Permission> byCode = new HashMap<>();
+        if (permissions != null) {
+            for (Permission permission : permissions) {
+                byCode.put(permission.getPermissionCode(), permission);
+            }
+        }
+        return permissionRows(permissionCodes, byCode);
+    }
+
+    /**
+     * 将权限模型转换为接口返回行，并保持权限编码顺序与授权集合一致。
+     */
+    private List<Map<String, Object>> permissionRows(List<String> permissionCodes, Map<String, Permission> permissions) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (String permissionCode : permissionCodes) {
+            Permission permission = permissions.get(permissionCode);
+            if (permission != null) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("permissionCode", permission.getPermissionCode());
+                row.put("permissionName", permission.getPermissionName());
+                row.put("permissionGroup", permission.getPermissionGroup());
+                rows.add(row);
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 数据库角色表不可用时返回内置角色摘要，保证演示环境仍能查看平台授权语义。
+     */
+    private List<Map<String, Object>> fallbackRolePermissionSummaries(String roleScope) {
+        List<Map<String, Object>> summaries = new ArrayList<>();
+        for (Map.Entry<String, List<String>> entry : fallbackPermissions.entrySet()) {
+            String[] parts = entry.getKey().split(":", 2);
+            if (parts.length == 2 && parts[0].equals(roleScope)) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("roleScope", parts[0]);
+                row.put("roleCode", parts[1]);
+                row.put("roleName", parts[1]);
+                row.put("permissionCodes", new ArrayList<>(entry.getValue()));
+                row.put("permissions", new ArrayList<>());
+                summaries.add(row);
+            }
+        }
+        return summaries;
+    }
+
+    /**
+     * 写入平台 RBAC 变更审计，平台级操作不绑定租户编号。
+     */
+    private void writePlatformAuditLog(Long actorUserId, String action, String detail) {
+        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
+        if (auditLogMapper != null) {
+            auditLogMapper.insert(new AuditLog(null, null, actorUserId, action, detail));
+        }
     }
 
     /**

@@ -19,8 +19,10 @@ import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
 import com.aicode.saas.module.rbac.mapper.PermissionMapper;
+import com.aicode.saas.module.rbac.mapper.RoleMapper;
 import com.aicode.saas.module.rbac.mapper.RolePermissionMapper;
 import com.aicode.saas.module.rbac.model.Permission;
+import com.aicode.saas.module.rbac.model.Role;
 import com.aicode.saas.module.rbac.model.RolePermission;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
@@ -128,6 +130,9 @@ class SaasApiSecurityTest {
 
     @MockBean
     private PermissionMapper permissionMapper;
+
+    @MockBean
+    private RoleMapper roleMapper;
 
     /**
      * 验证登录成功后返回 JWT，前端可用该凭证访问受保护接口。
@@ -504,6 +509,59 @@ class SaasApiSecurityTest {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0));
+    }
+
+    /**
+     * 验证平台账号可以查询平台角色权限摘要，授权维护入口必须基于真实 RBAC 表返回当前关系。
+     */
+    @Test
+    void shouldAllowPlatformUserToViewRbacRolePermissionSummary() throws Exception {
+        String token = login("platform-admin@example.com");
+        when(roleMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Role(10L, "platform_admin", "平台管理员", "platform")
+        ));
+        when(rolePermissionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new RolePermission(20L, "platform_admin", "platform", "platform.audit.view")
+        ));
+        when(permissionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Permission(30L, "platform.audit.view", "审计查看", "平台")
+        ));
+
+        mockMvc.perform(get("/api/platform/rbac/roles")
+                        .header("Authorization", "Bearer " + token)
+                        .param("roleScope", "platform"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[0].roleCode").value("platform_admin"))
+                .andExpect(jsonPath("$.data[0].permissionCodes[0]").value("platform.audit.view"));
+    }
+
+    /**
+     * 验证平台账号更新角色权限集合后会写入平台审计日志，普通租户用户仍由平台接口安全边界拦截。
+     */
+    @Test
+    void shouldAllowPlatformUserToUpdateRbacRolePermissionsAndWriteAuditLog() throws Exception {
+        String token = login("platform-admin@example.com");
+        when(roleMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Role(10L, "platform_operator", "平台运营", "platform")
+        );
+        when(permissionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Permission(30L, "platform.audit.view", "审计查看", "平台")
+        ));
+
+        mockMvc.perform(put("/api/platform/rbac/roles/platform_operator/permissions")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"roleScope\":\"platform\",\"permissionCodes\":[\"platform.audit.view\"]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.roleCode").value("platform_operator"))
+                .andExpect(jsonPath("$.data.permissionCodes[0]").value("platform.audit.view"));
+
+        verify(rolePermissionMapper).delete(any(QueryWrapper.class));
+        verify(rolePermissionMapper).insert(any(RolePermission.class));
+        verify(auditLogMapper).insert(argThat(log -> "rbac.role_permissions_updated".equals(log.getAction())
+                && Long.valueOf(2L).equals(log.getActorUserId())));
     }
 
     /**
