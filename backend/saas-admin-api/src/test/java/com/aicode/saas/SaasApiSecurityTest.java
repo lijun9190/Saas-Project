@@ -1702,6 +1702,32 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证租户导入客户时只使用 JWT 中的租户编号和负责人，前端伪造 tenantId 或 ownerUserId 不能改变落库范围。
+     */
+    @Test
+    void shouldImportCustomersWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        doAnswer(invocation -> 1).when(customerMapper).insert(any(Customer.class));
+
+        mockMvc.perform(post("/api/tenant/crm/customers/import")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"ownerUserId\":777,\"content\":\"name,contactName\\n导入客户,陈总\\n\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.count").value(1));
+
+        org.mockito.ArgumentCaptor<Customer> customerCaptor = org.mockito.ArgumentCaptor.forClass(Customer.class);
+        verify(customerMapper).insert(customerCaptor.capture());
+        Customer importedCustomer = customerCaptor.getValue();
+        Assertions.assertEquals(1L, importedCustomer.getTenantId());
+        Assertions.assertEquals(1L, importedCustomer.getOwnerUserId());
+        Assertions.assertEquals("导入客户", importedCustomer.getName());
+        Assertions.assertEquals("陈总", importedCustomer.getContactName());
+    }
+
+    /**
      * 验证套餐未开通导出功能时，线索导出接口返回业务错误。
      */
     @Test

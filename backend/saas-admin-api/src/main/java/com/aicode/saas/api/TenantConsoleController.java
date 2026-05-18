@@ -295,6 +295,18 @@ public class TenantConsoleController {
     }
 
     /**
+     * 导入当前租户客户 CSV，租户编号和负责人来自登录态，前端传入的 tenantId 或 ownerUserId 会被忽略。
+     */
+    @PostMapping("/crm/customers/import")
+    public ApiResponse<Map<String, Object>> importCustomers(Authentication authentication,
+                                                            @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(queryService.importTenantCustomers(context.getTenantId(),
+                context.getUserId(), body));
+    }
+
+    /**
      * 查询客户详情，租户编号来自登录态，避免前端通过参数读取其他企业客户。
      */
     @GetMapping("/crm/customers/{customerId}")
