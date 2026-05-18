@@ -50,6 +50,13 @@
             </el-tag>
           </template>
         </el-table-column>
+        <el-table-column prop="riskLabel" label="风险" width="110">
+          <template slot-scope="{ row }">
+            <el-tag size="mini" :type="riskTagType(row.riskLevel)">
+              {{ row.riskLabel || '正常' }}
+            </el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="failureReason" label="失败原因" min-width="140">
           <template slot-scope="{ row }">{{ row.failureReason || '-' }}</template>
         </el-table-column>
@@ -124,6 +131,14 @@ export default {
         unknown: '未知账号'
       }
       return labels[userType] || userType || '-'
+    },
+    riskTagType(riskLevel) {
+      const types = {
+        high: 'danger',
+        medium: 'warning',
+        low: 'success'
+      }
+      return types[riskLevel] || 'info'
     }
   }
 }

@@ -2181,13 +2181,13 @@ public class SaasConsoleQueryService {
         List<Map<String, Object>> rows = new ArrayList<>();
         rows.add(row("tenantName", "星河科技", "actor", "租户管理员", "loginAccount", "t***@example.com",
                 "userType", "tenant", "loginResult", "success", "failureReason", null,
-                "ipAddress", "127.0.0.1", "userAgent", "Demo Browser"));
+                "riskLevel", "low", "riskLabel", "正常", "ipAddress", "127.0.0.1", "userAgent", "Demo Browser"));
         rows.add(row("tenantName", "平台", "actor", "平台管理员", "loginAccount", "p***@example.com",
                 "userType", "platform", "loginResult", "success", "failureReason", null,
-                "ipAddress", "127.0.0.1", "userAgent", "Demo Browser"));
+                "riskLevel", "low", "riskLabel", "正常", "ipAddress", "127.0.0.1", "userAgent", "Demo Browser"));
         rows.add(row("tenantName", "平台", "actor", "-", "loginAccount", "w***@example.com",
                 "userType", "unknown", "loginResult", "failed", "failureReason", "账号或密码错误",
-                "ipAddress", "127.0.0.1", "userAgent", "Demo Browser"));
+                "riskLevel", "high", "riskLabel", "高风险", "ipAddress", "127.0.0.1", "userAgent", "Demo Browser"));
         return rows.stream()
                 .filter(row -> loginResult == null || loginResult.equals(row.get("loginResult")))
                 .filter(row -> userType == null || userType.equals(row.get("userType")))
@@ -2208,10 +2208,39 @@ public class SaasConsoleQueryService {
                 "userType", loginLog.getUserType(),
                 "loginResult", loginLog.getLoginResult(),
                 "failureReason", loginLog.getFailureReason(),
+                "riskLevel", loginRiskLevel(loginLog),
+                "riskLabel", loginRiskLabel(loginLog),
                 "ipAddress", loginLog.getIpAddress(),
                 "userAgent", loginLog.getUserAgent(),
                 "createdAt", loginLog.getCreatedAt()
         );
+    }
+
+    /**
+     * 计算登录日志风险等级，先用登录结果和账号类型给运营后台提供可排序的排查优先级。
+     */
+    private String loginRiskLevel(LoginLog loginLog) {
+        if ("failed".equals(loginLog.getLoginResult()) && "unknown".equals(loginLog.getUserType())) {
+            return "high";
+        }
+        if ("failed".equals(loginLog.getLoginResult())) {
+            return "medium";
+        }
+        return "low";
+    }
+
+    /**
+     * 将风险等级转换为平台运营可读标签，避免前端重复维护安全判断规则。
+     */
+    private String loginRiskLabel(LoginLog loginLog) {
+        String riskLevel = loginRiskLevel(loginLog);
+        if ("high".equals(riskLevel)) {
+            return "高风险";
+        }
+        if ("medium".equals(riskLevel)) {
+            return "中风险";
+        }
+        return "正常";
     }
 
     /**

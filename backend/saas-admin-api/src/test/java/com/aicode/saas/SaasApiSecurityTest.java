@@ -657,6 +657,8 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data[0].actor").value("真实用户"))
                 .andExpect(jsonPath("$.data[0].loginAccount").value("r***@example.com"))
                 .andExpect(jsonPath("$.data[0].loginResult").value("success"))
+                .andExpect(jsonPath("$.data[0].riskLevel").value("low"))
+                .andExpect(jsonPath("$.data[0].riskLabel").value("正常"))
                 .andExpect(jsonPath("$.data[0].ipAddress").value("10.0.0.8"));
     }
 

@@ -1036,8 +1036,33 @@ class SaasConsoleQueryServiceTest {
         assertEquals("r***@example.com", first.get("loginAccount"));
         assertEquals("tenant", first.get("userType"));
         assertEquals("success", first.get("loginResult"));
+        assertEquals("low", first.get("riskLevel"));
+        assertEquals("正常", first.get("riskLabel"));
         assertEquals("10.0.0.8", first.get("ipAddress"));
         assertEquals("Mozilla/5.0", first.get("userAgent"));
+    }
+
+    /**
+     * 验证未知账号登录失败会被标记为高风险，平台运营无需人工解析失败原因即可优先排查。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldMarkUnknownFailedLoginAsHighRisk() {
+        LoginLogMapper loginLogMapper = mock(LoginLogMapper.class);
+        LoginLog loginLog = new LoginLog(null, null, "w***@example.com", "unknown",
+                "failed", "账号或密码错误", "10.0.0.9", "Mozilla/5.0");
+        when(loginLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(loginLog));
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "loginLogMapper", loginLogMapper);
+
+        List<Map<String, Object>> logs = service.loginLogs("failed", "unknown", null, null);
+
+        assertEquals(1, logs.size());
+        assertEquals("high", logs.get(0).get("riskLevel"));
+        assertEquals("高风险", logs.get(0).get("riskLabel"));
     }
 
     /**
