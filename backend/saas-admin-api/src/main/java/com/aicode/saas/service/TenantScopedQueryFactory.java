@@ -3,6 +3,9 @@ package com.aicode.saas.service;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
+import com.aicode.saas.module.billing.model.Order;
+import com.aicode.saas.module.billing.model.Subscription;
+import com.aicode.saas.module.tenant.model.TenantMember;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 
 /**
@@ -49,5 +52,26 @@ public class TenantScopedQueryFactory {
         return new QueryWrapper<LeadFollowRecord>()
                 .eq("tenant_id", tenantId)
                 .eq("lead_id", leadId);
+    }
+
+    /**
+     * 创建成员查询条件，默认绑定当前租户，避免成员管理跨企业读取或修改。
+     */
+    public QueryWrapper<TenantMember> tenantMemberQuery() {
+        return new QueryWrapper<TenantMember>().eq("tenant_id", tenantId);
+    }
+
+    /**
+     * 创建订单查询条件，默认绑定当前租户，支付和订阅入口必须在该边界内处理订单。
+     */
+    public QueryWrapper<Order> orderQuery() {
+        return new QueryWrapper<Order>().eq("tenant_id", tenantId);
+    }
+
+    /**
+     * 创建订阅查询条件，默认绑定当前租户，避免套餐权益和订阅激活串租户。
+     */
+    public QueryWrapper<Subscription> subscriptionQuery() {
+        return new QueryWrapper<Subscription>().eq("tenant_id", tenantId);
     }
 }

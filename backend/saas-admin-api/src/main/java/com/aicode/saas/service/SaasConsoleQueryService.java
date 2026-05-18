@@ -214,8 +214,7 @@ public class SaasConsoleQueryService {
         if (subscriptionMapper == null) {
             return null;
         }
-        return subscriptionMapper.selectOne(new QueryWrapper<Subscription>()
-                .eq("tenant_id", tenantId)
+        return subscriptionMapper.selectOne(tenantScope(tenantId).subscriptionQuery()
                 .eq("status", "active"));
     }
 
@@ -241,7 +240,7 @@ public class SaasConsoleQueryService {
         if (tenantMemberMapper == null) {
             return 0L;
         }
-        return tenantMemberMapper.selectCount(new QueryWrapper<TenantMember>().eq("tenant_id", tenantId));
+        return tenantMemberMapper.selectCount(tenantScope(tenantId).tenantMemberQuery());
     }
 
     /**
@@ -272,8 +271,7 @@ public class SaasConsoleQueryService {
     public List<Map<String, Object>> tenantMembers(Long tenantId) {
         TenantMemberMapper tenantMemberMapper = tenantMemberMapperProvider.getIfAvailable();
         if (tenantMemberMapper != null) {
-            List<TenantMember> persistedMembers = tenantMemberMapper.selectList(new QueryWrapper<TenantMember>()
-                    .eq("tenant_id", tenantId)
+            List<TenantMember> persistedMembers = tenantMemberMapper.selectList(tenantScope(tenantId).tenantMemberQuery()
                     .orderByDesc("joined_at"));
             if (persistedMembers != null && !persistedMembers.isEmpty()) {
                 List<Map<String, Object>> rows = new ArrayList<>();
@@ -328,8 +326,7 @@ public class SaasConsoleQueryService {
         if (!"active".equals(account.getStatus())) {
             throw new IllegalStateException("用户账号不可用");
         }
-        TenantMember existingMember = tenantMemberMapper.selectOne(new QueryWrapper<TenantMember>()
-                .eq("tenant_id", tenantId)
+        TenantMember existingMember = tenantMemberMapper.selectOne(tenantScope(tenantId).tenantMemberQuery()
                 .eq("user_id", account.getId()));
         if (existingMember != null) {
             throw new IllegalStateException("成员已在当前企业");
@@ -373,8 +370,7 @@ public class SaasConsoleQueryService {
      * 按当前租户和成员编号读取成员关系，确保租户后台不能修改其他企业成员。
      */
     private TenantMember loadTenantMemberForUpdate(TenantMemberMapper tenantMemberMapper, Long tenantId, Long memberId) {
-        TenantMember member = tenantMemberMapper.selectOne(new QueryWrapper<TenantMember>()
-                .eq("tenant_id", tenantId)
+        TenantMember member = tenantMemberMapper.selectOne(tenantScope(tenantId).tenantMemberQuery()
                 .eq("id", memberId));
         if (member == null) {
             throw new IllegalArgumentException("成员不存在或不属于当前企业");
@@ -1112,8 +1108,7 @@ public class SaasConsoleQueryService {
      */
     private void ensureAssignableTenantMember(Long tenantId, Long ownerUserId) {
         TenantMemberMapper tenantMemberMapper = requireTenantMemberMapper();
-        TenantMember member = tenantMemberMapper.selectOne(new QueryWrapper<TenantMember>()
-                .eq("tenant_id", tenantId)
+        TenantMember member = tenantMemberMapper.selectOne(tenantScope(tenantId).tenantMemberQuery()
                 .eq("user_id", ownerUserId));
         if (member == null) {
             throw new IllegalArgumentException("负责人不存在或不属于当前企业");
@@ -1181,8 +1176,7 @@ public class SaasConsoleQueryService {
             throw new IllegalArgumentException("套餐不存在");
         }
         SubscriptionMapper subscriptionMapper = requireSubscriptionMapper();
-        Subscription subscription = subscriptionMapper.selectOne(new QueryWrapper<Subscription>()
-                .eq("tenant_id", tenantId));
+        Subscription subscription = subscriptionMapper.selectOne(tenantScope(tenantId).subscriptionQuery());
         if (subscription == null) {
             subscription = new Subscription(null, tenantId, planCode, "manual");
             subscriptionMapper.insert(subscription);
@@ -1219,8 +1213,7 @@ public class SaasConsoleQueryService {
     public Map<String, Object> markTenantOrderPaid(Long tenantId, Long actorUserId, String orderNo, Map<String, Object> body) {
         OrderMapper orderMapper = requireOrderMapper();
         SubscriptionMapper subscriptionMapper = requireSubscriptionMapper();
-        Order order = orderMapper.selectOne(new QueryWrapper<Order>()
-                .eq("tenant_id", tenantId)
+        Order order = orderMapper.selectOne(tenantScope(tenantId).orderQuery()
                 .eq("order_no", orderNo));
         if (order == null) {
             throw new IllegalArgumentException("订单不存在");
@@ -1255,8 +1248,7 @@ public class SaasConsoleQueryService {
      */
     public Map<String, Object> markTenantOrderFailed(Long tenantId, Long actorUserId, String orderNo, Map<String, Object> body) {
         OrderMapper orderMapper = requireOrderMapper();
-        Order order = orderMapper.selectOne(new QueryWrapper<Order>()
-                .eq("tenant_id", tenantId)
+        Order order = orderMapper.selectOne(tenantScope(tenantId).orderQuery()
                 .eq("order_no", orderNo));
         if (order == null) {
             throw new IllegalArgumentException("订单不存在");
@@ -1288,8 +1280,7 @@ public class SaasConsoleQueryService {
      * 支付成功后激活租户订阅，已有订阅则更新套餐，暂无订阅则创建新记录。
      */
     private Subscription activateSubscription(SubscriptionMapper subscriptionMapper, Long tenantId, String planCode) {
-        Subscription subscription = subscriptionMapper.selectOne(new QueryWrapper<Subscription>()
-                .eq("tenant_id", tenantId));
+        Subscription subscription = subscriptionMapper.selectOne(tenantScope(tenantId).subscriptionQuery());
         if (subscription == null) {
             subscription = new Subscription(null, tenantId, planCode, "payment");
             subscriptionMapper.insert(subscription);
@@ -1304,8 +1295,7 @@ public class SaasConsoleQueryService {
      * 读取支付结果对应订阅，重复回调只查询不写入，避免破坏支付幂等性。
      */
     private Subscription loadSubscriptionForPaymentResult(SubscriptionMapper subscriptionMapper, Long tenantId) {
-        Subscription subscription = subscriptionMapper.selectOne(new QueryWrapper<Subscription>()
-                .eq("tenant_id", tenantId));
+        Subscription subscription = subscriptionMapper.selectOne(tenantScope(tenantId).subscriptionQuery());
         if (subscription == null) {
             throw new IllegalStateException("已支付订单缺少订阅记录");
         }
