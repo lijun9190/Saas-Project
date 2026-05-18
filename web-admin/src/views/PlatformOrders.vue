@@ -76,9 +76,21 @@
           <el-descriptions-item label="平台流水">{{ orderDetail.providerTradeNo || '-' }}</el-descriptions-item>
           <el-descriptions-item label="失败原因">{{ orderDetail.failureReason || '-' }}</el-descriptions-item>
           <el-descriptions-item label="处理状态">{{ handlingLabel(orderDetail.handlingStatus) }}</el-descriptions-item>
-          <el-descriptions-item label="处理人">{{ orderDetail.handledBy || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="处理人">{{ orderDetail.handledByName || orderDetail.handledBy || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="处理时间">{{ orderDetail.handledAt || '-' }}</el-descriptions-item>
           <el-descriptions-item label="处理备注" :span="2">{{ orderDetail.handlingNote || '-' }}</el-descriptions-item>
         </el-descriptions>
+
+        <h3 class="detail-title">处理时间线</h3>
+        <el-table
+          :data="orderDetail ? orderDetail.handlingTimeline : []"
+          size="small"
+          empty-text="暂无处理记录"
+        >
+          <el-table-column prop="createdAt" label="时间" min-width="150" />
+          <el-table-column prop="actor" label="处理人" min-width="120" />
+          <el-table-column prop="detail" label="处理说明" min-width="260" />
+        </el-table>
 
         <h3 class="detail-title">支付回调轨迹</h3>
         <el-table

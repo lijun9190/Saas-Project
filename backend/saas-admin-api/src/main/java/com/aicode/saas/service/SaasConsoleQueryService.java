@@ -1821,7 +1821,9 @@ public class SaasConsoleQueryService {
                 "failureReason", order.getFailureReason(),
                 "handlingStatus", order.getHandlingStatus(),
                 "handlingNote", order.getHandlingNote(),
-                "handledBy", order.getHandledBy()
+                "handledBy", order.getHandledBy(),
+                "handledByName", nullableActorName(order.getHandledBy()),
+                "handledAt", order.getHandledAt()
         );
     }
 
@@ -1837,7 +1839,44 @@ public class SaasConsoleQueryService {
         }
         Map<String, Object> detail = orderRow(order);
         detail.put("paymentCallbacks", paymentCallbackRows(normalizedOrderNo));
+        detail.put("handlingTimeline", orderHandlingTimeline(normalizedOrderNo));
         return detail;
+    }
+
+    /**
+     * 查询异常订单人工处理时间线，复用平台审计日志避免在订单表中堆叠非结构化历史。
+     */
+    private List<Map<String, Object>> orderHandlingTimeline(String orderNo) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
+        if (auditLogMapper == null) {
+            return rows;
+        }
+        List<AuditLog> logs = auditLogMapper.selectList(new QueryWrapper<AuditLog>()
+                .eq("action", "order.handling_updated")
+                .like("detail", orderNo)
+                .orderByDesc("created_at"));
+        if (logs == null) {
+            return rows;
+        }
+        for (AuditLog log : logs) {
+            rows.add(orderHandlingTimelineRow(log));
+        }
+        return rows;
+    }
+
+    /**
+     * 将订单处理审计转换为详情时间线字段，前端只展示排障所需的处理人、动作和说明。
+     */
+    private Map<String, Object> orderHandlingTimelineRow(AuditLog log) {
+        return row(
+                "id", log.getId(),
+                "actorUserId", log.getActorUserId(),
+                "actor", nullableActorName(log.getActorUserId()),
+                "action", log.getAction(),
+                "detail", log.getDetail(),
+                "createdAt", log.getCreatedAt()
+        );
     }
 
     /**
@@ -1995,6 +2034,13 @@ public class SaasConsoleQueryService {
     private String actorName(Long userId) {
         UserAccount account = loadUserAccount(userId);
         return account == null ? "用户-" + userId : account.getName();
+    }
+
+    /**
+     * 查询可为空的操作者姓名，订单尚未处理时不展示“用户-null”这类占位文本。
+     */
+    private String nullableActorName(Long userId) {
+        return userId == null ? null : actorName(userId);
     }
 
     /**

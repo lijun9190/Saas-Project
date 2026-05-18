@@ -36,6 +36,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -1064,25 +1065,37 @@ class SaasConsoleQueryServiceTest {
         OrderMapper orderMapper = mock(OrderMapper.class);
         TenantMapper tenantMapper = mock(TenantMapper.class);
         PlanMapper planMapper = mock(PlanMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
         PaymentCallbackRecordMapper paymentCallbackRecordMapper = mock(PaymentCallbackRecordMapper.class);
         ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
         ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
         ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
         Order failedOrder = new Order(701L, 88L, "SO-FAIL-DETAIL", "basic", "wechat", 9900);
         failedOrder.markFailed("wx-fail-detail", "余额不足");
+        failedOrder.updateHandling("resolved", "已联系客户改用对公转账", 2L);
         when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
         when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
         when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
         when(orderMapper.selectOne(any(QueryWrapper.class))).thenReturn(failedOrder);
         when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "真实企业"));
         when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(userAccountMapper.selectById(2L)).thenReturn(new UserAccount(2L, "平台运营", "platform-admin@example.com", "[REDACTED]"));
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new AuditLog(801L, null, 2L, "order.handling_updated",
+                        "订单 SO-FAIL-DETAIL 处理状态更新为 resolved，备注=已联系客户改用对公转账")
+        ));
         when(paymentCallbackRecordMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
                 new PaymentCallbackRecord(901L, 88L, "SO-FAIL-DETAIL", "wechat",
                         "failed", "wx-fail-detail", "余额不足", "tenant_mock_failed", "state_changed")
         ));
         SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
                 tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
-                missingProvider(), missingProvider(), orderMapperProvider, missingProvider());
+                userAccountMapperProvider, auditLogMapperProvider, orderMapperProvider, missingProvider());
         ReflectionTestUtils.setField(service, "paymentCallbackRecordMapper", paymentCallbackRecordMapper);
 
         Map<String, Object> detail = service.platformOrderDetail("SO-FAIL-DETAIL");
@@ -1091,6 +1104,13 @@ class SaasConsoleQueryServiceTest {
         assertEquals("真实企业", detail.get("tenantName"));
         assertEquals("基础版", detail.get("planName"));
         assertEquals("failed", detail.get("status"));
+        assertEquals("平台运营", detail.get("handledByName"));
+        assertNotNull(detail.get("handledAt"));
+        List<Map<String, Object>> timeline = (List<Map<String, Object>>) detail.get("handlingTimeline");
+        assertEquals(1, timeline.size());
+        assertEquals(801L, timeline.get(0).get("id"));
+        assertEquals("平台运营", timeline.get(0).get("actor"));
+        assertEquals("order.handling_updated", timeline.get(0).get("action"));
         List<Map<String, Object>> callbacks = (List<Map<String, Object>>) detail.get("paymentCallbacks");
         assertEquals(1, callbacks.size());
         assertEquals(901L, callbacks.get(0).get("id"));
