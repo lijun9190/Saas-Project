@@ -1,7 +1,7 @@
 # SaaS 商业化核心功能进度计划
 
 > 本文件跟踪团队型 CRM SaaS 从 Demo 到准商业系统的 8 个核心能力建设进度。
-> 历史迭代明细已压缩为当前事实表，后续每轮继续追加精简总结。
+> 历史迭代明细已压缩为当前事实表，后续每轮覆盖末尾最新总结。
 
 ## 总体进度
 
@@ -114,7 +114,7 @@
 
 ## 4. 多租户数据隔离
 
-当前进度：56%
+当前进度：58%
 
 已完成：
 
@@ -130,16 +130,18 @@
 - 已有测试覆盖前端伪造 `tenantId` 不影响订单、CRM 线索和客户接口的数据范围。
 - 已新增统一 `TenantContext`，租户后台 Controller 统一从服务端认证对象解析 `tenantId`、`userId` 和角色，避免分散强转登录主体。
 - 已新增 `TenantContextTest`，覆盖正常租户上下文、无租户绑定账号和异常认证主体的边界行为。
+- 已新增 `TenantScopedQueryFactory`，CRM 线索、客户、跟进记录和客户导出查询已开始通过统一工厂追加 `tenant_id` 边界。
+- 已新增 `TenantScopedQueryFactoryTest`，覆盖线索、客户和线索跟进记录查询默认携带租户条件。
 
 未完成：
 
-- MyBatis-Plus 查询尚未统一追加 `tenant_id` 条件。
+- MyBatis-Plus 全局租户拦截尚未实现，部分非 CRM 查询仍通过手写 `tenant_id` 条件维护边界。
 - 缺少真实 MySQL 查询场景的越权访问测试。
 - 平台跨租户访问尚未完整强制审计。
 
 下一步：
 
-- 建设 Service 层租户条件封装，减少各业务查询手写 `tenant_id` 条件。
+- 继续扩展 Service 层租户条件封装，逐步覆盖成员、订单、订阅等租户业务查询。
 - 增加真实数据库租户隔离测试。
 - 平台跨租户操作补齐审计日志。
 
@@ -283,54 +285,55 @@
 - 用户已明确说明前后端由用户手动启动，后续默认不主动启动服务。
 - 本轮未启动后端和前端服务，未做真实 MySQL 联调。
 
-## 本轮迭代总结：统一租户上下文
+## 本轮迭代总结：租户查询条件封装
 
 当前整体完成度：约 80%
 
 1. 用户账号：69%
    - 本轮未调整登录、注册、平台账号创建和账号状态控制逻辑。
-   - 新增 `TenantContext` 会复用 JWT 解析后的 `LoginUser`，不改变 token 签发和登录返回结构。
+   - 本轮新增的租户查询工厂位于服务层，不改变 JWT、登录返回结构和账号状态规则。
    - 下一步仍是独立登录日志表、平台用户重置密码和真实数据库注册集成测试。
 
 2. 企业租户：57%
-   - 当前企业摘要和企业资料维护入口已统一通过 `TenantContext` 获取当前租户与操作者。
-   - 企业资料保存仍继续忽略前端传入的 `tenantId`，保持服务端登录态作为唯一租户边界。
+   - 当前企业摘要中的客户数和线索数统计已通过 `TenantScopedQueryFactory` 生成租户条件。
+   - 企业资料维护、多企业切换和停用恢复本轮未调整。
    - 下一步仍是多企业切换、企业停用恢复、资料字段进一步扩展和事务一致性测试。
 
 3. 成员与权限：52%
-   - 租户成员列表、邀请、启停用和角色调整入口已统一通过 `TenantContext` 传递租户和操作者身份。
-   - 本轮未新增 RBAC 表结构，也未改变现有 `owner/admin/member` 角色语义。
+   - 本轮未调整成员查询、邀请、启停用、角色调整和现有 `owner/admin/member` 角色语义。
+   - 成员、订单、订阅等非 CRM 租户查询仍待后续逐步接入统一条件封装。
    - 下一步仍是角色、权限、角色权限关系表，以及菜单权限、按钮权限和数据权限。
 
-4. 多租户数据隔离：56%
-   - 本轮新增统一 `TenantContext`，集中校验认证主体、租户绑定和当前用户编号。
-   - 租户后台 Controller 已从分散的 `CurrentUser.tenantId/userId` 与手动 `LoginUser` 强转，收敛为统一上下文解析。
-   - 下一步是 Service 层租户条件封装、MyBatis-Plus 租户过滤和真实 MySQL 隔离测试。
+4. 多租户数据隔离：58%
+   - 本轮新增 `TenantScopedQueryFactory`，统一生成 CRM 线索、客户和跟进记录的 `tenant_id` 查询边界。
+   - `SaasConsoleQueryService` 中线索列表、分页、详情加载、转客户、客户列表、分页、详情加载、客户导出、跟进记录查询和 CRM 数量统计已改为复用该工厂。
+   - 下一步是继续覆盖成员、订单、订阅等租户业务查询，并评估 MyBatis-Plus 全局租户拦截。
 
 5. 核心 CRM 业务：64%
-   - 线索、客户、跟进记录、分页、搜索、导出等租户入口已统一使用 `TenantContext` 传入租户编号。
-   - 本轮未新增 CRM 业务字段和导入导出能力。
+   - 线索、客户、跟进记录和客户导出查询已开始通过统一查询工厂保证租户边界。
+   - 本轮未新增 CRM 业务字段、联系人、导入或线索导出能力。
    - 下一步仍是联系人、导入、线索导出和更多跟进协作能力。
 
 6. 套餐权益：60%
-   - 订阅摘要、订单创建、支付成功和支付失败入口已统一通过 `TenantContext` 获取租户边界。
    - 本轮未调整 `PlanEntitlementService`、套餐容量和功能开关规则。
+   - 客户导出仍保持先校验套餐导出权益，再通过统一租户查询工厂读取当前租户客户。
    - 下一步是梳理后续新增商业功能入口，统一复用权益服务，并补真实 MySQL 集成测试。
 
 7. 订单订阅：60%
    - 本轮未调整订单状态机、支付回调幂等和订阅激活逻辑。
-   - 租户订单相关 Controller 入口已统一使用 `TenantContext`，后续接入真实支付回调时可复用同一租户边界入口。
+   - 订单和订阅查询尚未接入本轮新增的租户查询工厂，后续会作为多租户封装扩展范围。
    - 下一步仍是真实第三方支付回调接入、异常订单详情、续费、到期、升级降级和退款。
 
 8. 运营后台与审计日志：61%
    - 本轮未调整平台后台接口和平台审计逻辑。
-   - 租户侧写审计的操作者编号现在由 `TenantContext` 统一提供，减少 Controller 分散取值。
+   - 客户导出审计继续保留，导出数据读取已改为通过统一租户查询工厂构造条件。
    - 下一步仍是平台操作审计服务或切面、收入和使用量统计、订单详情和平台用户更多运营动作。
 
 验证情况：
 
-- 已先执行目标用例 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=TenantContextTest" test`；RED 阶段先看到 `TenantContext` 类缺失导致测试编译失败。
-- 已补齐 `TenantContext` 实现并改造租户后台 Controller 后，执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=TenantContextTest,SaasApiSecurityTest" test`，70 个目标测试全部通过。
-- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api test`，后端 133 个测试全部通过。
+- 已先执行目标用例 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=TenantScopedQueryFactoryTest" test`；RED 阶段先看到 `TenantScopedQueryFactory` 类缺失导致测试编译失败。
+- 已补齐 `TenantScopedQueryFactory` 实现并改造 CRM 查询入口后，执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=TenantScopedQueryFactoryTest,SaasConsoleQueryServiceTest" test`，43 个目标测试全部通过。
+- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasApiSecurityTest" test`，67 个租户和平台 API 安全测试全部通过。
+- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api test`，后端 136 个测试全部通过。
 - 本轮未改动前端代码，未执行 `npm run build`。
-- 本轮按项目规则未启动或重启后端、前端服务；本轮未做真实 MySQL 联调，用户手动初始化数据库后可重点验证租户后台接口继续只使用登录态租户边界。
+- 本轮按项目规则未启动或重启后端、前端服务；本轮未做真实 MySQL 联调，用户手动初始化数据库后可重点验证 CRM 线索、客户、跟进记录和客户导出仍只读取当前租户数据。

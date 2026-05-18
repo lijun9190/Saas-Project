@@ -252,7 +252,7 @@ public class SaasConsoleQueryService {
         if (customerMapper == null) {
             return 0L;
         }
-        return customerMapper.selectCount(new QueryWrapper<Customer>().eq("tenant_id", tenantId));
+        return customerMapper.selectCount(tenantScope(tenantId).customerQuery());
     }
 
     /**
@@ -263,7 +263,7 @@ public class SaasConsoleQueryService {
         if (leadMapper == null) {
             return 0L;
         }
-        return leadMapper.selectCount(new QueryWrapper<Lead>().eq("tenant_id", tenantId));
+        return leadMapper.selectCount(tenantScope(tenantId).leadQuery());
     }
 
     /**
@@ -483,9 +483,8 @@ public class SaasConsoleQueryService {
     public List<Map<String, Object>> tenantLeadFollowRecords(Long tenantId, Long leadId) {
         LeadMapper leadMapper = requireLeadMapper();
         loadTenantLeadForUpdate(leadMapper, tenantId, leadId);
-        List<LeadFollowRecord> records = requireLeadFollowRecordMapper().selectList(new QueryWrapper<LeadFollowRecord>()
-                .eq("tenant_id", tenantId)
-                .eq("lead_id", leadId)
+        List<LeadFollowRecord> records = requireLeadFollowRecordMapper().selectList(tenantScope(tenantId)
+                .leadFollowRecordQuery(leadId)
                 .orderByDesc("followed_at"));
         List<Map<String, Object>> rows = new ArrayList<>();
         for (LeadFollowRecord record : records) {
@@ -530,8 +529,7 @@ public class SaasConsoleQueryService {
         ensureCustomerCapacity(tenantId);
         LeadMapper leadMapper = requireLeadMapper();
         CustomerMapper customerMapper = requireCustomerMapper();
-        Lead lead = leadMapper.selectOne(new QueryWrapper<Lead>()
-                .eq("tenant_id", tenantId)
+        Lead lead = leadMapper.selectOne(tenantScope(tenantId).leadQuery()
                 .eq("id", leadId));
         if (lead == null) {
             throw new IllegalArgumentException("线索不存在或不属于当前企业");
@@ -647,8 +645,7 @@ public class SaasConsoleQueryService {
     public Map<String, Object> exportTenantCustomers(Long tenantId, Long actorUserId) {
         ensureExportFeatureEnabled(tenantId);
         CustomerMapper customerMapper = requireCustomerMapper();
-        List<Customer> customers = customerMapper.selectList(new QueryWrapper<Customer>()
-                .eq("tenant_id", tenantId)
+        List<Customer> customers = customerMapper.selectList(tenantScope(tenantId).customerQuery()
                 .orderByDesc("created_at"));
         String content = customerExportCsv(customers);
         writeTenantAuditLog(tenantId, actorUserId, "customer.exported",
@@ -816,7 +813,7 @@ public class SaasConsoleQueryService {
      * 构造线索查询条件，负责人筛选只接受后端解析后的成员编号并继续服从当前租户边界。
      */
     private QueryWrapper<Lead> tenantLeadQuery(Long tenantId, String keyword, String status, String source, Long ownerUserId) {
-        QueryWrapper<Lead> query = new QueryWrapper<Lead>().eq("tenant_id", tenantId);
+        QueryWrapper<Lead> query = tenantScope(tenantId).leadQuery();
         String normalizedKeyword = keyword == null ? "" : keyword.trim();
         if (!normalizedKeyword.isEmpty()) {
             // 搜索条件必须附着在当前租户条件之后，避免关键字查询扩大到其他企业线索。
@@ -842,7 +839,7 @@ public class SaasConsoleQueryService {
      * 构造客户查询条件，列表、分页等入口共用同一套租户隔离和关键字搜索语义。
      */
     private QueryWrapper<Customer> tenantCustomerQuery(Long tenantId, String keyword) {
-        QueryWrapper<Customer> query = new QueryWrapper<Customer>().eq("tenant_id", tenantId);
+        QueryWrapper<Customer> query = tenantScope(tenantId).customerQuery();
         String normalizedKeyword = keyword == null ? "" : keyword.trim();
         if (!normalizedKeyword.isEmpty()) {
             // 搜索条件必须附着在当前租户条件之后，避免关键字查询扩大到其他企业客户。
@@ -893,8 +890,7 @@ public class SaasConsoleQueryService {
      * 按当前租户和线索编号读取线索，确保租户后台不能修改其他企业销售数据。
      */
     private Lead loadTenantLeadForUpdate(LeadMapper leadMapper, Long tenantId, Long leadId) {
-        Lead lead = leadMapper.selectOne(new QueryWrapper<Lead>()
-                .eq("tenant_id", tenantId)
+        Lead lead = leadMapper.selectOne(tenantScope(tenantId).leadQuery()
                 .eq("id", leadId));
         if (lead == null) {
             throw new IllegalArgumentException("线索不存在或不属于当前企业");
@@ -917,13 +913,19 @@ public class SaasConsoleQueryService {
      * 按当前租户和客户编号读取客户，确保租户后台不能读取或修改其他企业客户资料。
      */
     private Customer loadTenantCustomerWithinTenant(CustomerMapper customerMapper, Long tenantId, Long customerId) {
-        Customer customer = customerMapper.selectOne(new QueryWrapper<Customer>()
-                .eq("tenant_id", tenantId)
+        Customer customer = customerMapper.selectOne(tenantScope(tenantId).customerQuery()
                 .eq("id", customerId));
         if (customer == null) {
             throw new IllegalArgumentException("客户不存在或不属于当前企业");
         }
         return customer;
+    }
+
+    /**
+     * 创建当前租户的查询工厂，CRM 读写入口必须通过该工厂追加租户边界。
+     */
+    private TenantScopedQueryFactory tenantScope(Long tenantId) {
+        return TenantScopedQueryFactory.forTenant(tenantId);
     }
 
     /**
