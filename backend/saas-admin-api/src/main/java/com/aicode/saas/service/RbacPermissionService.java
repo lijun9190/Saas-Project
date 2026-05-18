@@ -77,7 +77,9 @@ public class RbacPermissionService {
      */
     public void requirePermission(String roleScope, String roleCode, String permissionCode) {
         List<String> permissions = permissionCodes(roleScope, roleCode);
-        if (!permissions.contains(permissionCode) && !isCoveredByLegacyCrmPermission(permissionCode, permissions)) {
+        if (!permissions.contains(permissionCode)
+                && !isCoveredByLegacyCrmPermission(permissionCode, permissions)
+                && !isCoveredByLegacyMemberPermission(permissionCode, permissions)) {
             throw new AccessDeniedException("当前角色无权执行该操作");
         }
     }
@@ -87,6 +89,13 @@ public class RbacPermissionService {
      */
     private boolean isCoveredByLegacyCrmPermission(String permissionCode, List<String> permissions) {
         return permissionCode != null && permissionCode.startsWith("crm.") && permissions.contains("crm.manage");
+    }
+
+    /**
+     * 兼容已经初始化为粗粒度成员管理权限的旧数据库，让按钮级后端拦截上线时不破坏 owner/admin 既有能力。
+     */
+    private boolean isCoveredByLegacyMemberPermission(String permissionCode, List<String> permissions) {
+        return permissionCode != null && permissionCode.startsWith("member.") && permissions.contains("member.manage");
     }
 
     /**

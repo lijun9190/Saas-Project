@@ -113,7 +113,7 @@ public class TenantConsoleController {
                                                                @PathVariable Long memberId,
                                                                @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
-        requireTenantPermission(context, "member.manage");
+        requireTenantPermission(context, "member.status");
         return ApiResponse.success(queryService.updateTenantMemberStatus(context.getTenantId(),
                 context.getUserId(), memberId, body));
     }
