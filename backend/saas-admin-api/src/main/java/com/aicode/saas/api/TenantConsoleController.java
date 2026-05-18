@@ -110,6 +110,18 @@ public class TenantConsoleController {
     }
 
     /**
+     * 分页查询线索列表，租户范围始终来自登录态，避免前端伪造 tenantId 切换数据范围。
+     */
+    @GetMapping("/crm/leads/page")
+    public ApiResponse<Map<String, Object>> leadsPage(Authentication authentication,
+                                                      @RequestParam(required = false) String keyword,
+                                                      @RequestParam(defaultValue = "1") long page,
+                                                      @RequestParam(defaultValue = "10") long pageSize) {
+        return ApiResponse.success(queryService.tenantLeadsPage(CurrentUser.tenantId(authentication),
+                keyword, page, pageSize));
+    }
+
+    /**
      * 新增线索，租户和负责人都来自当前登录态，防止前端伪造业务归属。
      */
     @PostMapping("/crm/leads")

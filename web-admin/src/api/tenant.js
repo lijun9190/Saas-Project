@@ -25,6 +25,11 @@ export function fetchTenantLeads(params = {}) {
   return request.get('/api/tenant/crm/leads', { params })
 }
 
+// 分页查询当前租户线索列表，后端会始终使用登录态租户范围。
+export function fetchTenantLeadsPage(params = {}) {
+  return request.get('/api/tenant/crm/leads/page', { params })
+}
+
 // 查询租户客户列表，支持按客户名称或联系人搜索。
 export function fetchTenantCustomers(params = {}) {
   return request.get('/api/tenant/crm/customers', { params })

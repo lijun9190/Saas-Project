@@ -840,6 +840,39 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证线索分页接口按当前登录租户分页查询，并返回分页元数据。
+     */
+    @Test
+    void shouldPageTenantLeadsWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Page<Lead> pageResult = new Page<>(2, 10);
+        pageResult.setTotal(18);
+        pageResult.setRecords(Arrays.asList(new Lead(301L, 1L, "真实线索", "官网表单", 1L)));
+        when(leadMapper.selectPage(any(Page.class), argThat(wrapper -> {
+            String sqlSegment = ((QueryWrapper<Lead>) wrapper).getSqlSegment();
+            return sqlSegment.contains("tenant_id")
+                    && sqlSegment.contains("name")
+                    && sqlSegment.contains("source");
+        }))).thenReturn(pageResult);
+
+        mockMvc.perform(get("/api/tenant/crm/leads/page")
+                        .param("tenantId", "999")
+                        .param("keyword", "真实")
+                        .param("page", "2")
+                        .param("pageSize", "10")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.page").value(2))
+                .andExpect(jsonPath("$.data.pageSize").value(10))
+                .andExpect(jsonPath("$.data.total").value(18))
+                .andExpect(jsonPath("$.data.records[0].id").value(301))
+                .andExpect(jsonPath("$.data.records[0].tenantId").value(1))
+                .andExpect(jsonPath("$.data.records[0].name").value("真实线索"))
+                .andExpect(jsonPath("$.data.records[0].source").value("官网表单"));
+    }
+
+    /**
      * 验证新增线索会真实写入 crm_lead，租户和负责人都来自服务端登录态。
      */
     @Test

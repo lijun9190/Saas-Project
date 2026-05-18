@@ -390,13 +390,7 @@ public class SaasConsoleQueryService {
     public List<Map<String, Object>> tenantLeads(Long tenantId, String keyword) {
         LeadMapper leadMapper = leadMapperProvider.getIfAvailable();
         if (leadMapper != null) {
-            QueryWrapper<Lead> query = new QueryWrapper<Lead>().eq("tenant_id", tenantId);
-            String normalizedKeyword = keyword == null ? "" : keyword.trim();
-            if (!normalizedKeyword.isEmpty()) {
-                // 搜索只在当前租户条件内展开，避免按名称或来源匹配到其他企业线索。
-                query.and(wrapper -> wrapper.like("name", normalizedKeyword).or().like("source", normalizedKeyword));
-            }
-            query.orderByDesc("created_at");
+            QueryWrapper<Lead> query = tenantLeadQuery(tenantId, keyword).orderByDesc("created_at");
             List<Lead> persistedLeads = leadMapper.selectList(query);
             if (persistedLeads != null && !persistedLeads.isEmpty()) {
                 List<Map<String, Object>> rows = new ArrayList<>();
@@ -410,6 +404,27 @@ public class SaasConsoleQueryService {
         rows.add(row("tenantId", tenantId, "id", 1L, "name", "海风制造", "source", "官网表单", "owner", "林一", "status", "new"));
         rows.add(row("tenantId", tenantId, "id", 2L, "name", "云杉贸易", "source", "展会", "owner", "销售A", "status", "following"));
         return rows;
+    }
+
+    /**
+     * 分页查询当前租户线索列表，分页查询仍必须携带 tenant_id 条件，避免翻页时扩大数据范围。
+     */
+    public Map<String, Object> tenantLeadsPage(Long tenantId, String keyword, long page, long pageSize) {
+        LeadMapper leadMapper = requireLeadMapper();
+        long normalizedPage = normalizePageNumber(page);
+        long normalizedPageSize = normalizePageSize(pageSize);
+        QueryWrapper<Lead> query = tenantLeadQuery(tenantId, keyword).orderByDesc("created_at");
+        Page<Lead> pageResult = leadMapper.selectPage(new Page<Lead>(normalizedPage, normalizedPageSize), query);
+        List<Map<String, Object>> records = new ArrayList<>();
+        for (Lead lead : pageResult.getRecords()) {
+            records.add(leadRow(lead));
+        }
+        return row(
+                "records", records,
+                "total", pageResult.getTotal(),
+                "page", pageResult.getCurrent(),
+                "pageSize", pageResult.getSize()
+        );
     }
 
     /**
@@ -721,6 +736,19 @@ public class SaasConsoleQueryService {
             return "\"" + text.replace("\"", "\"\"") + "\"";
         }
         return text;
+    }
+
+    /**
+     * 构造线索查询条件，列表、分页等入口共用同一套租户隔离和关键字搜索语义。
+     */
+    private QueryWrapper<Lead> tenantLeadQuery(Long tenantId, String keyword) {
+        QueryWrapper<Lead> query = new QueryWrapper<Lead>().eq("tenant_id", tenantId);
+        String normalizedKeyword = keyword == null ? "" : keyword.trim();
+        if (!normalizedKeyword.isEmpty()) {
+            // 搜索条件必须附着在当前租户条件之后，避免关键字查询扩大到其他企业线索。
+            query.and(wrapper -> wrapper.like("name", normalizedKeyword).or().like("source", normalizedKeyword));
+        }
+        return query;
     }
 
     /**

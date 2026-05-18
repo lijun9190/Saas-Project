@@ -13,6 +13,7 @@ import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
@@ -299,6 +300,40 @@ class SaasConsoleQueryServiceTest {
         assertTrue(sqlSegment.contains("tenant_id"));
         assertTrue(sqlSegment.contains("name"));
         assertTrue(sqlSegment.contains("contact_name"));
+    }
+
+    /**
+     * 验证线索分页查询会保留租户隔离和关键字搜索，并返回分页元数据。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldPageTenantLeadsWithinCurrentTenant() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        Page<Lead> pageResult = new Page<>(2, 10);
+        pageResult.setTotal(18);
+        pageResult.setRecords(Arrays.asList(new Lead(301L, 88L, "未来线索", "官网表单", 10L)));
+        when(leadMapper.selectPage(any(Page.class), any(QueryWrapper.class))).thenReturn(pageResult);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        Map<String, Object> result = service.tenantLeadsPage(88L, "官网", 2, 10);
+
+        assertEquals(2L, result.get("page"));
+        assertEquals(10L, result.get("pageSize"));
+        assertEquals(18L, result.get("total"));
+        List<Map<String, Object>> records = (List<Map<String, Object>>) result.get("records");
+        assertEquals(1, records.size());
+        assertEquals(301L, records.get(0).get("id"));
+        ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(leadMapper).selectPage(any(Page.class), queryCaptor.capture());
+        String sqlSegment = queryCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("name"));
+        assertTrue(sqlSegment.contains("source"));
     }
 
     /**
