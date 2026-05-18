@@ -75,6 +75,26 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证 RBAC 基础表存在角色、权限和角色权限关系，支持后续菜单与按钮权限落库。
+     */
+    @Test
+    void shouldPersistRbacRolePermissionTables() throws IOException {
+        String roleDefinition = tableDefinition("sys_role", "角色表");
+        String permissionDefinition = tableDefinition("sys_permission", "权限表");
+        String rolePermissionDefinition = tableDefinition("sys_role_permission", "角色权限关系表");
+
+        assertTrue(Pattern.compile("role_scope\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'角色范围：tenant租户，platform平台'", Pattern.CASE_INSENSITIVE)
+                .matcher(roleDefinition)
+                .find());
+        assertTrue(Pattern.compile("permission_code\\s+VARCHAR\\(128\\)\\s+NOT\\s+NULL\\s+UNIQUE\\s+COMMENT\\s+'权限编码'", Pattern.CASE_INSENSITIVE)
+                .matcher(permissionDefinition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_role_permission\\s+\\(role_scope,\\s*role_code,\\s*permission_code\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(rolePermissionDefinition)
+                .find());
+    }
+
+    /**
      * 截取租户表定义块，让测试只约束 tenant，避免其他表的状态字段干扰。
      */
     private String tenantDefinition() throws IOException {
@@ -99,6 +119,16 @@ class DatabaseSchemaTest {
      */
     private String loginLogDefinition() throws IOException {
         Matcher matcher = Pattern.compile("CREATE TABLE auth_login_log \\((.*?)\\) COMMENT='登录日志表';",
+                Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(schemaSql());
+        assertTrue(matcher.find());
+        return matcher.group(1);
+    }
+
+    /**
+     * 按表名和中文注释截取表定义块，便于复用结构断言。
+     */
+    private String tableDefinition(String tableName, String comment) throws IOException {
+        Matcher matcher = Pattern.compile("CREATE TABLE " + tableName + " \\((.*?)\\) COMMENT='" + comment + "';",
                 Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(schemaSql());
         assertTrue(matcher.find());
         return matcher.group(1);

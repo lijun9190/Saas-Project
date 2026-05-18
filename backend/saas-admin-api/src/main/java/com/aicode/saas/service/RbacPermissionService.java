@@ -1,0 +1,120 @@
+package com.aicode.saas.service;
+
+import com.aicode.saas.module.rbac.mapper.PermissionMapper;
+import com.aicode.saas.module.rbac.mapper.RolePermissionMapper;
+import com.aicode.saas.module.rbac.model.Permission;
+import com.aicode.saas.module.rbac.model.RolePermission;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.stereotype.Service;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * RBAC 权限服务，优先读取真实权限表，数据库未初始化时返回内置角色权限兜底。
+ */
+@Service
+public class RbacPermissionService {
+    private final ObjectProvider<RolePermissionMapper> rolePermissionMapperProvider;
+    private final ObjectProvider<PermissionMapper> permissionMapperProvider;
+    private final Map<String, List<String>> fallbackPermissions = new LinkedHashMap<>();
+
+    /**
+     * 注入角色权限和权限 Mapper，构造内置租户/平台角色权限作为迁移期兜底。
+     */
+    public RbacPermissionService(ObjectProvider<RolePermissionMapper> rolePermissionMapperProvider,
+                                 ObjectProvider<PermissionMapper> permissionMapperProvider) {
+        this.rolePermissionMapperProvider = rolePermissionMapperProvider;
+        this.permissionMapperProvider = permissionMapperProvider;
+        registerFallback("tenant", "owner", "tenant.profile.manage", "member.manage", "crm.manage",
+                "billing.manage", "customer.export", "dashboard.view");
+        registerFallback("tenant", "admin", "tenant.profile.manage", "member.manage", "crm.manage",
+                "customer.export", "dashboard.view");
+        registerFallback("tenant", "member", "crm.manage", "dashboard.view");
+        registerFallback("platform", "platform_admin", "platform.tenant.manage", "platform.user.manage",
+                "platform.order.manage", "platform.plan.manage", "platform.audit.view");
+        registerFallback("platform", "platform_operator", "platform.tenant.manage", "platform.order.manage",
+                "platform.audit.view");
+    }
+
+    /**
+     * 查询指定后台范围和角色的权限编码，真实权限表不可用或未配置时使用内置权限。
+     */
+    public List<String> permissionCodes(String roleScope, String roleCode) {
+        String normalizedScope = normalize(roleScope, "tenant");
+        String normalizedRole = normalize(roleCode, "member");
+        List<String> persistedPermissions = persistedPermissionCodes(normalizedScope, normalizedRole);
+        if (!persistedPermissions.isEmpty()) {
+            return persistedPermissions;
+        }
+        return new ArrayList<>(fallbackPermissions.getOrDefault(permissionKey(normalizedScope, normalizedRole),
+                new ArrayList<>()));
+    }
+
+    /**
+     * 生成当前登录用户的权限摘要，前端可据此逐步控制菜单和按钮显示。
+     */
+    public Map<String, Object> currentPermissions(String roleScope, String roleCode) {
+        List<String> permissions = permissionCodes(roleScope, roleCode);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("roleScope", normalize(roleScope, "tenant"));
+        data.put("roleCode", normalize(roleCode, "member"));
+        data.put("permissions", permissions);
+        return data;
+    }
+
+    /**
+     * 从真实角色权限表读取权限编码，并只返回仍处于启用状态的权限定义。
+     */
+    private List<String> persistedPermissionCodes(String roleScope, String roleCode) {
+        RolePermissionMapper rolePermissionMapper = rolePermissionMapperProvider.getIfAvailable();
+        PermissionMapper permissionMapper = permissionMapperProvider.getIfAvailable();
+        if (rolePermissionMapper == null || permissionMapper == null) {
+            return new ArrayList<>();
+        }
+        List<RolePermission> relations = rolePermissionMapper.selectList(new QueryWrapper<RolePermission>()
+                .eq("role_scope", roleScope)
+                .eq("role_code", roleCode));
+        if (relations == null || relations.isEmpty()) {
+            return new ArrayList<>();
+        }
+        List<String> result = new ArrayList<>();
+        for (RolePermission relation : relations) {
+            Permission permission = permissionMapper.selectOne(new QueryWrapper<Permission>()
+                    .eq("permission_code", relation.getPermissionCode())
+                    .eq("status", "active"));
+            if (permission != null) {
+                result.add(permission.getPermissionCode());
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 注册迁移期内置权限，保证真实权限表上线前接口仍能表达明确 RBAC 语义。
+     */
+    private void registerFallback(String roleScope, String roleCode, String... permissions) {
+        fallbackPermissions.put(permissionKey(roleScope, roleCode), Arrays.asList(permissions));
+    }
+
+    /**
+     * 拼接后台范围和角色编码，避免不同后台角色编码互相冲突。
+     */
+    private String permissionKey(String roleScope, String roleCode) {
+        return roleScope + ":" + roleCode;
+    }
+
+    /**
+     * 规范化角色字段，空值使用默认值，避免权限摘要出现 null。
+     */
+    private String normalize(String value, String defaultValue) {
+        if (value == null || value.trim().isEmpty()) {
+            return defaultValue;
+        }
+        return value.trim();
+    }
+}

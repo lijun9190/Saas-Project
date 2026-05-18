@@ -2,6 +2,7 @@ package com.aicode.saas.api;
 
 import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.security.TenantContext;
+import com.aicode.saas.service.RbacPermissionService;
 import com.aicode.saas.service.SaasConsoleQueryService;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.security.core.Authentication;
@@ -25,12 +26,15 @@ import java.util.Map;
 @RequestMapping("/api/tenant")
 public class TenantConsoleController {
     private final SaasConsoleQueryService queryService;
+    private final RbacPermissionService rbacPermissionService;
 
     /**
      * 注入查询服务，用于返回租户后台首批页面数据。
      */
-    public TenantConsoleController(SaasConsoleQueryService queryService) {
+    public TenantConsoleController(SaasConsoleQueryService queryService,
+                                   RbacPermissionService rbacPermissionService) {
         this.queryService = queryService;
+        this.rbacPermissionService = rbacPermissionService;
     }
 
     /**
@@ -49,6 +53,15 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> current(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.currentTenant(context.getTenantId()));
+    }
+
+    /**
+     * 查询当前租户用户权限摘要，权限来自服务端角色上下文和 RBAC 服务。
+     */
+    @GetMapping("/permissions/me")
+    public ApiResponse<Map<String, Object>> currentPermissions(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(rbacPermissionService.currentPermissions("tenant", context.getRoleCode()));
     }
 
     /**

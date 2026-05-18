@@ -97,7 +97,7 @@
 
 ## 3. 成员与权限
 
-当前进度：53%
+当前进度：58%
 
 已完成：
 
@@ -108,18 +108,24 @@
 - 成员邀请已接入套餐成员容量校验。
 - 成员邀请、启停用和角色调整成功后已写入真实审计日志。
 - 前端已有租户成员管理页面。
+- 已新增 `sys_role`、`sys_permission`、`sys_role_permission` 三张 RBAC 基础表。
+- 已新增角色、权限和角色权限关系 Mapper，为后续菜单权限、按钮权限和数据权限落库提供基础。
+- 已新增 `RbacPermissionService`，优先读取真实 RBAC 表，数据库未初始化或未配置时使用内置角色权限兜底。
+- 租户后台已新增 `/api/tenant/permissions/me` 当前用户权限摘要接口，权限由服务端登录角色计算。
+- 前端租户 API 已新增当前权限摘要请求方法，后续页面可逐步按权限控制菜单和按钮。
 
 未完成：
 
-- 未实现完整 RBAC 权限表。
 - 未实现菜单权限、按钮权限和数据权限。
+- RBAC 变更尚未全部接入强制审计。
+- 尚未提供平台侧角色、权限和授权关系维护页面。
 - 平台运营账号管理仍不完整。
 
 下一步：
 
-- 增加角色、权限、角色权限关系表。
-- 将成员角色调整接入完整 RBAC。
-- 前端按角色动态生成菜单。
+- 初始化内置角色与权限种子数据。
+- 增加租户侧菜单权限、按钮权限和数据权限校验。
+- 补齐 RBAC 变更审计，并推进平台侧角色权限维护入口。
 
 ## 4. 多租户数据隔离
 
@@ -306,24 +312,24 @@
 - 用户已明确说明前后端由用户手动启动，后续默认不主动启动服务。
 - 本轮未启动后端和前端服务，未做真实 MySQL 联调。
 
-## 本轮迭代总结：结构化登录日志闭环
+## 本轮迭代总结：RBAC 权限骨架闭环
 
-当前整体完成度：约 88%
+当前整体完成度：约 89%
 
 1. 用户账号：72%
-   - 新增 `auth_login_log` 独立登录日志表，真实登录成功、失败和演示账号登录成功会写入结构化日志。
-   - 下一步：登录日志风险识别、异常登录统计、平台用户重置密码、注册链路真实数据库集成测试。
+   - 本轮未调整注册、登录和平台用户管理主流程；权限摘要继续复用服务端登录角色，避免前端伪造权限范围。
+   - 下一步：平台用户重置密码、登录日志风险识别、异常登录统计和注册链路真实数据库集成测试。
 
 2. 企业租户：63%
-   - 本轮未调整企业资料、多企业切换和停用申诉流程；登录日志会保留登录用户所属租户编号用于平台排查。
+   - 本轮未调整企业资料、多企业切换和停用申诉流程；租户权限接口继续从服务端租户上下文读取当前企业角色。
    - 下一步：停用企业续费/申诉入口、平台处置指引、多企业切换和状态原因历史记录。
 
-3. 成员与权限：53%
-   - 本轮未调整 RBAC 表结构，成员仍复用既有角色和租户上下文。
-   - 下一步：角色、权限、角色权限关系表，以及菜单权限、按钮权限和数据权限。
+3. 成员与权限：58%
+   - 新增 `sys_role`、`sys_permission`、`sys_role_permission` 三张 RBAC 基础表、对应 Mapper、`RbacPermissionService` 和租户当前权限摘要接口。
+   - 下一步：初始化内置权限种子数据，补齐菜单权限、按钮权限、数据权限、平台授权维护入口和 RBAC 变更审计。
 
 4. 多租户数据隔离：61%
-   - 登录日志写入的 `tenant_id` 来自服务端登录解析结果，未知账号失败登录不绑定租户，避免前端伪造范围。
+   - 租户权限摘要接口通过当前登录态解析租户角色，不信任前端传入 `tenantId` 或角色字段。
    - 下一步：覆盖剩余租户查询，增加真实数据库越权测试，评估 MyBatis-Plus 全局租户拦截。
 
 5. 核心 CRM 业务：64%
@@ -339,14 +345,14 @@
    - 下一步：真实第三方支付回调接入、渠道验签、更完整支付渠道元数据、续费、到期、升级降级和退款。
 
 8. 运营后台与审计日志：70%
-   - 平台新增 `/api/platform/login-logs` 接口和“登录日志”页面，可按登录结果和用户类型查看结构化登录轨迹。
-   - 下一步：登录日志时间范围筛选、风险标签、异常登录统计、独立运营统计查询服务和平台操作审计服务或切面。
+   - 本轮未调整平台运营页面；RBAC 变更审计仍需后续纳入平台操作审计体系。
+   - 下一步：登录日志时间范围筛选、风险标签、异常登录统计、独立运营统计查询服务、平台操作审计服务或切面。
 
 验证情况：
 
-- 已新增 `DatabaseSchemaTest#shouldPersistStructuredLoginLog`、`SecurityUsersTest` 结构化登录日志用例、`SaasConsoleQueryServiceTest#shouldListStructuredLoginLogsWithReadableNames` 和 `SaasApiSecurityTest#shouldListPlatformLoginLogsForPlatformUser`。
-- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SecurityUsersTest,DatabaseSchemaTest,SaasConsoleQueryServiceTest#shouldListStructuredLoginLogsWithReadableNames,SaasApiSecurityTest#shouldListPlatformLoginLogsForPlatformUser" test`，目标 20 个测试通过。
-- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api test`，后端 157 个测试全部通过。
+- 已新增 `DatabaseSchemaTest#shouldPersistRbacRolePermissionTables`、`RbacPermissionServiceTest` 和 `SaasApiSecurityTest#shouldReturnCurrentTenantPermissions`。
+- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=DatabaseSchemaTest#shouldPersistRbacRolePermissionTables,RbacPermissionServiceTest,SaasApiSecurityTest#shouldReturnCurrentTenantPermissions" test`，目标 4 个测试通过。
+- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api test`，后端 161 个测试全部通过。
 - 已执行 `npm run build`，前端生产构建通过。
 - 构建存在 Vue CLI/webpack 默认包体积 warning：`chunk-vendors` 约 949 KiB，需后续通过路由懒加载等方式优化。
-- 本轮按项目规则未启动或重启后端、前端服务；本轮未做真实 MySQL 联调，用户手动启动后可重点验证平台登录日志写入、筛选和页面展示。
+- 本轮按项目规则未启动或重启后端、前端服务；本轮未做真实 MySQL 联调，用户手动启动后可重点验证租户权限摘要接口和后续页面权限接入。

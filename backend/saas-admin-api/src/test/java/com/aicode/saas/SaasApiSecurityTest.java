@@ -216,6 +216,23 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证租户用户可读取自己的 RBAC 权限摘要，权限由服务端登录角色计算。
+     */
+    @Test
+    void shouldReturnCurrentTenantPermissions() throws Exception {
+        String token = login("tenant-admin@example.com");
+
+        mockMvc.perform(get("/api/tenant/permissions/me")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.roleScope").value("tenant"))
+                .andExpect(jsonPath("$.data.roleCode").value("owner"))
+                .andExpect(jsonPath("$.data.permissions[1]").value("member.manage"))
+                .andExpect(jsonPath("$.data.permissions[3]").value("billing.manage"));
+    }
+
+    /**
      * 验证租户看板接口会在套餐开通看板权益时返回当前企业摘要。
      */
     @Test

@@ -20,6 +20,11 @@ export function fetchTenantMembers() {
   return request.get('/api/tenant/members')
 }
 
+// 查询当前租户用户的 RBAC 权限摘要。
+export function fetchTenantPermissions() {
+  return request.get('/api/tenant/permissions/me')
+}
+
 // 查询租户线索列表，支持按线索名称或来源搜索。
 export function fetchTenantLeads(params = {}) {
   return request.get('/api/tenant/crm/leads', { params })

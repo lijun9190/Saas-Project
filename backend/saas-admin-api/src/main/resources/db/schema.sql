@@ -33,6 +33,32 @@ CREATE TABLE tenant_member (
   UNIQUE KEY uk_tenant_user (tenant_id, user_id)
 ) COMMENT='企业成员表';
 
+CREATE TABLE sys_role (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '角色ID',
+  role_code VARCHAR(64) NOT NULL COMMENT '角色编码',
+  role_name VARCHAR(64) NOT NULL COMMENT '角色名称',
+  role_scope VARCHAR(32) NOT NULL COMMENT '角色范围：tenant租户，platform平台',
+  built_in TINYINT NOT NULL DEFAULT 1 COMMENT '是否内置角色',
+  status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
+  UNIQUE KEY uk_role_scope_code (role_scope, role_code)
+) COMMENT='角色表';
+
+CREATE TABLE sys_permission (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '权限ID',
+  permission_code VARCHAR(128) NOT NULL UNIQUE COMMENT '权限编码',
+  permission_name VARCHAR(64) NOT NULL COMMENT '权限名称',
+  permission_group VARCHAR(64) NOT NULL COMMENT '权限分组',
+  status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态'
+) COMMENT='权限表';
+
+CREATE TABLE sys_role_permission (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '关系ID',
+  role_code VARCHAR(64) NOT NULL COMMENT '角色编码',
+  role_scope VARCHAR(32) NOT NULL COMMENT '角色范围',
+  permission_code VARCHAR(128) NOT NULL COMMENT '权限编码',
+  UNIQUE KEY uk_role_permission (role_scope, role_code, permission_code)
+) COMMENT='角色权限关系表';
+
 CREATE TABLE crm_lead (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '线索ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
