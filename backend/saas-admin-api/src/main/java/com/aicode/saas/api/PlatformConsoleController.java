@@ -2,6 +2,7 @@ package com.aicode.saas.api;
 
 import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.security.CurrentUser;
+import com.aicode.saas.service.RbacPermissionService;
 import com.aicode.saas.service.SaasConsoleQueryService;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,12 +25,15 @@ import java.util.Map;
 @RequestMapping("/api/platform")
 public class PlatformConsoleController {
     private final SaasConsoleQueryService queryService;
+    private final RbacPermissionService rbacPermissionService;
 
     /**
      * 注入查询服务，用于平台后台列表和审计数据展示。
      */
-    public PlatformConsoleController(SaasConsoleQueryService queryService) {
+    public PlatformConsoleController(SaasConsoleQueryService queryService,
+                                     RbacPermissionService rbacPermissionService) {
         this.queryService = queryService;
+        this.rbacPermissionService = rbacPermissionService;
     }
 
     /**
@@ -85,6 +89,26 @@ public class PlatformConsoleController {
     public ApiResponse<List<Map<String, Object>>> users(@RequestParam(required = false) String status,
                                                         @RequestParam(required = false) String keyword) {
         return ApiResponse.success(queryService.platformUsers(status, keyword));
+    }
+
+    /**
+     * 查询平台 RBAC 角色权限摘要，供运营在调整授权前核对当前权限集合。
+     */
+    @GetMapping("/rbac/roles")
+    public ApiResponse<List<Map<String, Object>>> rbacRoles(@RequestParam(required = false) String roleScope) {
+        return ApiResponse.success(rbacPermissionService.rolePermissionSummaries(roleScope));
+    }
+
+    /**
+     * 更新指定角色的权限编码集合，操作者来自服务端登录态，成功后写入平台审计日志。
+     */
+    @PutMapping("/rbac/roles/{roleCode}/permissions")
+    public ApiResponse<Map<String, Object>> updateRolePermissions(Authentication authentication,
+                                                                  @PathVariable String roleCode,
+                                                                  @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(rbacPermissionService.updateRolePermissions(CurrentUser.userId(authentication),
+                String.valueOf(body.getOrDefault("roleScope", "platform")), roleCode,
+                (List<String>) body.get("permissionCodes")));
     }
 
     /**

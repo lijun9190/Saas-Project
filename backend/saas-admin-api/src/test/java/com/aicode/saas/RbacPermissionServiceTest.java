@@ -1,8 +1,12 @@
 package com.aicode.saas;
 
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.rbac.mapper.PermissionMapper;
+import com.aicode.saas.module.rbac.mapper.RoleMapper;
 import com.aicode.saas.module.rbac.mapper.RolePermissionMapper;
 import com.aicode.saas.module.rbac.model.Permission;
+import com.aicode.saas.module.rbac.model.Role;
 import com.aicode.saas.module.rbac.model.RolePermission;
 import com.aicode.saas.service.RbacPermissionService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -20,6 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -32,7 +38,8 @@ class RbacPermissionServiceTest {
      */
     @Test
     void shouldReturnFallbackPermissionsForTenantOwner() {
-        RbacPermissionService service = new RbacPermissionService(emptyProvider(), emptyProvider());
+        RbacPermissionService service = new RbacPermissionService(emptyProvider(), emptyProvider(),
+                emptyProvider(), emptyProvider());
 
         Map<String, Object> data = service.currentPermissions("tenant", "owner");
 
@@ -54,7 +61,8 @@ class RbacPermissionServiceTest {
     @Test
     @SuppressWarnings("unchecked")
     void shouldDeriveButtonPermissionsForTenantRoles() {
-        RbacPermissionService service = new RbacPermissionService(emptyProvider(), emptyProvider());
+        RbacPermissionService service = new RbacPermissionService(emptyProvider(), emptyProvider(),
+                emptyProvider(), emptyProvider());
 
         Map<String, List<String>> ownerButtons = (Map<String, List<String>>)
                 service.currentPermissions("tenant", "owner").get("buttonPermissions");
@@ -93,7 +101,8 @@ class RbacPermissionServiceTest {
         ));
         when(permissionMapper.selectOne(any(QueryWrapper.class)))
                 .thenReturn(new Permission(1L, "crm.manage", "CRM 管理", "CRM"));
-        RbacPermissionService service = new RbacPermissionService(rolePermissionProvider, permissionProvider);
+        RbacPermissionService service = new RbacPermissionService(rolePermissionProvider, permissionProvider,
+                emptyProvider(), emptyProvider());
 
         service.requirePermission("tenant", "legacy_member", "crm.lead.manage");
         service.requirePermission("tenant", "legacy_member", "crm.customer.manage");
@@ -119,13 +128,90 @@ class RbacPermissionServiceTest {
         when(permissionMapper.selectOne(any(QueryWrapper.class)))
                 .thenReturn(new Permission(1L, "crm.manage", "CRM 管理", "CRM"))
                 .thenReturn(new Permission(2L, "member.manage", "成员管理", "成员"));
-        RbacPermissionService service = new RbacPermissionService(rolePermissionProvider, permissionProvider);
+        RbacPermissionService service = new RbacPermissionService(rolePermissionProvider, permissionProvider,
+                emptyProvider(), emptyProvider());
 
         List<String> permissions = service.permissionCodes("tenant", "admin");
 
         assertEquals(2, permissions.size());
         assertEquals("crm.manage", permissions.get(0));
         assertEquals("member.manage", permissions.get(1));
+    }
+
+    /**
+     * 验证平台角色权限摘要优先读取真实角色、权限和授权关系表，供平台运营维护授权前核对现状。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldListPlatformRolePermissionSummariesFromMappers() {
+        RoleMapper roleMapper = mock(RoleMapper.class);
+        RolePermissionMapper rolePermissionMapper = mock(RolePermissionMapper.class);
+        PermissionMapper permissionMapper = mock(PermissionMapper.class);
+        ObjectProvider<RoleMapper> roleProvider = mock(ObjectProvider.class);
+        ObjectProvider<RolePermissionMapper> rolePermissionProvider = mock(ObjectProvider.class);
+        ObjectProvider<PermissionMapper> permissionProvider = mock(ObjectProvider.class);
+        when(roleProvider.getIfAvailable()).thenReturn(roleMapper);
+        when(rolePermissionProvider.getIfAvailable()).thenReturn(rolePermissionMapper);
+        when(permissionProvider.getIfAvailable()).thenReturn(permissionMapper);
+        when(roleMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Role(10L, "platform_admin", "平台管理员", "platform")
+        ));
+        when(rolePermissionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new RolePermission(20L, "platform_admin", "platform", "platform.tenant.manage"),
+                new RolePermission(21L, "platform_admin", "platform", "platform.audit.view")
+        ));
+        when(permissionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Permission(30L, "platform.tenant.manage", "租户管理", "平台"),
+                new Permission(31L, "platform.audit.view", "审计查看", "平台")
+        ));
+        RbacPermissionService service = new RbacPermissionService(rolePermissionProvider, permissionProvider,
+                roleProvider, emptyProvider());
+
+        List<Map<String, Object>> summaries = service.rolePermissionSummaries("platform");
+
+        assertEquals(1, summaries.size());
+        assertEquals("platform_admin", summaries.get(0).get("roleCode"));
+        assertEquals("平台管理员", summaries.get(0).get("roleName"));
+        assertEquals(Arrays.asList("platform.tenant.manage", "platform.audit.view"),
+                summaries.get(0).get("permissionCodes"));
+        assertEquals(2, ((List<Map<String, Object>>) summaries.get(0).get("permissions")).size());
+    }
+
+    /**
+     * 验证平台更新角色授权时只接受已启用权限编码，采用删除后重建关系的方式保持授权集合准确，并写入审计。
+     */
+    @Test
+    void shouldReplaceRolePermissionsAndWritePlatformAuditLog() {
+        RoleMapper roleMapper = mock(RoleMapper.class);
+        PermissionMapper permissionMapper = mock(PermissionMapper.class);
+        RolePermissionMapper rolePermissionMapper = mock(RolePermissionMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<RoleMapper> roleProvider = mock(ObjectProvider.class);
+        ObjectProvider<PermissionMapper> permissionProvider = mock(ObjectProvider.class);
+        ObjectProvider<RolePermissionMapper> rolePermissionProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditProvider = mock(ObjectProvider.class);
+        when(roleProvider.getIfAvailable()).thenReturn(roleMapper);
+        when(permissionProvider.getIfAvailable()).thenReturn(permissionMapper);
+        when(rolePermissionProvider.getIfAvailable()).thenReturn(rolePermissionMapper);
+        when(auditProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(roleMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Role(10L, "platform_operator", "平台运营", "platform")
+        );
+        when(permissionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Permission(30L, "platform.tenant.manage", "租户管理", "平台"),
+                new Permission(31L, "platform.audit.view", "审计查看", "平台")
+        ));
+        RbacPermissionService service = new RbacPermissionService(rolePermissionProvider, permissionProvider,
+                roleProvider, auditProvider);
+
+        Map<String, Object> result = service.updateRolePermissions(2L, "platform", "platform_operator",
+                Arrays.asList("platform.audit.view", "platform.tenant.manage", "platform.audit.view"));
+
+        assertEquals("platform_operator", result.get("roleCode"));
+        assertEquals(Arrays.asList("platform.audit.view", "platform.tenant.manage"), result.get("permissionCodes"));
+        verify(rolePermissionMapper).delete(any(QueryWrapper.class));
+        verify(rolePermissionMapper, times(2)).insert(any(RolePermission.class));
+        verify(auditLogMapper).insert(any(AuditLog.class));
     }
 
     /**
