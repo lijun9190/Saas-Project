@@ -1024,7 +1024,7 @@ class SaasConsoleQueryServiceTest {
                 userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
         ReflectionTestUtils.setField(service, "loginLogMapper", loginLogMapper);
 
-        List<Map<String, Object>> logs = service.loginLogs("success", "tenant");
+        List<Map<String, Object>> logs = service.loginLogs("success", "tenant", null, null);
 
         assertEquals(1, logs.size());
         Map<String, Object> first = logs.get(0);
@@ -1038,6 +1038,31 @@ class SaasConsoleQueryServiceTest {
         assertEquals("success", first.get("loginResult"));
         assertEquals("10.0.0.8", first.get("ipAddress"));
         assertEquals("Mozilla/5.0", first.get("userAgent"));
+    }
+
+    /**
+     * 验证平台登录日志时间范围筛选会下推到真实查询条件，避免平台运营只能在前端过滤最近记录。
+     */
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void shouldFilterLoginLogsByCreatedTimeRange() {
+        LoginLogMapper loginLogMapper = mock(LoginLogMapper.class);
+        when(loginLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(new LoginLog(99L, 10L,
+                "r***@example.com", "tenant", "success", null, "10.0.0.8", "Mozilla/5.0")));
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "loginLogMapper", loginLogMapper);
+
+        service.loginLogs("success", "tenant", "2026-05-18 00:00:00", "2026-05-18 23:59:59");
+
+        ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(loginLogMapper).selectList(queryCaptor.capture());
+        String sqlSegment = queryCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("login_result"));
+        assertTrue(sqlSegment.contains("user_type"));
+        assertTrue(sqlSegment.contains("created_at"));
     }
 
     /**

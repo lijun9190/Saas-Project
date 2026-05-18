@@ -18,6 +18,16 @@
           <el-option label="平台账号" value="platform" />
           <el-option label="未知账号" value="unknown" />
         </el-select>
+        <el-date-picker
+          v-model="loginTimeRange"
+          type="datetimerange"
+          size="small"
+          start-placeholder="开始时间"
+          end-placeholder="结束时间"
+          value-format="yyyy-MM-dd HH:mm:ss"
+          range-separator="至"
+          @change="loadLogs"
+        />
         <el-button size="small" @click="resetFilters">重置</el-button>
       </div>
 
@@ -65,18 +75,22 @@ export default {
       logs: [],
       filters: {
         loginResult: '',
-        userType: ''
-      }
+        userType: '',
+        startTime: '',
+        endTime: ''
+      },
+      loginTimeRange: []
     }
   },
   async created() {
     await this.loadLogs()
   },
   methods: {
-    // 加载结构化登录日志，平台运营可按结果和账号类型快速筛查异常登录。
+    // 加载结构化登录日志，平台运营可按结果、账号类型和时间范围快速筛查异常登录。
     async loadLogs() {
       this.loading = true
       try {
+        this.syncTimeRange()
         const response = await fetchPlatformLoginLogs(this.filters)
         this.logs = response.data.data
       } finally {
@@ -87,9 +101,18 @@ export default {
     async resetFilters() {
       this.filters = {
         loginResult: '',
-        userType: ''
+        userType: '',
+        startTime: '',
+        endTime: ''
       }
+      this.loginTimeRange = []
       await this.loadLogs()
+    },
+    // 将 Element UI 日期范围拆成后端可下推的起止时间参数。
+    syncTimeRange() {
+      const range = Array.isArray(this.loginTimeRange) ? this.loginTimeRange : []
+      this.filters.startTime = range[0] || ''
+      this.filters.endTime = range[1] || ''
     },
     resultLabel(result) {
       return result === 'success' ? '成功' : '失败'
@@ -117,5 +140,10 @@ export default {
   gap: 12px;
   margin-bottom: 16px;
   flex-wrap: wrap;
+}
+
+.toolbar .el-date-editor {
+  width: 360px;
+  max-width: 100%;
 }
 </style>

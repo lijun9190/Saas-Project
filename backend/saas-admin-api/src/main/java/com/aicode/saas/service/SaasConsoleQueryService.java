@@ -35,6 +35,9 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -2121,9 +2124,11 @@ public class SaasConsoleQueryService {
     /**
      * 查询平台登录日志列表，结构化展示登录结果、来源和失败原因，便于安全排查。
      */
-    public List<Map<String, Object>> loginLogs(String loginResult, String userType) {
+    public List<Map<String, Object>> loginLogs(String loginResult, String userType, String startTime, String endTime) {
         String normalizedResult = optionalString(loginResult);
         String normalizedUserType = optionalString(userType);
+        LocalDateTime normalizedStartTime = parseLoginLogTime(startTime, false);
+        LocalDateTime normalizedEndTime = parseLoginLogTime(endTime, true);
         if (loginLogMapper != null) {
             QueryWrapper<LoginLog> query = new QueryWrapper<LoginLog>().orderByDesc("created_at").last("limit 100");
             if (normalizedResult != null) {
@@ -2131,6 +2136,12 @@ public class SaasConsoleQueryService {
             }
             if (normalizedUserType != null) {
                 query.eq("user_type", normalizedUserType);
+            }
+            if (normalizedStartTime != null) {
+                query.ge("created_at", normalizedStartTime);
+            }
+            if (normalizedEndTime != null) {
+                query.le("created_at", normalizedEndTime);
             }
             List<LoginLog> persistedLogs = loginLogMapper.selectList(query);
             if (persistedLogs != null && !persistedLogs.isEmpty()) {
@@ -2142,6 +2153,25 @@ public class SaasConsoleQueryService {
             }
         }
         return demoLoginLogs(normalizedResult, normalizedUserType);
+    }
+
+    /**
+     * 解析登录日志时间筛选参数，兼容日期和日期时间输入，结束日期默认扩展到当天最后一秒。
+     */
+    private LocalDateTime parseLoginLogTime(String value, boolean endOfDay) {
+        String normalizedValue = optionalString(value);
+        if (normalizedValue == null) {
+            return null;
+        }
+        try {
+            if (normalizedValue.length() == 10) {
+                LocalDate date = LocalDate.parse(normalizedValue);
+                return endOfDay ? date.atTime(23, 59, 59) : date.atStartOfDay();
+            }
+            return LocalDateTime.parse(normalizedValue.replace(" ", "T"));
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException("登录日志时间格式不正确");
+        }
     }
 
     /**

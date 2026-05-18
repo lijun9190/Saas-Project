@@ -181,11 +181,13 @@ public class PlatformConsoleController {
     }
 
     /**
-     * 查询平台登录日志，支持按登录结果和用户类型筛选。
+     * 查询平台登录日志，支持按登录结果、用户类型和登录时间范围筛选。
      */
     @GetMapping("/login-logs")
     public ApiResponse<List<Map<String, Object>>> loginLogs(@RequestParam(required = false) String loginResult,
-                                                            @RequestParam(required = false) String userType) {
-        return ApiResponse.success(queryService.loginLogs(loginResult, userType));
+                                                            @RequestParam(required = false) String userType,
+                                                            @RequestParam(required = false) String startTime,
+                                                            @RequestParam(required = false) String endTime) {
+        return ApiResponse.success(queryService.loginLogs(loginResult, userType, startTime, endTime));
     }
 }
