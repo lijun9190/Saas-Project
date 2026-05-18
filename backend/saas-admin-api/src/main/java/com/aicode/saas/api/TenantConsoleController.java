@@ -110,17 +110,18 @@ public class TenantConsoleController {
     }
 
     /**
-     * 分页查询线索列表，租户范围始终来自登录态，状态和来源筛选只在当前租户边界内生效。
+     * 分页查询线索列表，租户范围始终来自登录态，状态、来源和负责人筛选只在当前租户边界内生效。
      */
     @GetMapping("/crm/leads/page")
     public ApiResponse<Map<String, Object>> leadsPage(Authentication authentication,
                                                       @RequestParam(required = false) String keyword,
                                                       @RequestParam(required = false) String status,
                                                       @RequestParam(required = false) String source,
+                                                      @RequestParam(required = false) Long ownerUserId,
                                                       @RequestParam(defaultValue = "1") long page,
                                                       @RequestParam(defaultValue = "10") long pageSize) {
         return ApiResponse.success(queryService.tenantLeadsPage(CurrentUser.tenantId(authentication),
-                keyword, status, source, page, pageSize));
+                keyword, status, source, ownerUserId, page, pageSize));
     }
 
     /**

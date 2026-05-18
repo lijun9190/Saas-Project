@@ -840,7 +840,7 @@ class SaasApiSecurityTest {
     }
 
     /**
-     * 验证线索分页接口按当前登录租户分页查询，支持状态和来源筛选并返回分页元数据。
+     * 验证线索分页接口按当前登录租户分页查询，支持状态、来源和负责人筛选并返回分页元数据。
      */
     @Test
     void shouldPageTenantLeadsWithinCurrentTenant() throws Exception {
@@ -854,7 +854,9 @@ class SaasApiSecurityTest {
                     && sqlSegment.contains("name")
                     && sqlSegment.contains("source")
                     && sqlSegment.contains("status")
-                    && ((QueryWrapper<Lead>) wrapper).getParamNameValuePairs().containsValue("展会");
+                    && sqlSegment.contains("owner_user_id")
+                    && ((QueryWrapper<Lead>) wrapper).getParamNameValuePairs().containsValue("展会")
+                    && ((QueryWrapper<Lead>) wrapper).getParamNameValuePairs().containsValue(10L);
         }))).thenReturn(pageResult);
 
         mockMvc.perform(get("/api/tenant/crm/leads/page")
@@ -862,6 +864,7 @@ class SaasApiSecurityTest {
                         .param("keyword", "真实")
                         .param("status", "following")
                         .param("source", "展会")
+                        .param("ownerUserId", "10")
                         .param("page", "2")
                         .param("pageSize", "10")
                         .header("Authorization", "Bearer " + token))

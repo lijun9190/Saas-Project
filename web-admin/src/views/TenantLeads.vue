@@ -40,6 +40,21 @@
           <el-option label="手动录入" value="手动录入" />
           <el-option label="活动" value="活动" />
         </el-select>
+        <el-select
+          v-model="filters.ownerUserId"
+          class="owner-select"
+          clearable
+          placeholder="负责人"
+          @change="searchLeads"
+          @clear="searchLeads"
+        >
+          <el-option
+            v-for="member in owners"
+            :key="member.userId"
+            :label="member.name"
+            :value="member.userId"
+          />
+        </el-select>
         <el-button type="primary" icon="el-icon-search" @click="searchLeads">搜索</el-button>
         <el-button type="primary">新增线索</el-button>
       </div>
@@ -71,17 +86,19 @@
 </template>
 
 <script>
-import { fetchTenantLeadsPage } from '../api/tenant'
+import { fetchTenantLeadsPage, fetchTenantMembers } from '../api/tenant'
 
 export default {
   name: 'TenantLeads',
   data() {
     return {
       leads: [],
+      owners: [],
       filters: {
         keyword: '',
         status: '',
-        source: ''
+        source: '',
+        ownerUserId: ''
       },
       pagination: {
         page: 1,
@@ -92,10 +109,19 @@ export default {
     }
   },
   async created() {
-    await this.loadLeads()
+    await Promise.all([this.loadOwners(), this.loadLeads()])
   },
   methods: {
-    // 加载当前用户可见线索，关键词、状态和来源由后端在当前租户范围内组合筛选。
+    // 加载当前租户成员作为负责人筛选项，失败时保留空列表避免阻塞线索分页。
+    async loadOwners() {
+      try {
+        const response = await fetchTenantMembers()
+        this.owners = (response.data.data || []).filter(member => member.userId)
+      } catch (error) {
+        this.owners = []
+      }
+    },
+    // 加载当前用户可见线索，关键词、状态、来源和负责人由后端在当前租户范围内组合筛选。
     async loadLeads() {
       this.loading = true
       try {
@@ -104,6 +130,7 @@ export default {
           keyword: keyword || undefined,
           status: this.filters.status || undefined,
           source: this.filters.source || undefined,
+          ownerUserId: this.filters.ownerUserId || undefined,
           page: this.pagination.page,
           pageSize: this.pagination.pageSize
         })
@@ -148,7 +175,8 @@ export default {
 }
 
 .status-select,
-.source-select {
+.source-select,
+.owner-select {
   width: 140px;
 }
 
@@ -168,7 +196,8 @@ export default {
   }
 
   .status-select,
-  .source-select {
+  .source-select,
+  .owner-select {
     width: 100%;
   }
 

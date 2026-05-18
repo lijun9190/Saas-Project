@@ -407,13 +407,14 @@ public class SaasConsoleQueryService {
     }
 
     /**
-     * 分页查询当前租户线索列表，分页查询仍必须携带 tenant_id 条件，状态和来源筛选不得扩大数据范围。
+     * 分页查询当前租户线索列表，分页查询仍必须携带 tenant_id 条件，状态、来源和负责人筛选不得扩大数据范围。
      */
-    public Map<String, Object> tenantLeadsPage(Long tenantId, String keyword, String status, String source, long page, long pageSize) {
+    public Map<String, Object> tenantLeadsPage(Long tenantId, String keyword, String status, String source,
+                                               Long ownerUserId, long page, long pageSize) {
         LeadMapper leadMapper = requireLeadMapper();
         long normalizedPage = normalizePageNumber(page);
         long normalizedPageSize = normalizePageSize(pageSize);
-        QueryWrapper<Lead> query = tenantLeadQuery(tenantId, keyword, status, source).orderByDesc("created_at");
+        QueryWrapper<Lead> query = tenantLeadQuery(tenantId, keyword, status, source, ownerUserId).orderByDesc("created_at");
         Page<Lead> pageResult = leadMapper.selectPage(new Page<Lead>(normalizedPage, normalizedPageSize), query);
         List<Map<String, Object>> records = new ArrayList<>();
         for (Lead lead : pageResult.getRecords()) {
@@ -742,20 +743,27 @@ public class SaasConsoleQueryService {
      * 构造线索查询条件，列表、分页等入口共用同一套租户隔离和关键字搜索语义。
      */
     private QueryWrapper<Lead> tenantLeadQuery(Long tenantId, String keyword) {
-        return tenantLeadQuery(tenantId, keyword, null, null);
+        return tenantLeadQuery(tenantId, keyword, null, null, null);
     }
 
     /**
      * 构造线索查询条件，状态筛选只能在当前租户边界内追加，避免筛选参数扩大数据范围。
      */
     private QueryWrapper<Lead> tenantLeadQuery(Long tenantId, String keyword, String status) {
-        return tenantLeadQuery(tenantId, keyword, status, null);
+        return tenantLeadQuery(tenantId, keyword, status, null, null);
     }
 
     /**
      * 构造线索查询条件，来源精确筛选与关键字模糊搜索分离，保证分页筛选语义可预期。
      */
     private QueryWrapper<Lead> tenantLeadQuery(Long tenantId, String keyword, String status, String source) {
+        return tenantLeadQuery(tenantId, keyword, status, source, null);
+    }
+
+    /**
+     * 构造线索查询条件，负责人筛选只接受后端解析后的成员编号并继续服从当前租户边界。
+     */
+    private QueryWrapper<Lead> tenantLeadQuery(Long tenantId, String keyword, String status, String source, Long ownerUserId) {
         QueryWrapper<Lead> query = new QueryWrapper<Lead>().eq("tenant_id", tenantId);
         String normalizedKeyword = keyword == null ? "" : keyword.trim();
         if (!normalizedKeyword.isEmpty()) {
@@ -770,6 +778,10 @@ public class SaasConsoleQueryService {
         if (normalizedSource != null) {
             // 来源筛选用于列表下拉的精确匹配，必须继续追加在 tenant_id 条件之后，不能信任前端提供租户范围。
             query.eq("source", normalizedSource);
+        }
+        if (ownerUserId != null) {
+            // 负责人筛选用于销售人员视角定位线索，必须与 tenant_id 组合，避免跨企业读取相同用户编号的数据。
+            query.eq("owner_user_id", ownerUserId);
         }
         return query;
     }
