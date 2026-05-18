@@ -1283,6 +1283,31 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 创建租户续费订单，续费套餐只能来自当前订阅，避免前端伪造 planCode 造成续费金额被篡改。
+     */
+    public Map<String, Object> createTenantRenewalOrder(Long tenantId, Map<String, Object> body) {
+        SubscriptionMapper subscriptionMapper = requireSubscriptionMapper();
+        Subscription subscription = subscriptionMapper.selectOne(tenantScope(tenantId).subscriptionQuery());
+        if (subscription == null) {
+            throw new IllegalStateException("当前租户暂无可续费订阅");
+        }
+        String channel = String.valueOf(body.getOrDefault("channel", "manual"));
+        Plan plan = findPlan(subscription.getPlanCode());
+        if (plan == null) {
+            throw new IllegalArgumentException("套餐不存在");
+        }
+        Order order = new Order(null, tenantId, nextOrderNo(), plan.getCode(), channel, plan.getPriceCent());
+        OrderMapper orderMapper = orderMapperProvider.getIfAvailable();
+        if (orderMapper != null) {
+            orderMapper.insert(order);
+        }
+        Map<String, Object> data = orderRow(order);
+        data.put("renewal", true);
+        data.put("subscription", subscriptionRow(subscription));
+        return data;
+    }
+
+    /**
      * 模拟订单支付成功，更新订单状态并激活当前租户订阅，作为接入真实支付前的业务闭环。
      */
     public Map<String, Object> markTenantOrderPaid(Long tenantId, Long actorUserId, String orderNo, Map<String, Object> body) {

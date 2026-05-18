@@ -360,6 +360,17 @@ public class TenantConsoleController {
     }
 
     /**
+     * 创建当前订阅套餐的续费订单，套餐编码由服务端订阅记录决定，避免前端篡改续费金额。
+     */
+    @PostMapping("/billing/renewal-orders")
+    public ApiResponse<Map<String, Object>> createRenewalOrder(Authentication authentication,
+                                                              @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "billing.manage");
+        return ApiResponse.success(queryService.createTenantRenewalOrder(context.getTenantId(), body));
+    }
+
+    /**
      * 模拟订单支付成功，真实更新订单状态并激活当前租户订阅。
      */
     @PostMapping("/billing/orders/{orderNo}/pay-success")

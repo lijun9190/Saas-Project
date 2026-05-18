@@ -1933,6 +1933,37 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证租户创建续费订单时由服务端当前订阅决定套餐，避免前端伪造 planCode 降级续费金额。
+     */
+    @Test
+    void shouldCreateRenewalOrderFromCurrentSubscriptionPlan() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 1L, "professional", "payment"));
+        when(planMapper.selectById("professional")).thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        doAnswer(invocation -> 1).when(orderMapper).insert(any(Order.class));
+
+        mockMvc.perform(post("/api/tenant/billing/renewal-orders")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"planCode\":\"free\",\"channel\":\"wechat\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.planCode").value("professional"))
+                .andExpect(jsonPath("$.data.channel").value("wechat"))
+                .andExpect(jsonPath("$.data.amountCent").value(29900))
+                .andExpect(jsonPath("$.data.status").value("pending"))
+                .andExpect(jsonPath("$.data.renewal").value(true));
+
+        org.mockito.ArgumentCaptor<Order> orderCaptor = org.mockito.ArgumentCaptor.forClass(Order.class);
+        verify(orderMapper).insert(orderCaptor.capture());
+        Order insertedOrder = orderCaptor.getValue();
+        Assertions.assertEquals(1L, insertedOrder.getTenantId());
+        Assertions.assertEquals("professional", insertedOrder.getPlanCode());
+        Assertions.assertEquals(29900, insertedOrder.getAmountCent());
+    }
+
+    /**
      * 验证租户模拟支付成功后会更新订单状态，并激活对应套餐订阅。
      */
     @Test
