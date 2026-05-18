@@ -7,7 +7,7 @@
 
 当前阶段：准商业 SaaS 基础系统雏形
 
-整体完成度：约 93%
+整体完成度：约 94%
 
 总体判断：
 
@@ -42,6 +42,7 @@
 - 已新增独立 `auth_login_log` 登录日志表，登录成功和失败会结构化记录脱敏账号、用户类型、登录结果、失败原因、IP 和 UA。
 - 平台后台已新增登录日志查询接口和页面，支持按登录结果、用户类型和登录时间范围筛选最近登录记录。
 - 平台登录日志已按登录结果和账号类型计算风险标签，未知账号登录失败会标记为高风险，普通失败标记为中风险。
+- 平台登录日志已按当前查询窗口统计同一 IP 失败次数，失败 3 次及以上会提升为高风险并返回风险原因。
 - 建表脚本已允许匿名登录失败审计不绑定操作者用户，避免未知账号失败登录在真实 MySQL 下无法留痕。
 - 平台后台已支持启用和停用真实用户账号，并通过 `sys_user.status` 控制真实用户登录。
 - 禁用状态真实用户登录会被拒绝，并写入失败登录审计。
@@ -56,7 +57,7 @@
 
 - 未实现服务端退出登录。
 - 未实现找回密码、修改密码。
-- 登录日志尚未补充地理位置、设备指纹和异常频率统计。
+- 登录日志尚未补充地理位置、设备指纹和跨窗口异常频率统计。
 
 下一步：
 
@@ -265,7 +266,7 @@
 
 ## 8. 运营后台与审计日志
 
-当前进度：74%
+当前进度：76%
 
 已完成：
 
@@ -278,6 +279,7 @@
 - 登录成功和失败审计已记录请求 IP 与 User-Agent，并对 UA 做长度限制和换行清理。
 - 登录成功和失败已同步写入独立 `auth_login_log`，平台可按登录结果、用户类型和登录时间范围查看结构化登录日志。
 - 登录日志列表已返回风险等级和风险标签，未知账号失败登录会进入高风险，已知账号失败登录进入中风险，成功登录保持正常。
+- 登录日志列表已返回同 IP 失败次数和风险原因，当前查询窗口内同一 IP 失败 3 次及以上会提升为高风险。
 - 平台用户启停用会真实更新 `sys_user.status` 并写入 `user.status_changed` 审计日志。
 - 平台用户批量启停用会写入 `user.status_changed_batch` 审计日志。
 - 平台创建真实账号会写入 `user.created` 审计日志，记录新账号邮箱和平台角色。
@@ -303,7 +305,7 @@
 
 - 平台概览仍通过列表聚合，缺少独立运营统计查询服务和时间维度统计。
 - 平台运营操作、失败支付、RBAC 变更尚未全部强制审计。
-- 登录日志尚未支持异常频率统计、地理位置、设备指纹和导出。
+- 登录日志尚未支持跨时间窗口异常频率统计、地理位置、设备指纹和导出。
 - 未实现平台运营账号完整管理。
 
 下一步：
@@ -321,13 +323,13 @@
 - 用户已明确说明前后端由用户手动启动，后续默认不主动启动服务。
 - 本轮未启动后端和前端服务，未做真实 MySQL 联调。
 
-## 本轮迭代总结：登录日志风险标签
+## 本轮迭代总结：登录日志异常频率识别
 
-当前整体完成度：约 93%
+当前整体完成度：约 94%
 
 1. 用户账号：72%
-   - 本轮未调整注册、登录、退出和密码管理主流程；结构化登录日志新增风险等级和风险标签，便于平台优先排查未知账号失败登录。
-   - 下一步：平台用户重置密码、登录日志异常频率统计、地理位置、设备指纹和注册链路真实数据库集成测试。
+   - 本轮未调整注册、登录、退出和密码管理主流程；结构化登录日志新增同 IP 失败次数和风险原因，用于识别短时间异常失败趋势。
+   - 下一步：平台用户重置密码、登录日志地理位置、设备指纹、跨窗口异常频率统计和注册链路真实数据库集成测试。
 
 2. 企业租户：63%
    - 本轮未调整企业资料、多企业切换和停用申诉流程；登录日志继续按租户、用户和脱敏账号展示，便于平台排查企业成员登录来源。
@@ -353,15 +355,15 @@
    - 本轮未调整订单订阅、支付回调和人工处理链路。
    - 下一步：真实第三方支付回调接入、渠道验签、更完整支付渠道元数据、续费、到期、升级降级和退款。
 
-8. 运营后台与审计日志：74%
-   - 平台登录日志接口新增 `riskLevel` 和 `riskLabel` 返回字段，前端登录日志页新增风险列；未知账号失败登录显示高风险，已知账号失败登录显示中风险，成功登录显示正常。
-   - 下一步：登录日志异常登录统计、地理位置、设备指纹、导出能力、独立运营统计查询服务、平台操作审计服务或切面。
+8. 运营后台与审计日志：76%
+   - 平台登录日志接口新增 `ipFailureCount` 和 `riskReason` 返回字段，当前查询窗口内同一 IP 失败 3 次及以上会提升为高风险；前端登录日志页新增失败次数列并在风险标签上展示原因。
+   - 下一步：登录日志跨窗口异常频率统计、地理位置、设备指纹、导出能力、独立运营统计查询服务、平台操作审计服务或切面。
 
 验证情况：
 
-- 已新增/更新 `SaasConsoleQueryServiceTest#shouldMarkUnknownFailedLoginAsHighRisk`、`SaasConsoleQueryServiceTest#shouldListStructuredLoginLogsWithReadableNames` 和 `SaasApiSecurityTest#shouldListPlatformLoginLogsForPlatformUser`，覆盖登录日志风险字段。
-- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldMarkUnknownFailedLoginAsHighRisk+shouldListStructuredLoginLogsWithReadableNames,SaasApiSecurityTest#shouldListPlatformLoginLogsForPlatformUser" test`，目标 3 个测试通过。
-- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api test`，后端 172 个测试全部通过。
+- 已新增/更新 `SaasConsoleQueryServiceTest#shouldElevateRiskWhenSameIpFailsFrequently`，覆盖同一 IP 高频失败提升风险。
+- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldElevateRiskWhenSameIpFailsFrequently+shouldMarkUnknownFailedLoginAsHighRisk+shouldListStructuredLoginLogsWithReadableNames,SaasApiSecurityTest#shouldListPlatformLoginLogsForPlatformUser" test`，目标 4 个测试通过。
+- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api test`，后端 173 个测试全部通过。
 - 已执行 `npm run build`，前端生产构建通过。
 - 构建存在 Vue CLI/webpack 默认包体积 warning：`chunk-vendors` 约 949 KiB，需后续通过路由懒加载等方式优化。
-- 本轮按项目规则未启动或重启后端、前端服务；本轮未做真实 MySQL 联调，用户手动启动后可重点验证平台“登录日志”页面的风险列是否按成功、普通失败和未知账号失败正确展示。
+- 本轮按项目规则未启动或重启后端、前端服务；本轮未做真实 MySQL 联调，用户手动启动后可重点验证平台“登录日志”页面同一 IP 多次失败时的失败次数、风险标签和风险原因展示。

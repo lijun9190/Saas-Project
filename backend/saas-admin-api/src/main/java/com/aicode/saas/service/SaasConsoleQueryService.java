@@ -2145,9 +2145,10 @@ public class SaasConsoleQueryService {
             }
             List<LoginLog> persistedLogs = loginLogMapper.selectList(query);
             if (persistedLogs != null && !persistedLogs.isEmpty()) {
+                Map<String, Integer> ipFailureCounts = loginIpFailureCounts(persistedLogs);
                 List<Map<String, Object>> rows = new ArrayList<>();
                 for (LoginLog loginLog : persistedLogs) {
-                    rows.add(loginLogRow(loginLog));
+                    rows.add(loginLogRow(loginLog, ipFailureCounts.getOrDefault(loginLog.getIpAddress(), 0)));
                 }
                 return rows;
             }
@@ -2181,13 +2182,16 @@ public class SaasConsoleQueryService {
         List<Map<String, Object>> rows = new ArrayList<>();
         rows.add(row("tenantName", "星河科技", "actor", "租户管理员", "loginAccount", "t***@example.com",
                 "userType", "tenant", "loginResult", "success", "failureReason", null,
-                "riskLevel", "low", "riskLabel", "正常", "ipAddress", "127.0.0.1", "userAgent", "Demo Browser"));
+                "riskLevel", "low", "riskLabel", "正常", "riskReason", null, "ipFailureCount", 0,
+                "ipAddress", "127.0.0.1", "userAgent", "Demo Browser"));
         rows.add(row("tenantName", "平台", "actor", "平台管理员", "loginAccount", "p***@example.com",
                 "userType", "platform", "loginResult", "success", "failureReason", null,
-                "riskLevel", "low", "riskLabel", "正常", "ipAddress", "127.0.0.1", "userAgent", "Demo Browser"));
+                "riskLevel", "low", "riskLabel", "正常", "riskReason", null, "ipFailureCount", 0,
+                "ipAddress", "127.0.0.1", "userAgent", "Demo Browser"));
         rows.add(row("tenantName", "平台", "actor", "-", "loginAccount", "w***@example.com",
                 "userType", "unknown", "loginResult", "failed", "failureReason", "账号或密码错误",
-                "riskLevel", "high", "riskLabel", "高风险", "ipAddress", "127.0.0.1", "userAgent", "Demo Browser"));
+                "riskLevel", "high", "riskLabel", "高风险", "riskReason", "未知账号登录失败", "ipFailureCount", 1,
+                "ipAddress", "127.0.0.1", "userAgent", "Demo Browser"));
         return rows.stream()
                 .filter(row -> loginResult == null || loginResult.equals(row.get("loginResult")))
                 .filter(row -> userType == null || userType.equals(row.get("userType")))
@@ -2197,7 +2201,7 @@ public class SaasConsoleQueryService {
     /**
      * 将登录日志转换为平台展示字段，并补齐企业和用户名称方便运营排查。
      */
-    private Map<String, Object> loginLogRow(LoginLog loginLog) {
+    private Map<String, Object> loginLogRow(LoginLog loginLog, int ipFailureCount) {
         return row(
                 "id", loginLog.getId(),
                 "tenantId", loginLog.getTenantId(),
@@ -2208,8 +2212,10 @@ public class SaasConsoleQueryService {
                 "userType", loginLog.getUserType(),
                 "loginResult", loginLog.getLoginResult(),
                 "failureReason", loginLog.getFailureReason(),
-                "riskLevel", loginRiskLevel(loginLog),
-                "riskLabel", loginRiskLabel(loginLog),
+                "riskLevel", loginRiskLevel(loginLog, ipFailureCount),
+                "riskLabel", loginRiskLabel(loginLog, ipFailureCount),
+                "riskReason", loginRiskReason(loginLog, ipFailureCount),
+                "ipFailureCount", ipFailureCount,
                 "ipAddress", loginLog.getIpAddress(),
                 "userAgent", loginLog.getUserAgent(),
                 "createdAt", loginLog.getCreatedAt()
@@ -2217,9 +2223,26 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 统计当前查询窗口内同一 IP 的失败次数，作为轻量异常频率识别依据。
+     */
+    private Map<String, Integer> loginIpFailureCounts(List<LoginLog> loginLogs) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (LoginLog loginLog : loginLogs) {
+            if (!"failed".equals(loginLog.getLoginResult()) || optionalString(loginLog.getIpAddress()) == null) {
+                continue;
+            }
+            counts.put(loginLog.getIpAddress(), counts.getOrDefault(loginLog.getIpAddress(), 0) + 1);
+        }
+        return counts;
+    }
+
+    /**
      * 计算登录日志风险等级，先用登录结果和账号类型给运营后台提供可排序的排查优先级。
      */
-    private String loginRiskLevel(LoginLog loginLog) {
+    private String loginRiskLevel(LoginLog loginLog, int ipFailureCount) {
+        if ("failed".equals(loginLog.getLoginResult()) && ipFailureCount >= 3) {
+            return "high";
+        }
         if ("failed".equals(loginLog.getLoginResult()) && "unknown".equals(loginLog.getUserType())) {
             return "high";
         }
@@ -2232,8 +2255,8 @@ public class SaasConsoleQueryService {
     /**
      * 将风险等级转换为平台运营可读标签，避免前端重复维护安全判断规则。
      */
-    private String loginRiskLabel(LoginLog loginLog) {
-        String riskLevel = loginRiskLevel(loginLog);
+    private String loginRiskLabel(LoginLog loginLog, int ipFailureCount) {
+        String riskLevel = loginRiskLevel(loginLog, ipFailureCount);
         if ("high".equals(riskLevel)) {
             return "高风险";
         }
@@ -2241,6 +2264,22 @@ public class SaasConsoleQueryService {
             return "中风险";
         }
         return "正常";
+    }
+
+    /**
+     * 返回风险判断原因，帮助平台运营快速理解高风险标签来自未知账号还是异常频率。
+     */
+    private String loginRiskReason(LoginLog loginLog, int ipFailureCount) {
+        if ("failed".equals(loginLog.getLoginResult()) && ipFailureCount >= 3) {
+            return "同一 IP 失败 " + ipFailureCount + " 次";
+        }
+        if ("failed".equals(loginLog.getLoginResult()) && "unknown".equals(loginLog.getUserType())) {
+            return "未知账号登录失败";
+        }
+        if ("failed".equals(loginLog.getLoginResult())) {
+            return "登录失败";
+        }
+        return null;
     }
 
     /**

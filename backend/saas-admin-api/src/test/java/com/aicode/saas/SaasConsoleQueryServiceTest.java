@@ -1066,6 +1066,36 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证同一 IP 在当前查询窗口内多次登录失败会提升风险等级，便于平台识别异常频率。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldElevateRiskWhenSameIpFailsFrequently() {
+        LoginLogMapper loginLogMapper = mock(LoginLogMapper.class);
+        when(loginLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new LoginLog(99L, 10L, "r***@example.com", "tenant", "failed",
+                        "账号或密码错误", "10.0.0.9", "Mozilla/5.0"),
+                new LoginLog(99L, 10L, "r***@example.com", "tenant", "failed",
+                        "账号或密码错误", "10.0.0.9", "Mozilla/5.0"),
+                new LoginLog(99L, 10L, "r***@example.com", "tenant", "failed",
+                        "账号或密码错误", "10.0.0.9", "Mozilla/5.0")
+        ));
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "loginLogMapper", loginLogMapper);
+
+        List<Map<String, Object>> logs = service.loginLogs("failed", "tenant", null, null);
+
+        assertEquals(3, logs.size());
+        assertEquals("high", logs.get(0).get("riskLevel"));
+        assertEquals("高风险", logs.get(0).get("riskLabel"));
+        assertEquals(3, logs.get(0).get("ipFailureCount"));
+        assertEquals("同一 IP 失败 3 次", logs.get(0).get("riskReason"));
+    }
+
+    /**
      * 验证平台登录日志时间范围筛选会下推到真实查询条件，避免平台运营只能在前端过滤最近记录。
      */
     @Test

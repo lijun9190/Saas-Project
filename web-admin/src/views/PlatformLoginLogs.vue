@@ -52,10 +52,13 @@
         </el-table-column>
         <el-table-column prop="riskLabel" label="风险" width="110">
           <template slot-scope="{ row }">
-            <el-tag size="mini" :type="riskTagType(row.riskLevel)">
+            <el-tag size="mini" :type="riskTagType(row.riskLevel)" :title="row.riskReason || ''">
               {{ row.riskLabel || '正常' }}
             </el-tag>
           </template>
+        </el-table-column>
+        <el-table-column prop="ipFailureCount" label="失败次数" width="100">
+          <template slot-scope="{ row }">{{ row.ipFailureCount || 0 }}</template>
         </el-table-column>
         <el-table-column prop="failureReason" label="失败原因" min-width="140">
           <template slot-scope="{ row }">{{ row.failureReason || '-' }}</template>
