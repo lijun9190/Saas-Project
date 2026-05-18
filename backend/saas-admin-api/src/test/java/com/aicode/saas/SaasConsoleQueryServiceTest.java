@@ -1055,6 +1055,71 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台订单详情会读取订单主信息和支付回调轨迹，便于运营排查异常订单。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldLoadPlatformOrderDetailWithPaymentCallbacks() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        PaymentCallbackRecordMapper paymentCallbackRecordMapper = mock(PaymentCallbackRecordMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        Order failedOrder = new Order(701L, 88L, "SO-FAIL-DETAIL", "basic", "wechat", 9900);
+        failedOrder.markFailed("wx-fail-detail", "余额不足");
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(orderMapper.selectOne(any(QueryWrapper.class))).thenReturn(failedOrder);
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "真实企业"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(paymentCallbackRecordMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new PaymentCallbackRecord(901L, 88L, "SO-FAIL-DETAIL", "wechat",
+                        "failed", "wx-fail-detail", "余额不足", "tenant_mock_failed", "state_changed")
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), orderMapperProvider, missingProvider());
+        ReflectionTestUtils.setField(service, "paymentCallbackRecordMapper", paymentCallbackRecordMapper);
+
+        Map<String, Object> detail = service.platformOrderDetail("SO-FAIL-DETAIL");
+
+        assertEquals("SO-FAIL-DETAIL", detail.get("orderNo"));
+        assertEquals("真实企业", detail.get("tenantName"));
+        assertEquals("基础版", detail.get("planName"));
+        assertEquals("failed", detail.get("status"));
+        List<Map<String, Object>> callbacks = (List<Map<String, Object>>) detail.get("paymentCallbacks");
+        assertEquals(1, callbacks.size());
+        assertEquals(901L, callbacks.get(0).get("id"));
+        assertEquals("failed", callbacks.get(0).get("callbackStatus"));
+        assertEquals("state_changed", callbacks.get(0).get("handledResult"));
+    }
+
+    /**
+     * 验证平台订单详情在订单不存在时返回清晰错误，避免运营误判空数据。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectMissingPlatformOrderDetail() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(orderMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), orderMapperProvider, missingProvider());
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.platformOrderDetail("SO-MISSING"));
+
+        assertEquals("订单不存在", exception.getMessage());
+    }
+
+    /**
      * 验证租户订单收到失败回调后会进入 failed 状态，并写入失败支付审计。
      */
     @Test

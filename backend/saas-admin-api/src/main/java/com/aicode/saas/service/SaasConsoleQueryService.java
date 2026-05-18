@@ -1826,6 +1826,59 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 查询平台订单详情，聚合订单主信息和支付回调轨迹，支撑异常订单排查和人工处理。
+     */
+    public Map<String, Object> platformOrderDetail(String orderNo) {
+        String normalizedOrderNo = stringValue(orderNo, "订单号不能为空");
+        OrderMapper orderMapper = requireOrderMapper();
+        Order order = orderMapper.selectOne(new QueryWrapper<Order>().eq("order_no", normalizedOrderNo));
+        if (order == null) {
+            throw new IllegalArgumentException("订单不存在");
+        }
+        Map<String, Object> detail = orderRow(order);
+        detail.put("paymentCallbacks", paymentCallbackRows(normalizedOrderNo));
+        return detail;
+    }
+
+    /**
+     * 读取订单支付回调轨迹，回调表不可用时返回空列表，不影响订单主详情展示。
+     */
+    private List<Map<String, Object>> paymentCallbackRows(String orderNo) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (paymentCallbackRecordMapper == null) {
+            return rows;
+        }
+        List<PaymentCallbackRecord> callbacks = paymentCallbackRecordMapper.selectList(
+                new QueryWrapper<PaymentCallbackRecord>()
+                        .eq("order_no", orderNo)
+                        .orderByDesc("created_at"));
+        if (callbacks == null) {
+            return rows;
+        }
+        for (PaymentCallbackRecord callback : callbacks) {
+            rows.add(paymentCallbackRow(callback));
+        }
+        return rows;
+    }
+
+    /**
+     * 将支付回调记录转换为平台详情字段，只展示排障所需的交易元数据和处理结果。
+     */
+    private Map<String, Object> paymentCallbackRow(PaymentCallbackRecord callback) {
+        return row(
+                "id", callback.getId(),
+                "tenantId", callback.getTenantId(),
+                "orderNo", callback.getOrderNo(),
+                "channel", callback.getChannel(),
+                "callbackStatus", callback.getCallbackStatus(),
+                "providerTradeNo", callback.getProviderTradeNo(),
+                "failureReason", callback.getFailureReason(),
+                "rawSource", callback.getRawSource(),
+                "handledResult", callback.getHandledResult()
+        );
+    }
+
+    /**
      * 平台标记失败订单为已处理或忽略，记录人工处理结果并写入平台审计日志。
      */
     public Map<String, Object> updatePlatformOrderHandlingStatus(Long actorUserId, String orderNo, Map<String, Object> body) {

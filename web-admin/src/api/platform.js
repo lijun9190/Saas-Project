@@ -50,6 +50,11 @@ export function fetchPlatformOrders(params = {}) {
   return request.get('/api/platform/orders', { params })
 }
 
+// 查询平台订单详情，包含支付回调轨迹和人工处理信息。
+export function fetchPlatformOrderDetail(orderNo) {
+  return request.get(`/api/platform/orders/${encodeURIComponent(orderNo)}`)
+}
+
 // 标记平台异常订单的人工处理状态。
 export function updatePlatformOrderHandling(orderNo, data) {
   return request.patch(`/api/platform/orders/${orderNo}/handling`, data)

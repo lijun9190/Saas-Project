@@ -558,6 +558,30 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台运营可以查看订单详情和支付回调轨迹，便于处理异常订单。
+     */
+    @Test
+    void shouldAllowPlatformUserToViewOrderDetail() throws Exception {
+        String token = login("platform-admin@example.com");
+        Order failedOrder = new Order(703L, 1L, "SO-FAIL-703", "basic", "wechat", 9900);
+        failedOrder.markFailed("wx-fail-703", "余额不足");
+        when(orderMapper.selectOne(any(QueryWrapper.class))).thenReturn(failedOrder);
+        when(paymentCallbackRecordMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new PaymentCallbackRecord(901L, 1L, "SO-FAIL-703", "wechat",
+                        "failed", "wx-fail-703", "余额不足", "tenant_mock_failed", "state_changed")
+        ));
+
+        mockMvc.perform(get("/api/platform/orders/SO-FAIL-703")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.orderNo").value("SO-FAIL-703"))
+                .andExpect(jsonPath("$.data.status").value("failed"))
+                .andExpect(jsonPath("$.data.paymentCallbacks[0].callbackStatus").value("failed"))
+                .andExpect(jsonPath("$.data.paymentCallbacks[0].handledResult").value("state_changed"));
+    }
+
+    /**
      * 验证平台可标记失败订单为已处理，并写入处理审计日志。
      */
     @Test

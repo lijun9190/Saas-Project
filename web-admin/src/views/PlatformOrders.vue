@@ -48,8 +48,9 @@
           </template>
         </el-table-column>
         <el-table-column prop="handlingNote" label="处理备注" min-width="220" />
-        <el-table-column label="操作" width="110">
+        <el-table-column label="操作" width="160">
           <template slot-scope="{ row }">
+            <el-button type="text" size="small" @click="openDetailDialog(row)">详情</el-button>
             <el-button
               v-if="row.status === 'failed'"
               type="text"
@@ -62,6 +63,40 @@
         </el-table-column>
       </el-table>
     </el-card>
+
+    <el-dialog title="订单详情" :visible.sync="detailDialogVisible" width="760px">
+      <div v-loading="detailLoading">
+        <el-descriptions v-if="orderDetail" :column="2" border size="small">
+          <el-descriptions-item label="订单号">{{ orderDetail.orderNo }}</el-descriptions-item>
+          <el-descriptions-item label="企业">{{ orderDetail.tenantName }}</el-descriptions-item>
+          <el-descriptions-item label="套餐">{{ orderDetail.planName }}</el-descriptions-item>
+          <el-descriptions-item label="渠道">{{ orderDetail.channel }}</el-descriptions-item>
+          <el-descriptions-item label="金额（分）">{{ orderDetail.amountCent }}</el-descriptions-item>
+          <el-descriptions-item label="订单状态">{{ statusLabel(orderDetail.status) }}</el-descriptions-item>
+          <el-descriptions-item label="平台流水">{{ orderDetail.providerTradeNo || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="失败原因">{{ orderDetail.failureReason || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="处理状态">{{ handlingLabel(orderDetail.handlingStatus) }}</el-descriptions-item>
+          <el-descriptions-item label="处理人">{{ orderDetail.handledBy || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="处理备注" :span="2">{{ orderDetail.handlingNote || '-' }}</el-descriptions-item>
+        </el-descriptions>
+
+        <h3 class="detail-title">支付回调轨迹</h3>
+        <el-table
+          :data="orderDetail ? orderDetail.paymentCallbacks : []"
+          size="small"
+          empty-text="暂无支付回调"
+        >
+          <el-table-column prop="callbackStatus" label="回调状态" width="100" />
+          <el-table-column prop="providerTradeNo" label="平台流水" min-width="150" />
+          <el-table-column prop="failureReason" label="失败原因" min-width="140" />
+          <el-table-column prop="rawSource" label="来源" min-width="130" />
+          <el-table-column prop="handledResult" label="处理结果" min-width="150" />
+        </el-table>
+      </div>
+      <span slot="footer">
+        <el-button @click="detailDialogVisible = false">关闭</el-button>
+      </span>
+    </el-dialog>
 
     <el-dialog title="处理异常订单" :visible.sync="dialogVisible" width="420px" @close="resetDialog">
       <el-form ref="handlingForm" :model="handlingForm" :rules="handlingRules" label-width="90px">
@@ -94,7 +129,7 @@
 </template>
 
 <script>
-import { fetchPlatformOrders, updatePlatformOrderHandling } from '../api/platform'
+import { fetchPlatformOrderDetail, fetchPlatformOrders, updatePlatformOrderHandling } from '../api/platform'
 
 function createDefaultFilters() {
   return {
@@ -118,6 +153,9 @@ export default {
       loading: false,
       submitting: false,
       dialogVisible: false,
+      detailDialogVisible: false,
+      detailLoading: false,
+      orderDetail: null,
       orders: [],
       filters: createDefaultFilters(),
       handlingForm: createDefaultHandlingForm(),
@@ -171,6 +209,18 @@ export default {
           this.$refs.handlingForm.clearValidate()
         }
       })
+    },
+    // 打开订单详情弹窗，详情包含支付回调轨迹，用于排查重复回调和失败原因。
+    async openDetailDialog(row) {
+      this.detailDialogVisible = true
+      this.detailLoading = true
+      this.orderDetail = null
+      try {
+        const response = await fetchPlatformOrderDetail(row.orderNo)
+        this.orderDetail = response.data.data
+      } finally {
+        this.detailLoading = false
+      }
     },
     // 关闭弹窗时重置表单，避免上一次处理备注残留到下一笔订单。
     resetDialog() {
@@ -266,5 +316,10 @@ export default {
 
 .filter-item {
   width: 150px;
+}
+
+.detail-title {
+  margin: 18px 0 10px;
+  font-size: 15px;
 }
 </style>

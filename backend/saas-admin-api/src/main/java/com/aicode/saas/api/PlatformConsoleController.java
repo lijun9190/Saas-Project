@@ -125,6 +125,14 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 查询平台订单详情，展示支付回调轨迹和人工处理信息。
+     */
+    @GetMapping("/orders/{orderNo}")
+    public ApiResponse<Map<String, Object>> orderDetail(@PathVariable String orderNo) {
+        return ApiResponse.success(queryService.platformOrderDetail(orderNo));
+    }
+
+    /**
      * 标记失败订单为已处理或忽略，平台运营必须填写处理备注。
      */
     @PatchMapping("/orders/{orderNo}/handling")
