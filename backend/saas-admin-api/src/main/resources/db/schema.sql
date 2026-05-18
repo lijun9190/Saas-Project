@@ -119,8 +119,8 @@ CREATE TABLE billing_payment_callback (
 
 CREATE TABLE audit_log (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '日志ID',
-  tenant_id BIGINT NOT NULL COMMENT '租户ID',
-  actor_user_id BIGINT NOT NULL COMMENT '操作者用户ID',
+  tenant_id BIGINT NULL COMMENT '租户ID',
+  actor_user_id BIGINT NULL COMMENT '操作者用户ID',
   action VARCHAR(64) NOT NULL COMMENT '动作',
   detail VARCHAR(255) NOT NULL COMMENT '详情',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',

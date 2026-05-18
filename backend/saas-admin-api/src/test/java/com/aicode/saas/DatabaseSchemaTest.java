@@ -1,0 +1,69 @@
+package com.aicode.saas;
+
+import org.junit.jupiter.api.Test;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 数据库结构测试，验证核心建表脚本与真实业务写入语义保持一致。
+ */
+class DatabaseSchemaTest {
+
+    /**
+     * 验证平台审计日志允许不绑定租户，避免平台运营动作在真实 MySQL 下因 tenant_id 为空写入失败。
+     */
+    @Test
+    void shouldAllowPlatformAuditLogWithoutTenantId() throws IOException {
+        String auditLogDefinition = auditLogDefinition();
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'租户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(auditLogDefinition)
+                .find());
+    }
+
+    /**
+     * 验证匿名登录失败审计允许不绑定操作者，避免未知账号失败登录在真实 MySQL 下无法留痕。
+     */
+    @Test
+    void shouldAllowAnonymousLoginFailureAuditLogWithoutActorUserId() throws IOException {
+        String auditLogDefinition = auditLogDefinition();
+
+        assertTrue(Pattern.compile("actor_user_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'操作者用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(auditLogDefinition)
+                .find());
+    }
+
+    /**
+     * 截取审计日志表定义块，让测试只约束 audit_log，避免被其他业务表的同名字段干扰。
+     */
+    private String auditLogDefinition() throws IOException {
+        Matcher matcher = Pattern.compile("CREATE TABLE audit_log \\((.*?)\\) COMMENT='审计日志表';",
+                Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(schemaSql());
+        assertTrue(matcher.find());
+        return matcher.group(1);
+    }
+
+    /**
+     * 按 UTF-8 读取建表脚本，确保中文字段注释和正则校验不会受本机默认编码影响。
+     */
+    private String schemaSql() throws IOException {
+        InputStream inputStream = getClass().getClassLoader().getResourceAsStream("db/schema.sql");
+        assertNotNull(inputStream);
+        try (InputStream input = inputStream; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[1024];
+            int length;
+            while ((length = input.read(buffer)) != -1) {
+                output.write(buffer, 0, length);
+            }
+            return new String(output.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+}
