@@ -1056,6 +1056,53 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台概览会聚合真实订单收入、异常订单和业务使用量，支撑运营首页判断商业健康度。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldAggregatePlatformOverviewRevenueAndUsageFromMappers() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        Tenant activeTenant = new Tenant(88L, "真实企业");
+        Tenant inactiveTenant = new Tenant(89L, "停用企业");
+        inactiveTenant.changeStatus("inactive");
+        Order paidBasicOrder = new Order(701L, 88L, "SO-PAID-701", "basic", "wechat", 9900);
+        paidBasicOrder.markPaid("wx-paid-701");
+        Order paidProOrder = new Order(702L, 89L, "SO-PAID-702", "professional", "alipay", 29900);
+        paidProOrder.markPaid("ali-paid-702");
+        Order failedOrder = new Order(703L, 88L, "SO-FAIL-703", "basic", "wechat", 9900);
+        failedOrder.markFailed("wx-fail-703", "余额不足");
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(tenantMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(activeTenant, inactiveTenant));
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(12L, 8L);
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(21L);
+        when(orderMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(paidBasicOrder, paidProOrder, failedOrder));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), customerMapperProvider, leadMapperProvider,
+                missingProvider(), missingProvider(), orderMapperProvider, missingProvider());
+
+        Map<String, Object> overview = service.platformOverview();
+
+        assertEquals(2, overview.get("tenantCount"));
+        assertEquals(1L, overview.get("activeTenantCount"));
+        assertEquals(2L, overview.get("paidOrderCount"));
+        assertEquals(1L, overview.get("failedOrderCount"));
+        assertEquals(39800L, overview.get("paidAmountCent"));
+        assertEquals(20L, overview.get("customerUsage"));
+        assertEquals(21L, overview.get("leadCount"));
+    }
+
+    /**
      * 验证平台订单详情会读取订单主信息和支付回调轨迹，便于运营排查异常订单。
      */
     @Test

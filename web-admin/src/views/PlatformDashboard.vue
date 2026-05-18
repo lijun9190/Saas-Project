@@ -8,8 +8,13 @@
     </div>
     <div class="metric-grid">
       <div class="metric"><span>租户数</span><strong>{{ overview.tenantCount }}</strong></div>
+      <div class="metric"><span>活跃租户</span><strong>{{ overview.activeTenantCount }}</strong></div>
       <div class="metric"><span>付费订单</span><strong>{{ overview.paidOrderCount }}</strong></div>
       <div class="metric"><span>待处理订单</span><strong>{{ overview.pendingOrderCount }}</strong></div>
+      <div class="metric"><span>异常订单</span><strong>{{ overview.failedOrderCount }}</strong></div>
+      <div class="metric"><span>已支付金额（分）</span><strong>{{ overview.paidAmountCent }}</strong></div>
+      <div class="metric"><span>客户使用量</span><strong>{{ overview.customerUsage }}</strong></div>
+      <div class="metric"><span>线索总数</span><strong>{{ overview.leadCount }}</strong></div>
     </div>
   </section>
 </template>
@@ -23,8 +28,13 @@ export default {
     return {
       overview: {
         tenantCount: 0,
+        activeTenantCount: 0,
         paidOrderCount: 0,
-        pendingOrderCount: 0
+        pendingOrderCount: 0,
+        failedOrderCount: 0,
+        paidAmountCent: 0,
+        customerUsage: 0,
+        leadCount: 0
       }
     }
   },

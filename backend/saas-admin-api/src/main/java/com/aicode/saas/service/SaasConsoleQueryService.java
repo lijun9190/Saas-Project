@@ -1594,18 +1594,109 @@ public class SaasConsoleQueryService {
     }
 
     /**
-     * 查询平台运营概览，统计当前演示租户数和订单状态分布。
+     * 查询平台运营概览，聚合租户状态、订单收入和业务使用量，支撑运营首页判断商业健康度。
      */
     public Map<String, Object> platformOverview() {
         List<Map<String, Object>> tenants = platformTenants();
         List<Map<String, Object>> orders = platformOrders();
-        long paidOrderCount = orders.stream()
+        long paidOrderCount = countOrdersByStatus(orders, "paid");
+        long pendingOrderCount = countOrdersByStatus(orders, "pending");
+        long failedOrderCount = countOrdersByStatus(orders, "failed");
+        return row(
+                "tenantCount", tenants.size(),
+                "activeTenantCount", countTenantsByStatus(tenants, "active"),
+                "paidOrderCount", paidOrderCount,
+                "pendingOrderCount", pendingOrderCount,
+                "failedOrderCount", failedOrderCount,
+                "paidAmountCent", sumPaidAmountCent(orders),
+                "customerUsage", sumCustomerUsage(tenants),
+                "leadCount", countAllLeads()
+        );
+    }
+
+    /**
+     * 按订单状态统计数量，避免平台概览和后续运营报表重复手写状态过滤。
+     */
+    private long countOrdersByStatus(List<Map<String, Object>> orders, String status) {
+        return orders.stream()
+                .filter(order -> status.equals(order.get("status")))
+                .count();
+    }
+
+    /**
+     * 按租户状态统计数量，活跃企业数用于和总租户数一起衡量运营健康度。
+     */
+    private long countTenantsByStatus(List<Map<String, Object>> tenants, String status) {
+        return tenants.stream()
+                .filter(tenant -> status.equals(tenant.get("status")))
+                .count();
+    }
+
+    /**
+     * 汇总已支付订单金额，概览收入只统计 paid 主状态，避免把待支付或失败订单计入收入。
+     */
+    private long sumPaidAmountCent(List<Map<String, Object>> orders) {
+        return orders.stream()
                 .filter(order -> "paid".equals(order.get("status")))
-                .count();
-        long pendingOrderCount = orders.stream()
-                .filter(order -> "pending".equals(order.get("status")))
-                .count();
-        return row("tenantCount", tenants.size(), "paidOrderCount", paidOrderCount, "pendingOrderCount", pendingOrderCount);
+                .mapToLong(order -> safeLong(order.get("amountCent")))
+                .sum();
+    }
+
+    /**
+     * 将概览统计字段转换为长整型，异常数据按 0 处理，避免单条脏数据导致平台首页不可用。
+     */
+    private long safeLong(Object value) {
+        if (value instanceof Number) {
+            return ((Number) value).longValue();
+        }
+        if (value == null) {
+            return 0L;
+        }
+        try {
+            return Long.parseLong(String.valueOf(value).trim());
+        } catch (NumberFormatException ex) {
+            return 0L;
+        }
+    }
+
+    /**
+     * 汇总平台租户客户用量，租户列表当前以“已用/上限”形式展示，这里只取已用数量。
+     */
+    private long sumCustomerUsage(List<Map<String, Object>> tenants) {
+        return tenants.stream()
+                .mapToLong(tenant -> usedCountFromUsage(tenant.get("usage")))
+                .sum();
+    }
+
+    /**
+     * 解析客户用量展示值，兼容数字和“已用/上限”两种格式，避免概览被单条异常数据拖垮。
+     */
+    private long usedCountFromUsage(Object value) {
+        if (value instanceof Number) {
+            return ((Number) value).longValue();
+        }
+        if (value == null) {
+            return 0L;
+        }
+        String text = String.valueOf(value);
+        String used = text.contains("/") ? text.substring(0, text.indexOf('/')) : text;
+        try {
+            return Long.parseLong(used.trim());
+        } catch (NumberFormatException ex) {
+            return 0L;
+        }
+    }
+
+    /**
+     * 统计平台全部线索数量，Mapper 不可用时返回 0，避免无数据库测试场景概览接口失败。
+     */
+    private Long countAllLeads() {
+        LeadMapper leadMapper = leadMapperProvider.getIfAvailable();
+        if (leadMapper == null) {
+            return 0L;
+        }
+        Long count = leadMapper.selectCount(new QueryWrapper<Lead>());
+        return count == null ? 0L : count;
     }
 
     /**
