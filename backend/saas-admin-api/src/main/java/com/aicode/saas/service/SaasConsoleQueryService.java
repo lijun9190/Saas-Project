@@ -29,6 +29,7 @@ import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.security.SecurityUserRecord;
 import com.aicode.saas.security.SecurityUsers;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -788,6 +789,7 @@ public class SaasConsoleQueryService {
     /**
      * 新增当前租户客户联系人，客户归属必须在当前租户内校验通过，前端 tenantId 和 customerId 不参与归属判断。
      */
+    @Transactional
     public Map<String, Object> createTenantCustomerContact(Long tenantId, Long actorUserId,
                                                            Long customerId, Map<String, Object> body) {
         CustomerMapper customerMapper = requireCustomerMapper();
@@ -796,12 +798,62 @@ public class SaasConsoleQueryService {
         String title = optionalString(body.get("title"));
         String phone = optionalString(body.get("phone"));
         String email = optionalString(body.get("email"));
-        Boolean primaryContact = Boolean.TRUE.equals(body.get("primary"));
+        Boolean primaryContact = optionalBooleanValue(body.get("primary"));
+        ContactMapper contactMapper = requireContactMapper();
+        clearOtherPrimaryContactsWhenNeeded(contactMapper, tenantId, customerId, primaryContact);
         Contact contact = new Contact(null, tenantId, customerId, name, title, phone, email, primaryContact);
-        requireContactMapper().insert(contact);
+        contactMapper.insert(contact);
         writeTenantAuditLog(tenantId, actorUserId, "contact.created",
                 "客户 " + customerId + " 新增联系人 " + name);
         return contactRow(contact);
+    }
+
+    /**
+     * 编辑当前租户客户联系人，客户和联系人都必须先在当前租户边界内命中，避免前端伪造编号跨租户更新。
+     */
+    @Transactional
+    public Map<String, Object> updateTenantCustomerContact(Long tenantId, Long actorUserId,
+                                                           Long customerId, Long contactId,
+                                                           Map<String, Object> body) {
+        CustomerMapper customerMapper = requireCustomerMapper();
+        loadTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
+        ContactMapper contactMapper = requireContactMapper();
+        Contact contact = loadTenantCustomerContactWithinTenant(contactMapper, tenantId, customerId, contactId);
+        String name = stringValue(body.get("name"), "联系人姓名不能为空");
+        String title = optionalString(body.get("title"));
+        String phone = optionalString(body.get("phone"));
+        String email = optionalString(body.get("email"));
+        Boolean primaryContact = optionalBooleanValue(body.get("primary"));
+        clearOtherPrimaryContactsWhenNeeded(contactMapper, tenantId, customerId, primaryContact);
+        contact.updateBasicInfo(name, title, phone, email, primaryContact);
+        contactMapper.updateById(contact);
+        writeTenantAuditLog(tenantId, actorUserId, "contact.updated",
+                "客户 " + customerId + " 更新联系人 " + contactId + " 为 " + name);
+        return contactRow(contact);
+    }
+
+    /**
+     * 删除当前租户客户联系人，删除条件同时包含租户、客户和联系人编号，避免只按全局 ID 误删。
+     */
+    @Transactional
+    public Map<String, Object> deleteTenantCustomerContact(Long tenantId, Long actorUserId,
+                                                           Long customerId, Long contactId) {
+        CustomerMapper customerMapper = requireCustomerMapper();
+        loadTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
+        ContactMapper contactMapper = requireContactMapper();
+        Contact contact = loadTenantCustomerContactWithinTenant(contactMapper, tenantId, customerId, contactId);
+        int deleted = contactMapper.delete(contactIdentityQuery(tenantId, customerId, contactId));
+        if (deleted <= 0) {
+            throw new IllegalStateException("联系人删除失败，请稍后重试");
+        }
+        writeTenantAuditLog(tenantId, actorUserId, "contact.deleted",
+                "客户 " + customerId + " 删除联系人 " + contact.getName());
+        return row(
+                "tenantId", tenantId,
+                "customerId", customerId,
+                "contactId", contactId,
+                "deleted", true
+        );
     }
 
     /**
@@ -1274,6 +1326,45 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 按当前租户、客户和联系人编号读取联系人，所有编辑删除动作必须先通过该租户边界校验。
+     */
+    private Contact loadTenantCustomerContactWithinTenant(ContactMapper contactMapper,
+                                                          Long tenantId,
+                                                          Long customerId,
+                                                          Long contactId) {
+        Contact contact = contactMapper.selectOne(contactIdentityQuery(tenantId, customerId, contactId));
+        if (contact == null) {
+            throw new IllegalArgumentException("联系人不存在或不属于当前客户");
+        }
+        return contact;
+    }
+
+    /**
+     * 构造联系人身份查询条件，统一绑定 tenant_id、customer_id 和联系人 id，避免不同入口条件漂移。
+     */
+    private QueryWrapper<Contact> contactIdentityQuery(Long tenantId, Long customerId, Long contactId) {
+        return tenantScope(tenantId).contactQuery(customerId)
+                .eq("id", contactId);
+    }
+
+    /**
+     * 当新建或编辑联系人被设为主要联系人时，先取消同一客户下其他联系人主标记，保证单客户只有一个主联系人。
+     */
+    private void clearOtherPrimaryContactsWhenNeeded(ContactMapper contactMapper,
+                                                     Long tenantId,
+                                                     Long customerId,
+                                                     Boolean primaryContact) {
+        if (!Boolean.TRUE.equals(primaryContact)) {
+            return;
+        }
+        contactMapper.update(null, new UpdateWrapper<Contact>()
+                .set("is_primary", false)
+                .eq("tenant_id", tenantId)
+                .eq("customer_id", customerId)
+                .eq("is_primary", true));
+    }
+
+    /**
      * 按当前租户和客户编号读取客户，确保租户后台不能读取或修改其他企业客户资料。
      */
     private Customer loadTenantCustomerWithinTenant(CustomerMapper customerMapper, Long tenantId, Long customerId) {
@@ -1368,6 +1459,22 @@ public class SaasConsoleQueryService {
             return null;
         }
         return String.valueOf(value).trim();
+    }
+
+    /**
+     * 读取可选布尔字段，联系人主标记未传入时按 false 处理，避免前端旧版本提交被误拒。
+     */
+    private Boolean optionalBooleanValue(Object value) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return false;
+        }
+        if (value instanceof Boolean) {
+            return (Boolean) value;
+        }
+        if ("true".equals(String.valueOf(value)) || "false".equals(String.valueOf(value))) {
+            return Boolean.parseBoolean(String.valueOf(value));
+        }
+        throw new IllegalArgumentException("布尔字段格式不正确");
     }
 
     /**
@@ -2531,11 +2638,12 @@ public class SaasConsoleQueryService {
             List<LoginLog> persistedLogs = loginLogMapper.selectList(query);
             if (persistedLogs != null && !persistedLogs.isEmpty()) {
                 Map<String, Integer> ipFailureCounts = loginIpFailureCounts(persistedLogs);
-                LoginFailureFrequency recentFailureFrequency = recentLoginFailureFrequency(normalizedEndTime);
+                LoginFailureFrequency recent24HourFailureFrequency = recentLoginFailureFrequency(normalizedEndTime, 24);
+                LoginFailureFrequency sevenDayFailureFrequency = recentLoginFailureFrequency(normalizedEndTime, 24 * 7);
                 List<Map<String, Object>> rows = new ArrayList<>();
                 for (LoginLog loginLog : persistedLogs) {
                     rows.add(loginLogRow(loginLog, ipFailureCounts.getOrDefault(loginLog.getIpAddress(), 0),
-                            recentFailureFrequency));
+                            recent24HourFailureFrequency, sevenDayFailureFrequency));
                 }
                 return rows;
             }
@@ -2624,9 +2732,12 @@ public class SaasConsoleQueryService {
      * 将登录日志转换为平台展示字段，并补齐企业和用户名称方便运营排查。
      */
     private Map<String, Object> loginLogRow(LoginLog loginLog, int ipFailureCount,
-                                            LoginFailureFrequency recentFailureFrequency) {
-        int recentIpFailureCount = recentFailureFrequency.ipFailureCount(loginLog.getIpAddress());
-        int recentAccountFailureCount = recentFailureFrequency.accountFailureCount(loginLog.getLoginAccount());
+                                            LoginFailureFrequency recent24HourFailureFrequency,
+                                            LoginFailureFrequency sevenDayFailureFrequency) {
+        int recent24HourIpFailureCount = recent24HourFailureFrequency.ipFailureCount(loginLog.getIpAddress());
+        int recent24HourAccountFailureCount = recent24HourFailureFrequency.accountFailureCount(loginLog.getLoginAccount());
+        int sevenDayIpFailureCount = sevenDayFailureFrequency.ipFailureCount(loginLog.getIpAddress());
+        int sevenDayAccountFailureCount = sevenDayFailureFrequency.accountFailureCount(loginLog.getLoginAccount());
         return row(
                 "id", loginLog.getId(),
                 "tenantId", loginLog.getTenantId(),
@@ -2637,10 +2748,13 @@ public class SaasConsoleQueryService {
                 "userType", loginLog.getUserType(),
                 "loginResult", loginLog.getLoginResult(),
                 "failureReason", loginLog.getFailureReason(),
-                "riskLevel", loginRiskLevel(loginLog, ipFailureCount, recentIpFailureCount, recentAccountFailureCount),
-                "riskLabel", loginRiskLabel(loginLog, ipFailureCount, recentIpFailureCount, recentAccountFailureCount),
-                "riskReason", loginRiskReason(loginLog, ipFailureCount, recentIpFailureCount, recentAccountFailureCount),
-                "ipFailureCount", Math.max(ipFailureCount, recentIpFailureCount),
+                "riskLevel", loginRiskLevel(loginLog, ipFailureCount, recent24HourIpFailureCount,
+                        recent24HourAccountFailureCount, sevenDayIpFailureCount, sevenDayAccountFailureCount),
+                "riskLabel", loginRiskLabel(loginLog, ipFailureCount, recent24HourIpFailureCount,
+                        recent24HourAccountFailureCount, sevenDayIpFailureCount, sevenDayAccountFailureCount),
+                "riskReason", loginRiskReason(loginLog, ipFailureCount, recent24HourIpFailureCount,
+                        recent24HourAccountFailureCount, sevenDayIpFailureCount, sevenDayAccountFailureCount),
+                "ipFailureCount", Math.max(Math.max(ipFailureCount, recent24HourIpFailureCount), sevenDayIpFailureCount),
                 "ipAddress", loginLog.getIpAddress(),
                 "userAgent", loginLog.getUserAgent(),
                 "createdAt", loginLog.getCreatedAt()
@@ -2662,11 +2776,11 @@ public class SaasConsoleQueryService {
     }
 
     /**
-     * 查询最近 24 小时失败登录频率，避免平台筛选窗口过窄时漏掉同 IP 或同脱敏账号的异常频率。
+     * 查询指定观察窗口内的失败登录频率，避免平台筛选窗口过窄时漏掉同 IP 或同脱敏账号的异常频率。
      */
-    private LoginFailureFrequency recentLoginFailureFrequency(LocalDateTime endTime) {
+    private LoginFailureFrequency recentLoginFailureFrequency(LocalDateTime endTime, int observationHours) {
         LocalDateTime observationEnd = endTime == null ? LocalDateTime.now() : endTime;
-        LocalDateTime observationStart = observationEnd.minusHours(24);
+        LocalDateTime observationStart = observationEnd.minusHours(observationHours);
         QueryWrapper<LoginLog> query = new QueryWrapper<LoginLog>()
                 .eq("login_result", "failed")
                 .ge("created_at", observationStart)
@@ -2680,10 +2794,15 @@ public class SaasConsoleQueryService {
     /**
      * 计算登录日志风险等级，先用登录结果和账号类型给运营后台提供可排序的排查优先级。
      */
-    private String loginRiskLevel(LoginLog loginLog, int ipFailureCount, int recentIpFailureCount,
-                                  int recentAccountFailureCount) {
+    private String loginRiskLevel(LoginLog loginLog, int ipFailureCount, int recent24HourIpFailureCount,
+                                  int recent24HourAccountFailureCount, int sevenDayIpFailureCount,
+                                  int sevenDayAccountFailureCount) {
         if ("failed".equals(loginLog.getLoginResult())
-                && (ipFailureCount >= 3 || recentIpFailureCount >= 3 || recentAccountFailureCount >= 3)) {
+                && (ipFailureCount >= 3
+                || recent24HourIpFailureCount >= 3
+                || recent24HourAccountFailureCount >= 3
+                || sevenDayIpFailureCount >= 3
+                || sevenDayAccountFailureCount >= 3)) {
             return "high";
         }
         if ("failed".equals(loginLog.getLoginResult()) && "unknown".equals(loginLog.getUserType())) {
@@ -2698,9 +2817,11 @@ public class SaasConsoleQueryService {
     /**
      * 将风险等级转换为平台运营可读标签，避免前端重复维护安全判断规则。
      */
-    private String loginRiskLabel(LoginLog loginLog, int ipFailureCount, int recentIpFailureCount,
-                                  int recentAccountFailureCount) {
-        String riskLevel = loginRiskLevel(loginLog, ipFailureCount, recentIpFailureCount, recentAccountFailureCount);
+    private String loginRiskLabel(LoginLog loginLog, int ipFailureCount, int recent24HourIpFailureCount,
+                                  int recent24HourAccountFailureCount, int sevenDayIpFailureCount,
+                                  int sevenDayAccountFailureCount) {
+        String riskLevel = loginRiskLevel(loginLog, ipFailureCount, recent24HourIpFailureCount,
+                recent24HourAccountFailureCount, sevenDayIpFailureCount, sevenDayAccountFailureCount);
         if ("high".equals(riskLevel)) {
             return "高风险";
         }
@@ -2713,16 +2834,23 @@ public class SaasConsoleQueryService {
     /**
      * 返回风险判断原因，帮助平台运营快速理解高风险标签来自未知账号还是异常频率。
      */
-    private String loginRiskReason(LoginLog loginLog, int ipFailureCount, int recentIpFailureCount,
-                                   int recentAccountFailureCount) {
+    private String loginRiskReason(LoginLog loginLog, int ipFailureCount, int recent24HourIpFailureCount,
+                                   int recent24HourAccountFailureCount, int sevenDayIpFailureCount,
+                                   int sevenDayAccountFailureCount) {
         if ("failed".equals(loginLog.getLoginResult()) && ipFailureCount >= 3) {
             return "同一 IP 失败 " + ipFailureCount + " 次";
         }
-        if ("failed".equals(loginLog.getLoginResult()) && recentIpFailureCount >= 3) {
-            return "同一 IP 近期失败 " + recentIpFailureCount + " 次";
+        if ("failed".equals(loginLog.getLoginResult()) && recent24HourIpFailureCount >= 3) {
+            return "同一 IP 24 小时高频失败 " + recent24HourIpFailureCount + " 次";
         }
-        if ("failed".equals(loginLog.getLoginResult()) && recentAccountFailureCount >= 3) {
-            return "同一脱敏账号近期失败 " + recentAccountFailureCount + " 次";
+        if ("failed".equals(loginLog.getLoginResult()) && recent24HourAccountFailureCount >= 3) {
+            return "同一脱敏账号 24 小时高频失败 " + recent24HourAccountFailureCount + " 次";
+        }
+        if ("failed".equals(loginLog.getLoginResult()) && sevenDayIpFailureCount >= 3) {
+            return "同一 IP 7 天持续失败 " + sevenDayIpFailureCount + " 次";
+        }
+        if ("failed".equals(loginLog.getLoginResult()) && sevenDayAccountFailureCount >= 3) {
+            return "同一脱敏账号 7 天持续失败 " + sevenDayAccountFailureCount + " 次";
         }
         if ("failed".equals(loginLog.getLoginResult()) && "unknown".equals(loginLog.getUserType())) {
             return "未知账号登录失败";

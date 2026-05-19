@@ -1401,7 +1401,86 @@ class SaasConsoleQueryServiceTest {
         assertEquals(1, logs.size());
         assertEquals("high", logs.get(0).get("riskLevel"));
         assertEquals(3, logs.get(0).get("ipFailureCount"));
-        assertEquals("同一 IP 近期失败 3 次", logs.get(0).get("riskReason"));
+        assertEquals("同一 IP 24 小时高频失败 3 次", logs.get(0).get("riskReason"));
+    }
+
+    /**
+     * 验证当前筛选窗口外的 7 天持续失败会提升风险，帮助运营识别低频长期撞库尝试。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldElevateRiskBySevenDayFailuresOutsideCurrentFilterWindow() {
+        LoginLogMapper loginLogMapper = mock(LoginLogMapper.class);
+        LoginLog currentLog = new LoginLog(99L, 10L, "r***@example.com", "tenant",
+                "failed", "账号或密码错误", "10.0.0.9", "Mozilla/5.0");
+        ReflectionTestUtils.setField(currentLog, "createdAt", LocalDateTime.of(2026, 5, 18, 10, 30));
+        when(loginLogMapper.selectList(any(QueryWrapper.class))).thenReturn(
+                Arrays.asList(currentLog),
+                Arrays.asList(currentLog),
+                Arrays.asList(
+                        currentLog,
+                        new LoginLog(99L, 10L, "r***@example.com", "tenant", "failed",
+                                "账号或密码错误", "10.0.0.9", "Mozilla/5.0"),
+                        new LoginLog(99L, 10L, "r***@example.com", "tenant", "failed",
+                                "账号或密码错误", "10.0.0.10", "Mozilla/5.0")
+                )
+        );
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "loginLogMapper", loginLogMapper);
+
+        List<Map<String, Object>> logs = service.loginLogs("failed", "tenant",
+                "2026-05-18 10:00:00", "2026-05-18 11:00:00");
+
+        assertEquals(1, logs.size());
+        assertEquals("high", logs.get(0).get("riskLevel"));
+        assertEquals("同一脱敏账号 7 天持续失败 3 次", logs.get(0).get("riskReason"));
+    }
+
+    /**
+     * 验证成功登录不会因为历史失败频率被标记为高风险，避免运营误判已经成功的正常访问。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldKeepSuccessfulLoginLowRiskEvenWhenHistoricalFailuresExist() {
+        LoginLogMapper loginLogMapper = mock(LoginLogMapper.class);
+        LoginLog currentLog = new LoginLog(99L, 10L, "r***@example.com", "tenant",
+                "success", null, "10.0.0.9", "Mozilla/5.0");
+        ReflectionTestUtils.setField(currentLog, "createdAt", LocalDateTime.of(2026, 5, 18, 10, 30));
+        when(loginLogMapper.selectList(any(QueryWrapper.class))).thenReturn(
+                Arrays.asList(currentLog),
+                Arrays.asList(
+                        new LoginLog(99L, 10L, "r***@example.com", "tenant", "failed",
+                                "账号或密码错误", "10.0.0.9", "Mozilla/5.0"),
+                        new LoginLog(99L, 10L, "r***@example.com", "tenant", "failed",
+                                "账号或密码错误", "10.0.0.9", "Mozilla/5.0"),
+                        new LoginLog(99L, 10L, "r***@example.com", "tenant", "failed",
+                                "账号或密码错误", "10.0.0.9", "Mozilla/5.0")
+                ),
+                Arrays.asList(
+                        new LoginLog(99L, 10L, "r***@example.com", "tenant", "failed",
+                                "账号或密码错误", "10.0.0.9", "Mozilla/5.0"),
+                        new LoginLog(99L, 10L, "r***@example.com", "tenant", "failed",
+                                "账号或密码错误", "10.0.0.10", "Mozilla/5.0"),
+                        new LoginLog(99L, 10L, "r***@example.com", "tenant", "failed",
+                                "账号或密码错误", "10.0.0.11", "Mozilla/5.0")
+                )
+        );
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "loginLogMapper", loginLogMapper);
+
+        List<Map<String, Object>> logs = service.loginLogs("success", "tenant",
+                "2026-05-18 10:00:00", "2026-05-18 11:00:00");
+
+        assertEquals(1, logs.size());
+        assertEquals("low", logs.get(0).get("riskLevel"));
+        assertEquals("正常", logs.get(0).get("riskLabel"));
+        assertEquals(null, logs.get(0).get("riskReason"));
     }
 
     /**
@@ -1435,6 +1514,44 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台登录日志导出会包含 7 天持续失败原因，且不输出密码、Token、证书等敏感字段。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldExportSevenDayRiskReasonAsSafeCsv() {
+        LoginLogMapper loginLogMapper = mock(LoginLogMapper.class);
+        LoginLog loginLog = new LoginLog(99L, 10L, "r***@example.com", "tenant",
+                "failed", "账号或密码错误", "10.0.0.9", "Mozilla/5.0");
+        ReflectionTestUtils.setField(loginLog, "createdAt", LocalDateTime.of(2026, 5, 18, 10, 30));
+        when(loginLogMapper.selectList(any(QueryWrapper.class))).thenReturn(
+                Arrays.asList(loginLog),
+                Arrays.asList(loginLog),
+                Arrays.asList(
+                        loginLog,
+                        new LoginLog(99L, 10L, "r***@example.com", "tenant", "failed",
+                                "账号或密码错误", "10.0.0.10", "Mozilla/5.0"),
+                        new LoginLog(99L, 10L, "r***@example.com", "tenant", "failed",
+                                "账号或密码错误", "10.0.0.11", "Mozilla/5.0")
+                )
+        );
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "loginLogMapper", loginLogMapper);
+
+        Map<String, Object> exportResult = service.exportPlatformLoginLogs("failed", "tenant",
+                "2026-05-18 10:00:00", "2026-05-18 11:00:00");
+
+        String content = String.valueOf(exportResult.get("content"));
+        assertTrue(content.contains("同一脱敏账号 7 天持续失败 3 次"));
+        assertFalse(content.toLowerCase().contains("password"));
+        assertFalse(content.toLowerCase().contains("token"));
+        assertFalse(content.contains("证书"));
+        assertFalse(content.contains("[REDACTED]"));
+    }
+
+    /**
      * 验证平台登录日志时间范围筛选会下推到真实查询条件，避免平台运营只能在前端过滤最近记录。
      */
     @Test
@@ -1452,7 +1569,7 @@ class SaasConsoleQueryServiceTest {
         service.loginLogs("success", "tenant", "2026-05-18 00:00:00", "2026-05-18 23:59:59");
 
         ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
-        verify(loginLogMapper, times(2)).selectList(queryCaptor.capture());
+        verify(loginLogMapper, times(3)).selectList(queryCaptor.capture());
         String sqlSegment = queryCaptor.getAllValues().get(0).getSqlSegment();
         assertTrue(sqlSegment.contains("login_result"));
         assertTrue(sqlSegment.contains("user_type"));

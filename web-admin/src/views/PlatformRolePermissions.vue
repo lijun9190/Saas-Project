@@ -10,6 +10,7 @@
           <el-option label="平台角色" value="platform" />
           <el-option label="租户角色" value="tenant" />
         </el-select>
+        <el-button type="primary" :disabled="loading || saving" @click="showCreateRoleDialog">新增角色</el-button>
         <el-button type="primary" :loading="loading" :disabled="saving" @click="loadRoles">刷新</el-button>
       </div>
     </div>
@@ -36,9 +37,29 @@
         >
           <el-table-column prop="roleName" label="角色" min-width="120" />
           <el-table-column prop="roleCode" label="编码" min-width="150" />
+          <el-table-column label="状态" width="90">
+            <template slot-scope="{ row: role }">
+              <el-tag :type="role.status === 'active' ? 'success' : 'info'" size="small">
+                {{ role.status === 'active' ? '启用' : '停用' }}
+              </el-tag>
+            </template>
+          </el-table-column>
           <el-table-column label="权限数" width="90">
             <template slot-scope="{ row }">
               {{ (row.permissionCodes || []).length }}
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="90">
+            <template slot-scope="{ row: role }">
+              <el-button
+                type="text"
+                size="mini"
+                :loading="statusChangingKey === role.roleScope + ':' + role.roleCode"
+                :disabled="saving || loading"
+                @click.stop="changeRoleStatus(role)"
+              >
+                {{ role.status === 'active' ? '停用' : '启用' }}
+              </el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -75,7 +96,7 @@
             <el-button
               type="primary"
               :loading="saving"
-              :disabled="!selectedRole || loading"
+              :disabled="!selectedRole || selectedRole.status !== 'active' || loading"
               @click="saveRolePermissions"
             >
               保存授权
@@ -84,11 +105,38 @@
         </div>
       </el-card>
     </div>
+
+    <el-dialog title="新增角色" :visible.sync="createDialogVisible" width="460px" @closed="resetCreateRoleForm">
+      <el-form ref="createRoleFormRef" :model="createRoleForm" :rules="createRoleRules" label-width="90px">
+        <el-form-item label="角色范围" prop="roleScope">
+          <el-select v-model="createRoleForm.roleScope" class="dialog-select" :disabled="creatingRole">
+            <el-option label="平台角色" value="platform" />
+            <el-option label="租户角色" value="tenant" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="角色编码" prop="roleCode">
+          <el-input v-model.trim="createRoleForm.roleCode" :disabled="creatingRole" placeholder="如 platform_finance" />
+        </el-form-item>
+        <el-form-item label="角色名称" prop="roleName">
+          <el-input v-model.trim="createRoleForm.roleName" :disabled="creatingRole" placeholder="如 财务运营" />
+        </el-form-item>
+      </el-form>
+      <div slot="footer">
+        <el-button :disabled="creatingRole" @click="createDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="creatingRole" @click="submitCreateRole">保存</el-button>
+      </div>
+    </el-dialog>
   </section>
 </template>
 
 <script>
-import { fetchPlatformRbacPermissions, fetchPlatformRbacRoles, updatePlatformRolePermissions } from '../api/platform'
+import {
+  createPlatformRbacRole,
+  fetchPlatformRbacPermissions,
+  fetchPlatformRbacRoles,
+  updatePlatformRbacRoleStatus,
+  updatePlatformRolePermissions
+} from '../api/platform'
 
 export default {
   name: 'PlatformRolePermissions',
@@ -101,7 +149,20 @@ export default {
       selectedPermissionCodes: [],
       loading: false,
       saving: false,
-      loadError: ''
+      loadError: '',
+      createDialogVisible: false,
+      creatingRole: false,
+      statusChangingKey: '',
+      createRoleForm: {
+        roleScope: 'platform',
+        roleCode: '',
+        roleName: ''
+      },
+      createRoleRules: {
+        roleScope: [{ required: true, message: '请选择角色范围', trigger: 'change' }],
+        roleCode: [{ required: true, message: '请输入角色编码', trigger: 'blur' }],
+        roleName: [{ required: true, message: '请输入角色名称', trigger: 'blur' }]
+      }
     }
   },
   computed: {
@@ -183,9 +244,74 @@ export default {
         ? role.permissionCodes.slice()
         : []
     },
+    // 打开新增角色弹窗，默认沿用当前页面正在维护的角色范围。
+    showCreateRoleDialog() {
+      this.createRoleForm = {
+        roleScope: this.roleScope,
+        roleCode: '',
+        roleName: ''
+      }
+      this.createDialogVisible = true
+    },
+    // 关闭弹窗后清理表单校验状态，避免上次错误影响下一次创建。
+    resetCreateRoleForm() {
+      if (this.$refs.createRoleFormRef) {
+        this.$refs.createRoleFormRef.clearValidate()
+      }
+      this.creatingRole = false
+    },
+    // 新增角色后切换到该角色范围并刷新列表，确保状态来自服务端真实角色表。
+    submitCreateRole() {
+      this.$refs.createRoleFormRef.validate(async valid => {
+        if (!valid) {
+          return
+        }
+        this.creatingRole = true
+        try {
+          const response = await createPlatformRbacRole(this.createRoleForm)
+          const createdRole = response.data.data
+          this.createDialogVisible = false
+          this.roleScope = createdRole.roleScope || this.createRoleForm.roleScope
+          await this.loadRoles()
+          const matchedRole = this.roles.find(role => role.roleScope === createdRole.roleScope && role.roleCode === createdRole.roleCode)
+          this.selectRole(matchedRole || createdRole)
+          this.$message.success('角色已创建')
+        } catch (error) {
+          this.$message.error('角色创建失败，请检查编码是否重复')
+        } finally {
+          this.creatingRole = false
+        }
+      })
+    },
+    // 启用或停用角色后刷新当前行状态，停用角色保留展示但不能继续保存授权。
+    async changeRoleStatus(role) {
+      if (!role) {
+        return
+      }
+      const nextStatus = role.status === 'active' ? 'inactive' : 'active'
+      this.statusChangingKey = role.roleScope + ':' + role.roleCode
+      try {
+        const response = await updatePlatformRbacRoleStatus(role.roleCode, {
+          roleScope: role.roleScope || this.roleScope,
+          status: nextStatus
+        })
+        const updatedRole = response.data.data
+        this.roles = this.roles.map(item => (item.roleCode === updatedRole.roleCode && item.roleScope === updatedRole.roleScope)
+          ? Object.assign({}, item, updatedRole)
+          : item)
+        if (this.selectedRole && this.selectedRole.roleCode === updatedRole.roleCode && this.selectedRole.roleScope === updatedRole.roleScope) {
+          this.selectRole(Object.assign({}, this.selectedRole, updatedRole))
+        }
+        this.$message.success(nextStatus === 'active' ? '角色已启用' : '角色已停用')
+      } catch (error) {
+        this.$message.error('角色状态更新失败，请稍后重试')
+      } finally {
+        this.statusChangingKey = ''
+      }
+    },
     // 保存当前角色授权集合，提交后以后端返回结果刷新当前角色权限。
     async saveRolePermissions() {
-      if (!this.selectedRole) {
+      if (!this.selectedRole || this.selectedRole.status !== 'active') {
         return
       }
       this.saving = true
@@ -219,6 +345,10 @@ export default {
 
 .scope-select {
   width: 140px;
+}
+
+.dialog-select {
+  width: 100%;
 }
 
 .rbac-alert {

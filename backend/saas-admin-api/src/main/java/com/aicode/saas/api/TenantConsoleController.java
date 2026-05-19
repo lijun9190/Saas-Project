@@ -339,6 +339,33 @@ public class TenantConsoleController {
     }
 
     /**
+     * 编辑客户联系人，租户编号来自登录态，服务层会同时校验客户和联系人都属于当前租户。
+     */
+    @PatchMapping("/crm/customers/{customerId}/contacts/{contactId}")
+    public ApiResponse<Map<String, Object>> updateCustomerContact(Authentication authentication,
+                                                                  @PathVariable Long customerId,
+                                                                  @PathVariable Long contactId,
+                                                                  @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(queryService.updateTenantCustomerContact(context.getTenantId(),
+                context.getUserId(), customerId, contactId, body));
+    }
+
+    /**
+     * 删除客户联系人，删除范围由当前登录态租户、客户编号和联系人编号共同限定。
+     */
+    @DeleteMapping("/crm/customers/{customerId}/contacts/{contactId}")
+    public ApiResponse<Map<String, Object>> deleteCustomerContact(Authentication authentication,
+                                                                  @PathVariable Long customerId,
+                                                                  @PathVariable Long contactId) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(queryService.deleteTenantCustomerContact(context.getTenantId(),
+                context.getUserId(), customerId, contactId));
+    }
+
+    /**
      * 直接新增客户，租户编号来自登录态，并由服务层完成容量和负责人归属校验。
      */
     @PostMapping("/crm/customers")

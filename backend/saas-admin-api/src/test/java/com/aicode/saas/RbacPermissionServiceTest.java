@@ -15,14 +15,18 @@ import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentCaptor.forClass;
+import org.mockito.ArgumentCaptor;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -261,6 +265,123 @@ class RbacPermissionServiceTest {
     }
 
     /**
+     * 验证平台新增角色会写入真实角色表，默认启用且非内置，并记录不含敏感信息的审计日志。
+     */
+    @Test
+    void shouldCreatePlatformRoleAndWriteAuditLogWithoutSensitiveDetail() {
+        RoleMapper roleMapper = mock(RoleMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<RoleMapper> roleProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditProvider = mock(ObjectProvider.class);
+        when(roleProvider.getIfAvailable()).thenReturn(roleMapper);
+        when(auditProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(roleMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        RbacPermissionService service = new RbacPermissionService(emptyProvider(), emptyProvider(),
+                roleProvider, auditProvider);
+
+        Map<String, Object> result = service.createRole(9L, mapOfRole("platform", "platform_finance", "财务运营"));
+
+        ArgumentCaptor<Role> roleCaptor = forClass(Role.class);
+        ArgumentCaptor<AuditLog> auditCaptor = forClass(AuditLog.class);
+        verify(roleMapper).insert(roleCaptor.capture());
+        verify(auditLogMapper).insert(auditCaptor.capture());
+        assertEquals("platform", roleCaptor.getValue().getRoleScope());
+        assertEquals("platform_finance", roleCaptor.getValue().getRoleCode());
+        assertEquals("财务运营", roleCaptor.getValue().getRoleName());
+        assertEquals("active", roleCaptor.getValue().getStatus());
+        assertEquals(Integer.valueOf(0), roleCaptor.getValue().getBuiltIn());
+        assertEquals("platform_finance", result.get("roleCode"));
+        assertEquals("active", result.get("status"));
+        assertEquals("rbac.role_created", auditCaptor.getValue().getAction());
+        assertFalse(auditCaptor.getValue().getDetail().contains("password"));
+        assertFalse(auditCaptor.getValue().getDetail().contains("token"));
+    }
+
+    /**
+     * 验证同一范围下角色编码重复时拒绝创建，避免破坏 sys_role 的唯一业务键。
+     */
+    @Test
+    void shouldRejectDuplicateRoleScopeAndCodeWhenCreatingRole() {
+        RoleMapper roleMapper = mock(RoleMapper.class);
+        ObjectProvider<RoleMapper> roleProvider = mock(ObjectProvider.class);
+        when(roleProvider.getIfAvailable()).thenReturn(roleMapper);
+        when(roleMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Role(10L, "platform_operator", "平台运营", "platform")
+        );
+        RbacPermissionService service = new RbacPermissionService(emptyProvider(), emptyProvider(),
+                roleProvider, emptyProvider());
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> service.createRole(9L, mapOfRole("platform", "platform_operator", "重复角色")));
+
+        assertEquals("角色编码已存在", error.getMessage());
+    }
+
+    /**
+     * 验证平台可启用或停用角色，状态变更写入真实角色表并记录平台审计日志。
+     */
+    @Test
+    void shouldUpdateRoleStatusAndWritePlatformAuditLog() {
+        RoleMapper roleMapper = mock(RoleMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<RoleMapper> roleProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditProvider = mock(ObjectProvider.class);
+        when(roleProvider.getIfAvailable()).thenReturn(roleMapper);
+        when(auditProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(roleMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Role(10L, "platform_operator", "平台运营", "platform")
+        );
+        RbacPermissionService service = new RbacPermissionService(emptyProvider(), emptyProvider(),
+                roleProvider, auditProvider);
+
+        Map<String, Object> result = service.updateRoleStatus(9L, "platform", "platform_operator", "inactive");
+
+        ArgumentCaptor<Role> roleCaptor = forClass(Role.class);
+        ArgumentCaptor<AuditLog> auditCaptor = forClass(AuditLog.class);
+        verify(roleMapper).updateById(roleCaptor.capture());
+        verify(auditLogMapper).insert(auditCaptor.capture());
+        assertEquals("inactive", roleCaptor.getValue().getStatus());
+        assertEquals("inactive", result.get("status"));
+        assertEquals("rbac.role_status_changed", auditCaptor.getValue().getAction());
+    }
+
+    /**
+     * 验证角色摘要清晰返回停用状态，且停用角色不能继续保存授权关系。
+     */
+    @Test
+    void shouldShowInactiveRoleStatusAndRejectPermissionSaveForInactiveRole() {
+        RoleMapper roleMapper = mock(RoleMapper.class);
+        RolePermissionMapper rolePermissionMapper = mock(RolePermissionMapper.class);
+        PermissionMapper permissionMapper = mock(PermissionMapper.class);
+        ObjectProvider<RoleMapper> roleProvider = mock(ObjectProvider.class);
+        ObjectProvider<RolePermissionMapper> rolePermissionProvider = mock(ObjectProvider.class);
+        ObjectProvider<PermissionMapper> permissionProvider = mock(ObjectProvider.class);
+        when(roleProvider.getIfAvailable()).thenReturn(roleMapper);
+        when(rolePermissionProvider.getIfAvailable()).thenReturn(rolePermissionMapper);
+        when(permissionProvider.getIfAvailable()).thenReturn(permissionMapper);
+        when(roleMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                inactiveRole(10L, "platform_operator", "平台运营", "platform")
+        ));
+        when(rolePermissionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new RolePermission(20L, "platform_operator", "platform", "platform.audit.view")
+        ));
+        when(permissionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Permission(30L, "platform.audit.view", "审计查看", "平台")
+        ));
+        when(roleMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        RbacPermissionService service = new RbacPermissionService(rolePermissionProvider, permissionProvider,
+                roleProvider, emptyProvider());
+
+        List<Map<String, Object>> summaries = service.rolePermissionSummaries("platform");
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> service.updateRolePermissions(9L, "platform", "platform_operator",
+                        Arrays.asList("platform.audit.view")));
+
+        assertEquals("inactive", summaries.get(0).get("status"));
+        assertEquals("角色不存在或已停用", error.getMessage());
+    }
+
+    /**
      * 构造空 ObjectProvider，模拟数据库 Mapper 不存在的演示环境。
      */
     @SuppressWarnings("unchecked")
@@ -268,5 +389,25 @@ class RbacPermissionServiceTest {
         ObjectProvider<T> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(null);
         return provider;
+    }
+
+    /**
+     * 构造角色创建请求，避免测试关注 Map 组装细节。
+     */
+    private Map<String, Object> mapOfRole(String roleScope, String roleCode, String roleName) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("roleScope", roleScope);
+        body.put("roleCode", roleCode);
+        body.put("roleName", roleName);
+        return body;
+    }
+
+    /**
+     * 构造停用角色，模拟真实 sys_role 表中的禁用状态。
+     */
+    private Role inactiveRole(Long id, String roleCode, String roleName, String roleScope) {
+        Role role = new Role(id, roleCode, roleName, roleScope);
+        role.changeStatus("inactive");
+        return role;
     }
 }

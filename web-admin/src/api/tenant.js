@@ -81,6 +81,22 @@ export function createTenantCustomerContact(customerId, data) {
   })
 }
 
+// 编辑当前租户内客户联系人，后端会按登录态租户、客户和联系人编号联合限定更新范围。
+export function updateTenantCustomerContact(customerId, contactId, data) {
+  return request.patch(`/api/tenant/crm/customers/${customerId}/contacts/${contactId}`, {
+    name: data.name,
+    title: data.title || null,
+    phone: data.phone || null,
+    email: data.email || null,
+    primary: Boolean(data.primaryContact)
+  })
+}
+
+// 删除当前租户内客户联系人，后端会按登录态租户、客户和联系人编号联合限定删除范围。
+export function deleteTenantCustomerContact(customerId, contactId) {
+  return request.delete(`/api/tenant/crm/customers/${customerId}/contacts/${contactId}`)
+}
+
 // 新增当前租户客户，客户联系人写入 crm_customer.contact_name。
 export function createTenantCustomer(data) {
   return request.post('/api/tenant/crm/customers', data)

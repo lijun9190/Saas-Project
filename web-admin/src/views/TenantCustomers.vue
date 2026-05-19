@@ -83,6 +83,18 @@
               <span v-else>否</span>
             </template>
           </el-table-column>
+          <el-table-column label="操作" width="130">
+            <template slot-scope="scope">
+              <el-button type="text" size="small" @click="editContact(scope.row)">编辑</el-button>
+              <el-button
+                type="text"
+                size="small"
+                class="danger-action"
+                :loading="deletingContactId === scope.row.id"
+                @click="deleteContact(scope.row)"
+              >删除</el-button>
+            </template>
+          </el-table-column>
         </el-table>
         <el-form
           ref="contactForm"
@@ -119,7 +131,8 @@
             </el-col>
           </el-row>
           <div class="contact-actions">
-            <el-button type="primary" :loading="savingContact" @click="saveContact">新增联系人</el-button>
+            <el-button v-if="editingContactId" @click="cancelEditContact">取消编辑</el-button>
+            <el-button type="primary" :loading="savingContact" @click="saveContact">{{ contactSubmitText }}</el-button>
           </div>
         </el-form>
       </div>
@@ -131,10 +144,12 @@
 import {
   createTenantCustomerContact,
   createTenantCustomer,
+  deleteTenantCustomerContact,
   exportTenantCustomers,
   fetchTenantCustomerContacts,
   fetchTenantCustomerDetail,
   fetchTenantCustomersPage,
+  updateTenantCustomerContact,
   updateTenantCustomer
 } from '../api/tenant'
 import buttonPermissionHelper from '../utils/buttonPermissions'
@@ -159,7 +174,9 @@ export default {
       savingCustomer: false,
       contactsLoading: false,
       savingContact: false,
+      deletingContactId: null,
       editingCustomerId: null,
+      editingContactId: null,
       customerDetail: null,
       customerContacts: [],
       customerForm: {
@@ -179,7 +196,8 @@ export default {
         ownerUserId: [{ required: true, message: '请输入负责人ID', trigger: 'change' }]
       },
       contactRules: {
-        name: [{ required: true, message: '请输入联系人姓名', trigger: 'blur' }]
+        name: [{ required: true, message: '请输入联系人姓名', trigger: 'blur' }],
+        email: [{ type: 'email', message: '请输入正确的邮箱', trigger: 'blur' }]
       }
     }
   },
@@ -321,6 +339,7 @@ export default {
     },
     // 重置联系人表单，避免切换客户详情时沿用上一位客户的联系人输入。
     resetContactForm() {
+      this.editingContactId = null
       this.contactForm = {
         name: '',
         title: '',
@@ -334,7 +353,27 @@ export default {
         }
       })
     },
-    // 新增当前客户联系人，姓名必填，其余字段按用户填写可选提交。
+    // 将联系人行回填到表单，后续保存仍由后端按当前登录态租户校验归属。
+    editContact(contact) {
+      this.editingContactId = contact.id
+      this.contactForm = {
+        name: contact.name || '',
+        title: contact.title || '',
+        phone: contact.phone || '',
+        email: contact.email || '',
+        primaryContact: Boolean(contact.primary)
+      }
+      this.$nextTick(() => {
+        if (this.$refs.contactForm) {
+          this.$refs.contactForm.clearValidate()
+        }
+      })
+    },
+    // 退出联系人编辑态，避免用户切换客户或新增联系人时沿用旧联系人编号。
+    cancelEditContact() {
+      this.resetContactForm()
+    },
+    // 新增或编辑当前客户联系人，姓名必填，其余字段按用户填写可选提交。
     async saveContact() {
       if (!this.customerDetail || !this.customerDetail.id) {
         this.$message.error('请先选择客户')
@@ -343,14 +382,46 @@ export default {
       await this.$refs.contactForm.validate()
       this.savingContact = true
       try {
-        await createTenantCustomerContact(this.customerDetail.id, this.contactForm)
-        this.$message.success('联系人已新增')
+        if (this.editingContactId) {
+          await updateTenantCustomerContact(this.customerDetail.id, this.editingContactId, this.contactForm)
+          this.$message.success('联系人已更新')
+        } else {
+          await createTenantCustomerContact(this.customerDetail.id, this.contactForm)
+          this.$message.success('联系人已新增')
+        }
         this.resetContactForm()
         await this.loadCustomerContacts()
       } catch (error) {
-        this.$message.error('联系人新增失败')
+        this.$message.error(this.editingContactId ? '联系人更新失败' : '联系人新增失败')
       } finally {
         this.savingContact = false
+      }
+    },
+    // 删除联系人前二次确认，后端仍会用租户、客户和联系人编号联合限定真实删除范围。
+    async deleteContact(contact) {
+      if (!this.customerDetail || !this.customerDetail.id) {
+        this.$message.error('请先选择客户')
+        return
+      }
+      try {
+        await this.$confirm(`确认删除联系人 ${contact.name || ''}？`, '删除联系人', {
+          type: 'warning'
+        })
+      } catch (error) {
+        return
+      }
+      this.deletingContactId = contact.id
+      try {
+        await deleteTenantCustomerContact(this.customerDetail.id, contact.id)
+        this.$message.success('联系人已删除')
+        if (this.editingContactId === contact.id) {
+          this.resetContactForm()
+        }
+        await this.loadCustomerContacts()
+      } catch (error) {
+        this.$message.error('联系人删除失败')
+      } finally {
+        this.deletingContactId = null
       }
     },
     // 切换页码时重新读取当前租户范围内的客户数据。
@@ -368,6 +439,9 @@ export default {
   computed: {
     customerDialogTitle() {
       return this.editingCustomerId ? '编辑客户' : '新增客户'
+    },
+    contactSubmitText() {
+      return this.editingContactId ? '保存联系人' : '新增联系人'
     }
   }
 }
@@ -415,6 +489,11 @@ export default {
 .contact-actions {
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
+}
+
+.danger-action {
+  color: #f56c6c;
 }
 
 @media (max-width: 720px) {

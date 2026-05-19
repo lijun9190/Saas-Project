@@ -107,8 +107,7 @@ public class RbacPermissionService {
             return fallbackRolePermissionSummaries(normalizedScope);
         }
         List<Role> roles = roleMapper.selectList(new QueryWrapper<Role>()
-                .eq("role_scope", normalizedScope)
-                .eq("status", "active"));
+                .eq("role_scope", normalizedScope));
         List<Map<String, Object>> summaries = new ArrayList<>();
         if (roles == null) {
             return summaries;
@@ -119,11 +118,67 @@ public class RbacPermissionService {
             row.put("roleCode", role.getRoleCode());
             row.put("roleName", role.getRoleName());
             row.put("roleScope", role.getRoleScope());
+            row.put("status", role.getStatus());
+            row.put("builtIn", role.getBuiltIn());
             row.put("permissionCodes", permissionCodes);
             row.put("permissions", permissionRows(permissionCodes));
             summaries.add(row);
         }
         return summaries;
+    }
+
+    /**
+     * 创建平台或租户角色定义，角色编码在同一范围内必须唯一，成功后写入平台审计。
+     */
+    public Map<String, Object> createRole(Long actorUserId, Map<String, Object> body) {
+        RoleMapper roleMapper = requiredRoleMapper();
+        String roleScope = normalize(String.valueOf(body.getOrDefault("roleScope", "platform")), "platform");
+        String roleCode = normalize(String.valueOf(body.getOrDefault("roleCode", "")), "");
+        String roleName = normalize(String.valueOf(body.getOrDefault("roleName", "")), "");
+        ensureRoleScope(roleScope);
+        if (roleCode.isEmpty()) {
+            throw new IllegalArgumentException("角色编码不能为空");
+        }
+        if (roleName.isEmpty()) {
+            throw new IllegalArgumentException("角色名称不能为空");
+        }
+        Role existing = roleMapper.selectOne(new QueryWrapper<Role>()
+                .eq("role_scope", roleScope)
+                .eq("role_code", roleCode));
+        if (existing != null) {
+            throw new IllegalArgumentException("角色编码已存在");
+        }
+        Role role = new Role(null, roleCode, roleName, roleScope, 0, "active");
+        roleMapper.insert(role);
+        writePlatformAuditLog(actorUserId, "rbac.role_created",
+                "创建角色 scope=" + roleScope + ", code=" + roleCode);
+        return roleRow(role);
+    }
+
+    /**
+     * 启用或停用平台角色定义，停用角色会继续展示但不能作为授权保存目标。
+     */
+    public Map<String, Object> updateRoleStatus(Long actorUserId, String roleScope, String roleCode, String status) {
+        RoleMapper roleMapper = requiredRoleMapper();
+        String normalizedScope = normalize(roleScope, "platform");
+        String normalizedRole = normalize(roleCode, "");
+        String normalizedStatus = normalize(status, "");
+        ensureRoleScope(normalizedScope);
+        if (normalizedRole.isEmpty()) {
+            throw new IllegalArgumentException("角色编码不能为空");
+        }
+        ensureRoleStatus(normalizedStatus);
+        Role role = roleMapper.selectOne(new QueryWrapper<Role>()
+                .eq("role_scope", normalizedScope)
+                .eq("role_code", normalizedRole));
+        if (role == null) {
+            throw new IllegalArgumentException("角色不存在");
+        }
+        role.changeStatus(normalizedStatus);
+        roleMapper.updateById(role);
+        writePlatformAuditLog(actorUserId, "rbac.role_status_changed",
+                "角色 " + normalizedRole + " 状态变更为 " + normalizedStatus);
+        return roleRow(role);
     }
 
     /**
@@ -266,10 +321,7 @@ public class RbacPermissionService {
      * 查询启用角色，平台维护授权时必须避免给不存在或停用角色写入关系。
      */
     private Role activeRole(String roleScope, String roleCode) {
-        RoleMapper roleMapper = roleMapperProvider.getIfAvailable();
-        if (roleMapper == null) {
-            throw new IllegalStateException("角色 Mapper 不可用，无法维护角色权限");
-        }
+        RoleMapper roleMapper = requiredRoleMapper();
         Role role = roleMapper.selectOne(new QueryWrapper<Role>()
                 .eq("role_scope", roleScope)
                 .eq("role_code", roleCode)
@@ -278,6 +330,17 @@ public class RbacPermissionService {
             throw new IllegalArgumentException("角色不存在或已停用");
         }
         return role;
+    }
+
+    /**
+     * 获取角色 Mapper，平台角色维护必须真实写入 sys_role 表。
+     */
+    private RoleMapper requiredRoleMapper() {
+        RoleMapper roleMapper = roleMapperProvider.getIfAvailable();
+        if (roleMapper == null) {
+            throw new IllegalStateException("角色 Mapper 不可用，无法维护角色");
+        }
+        return roleMapper;
     }
 
     /**
@@ -436,6 +499,21 @@ public class RbacPermissionService {
     }
 
     /**
+     * 将角色模型转换为平台接口返回行，明确暴露状态供前端禁用停用角色授权按钮。
+     */
+    private Map<String, Object> roleRow(Role role) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("roleCode", role.getRoleCode());
+        row.put("roleName", role.getRoleName());
+        row.put("roleScope", role.getRoleScope());
+        row.put("status", role.getStatus());
+        row.put("builtIn", role.getBuiltIn());
+        row.put("permissionCodes", new ArrayList<>());
+        row.put("permissions", new ArrayList<>());
+        return row;
+    }
+
+    /**
      * 数据库角色表不可用时返回内置角色摘要，保证演示环境仍能查看平台授权语义。
      */
     private List<Map<String, Object>> fallbackRolePermissionSummaries(String roleScope) {
@@ -447,12 +525,32 @@ public class RbacPermissionService {
                 row.put("roleScope", parts[0]);
                 row.put("roleCode", parts[1]);
                 row.put("roleName", parts[1]);
+                row.put("status", "active");
+                row.put("builtIn", 1);
                 row.put("permissionCodes", new ArrayList<>(entry.getValue()));
                 row.put("permissions", new ArrayList<>());
                 summaries.add(row);
             }
         }
         return summaries;
+    }
+
+    /**
+     * 校验角色范围，只允许维护平台和租户两类角色，避免写入无业务语义的范围。
+     */
+    private void ensureRoleScope(String roleScope) {
+        if (!"platform".equals(roleScope) && !"tenant".equals(roleScope)) {
+            throw new IllegalArgumentException("角色范围不合法");
+        }
+    }
+
+    /**
+     * 校验角色状态，只允许启用或停用，避免前端提交任意状态污染角色字典。
+     */
+    private void ensureRoleStatus(String status) {
+        if (!"active".equals(status) && !"inactive".equals(status)) {
+            throw new IllegalArgumentException("角色状态不合法");
+        }
     }
 
     /**

@@ -34,6 +34,25 @@ public class Role {
         this.status = "active";
     }
 
+    /**
+     * 创建平台可维护角色，builtIn 用于区分系统内置角色和运营新增角色。
+     */
+    public Role(Long id, String roleCode, String roleName, String roleScope, Integer builtIn, String status) {
+        this.id = id;
+        this.roleCode = roleCode;
+        this.roleName = roleName;
+        this.roleScope = roleScope;
+        this.builtIn = builtIn;
+        this.status = status;
+    }
+
+    /**
+     * 修改角色状态，平台启停用角色时只变更状态字段，不改变角色编码和范围。
+     */
+    public void changeStatus(String status) {
+        this.status = status;
+    }
+
     public Long getId() { return id; }
     public String getRoleCode() { return roleCode; }
     public String getRoleName() { return roleName; }

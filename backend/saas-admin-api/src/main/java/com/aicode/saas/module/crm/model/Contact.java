@@ -45,6 +45,17 @@ public class Contact {
         this.createdAt = LocalDateTime.now();
     }
 
+    /**
+     * 更新联系人基础资料，保留租户和客户归属，避免编辑动作改变多租户数据边界。
+     */
+    public void updateBasicInfo(String name, String title, String phone, String email, Boolean primaryContact) {
+        this.name = name;
+        this.title = title;
+        this.phone = phone;
+        this.email = email;
+        this.primaryContact = Boolean.TRUE.equals(primaryContact);
+    }
+
     public Long getId() { return id; }
     public Long getTenantId() { return tenantId; }
     public Long getCustomerId() { return customerId; }

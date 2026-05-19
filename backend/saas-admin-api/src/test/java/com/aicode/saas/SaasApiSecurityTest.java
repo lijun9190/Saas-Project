@@ -563,6 +563,61 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台账号可新增真实 RBAC 角色，角色默认启用并写入平台审计日志。
+     */
+    @Test
+    void shouldAllowPlatformUserToCreateRbacRoleAndWriteAuditLog() throws Exception {
+        String token = login("platform-admin@example.com");
+        when(roleMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+
+        mockMvc.perform(post("/api/platform/rbac/roles")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"roleScope\":\"platform\",\"roleCode\":\"platform_finance\",\"roleName\":\"财务运营\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.roleScope").value("platform"))
+                .andExpect(jsonPath("$.data.roleCode").value("platform_finance"))
+                .andExpect(jsonPath("$.data.roleName").value("财务运营"))
+                .andExpect(jsonPath("$.data.status").value("active"));
+
+        org.mockito.ArgumentCaptor<Role> roleCaptor = org.mockito.ArgumentCaptor.forClass(Role.class);
+        verify(roleMapper).insert(roleCaptor.capture());
+        Assertions.assertEquals("platform_finance", roleCaptor.getValue().getRoleCode());
+        Assertions.assertEquals("active", roleCaptor.getValue().getStatus());
+        verify(auditLogMapper).insert(argThat(log -> "rbac.role_created".equals(log.getAction())
+                && Long.valueOf(2L).equals(log.getActorUserId())
+                && !log.getDetail().toLowerCase().contains("password")
+                && !log.getDetail().toLowerCase().contains("token")));
+    }
+
+    /**
+     * 验证平台账号可停用角色，停用状态写入真实角色表并返回给角色权限页面展示。
+     */
+    @Test
+    void shouldAllowPlatformUserToUpdateRbacRoleStatusAndWriteAuditLog() throws Exception {
+        String token = login("platform-admin@example.com");
+        when(roleMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Role(10L, "platform_operator", "平台运营", "platform")
+        );
+
+        mockMvc.perform(patch("/api/platform/rbac/roles/platform_operator/status")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"roleScope\":\"platform\",\"status\":\"inactive\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.roleCode").value("platform_operator"))
+                .andExpect(jsonPath("$.data.status").value("inactive"));
+
+        org.mockito.ArgumentCaptor<Role> roleCaptor = org.mockito.ArgumentCaptor.forClass(Role.class);
+        verify(roleMapper).updateById(roleCaptor.capture());
+        Assertions.assertEquals("inactive", roleCaptor.getValue().getStatus());
+        verify(auditLogMapper).insert(argThat(log -> "rbac.role_status_changed".equals(log.getAction())
+                && Long.valueOf(2L).equals(log.getActorUserId())));
+    }
+
+    /**
      * 验证平台账号更新角色权限集合后会写入平台审计日志，普通租户用户仍由平台接口安全边界拦截。
      */
     @Test
@@ -2003,6 +2058,12 @@ class SaasApiSecurityTest {
         Assertions.assertEquals(1L, insertedContact.getTenantId());
         Assertions.assertEquals(901L, insertedContact.getCustomerId());
         Assertions.assertEquals("李总", insertedContact.getName());
+        verify(contactMapper).update(org.mockito.ArgumentMatchers.isNull(), argThat(wrapper -> {
+            String sqlSegment = wrapper.getSqlSegment();
+            return sqlSegment.contains("tenant_id")
+                    && sqlSegment.contains("customer_id")
+                    && sqlSegment.contains("is_primary");
+        }));
     }
 
     /**
@@ -2021,6 +2082,76 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.code").value(400));
 
         verify(contactMapper, never()).insert(any(Contact.class));
+    }
+
+    /**
+     * 验证编辑联系人必须同时命中当前租户、客户和联系人编号，前端伪造 tenantId 或 customerId 不参与更新范围。
+     */
+    @Test
+    void shouldUpdateCustomerContactWithinCurrentTenantAndIgnoreForgedTenantId() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "真实客户", 1L, 301L, "陈总"));
+        when(contactMapper.selectOne(argThat(wrapper -> {
+            String sqlSegment = ((QueryWrapper<Contact>) wrapper).getSqlSegment();
+            return sqlSegment.contains("tenant_id")
+                    && sqlSegment.contains("customer_id")
+                    && sqlSegment.contains("id");
+        }))).thenReturn(new Contact(3012L, 1L, 901L, "旧联系人", "旧职务", "13800000000", "old@example.com", false));
+        doAnswer(invocation -> 1).when(contactMapper).updateById(any(Contact.class));
+
+        mockMvc.perform(patch("/api/tenant/crm/customers/901/contacts/3012")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"customerId\":777,\"name\":\"王总\",\"title\":\"采购总监\",\"phone\":\"13900000000\",\"email\":\"wang@example.com\",\"primary\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.id").value(3012))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.customerId").value(901))
+                .andExpect(jsonPath("$.data.name").value("王总"))
+                .andExpect(jsonPath("$.data.primary").value(true));
+
+        verify(contactMapper).update(org.mockito.ArgumentMatchers.isNull(), argThat(wrapper -> {
+            String sqlSegment = wrapper.getSqlSegment();
+            return sqlSegment.contains("tenant_id")
+                    && sqlSegment.contains("customer_id")
+                    && sqlSegment.contains("is_primary");
+        }));
+        org.mockito.ArgumentCaptor<Contact> contactCaptor = org.mockito.ArgumentCaptor.forClass(Contact.class);
+        verify(contactMapper).updateById(contactCaptor.capture());
+        Contact updatedContact = contactCaptor.getValue();
+        Assertions.assertEquals(1L, updatedContact.getTenantId());
+        Assertions.assertEquals(901L, updatedContact.getCustomerId());
+        Assertions.assertEquals("王总", updatedContact.getName());
+        Assertions.assertEquals(Boolean.TRUE, updatedContact.getPrimaryContact());
+    }
+
+    /**
+     * 验证删除联系人按当前租户、客户和联系人编号联合限定，不能退化为仅按 contactId 删除。
+     */
+    @Test
+    void shouldDeleteCustomerContactWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "真实客户", 1L, 301L, "陈总"));
+        when(contactMapper.selectOne(any())).thenReturn(new Contact(3012L, 1L, 901L, "李总", "采购负责人", null, null, false));
+        when(contactMapper.delete(argThat(wrapper -> {
+            String sqlSegment = ((QueryWrapper<Contact>) wrapper).getSqlSegment();
+            return sqlSegment.contains("tenant_id")
+                    && sqlSegment.contains("customer_id")
+                    && sqlSegment.contains("id");
+        }))).thenReturn(1);
+
+        mockMvc.perform(delete("/api/tenant/crm/customers/901/contacts/3012")
+                        .param("tenantId", "999")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.deleted").value(true))
+                .andExpect(jsonPath("$.data.contactId").value(3012))
+                .andExpect(jsonPath("$.data.customerId").value(901))
+                .andExpect(jsonPath("$.data.tenantId").value(1));
+
+        verify(contactMapper, never()).deleteById(org.mockito.ArgumentMatchers.any(java.io.Serializable.class));
     }
 
     /**

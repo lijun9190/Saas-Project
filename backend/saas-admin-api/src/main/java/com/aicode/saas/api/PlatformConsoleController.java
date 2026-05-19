@@ -108,6 +108,27 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 新增平台 RBAC 角色，角色定义写入真实 sys_role 表并记录平台审计。
+     */
+    @PostMapping("/rbac/roles")
+    public ApiResponse<Map<String, Object>> createRbacRole(Authentication authentication,
+                                                           @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(rbacPermissionService.createRole(CurrentUser.userId(authentication), body));
+    }
+
+    /**
+     * 启用或停用平台 RBAC 角色，停用角色仍可展示但不能继续保存授权。
+     */
+    @PatchMapping("/rbac/roles/{roleCode}/status")
+    public ApiResponse<Map<String, Object>> updateRbacRoleStatus(Authentication authentication,
+                                                                 @PathVariable String roleCode,
+                                                                 @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(rbacPermissionService.updateRoleStatus(CurrentUser.userId(authentication),
+                String.valueOf(body.getOrDefault("roleScope", "platform")), roleCode,
+                String.valueOf(body.get("status"))));
+    }
+
+    /**
      * 更新指定角色的权限编码集合，操作者来自服务端登录态，成功后写入平台审计日志。
      */
     @PutMapping("/rbac/roles/{roleCode}/permissions")

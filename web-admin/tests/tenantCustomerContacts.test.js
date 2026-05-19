@@ -37,11 +37,21 @@ test('租户客户联系人 API 调用后端客户联系人接口', () => {
     post(url, data) {
       calls.push({ method: 'post', url, data })
       return Promise.resolve({ data: { data } })
+    },
+    patch(url, data) {
+      calls.push({ method: 'patch', url, data })
+      return Promise.resolve({ data: { data } })
+    },
+    delete(url) {
+      calls.push({ method: 'delete', url })
+      return Promise.resolve({ data: { data: {} } })
     }
   })
 
   assert.strictEqual(typeof api.fetchTenantCustomerContacts, 'function')
   assert.strictEqual(typeof api.createTenantCustomerContact, 'function')
+  assert.strictEqual(typeof api.updateTenantCustomerContact, 'function')
+  assert.strictEqual(typeof api.deleteTenantCustomerContact, 'function')
 
   api.fetchTenantCustomerContacts(42)
   api.createTenantCustomerContact(42, {
@@ -51,6 +61,14 @@ test('租户客户联系人 API 调用后端客户联系人接口', () => {
     email: 'zhangsan@example.com',
     primaryContact: true
   })
+  api.updateTenantCustomerContact(42, 99, {
+    name: '李四',
+    title: '财务经理',
+    phone: '13900000000',
+    email: 'lisi@example.com',
+    primaryContact: false
+  })
+  api.deleteTenantCustomerContact(42, 99)
 
   assert.deepStrictEqual(calls, [
     {
@@ -67,20 +85,43 @@ test('租户客户联系人 API 调用后端客户联系人接口', () => {
         email: 'zhangsan@example.com',
         primary: true
       }
+    },
+    {
+      method: 'patch',
+      url: '/api/tenant/crm/customers/42/contacts/99',
+      data: {
+        name: '李四',
+        title: '财务经理',
+        phone: '13900000000',
+        email: 'lisi@example.com',
+        primary: false
+      }
+    },
+    {
+      method: 'delete',
+      url: '/api/tenant/crm/customers/42/contacts/99'
     }
   ])
 })
 
-test('客户详情弹窗提供联系人列表加载和新增入口', () => {
+test('客户详情弹窗提供联系人列表加载、新增、编辑和删除入口', () => {
   const source = readProjectFile('src/views/TenantCustomers.vue')
 
   assert(source.includes('fetchTenantCustomerContacts'))
   assert(source.includes('createTenantCustomerContact'))
+  assert(source.includes('updateTenantCustomerContact'))
+  assert(source.includes('deleteTenantCustomerContact'))
   assert(source.includes('v-loading="contactsLoading"'))
   assert(source.includes('contactForm.name'))
   assert(source.includes('primaryContact'))
   assert(source.includes(':loading="savingContact"'))
+  assert(source.includes(':loading="deletingContactId === scope.row.id"'))
   assert(source.includes('loadCustomerContacts'))
   assert(source.includes('saveContact'))
+  assert(source.includes('editContact'))
+  assert(source.includes('deleteContact'))
+  assert(source.includes('editingContactId'))
   assert(source.includes('联系人姓名'))
+  assert(source.includes('编辑'))
+  assert(source.includes('删除'))
 })

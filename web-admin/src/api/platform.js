@@ -60,6 +60,16 @@ export function fetchPlatformRbacPermissions() {
   return request.get('/api/platform/rbac/permissions')
 }
 
+// 新增平台 RBAC 角色，后端会写入真实角色表并记录审计日志。
+export function createPlatformRbacRole(data) {
+  return request.post('/api/platform/rbac/roles', data)
+}
+
+// 启用或停用平台 RBAC 角色，停用角色不会再允许保存授权。
+export function updatePlatformRbacRoleStatus(roleCode, data) {
+  return request.patch(`/api/platform/rbac/roles/${encodeURIComponent(roleCode)}/status`, data)
+}
+
 // 更新指定角色的权限集合，后端会校验角色、权限并写入审计日志。
 export function updatePlatformRolePermissions(roleCode, data) {
   return request.put(`/api/platform/rbac/roles/${encodeURIComponent(roleCode)}/permissions`, data)
