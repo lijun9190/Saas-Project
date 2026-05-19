@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
@@ -32,6 +33,7 @@ public class RbacPermissionService {
     private final ObjectProvider<RoleMapper> roleMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final Map<String, List<String>> fallbackPermissions = new LinkedHashMap<>();
+    private final Map<String, Permission> fallbackPermissionDefinitions = new LinkedHashMap<>();
 
     /**
      * 注入角色权限和权限 Mapper，构造内置租户/平台角色权限作为迁移期兜底。
@@ -56,6 +58,43 @@ public class RbacPermissionService {
                 "platform.order.manage", "platform.plan.manage", "platform.audit.view");
         registerFallback("platform", "platform_operator", "platform.tenant.manage", "platform.order.manage",
                 "platform.audit.view");
+        registerFallbackPermission("tenant.profile.manage", "企业资料管理", "tenant");
+        registerFallbackPermission("member.manage", "成员管理", "member");
+        registerFallbackPermission("crm.manage", "CRM 管理", "crm");
+        registerFallbackPermission("crm.lead.manage", "线索管理", "crm");
+        registerFallbackPermission("crm.customer.manage", "客户管理", "crm");
+        registerFallbackPermission("crm.follow.manage", "跟进记录管理", "crm");
+        registerFallbackPermission("crm.assignment.manage", "线索分配管理", "crm");
+        registerFallbackPermission("billing.manage", "订阅账单管理", "billing");
+        registerFallbackPermission("customer.export", "客户导出", "crm");
+        registerFallbackPermission("dashboard.view", "经营看板查看", "dashboard");
+        registerFallbackPermission("platform.tenant.manage", "平台租户管理", "platform");
+        registerFallbackPermission("platform.user.manage", "平台用户管理", "platform");
+        registerFallbackPermission("platform.order.manage", "平台订单管理", "platform");
+        registerFallbackPermission("platform.plan.manage", "平台套餐管理", "platform");
+        registerFallbackPermission("platform.audit.view", "平台审计查看", "platform");
+    }
+
+    /**
+     * 查询平台可授权权限字典，优先读取启用权限定义，数据库不可用时返回内置权限兜底。
+     */
+    public List<Map<String, Object>> permissionDictionary() {
+        PermissionMapper permissionMapper = permissionMapperProvider.getIfAvailable();
+        if (permissionMapper == null) {
+            return sortedPermissionRows(fallbackPermissionDefinitions.values());
+        }
+        List<Permission> permissions;
+        try {
+            permissions = permissionMapper.selectList(new QueryWrapper<Permission>()
+                    .eq("status", "active"));
+        } catch (RuntimeException ex) {
+            // 演示环境可能尚未初始化 sys_permission，字典接口必须回落内置权限而不是阻断平台页面。
+            return sortedPermissionRows(fallbackPermissionDefinitions.values());
+        }
+        if (permissions == null || permissions.isEmpty()) {
+            return sortedPermissionRows(fallbackPermissionDefinitions.values());
+        }
+        return sortedPermissionRows(permissions);
     }
 
     /**
@@ -359,14 +398,41 @@ public class RbacPermissionService {
         for (String permissionCode : permissionCodes) {
             Permission permission = permissions.get(permissionCode);
             if (permission != null) {
-                Map<String, Object> row = new LinkedHashMap<>();
-                row.put("permissionCode", permission.getPermissionCode());
-                row.put("permissionName", permission.getPermissionName());
-                row.put("permissionGroup", permission.getPermissionGroup());
-                rows.add(row);
+                rows.add(permissionRow(permission));
             }
         }
         return rows;
+    }
+
+    /**
+     * 将权限定义按分组和编码排序后转换为接口行，保证前端每次渲染顺序稳定。
+     */
+    private List<Map<String, Object>> sortedPermissionRows(Iterable<Permission> permissions) {
+        List<Permission> sorted = new ArrayList<>();
+        for (Permission permission : permissions) {
+            if (permission != null) {
+                sorted.add(permission);
+            }
+        }
+        sorted.sort(Comparator
+                .comparing((Permission permission) -> normalize(permission.getPermissionGroup(), "其他权限"))
+                .thenComparing(permission -> normalize(permission.getPermissionCode(), "")));
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Permission permission : sorted) {
+            rows.add(permissionRow(permission));
+        }
+        return rows;
+    }
+
+    /**
+     * 将权限模型转换为前端可展示字段，不返回数据库主键、状态或其他非必要字段。
+     */
+    private Map<String, Object> permissionRow(Permission permission) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("permissionCode", permission.getPermissionCode());
+        row.put("permissionName", permission.getPermissionName());
+        row.put("permissionGroup", permission.getPermissionGroup());
+        return row;
     }
 
     /**
@@ -404,6 +470,14 @@ public class RbacPermissionService {
      */
     private void registerFallback(String roleScope, String roleCode, String... permissions) {
         fallbackPermissions.put(permissionKey(roleScope, roleCode), Arrays.asList(permissions));
+    }
+
+    /**
+     * 注册内置权限字典，真实权限表不可用时仍能支撑平台授权页面展示。
+     */
+    private void registerFallbackPermission(String permissionCode, String permissionName, String permissionGroup) {
+        fallbackPermissionDefinitions.put(permissionCode,
+                new Permission(null, permissionCode, permissionName, permissionGroup));
     }
 
     /**

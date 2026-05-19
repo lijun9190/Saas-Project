@@ -88,25 +88,7 @@
 </template>
 
 <script>
-import { fetchPlatformRbacRoles, updatePlatformRolePermissions } from '../api/platform'
-
-const DEFAULT_PERMISSION_OPTIONS = [
-  { permissionCode: 'platform.tenant.manage', permissionName: '租户运营管理', permissionGroup: '平台运营' },
-  { permissionCode: 'platform.user.manage', permissionName: '平台用户管理', permissionGroup: '平台运营' },
-  { permissionCode: 'platform.order.manage', permissionName: '订单运营管理', permissionGroup: '平台运营' },
-  { permissionCode: 'platform.plan.manage', permissionName: '套餐配置管理', permissionGroup: '平台运营' },
-  { permissionCode: 'platform.audit.view', permissionName: '审计日志查看', permissionGroup: '平台运营' },
-  { permissionCode: 'tenant.profile.manage', permissionName: '企业资料维护', permissionGroup: '租户管理' },
-  { permissionCode: 'member.manage', permissionName: '成员管理', permissionGroup: '租户管理' },
-  { permissionCode: 'crm.manage', permissionName: 'CRM 兼容管理', permissionGroup: 'CRM' },
-  { permissionCode: 'crm.lead.manage', permissionName: '线索管理', permissionGroup: 'CRM' },
-  { permissionCode: 'crm.customer.manage', permissionName: '客户管理', permissionGroup: 'CRM' },
-  { permissionCode: 'crm.follow.manage', permissionName: '跟进记录管理', permissionGroup: 'CRM' },
-  { permissionCode: 'crm.assignment.manage', permissionName: '线索分配管理', permissionGroup: 'CRM' },
-  { permissionCode: 'billing.manage', permissionName: '套餐订阅管理', permissionGroup: '商业化' },
-  { permissionCode: 'customer.export', permissionName: '客户导出', permissionGroup: '商业化' },
-  { permissionCode: 'dashboard.view', permissionName: '经营看板查看', permissionGroup: '租户管理' }
-]
+import { fetchPlatformRbacPermissions, fetchPlatformRbacRoles, updatePlatformRolePermissions } from '../api/platform'
 
 export default {
   name: 'PlatformRolePermissions',
@@ -114,6 +96,7 @@ export default {
     return {
       roleScope: 'platform',
       roles: [],
+      permissionOptions: [],
       selectedRole: null,
       selectedPermissionCodes: [],
       loading: false,
@@ -122,10 +105,10 @@ export default {
     }
   },
   computed: {
-    // 合并前端已知权限和后端返回权限，避免历史库中新增权限无法展示。
+    // 合并服务端权限字典和角色返回的未知权限，避免历史授权关系中的新权限无法展示。
     allPermissions() {
       const byCode = new Map()
-      DEFAULT_PERMISSION_OPTIONS.forEach(permission => {
+      this.permissionOptions.forEach(permission => {
         byCode.set(permission.permissionCode, permission)
       })
       this.roles.forEach(role => {
@@ -176,11 +159,16 @@ export default {
       this.loading = true
       this.loadError = ''
       try {
-        const response = await fetchPlatformRbacRoles({ roleScope: this.roleScope })
-        this.roles = response.data.data || []
+        const [permissionResponse, roleResponse] = await Promise.all([
+          fetchPlatformRbacPermissions(),
+          fetchPlatformRbacRoles({ roleScope: this.roleScope })
+        ])
+        this.permissionOptions = permissionResponse.data.data || []
+        this.roles = roleResponse.data.data || []
         this.selectRole(this.roles[0] || null)
       } catch (error) {
         this.roles = []
+        this.permissionOptions = []
         this.selectRole(null)
         this.loadError = '角色权限加载失败，请稍后重试'
         this.$message.error(this.loadError)

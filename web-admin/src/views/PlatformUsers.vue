@@ -55,6 +55,11 @@
             </el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="操作" width="120" fixed="right">
+          <template slot-scope="{ row }">
+            <el-button type="text" size="mini" @click="openResetDialog(row)">重置密码</el-button>
+          </template>
+        </el-table-column>
       </el-table>
     </el-card>
 
@@ -93,11 +98,43 @@
         <el-button type="primary" :loading="createLoading" @click="submitCreateUser">创建</el-button>
       </span>
     </el-dialog>
+
+    <el-dialog
+      title="重置密码"
+      :visible.sync="resetDialogVisible"
+      width="420px"
+      :close-on-click-modal="false"
+      @closed="resetPasswordForm"
+    >
+      <el-form ref="resetForm" :model="resetForm" :rules="resetRules" label-width="96px">
+        <el-form-item label="用户">
+          <span>{{ resetTargetName }}</span>
+        </el-form-item>
+        <el-form-item label="新密码" prop="password">
+          <el-input
+            v-model="resetForm.password"
+            type="password"
+            show-password
+            maxlength="64"
+            placeholder="至少 6 位"
+          />
+        </el-form-item>
+      </el-form>
+      <span slot="footer">
+        <el-button @click="resetDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="resetLoading" @click="submitResetPassword">保存</el-button>
+      </span>
+    </el-dialog>
   </section>
 </template>
 
 <script>
-import { createPlatformUser, fetchPlatformUsers, updatePlatformUsersStatus } from '../api/platform'
+import {
+  createPlatformUser,
+  fetchPlatformUsers,
+  resetPlatformUserPassword,
+  updatePlatformUsersStatus
+} from '../api/platform'
 
 // 生成平台用户筛选默认值，避免重置时保留旧查询条件。
 function createDefaultFilters() {
@@ -117,18 +154,31 @@ function createDefaultCreateForm() {
   }
 }
 
+// 生成平台用户重置密码表单默认值，确保弹窗关闭后不残留新密码。
+function createDefaultResetForm() {
+  return {
+    userId: null,
+    name: '',
+    email: '',
+    password: ''
+  }
+}
+
 export default {
   name: 'PlatformUsers',
   data() {
     return {
       loading: false,
       createLoading: false,
+      resetLoading: false,
       batchLoading: false,
       createDialogVisible: false,
+      resetDialogVisible: false,
       users: [],
       selectedRows: [],
       filters: createDefaultFilters(),
       createForm: createDefaultCreateForm(),
+      resetForm: createDefaultResetForm(),
       createRules: {
         name: [{ required: true, message: '请输入姓名', trigger: 'blur' }],
         email: [
@@ -140,6 +190,12 @@ export default {
           { min: 6, message: '密码长度不能少于 6 位', trigger: 'blur' }
         ],
         roleCode: [{ required: true, message: '请选择角色', trigger: 'change' }]
+      },
+      resetRules: {
+        password: [
+          { required: true, message: '请输入新密码', trigger: 'blur' },
+          { min: 6, message: '密码长度不能少于 6 位', trigger: 'blur' }
+        ]
       }
     }
   },
@@ -147,6 +203,13 @@ export default {
     // 未选中平台用户时禁用批量操作，避免发送空列表请求。
     batchDisabled() {
       return this.selectedRows.length === 0 || this.loading || this.batchLoading
+    },
+    // 展示当前重置目标，避免运营在弹窗内误判账号。
+    resetTargetName() {
+      if (!this.resetForm.userId) {
+        return '-'
+      }
+      return `${this.resetForm.name}（${this.resetForm.email}）`
     }
   },
   async created() {
@@ -202,6 +265,47 @@ export default {
           await this.loadUsers()
         } finally {
           this.createLoading = false
+        }
+      })
+    },
+    // 打开重置密码弹窗，只保留目标用户基础信息，新密码由运营重新输入。
+    openResetDialog(row) {
+      this.resetForm = {
+        userId: row.userId,
+        name: row.name,
+        email: row.email,
+        password: ''
+      }
+      this.resetDialogVisible = true
+      this.$nextTick(() => {
+        if (this.$refs.resetForm) {
+          this.$refs.resetForm.clearValidate()
+        }
+      })
+    },
+    // 关闭重置密码弹窗后清空新密码，避免敏感输入残留在页面状态中。
+    resetPasswordForm() {
+      this.resetForm = createDefaultResetForm()
+      if (this.$refs.resetForm) {
+        this.$refs.resetForm.resetFields()
+      }
+    },
+    // 提交平台用户密码重置请求，后端负责写入 BCrypt 摘要和脱敏审计。
+    submitResetPassword() {
+      this.$refs.resetForm.validate(async valid => {
+        if (!valid) {
+          return
+        }
+        this.resetLoading = true
+        try {
+          await resetPlatformUserPassword(this.resetForm.userId, {
+            password: this.resetForm.password
+          })
+          this.$message.success('已重置用户密码')
+          this.resetDialogVisible = false
+          await this.loadUsers()
+        } finally {
+          this.resetLoading = false
         }
       })
     },

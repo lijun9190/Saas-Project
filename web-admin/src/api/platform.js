@@ -40,6 +40,11 @@ export function createPlatformUser(data) {
   return request.post('/api/platform/users', data)
 }
 
+// 重置平台用户密码，后端只返回用户基础信息，不返回密码或摘要。
+export function resetPlatformUserPassword(userId, data) {
+  return request.patch(`/api/platform/users/${userId}/password`, data)
+}
+
 // 批量更新平台用户状态。
 export function updatePlatformUsersStatus(data) {
   return request.patch('/api/platform/users/status', data)
@@ -48,6 +53,11 @@ export function updatePlatformUsersStatus(data) {
 // 查询平台 RBAC 角色权限摘要。
 export function fetchPlatformRbacRoles(params = {}) {
   return request.get('/api/platform/rbac/roles', { params })
+}
+
+// 查询平台 RBAC 权限字典，授权页面以服务端启用权限作为可选全集。
+export function fetchPlatformRbacPermissions() {
+  return request.get('/api/platform/rbac/permissions')
 }
 
 // 更新指定角色的权限集合，后端会校验角色、权限并写入审计日志。

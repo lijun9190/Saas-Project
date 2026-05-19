@@ -178,6 +178,52 @@ class RbacPermissionServiceTest {
     }
 
     /**
+     * 验证权限字典接口优先读取启用权限定义，并按分组和权限编码稳定排序，供前端渲染完整可授权选项。
+     */
+    @Test
+    void shouldListActivePermissionDictionaryFromMappersInStableOrder() {
+        PermissionMapper permissionMapper = mock(PermissionMapper.class);
+        ObjectProvider<PermissionMapper> permissionProvider = mock(ObjectProvider.class);
+        when(permissionProvider.getIfAvailable()).thenReturn(permissionMapper);
+        when(permissionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Permission(2L, "crm.lead.manage", "线索管理", "crm"),
+                new Permission(1L, "billing.manage", "订阅账单管理", "billing"),
+                new Permission(3L, "crm.customer.manage", "客户管理", "crm")
+        ));
+        RbacPermissionService service = new RbacPermissionService(emptyProvider(), permissionProvider,
+                emptyProvider(), emptyProvider());
+
+        List<Map<String, Object>> permissions = service.permissionDictionary();
+
+        assertEquals(3, permissions.size());
+        assertEquals("billing.manage", permissions.get(0).get("permissionCode"));
+        assertEquals("crm.customer.manage", permissions.get(1).get("permissionCode"));
+        assertEquals("crm.lead.manage", permissions.get(2).get("permissionCode"));
+        assertEquals("订阅账单管理", permissions.get(0).get("permissionName"));
+        assertEquals("billing", permissions.get(0).get("permissionGroup"));
+    }
+
+    /**
+     * 验证权限表查询异常时回落内置权限字典，避免演示环境数据库未初始化导致平台页面崩溃。
+     */
+    @Test
+    void shouldFallbackPermissionDictionaryWhenMapperQueryFails() {
+        PermissionMapper permissionMapper = mock(PermissionMapper.class);
+        ObjectProvider<PermissionMapper> permissionProvider = mock(ObjectProvider.class);
+        when(permissionProvider.getIfAvailable()).thenReturn(permissionMapper);
+        when(permissionMapper.selectList(any(QueryWrapper.class))).thenThrow(new RuntimeException("sys_permission missing"));
+        RbacPermissionService service = new RbacPermissionService(emptyProvider(), permissionProvider,
+                emptyProvider(), emptyProvider());
+
+        List<Map<String, Object>> permissions = service.permissionDictionary();
+
+        assertTrue(permissions.stream()
+                .anyMatch(permission -> "platform.audit.view".equals(permission.get("permissionCode"))));
+        assertTrue(permissions.stream()
+                .anyMatch(permission -> "crm.lead.manage".equals(permission.get("permissionCode"))));
+    }
+
+    /**
      * 验证平台更新角色授权时只接受已启用权限编码，采用删除后重建关系的方式保持授权集合准确，并写入审计。
      */
     @Test

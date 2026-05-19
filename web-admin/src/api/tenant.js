@@ -65,6 +65,22 @@ export function fetchTenantCustomerDetail(customerId) {
   return request.get(`/api/tenant/crm/customers/${customerId}`)
 }
 
+// 查询当前租户内客户联系人列表，后端会先校验客户归属当前租户。
+export function fetchTenantCustomerContacts(customerId) {
+  return request.get(`/api/tenant/crm/customers/${customerId}/contacts`)
+}
+
+// 新增当前租户内客户联系人，客户归属与租户边界由后端登录态校验。
+export function createTenantCustomerContact(customerId, data) {
+  return request.post(`/api/tenant/crm/customers/${customerId}/contacts`, {
+    name: data.name,
+    title: data.title || null,
+    phone: data.phone || null,
+    email: data.email || null,
+    primary: Boolean(data.primaryContact)
+  })
+}
+
 // 新增当前租户客户，客户联系人写入 crm_customer.contact_name。
 export function createTenantCustomer(data) {
   return request.post('/api/tenant/crm/customers', data)

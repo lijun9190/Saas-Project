@@ -542,6 +542,27 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台账号可以查询 RBAC 权限字典，前端授权页不再依赖硬编码权限全集。
+     */
+    @Test
+    void shouldAllowPlatformUserToViewRbacPermissionDictionary() throws Exception {
+        String token = login("platform-admin@example.com");
+        when(permissionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Permission(31L, "crm.lead.manage", "线索管理", "crm"),
+                new Permission(30L, "platform.audit.view", "审计查看", "platform")
+        ));
+
+        mockMvc.perform(get("/api/platform/rbac/permissions")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[0].permissionCode").value("crm.lead.manage"))
+                .andExpect(jsonPath("$.data[0].permissionName").value("线索管理"))
+                .andExpect(jsonPath("$.data[0].permissionGroup").value("crm"))
+                .andExpect(jsonPath("$.data[1].permissionCode").value("platform.audit.view"));
+    }
+
+    /**
      * 验证平台账号更新角色权限集合后会写入平台审计日志，普通租户用户仍由平台接口安全边界拦截。
      */
     @Test
@@ -712,6 +733,40 @@ class SaasApiSecurityTest {
         Assertions.assertEquals(2L, auditLog.getActorUserId());
         Assertions.assertEquals("user.status_changed", auditLog.getAction());
         Assertions.assertEquals("平台用户 10 状态更新为 inactive", auditLog.getDetail());
+    }
+
+    /**
+     * 验证平台账号可重置用户密码，接口不返回密码摘要且审计详情不包含新密码。
+     */
+    @Test
+    void shouldResetPlatformUserPasswordAndWriteAuditLog() throws Exception {
+        String token = login("platform-admin@example.com");
+        String newPassword = "updated-pass-123";
+        UserAccount account = new UserAccount(10L, "真实用户", "real-user@example.com",
+                new BCryptPasswordEncoder().encode("old-pass-123"));
+        when(userAccountMapper.selectById(10L)).thenReturn(account);
+
+        mockMvc.perform(patch("/api/platform/users/10/password")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"password\":\"" + newPassword + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.userId").value(10))
+                .andExpect(jsonPath("$.data.email").value("real-user@example.com"))
+                .andExpect(jsonPath("$.data.passwordHash").doesNotExist());
+
+        Assertions.assertTrue(new BCryptPasswordEncoder().matches(newPassword, account.getPasswordHash()));
+        verify(userAccountMapper).updateById(account);
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertNull(auditLog.getTenantId());
+        Assertions.assertEquals(2L, auditLog.getActorUserId());
+        Assertions.assertEquals("user.password_reset", auditLog.getAction());
+        Assertions.assertEquals("平台用户 10 密码已重置", auditLog.getDetail());
+        Assertions.assertFalse(auditLog.getDetail().contains(newPassword));
     }
 
     /**

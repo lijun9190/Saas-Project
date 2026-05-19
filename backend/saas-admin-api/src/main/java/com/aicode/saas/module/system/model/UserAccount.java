@@ -63,4 +63,11 @@ public class UserAccount {
     public void changeStatus(String status) {
         this.status = status;
     }
+
+    /**
+     * 重置用户密码摘要，只接收已加密后的 BCrypt 结果，避免模型层接触明文密码。
+     */
+    public void resetPasswordHash(String passwordHash) {
+        this.passwordHash = passwordHash;
+    }
 }

@@ -30,6 +30,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
@@ -1043,6 +1044,71 @@ class SaasConsoleQueryServiceTest {
         AuditLog auditLog = auditLogCaptor.getValue();
         assertEquals("user.created", auditLog.getAction());
         assertEquals("平台创建用户 platform-operator@example.com，角色=platform_operator", auditLog.getDetail());
+    }
+
+    /**
+     * 验证平台重置用户密码会写入 BCrypt 摘要和脱敏审计，不向接口结果暴露密码字段。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldResetPlatformUserPasswordAndWriteSanitizedAuditLog() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        String newPassword = "updated-pass-123";
+        UserAccount account = new UserAccount(10L, "真实用户", "real-user@example.com",
+                new BCryptPasswordEncoder().encode("old-pass-123"));
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectById(10L)).thenReturn(account);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                userAccountMapperProvider, auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> result = service.resetPlatformUserPassword(2L, 10L, map("password", newPassword));
+
+        assertEquals(10L, result.get("userId"));
+        assertEquals("real-user@example.com", result.get("email"));
+        assertFalse(result.containsKey("password"));
+        assertFalse(result.containsKey("passwordHash"));
+        assertTrue(new BCryptPasswordEncoder().matches(newPassword, account.getPasswordHash()));
+        verify(userAccountMapper).updateById(account);
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(null, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("user.password_reset", auditLog.getAction());
+        assertEquals("平台用户 10 密码已重置", auditLog.getDetail());
+        assertFalse(auditLog.getDetail().contains(newPassword));
+        assertFalse(auditLog.getDetail().contains(account.getPasswordHash()));
+    }
+
+    /**
+     * 验证平台重置密码复用平台账号密码长度规则，短密码不会写入用户表或审计。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectShortPlatformUserPasswordReset() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                userAccountMapperProvider, auditLogMapperProvider, missingProvider(), missingProvider());
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.resetPlatformUserPassword(2L, 10L, map("password", "12345")));
+
+        assertEquals("密码长度不能少于 6 位", exception.getMessage());
+        verify(userAccountMapper, never()).updateById(any(UserAccount.class));
+        verify(auditLogMapper, never()).insert(any(AuditLog.class));
     }
 
     /**

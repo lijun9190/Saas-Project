@@ -2157,6 +2157,24 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 平台重置用户密码，只保存 BCrypt 摘要并记录脱敏审计，结果不返回密码或密码摘要。
+     */
+    public Map<String, Object> resetPlatformUserPassword(Long actorUserId, Long userId, Map<String, Object> body) {
+        String password = normalizePlatformUserPassword(body.get("password"));
+        UserAccountMapper userAccountMapper = requireUserAccountMapper();
+        UserAccount account = userAccountMapper.selectById(userId);
+        if (account == null) {
+            throw new IllegalArgumentException("用户账号不存在");
+        }
+        // 平台改密只落库加密摘要，审计日志只记录动作和目标用户，避免明文密码或摘要外泄。
+        account.resetPasswordHash(new BCryptPasswordEncoder().encode(password));
+        userAccountMapper.updateById(account);
+        writePlatformAuditLog(actorUserId, "user.password_reset",
+                "平台用户 " + userId + " 密码已重置");
+        return userAccountRow(account);
+    }
+
+    /**
      * 统一过滤平台用户列表，保证真实查询和演示兜底路径拥有一致的筛选与搜索语义。
      */
     private List<Map<String, Object>> filterPlatformUsers(List<Map<String, Object>> rows,

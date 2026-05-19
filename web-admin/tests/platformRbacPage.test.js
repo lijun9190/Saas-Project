@@ -21,6 +21,8 @@ test('平台 RBAC API 方法使用后端角色权限维护接口', () => {
 
   assert(source.includes('export function fetchPlatformRbacRoles'))
   assert(source.includes("request.get('/api/platform/rbac/roles'"))
+  assert(source.includes('export function fetchPlatformRbacPermissions'))
+  assert(source.includes("request.get('/api/platform/rbac/permissions'"))
   assert(source.includes('export function updatePlatformRolePermissions'))
   assert(source.includes("request.put(`/api/platform/rbac/roles/${encodeURIComponent(roleCode)}/permissions`"))
 })
@@ -38,9 +40,11 @@ test('平台角色权限维护页面提供加载、勾选和保存能力', () =>
   const source = readProjectFile('src/views/PlatformRolePermissions.vue')
 
   assert(source.includes('fetchPlatformRbacRoles'))
+  assert(source.includes('fetchPlatformRbacPermissions'))
   assert(source.includes('updatePlatformRolePermissions'))
   assert(source.includes('v-loading="loading"'))
   assert(source.includes(':loading="saving"'))
   assert(source.includes('el-checkbox-group'))
   assert(source.includes('saveRolePermissions'))
+  assert(!source.includes('DEFAULT_PERMISSION_OPTIONS'))
 })

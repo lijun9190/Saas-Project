@@ -1,0 +1,86 @@
+const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
+
+function test(name, fn) {
+  try {
+    fn()
+    console.log(`PASS ${name}`)
+  } catch (error) {
+    console.error(`FAIL ${name}`)
+    throw error
+  }
+}
+
+function readProjectFile(relativePath) {
+  return fs.readFileSync(path.join(__dirname, '..', relativePath), 'utf8')
+}
+
+function loadTenantApi(request) {
+  const sourcePath = path.resolve(__dirname, '../src/api/tenant.js')
+  const source = fs.readFileSync(sourcePath, 'utf8')
+    .replace(/import request from '.\/request'\r?\n\r?\n/, '')
+    .replace(/export function /g, 'function ')
+
+  const exportedNames = Array.from(source.matchAll(/function\s+([A-Za-z0-9_]+)\s*\(/g)).map(match => match[1])
+  const factory = new Function('request', `${source}\nreturn { ${exportedNames.join(', ')} }`)
+  return factory(request)
+}
+
+test('租户客户联系人 API 调用后端客户联系人接口', () => {
+  const calls = []
+  const api = loadTenantApi({
+    get(url) {
+      calls.push({ method: 'get', url })
+      return Promise.resolve({ data: { data: [] } })
+    },
+    post(url, data) {
+      calls.push({ method: 'post', url, data })
+      return Promise.resolve({ data: { data } })
+    }
+  })
+
+  assert.strictEqual(typeof api.fetchTenantCustomerContacts, 'function')
+  assert.strictEqual(typeof api.createTenantCustomerContact, 'function')
+
+  api.fetchTenantCustomerContacts(42)
+  api.createTenantCustomerContact(42, {
+    name: '张三',
+    title: '采购经理',
+    phone: '13800000000',
+    email: 'zhangsan@example.com',
+    primaryContact: true
+  })
+
+  assert.deepStrictEqual(calls, [
+    {
+      method: 'get',
+      url: '/api/tenant/crm/customers/42/contacts'
+    },
+    {
+      method: 'post',
+      url: '/api/tenant/crm/customers/42/contacts',
+      data: {
+        name: '张三',
+        title: '采购经理',
+        phone: '13800000000',
+        email: 'zhangsan@example.com',
+        primary: true
+      }
+    }
+  ])
+})
+
+test('客户详情弹窗提供联系人列表加载和新增入口', () => {
+  const source = readProjectFile('src/views/TenantCustomers.vue')
+
+  assert(source.includes('fetchTenantCustomerContacts'))
+  assert(source.includes('createTenantCustomerContact'))
+  assert(source.includes('v-loading="contactsLoading"'))
+  assert(source.includes('contactForm.name'))
+  assert(source.includes('primaryContact'))
+  assert(source.includes(':loading="savingContact"'))
+  assert(source.includes('loadCustomerContacts'))
+  assert(source.includes('saveContact'))
+  assert(source.includes('联系人姓名'))
+})

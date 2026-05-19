@@ -61,21 +61,78 @@
       </span>
     </el-dialog>
 
-    <el-dialog title="客户详情" :visible.sync="detailDialogVisible" width="420px">
+    <el-dialog title="客户详情" :visible.sync="detailDialogVisible" width="720px">
       <el-descriptions v-if="customerDetail" :column="1" border>
         <el-descriptions-item label="客户名称">{{ customerDetail.name || '-' }}</el-descriptions-item>
         <el-descriptions-item label="联系人">{{ customerDetail.contactName || '-' }}</el-descriptions-item>
         <el-descriptions-item label="负责人ID">{{ customerDetail.ownerUserId || '-' }}</el-descriptions-item>
         <el-descriptions-item label="来源线索ID">{{ customerDetail.sourceLeadId || '-' }}</el-descriptions-item>
       </el-descriptions>
+      <div class="contact-panel">
+        <div class="panel-title">
+          <span>联系人维护</span>
+        </div>
+        <el-table :data="customerContacts" size="small" border v-loading="contactsLoading" empty-text="暂无联系人">
+          <el-table-column prop="name" label="姓名" min-width="110" />
+          <el-table-column prop="title" label="职务" min-width="120" />
+          <el-table-column prop="phone" label="电话" min-width="130" />
+          <el-table-column prop="email" label="邮箱" min-width="160" />
+          <el-table-column label="主要联系人" width="110">
+            <template slot-scope="scope">
+              <el-tag v-if="scope.row.primary" size="mini" type="success">是</el-tag>
+              <span v-else>否</span>
+            </template>
+          </el-table-column>
+        </el-table>
+        <el-form
+          ref="contactForm"
+          class="contact-form"
+          :model="contactForm"
+          :rules="contactRules"
+          label-width="88px"
+        >
+          <el-row :gutter="12">
+            <el-col :xs="24" :sm="12">
+              <el-form-item label="联系人姓名" prop="name">
+                <el-input v-model.trim="contactForm.name" maxlength="64" placeholder="请输入联系人姓名" />
+              </el-form-item>
+            </el-col>
+            <el-col :xs="24" :sm="12">
+              <el-form-item label="职务" prop="title">
+                <el-input v-model.trim="contactForm.title" maxlength="64" placeholder="请输入职务" />
+              </el-form-item>
+            </el-col>
+            <el-col :xs="24" :sm="12">
+              <el-form-item label="电话" prop="phone">
+                <el-input v-model.trim="contactForm.phone" maxlength="32" placeholder="请输入电话" />
+              </el-form-item>
+            </el-col>
+            <el-col :xs="24" :sm="12">
+              <el-form-item label="邮箱" prop="email">
+                <el-input v-model.trim="contactForm.email" maxlength="128" placeholder="请输入邮箱" />
+              </el-form-item>
+            </el-col>
+            <el-col :xs="24" :sm="12">
+              <el-form-item label="主要联系人" prop="primaryContact">
+                <el-checkbox v-model="contactForm.primaryContact">设为主要联系人</el-checkbox>
+              </el-form-item>
+            </el-col>
+          </el-row>
+          <div class="contact-actions">
+            <el-button type="primary" :loading="savingContact" @click="saveContact">新增联系人</el-button>
+          </div>
+        </el-form>
+      </div>
     </el-dialog>
   </section>
 </template>
 
 <script>
 import {
+  createTenantCustomerContact,
   createTenantCustomer,
   exportTenantCustomers,
+  fetchTenantCustomerContacts,
   fetchTenantCustomerDetail,
   fetchTenantCustomersPage,
   updateTenantCustomer
@@ -100,16 +157,29 @@ export default {
       customerDialogVisible: false,
       detailDialogVisible: false,
       savingCustomer: false,
+      contactsLoading: false,
+      savingContact: false,
       editingCustomerId: null,
       customerDetail: null,
+      customerContacts: [],
       customerForm: {
         name: '',
         contactName: '',
         ownerUserId: null
       },
+      contactForm: {
+        name: '',
+        title: '',
+        phone: '',
+        email: '',
+        primaryContact: false
+      },
       customerRules: {
         name: [{ required: true, message: '请输入客户名称', trigger: 'blur' }],
         ownerUserId: [{ required: true, message: '请输入负责人ID', trigger: 'change' }]
+      },
+      contactRules: {
+        name: [{ required: true, message: '请输入联系人姓名', trigger: 'blur' }]
       }
     }
   },
@@ -220,11 +290,68 @@ export default {
         this.savingCustomer = false
       }
     },
-    // 读取当前租户客户详情，确认详情页展示后端返回的联系人字段。
+    // 读取当前租户客户详情，并在详情弹窗内同步加载独立联系人列表。
     async showCustomerDetail(customer) {
-      const response = await fetchTenantCustomerDetail(customer.id)
-      this.customerDetail = response.data.data
-      this.detailDialogVisible = true
+      try {
+        const response = await fetchTenantCustomerDetail(customer.id)
+        this.customerDetail = response.data.data
+        this.customerContacts = []
+        this.resetContactForm()
+        this.detailDialogVisible = true
+        await this.loadCustomerContacts()
+      } catch (error) {
+        this.$message.error('客户详情加载失败')
+      }
+    },
+    // 加载当前客户联系人列表，客户归属和租户隔离由后端按登录态校验。
+    async loadCustomerContacts() {
+      if (!this.customerDetail || !this.customerDetail.id) {
+        return
+      }
+      this.contactsLoading = true
+      try {
+        const response = await fetchTenantCustomerContacts(this.customerDetail.id)
+        this.customerContacts = response.data.data || []
+      } catch (error) {
+        this.customerContacts = []
+        this.$message.error('联系人列表加载失败')
+      } finally {
+        this.contactsLoading = false
+      }
+    },
+    // 重置联系人表单，避免切换客户详情时沿用上一位客户的联系人输入。
+    resetContactForm() {
+      this.contactForm = {
+        name: '',
+        title: '',
+        phone: '',
+        email: '',
+        primaryContact: false
+      }
+      this.$nextTick(() => {
+        if (this.$refs.contactForm) {
+          this.$refs.contactForm.clearValidate()
+        }
+      })
+    },
+    // 新增当前客户联系人，姓名必填，其余字段按用户填写可选提交。
+    async saveContact() {
+      if (!this.customerDetail || !this.customerDetail.id) {
+        this.$message.error('请先选择客户')
+        return
+      }
+      await this.$refs.contactForm.validate()
+      this.savingContact = true
+      try {
+        await createTenantCustomerContact(this.customerDetail.id, this.contactForm)
+        this.$message.success('联系人已新增')
+        this.resetContactForm()
+        await this.loadCustomerContacts()
+      } catch (error) {
+        this.$message.error('联系人新增失败')
+      } finally {
+        this.savingContact = false
+      }
     },
     // 切换页码时重新读取当前租户范围内的客户数据。
     async handlePageChange(page) {
@@ -264,6 +391,30 @@ export default {
 
 .el-input-number {
   width: 100%;
+}
+
+.contact-panel {
+  margin-top: 18px;
+}
+
+.panel-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  font-weight: 600;
+  color: #1f2d3d;
+}
+
+.contact-form {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid #ebeef5;
+}
+
+.contact-actions {
+  display: flex;
+  justify-content: flex-end;
 }
 
 @media (max-width: 720px) {

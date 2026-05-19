@@ -100,6 +100,14 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 查询平台 RBAC 权限字典，前端授权页以服务端启用权限作为可勾选全集。
+     */
+    @GetMapping("/rbac/permissions")
+    public ApiResponse<List<Map<String, Object>>> rbacPermissions() {
+        return ApiResponse.success(rbacPermissionService.permissionDictionary());
+    }
+
+    /**
      * 更新指定角色的权限编码集合，操作者来自服务端登录态，成功后写入平台审计日志。
      */
     @PutMapping("/rbac/roles/{roleCode}/permissions")
@@ -128,6 +136,16 @@ public class PlatformConsoleController {
                                                              @PathVariable Long userId,
                                                              @RequestBody Map<String, Object> body) {
         return ApiResponse.success(queryService.updatePlatformUserStatus(CurrentUser.userId(authentication), userId, body));
+    }
+
+    /**
+     * 平台重置用户密码，新密码只用于本次写入 BCrypt 摘要，不回传给前端。
+     */
+    @PatchMapping("/users/{userId}/password")
+    public ApiResponse<Map<String, Object>> resetUserPassword(Authentication authentication,
+                                                              @PathVariable Long userId,
+                                                              @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.resetPlatformUserPassword(CurrentUser.userId(authentication), userId, body));
     }
 
     /**
