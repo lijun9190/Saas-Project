@@ -316,6 +316,29 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询客户联系人列表，租户编号来自登录态，客户归属由服务层按当前租户校验。
+     */
+    @GetMapping("/crm/customers/{customerId}/contacts")
+    public ApiResponse<List<Map<String, Object>>> customerContacts(Authentication authentication,
+                                                                   @PathVariable Long customerId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(queryService.tenantCustomerContacts(context.getTenantId(), customerId));
+    }
+
+    /**
+     * 新增客户联系人，客户必须属于当前租户，前端传入的 tenantId 或 customerId 不参与归属判断。
+     */
+    @PostMapping("/crm/customers/{customerId}/contacts")
+    public ApiResponse<Map<String, Object>> createCustomerContact(Authentication authentication,
+                                                                  @PathVariable Long customerId,
+                                                                  @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(queryService.createTenantCustomerContact(context.getTenantId(),
+                context.getUserId(), customerId, body));
+    }
+
+    /**
      * 直接新增客户，租户编号来自登录态，并由服务层完成容量和负责人归属校验。
      */
     @PostMapping("/crm/customers")

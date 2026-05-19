@@ -47,6 +47,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -1303,6 +1304,41 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台登录日志在当前筛选窗口很窄时，仍会按最近固定观察窗口统计同 IP 失败频率。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldElevateRiskByRecentFailuresOutsideCurrentFilterWindow() {
+        LoginLogMapper loginLogMapper = mock(LoginLogMapper.class);
+        LoginLog currentLog = new LoginLog(99L, 10L, "r***@example.com", "tenant",
+                "failed", "账号或密码错误", "10.0.0.9", "Mozilla/5.0");
+        ReflectionTestUtils.setField(currentLog, "createdAt", LocalDateTime.of(2026, 5, 18, 10, 30));
+        when(loginLogMapper.selectList(any(QueryWrapper.class))).thenReturn(
+                Arrays.asList(currentLog),
+                Arrays.asList(
+                        currentLog,
+                        new LoginLog(99L, 10L, "r***@example.com", "tenant", "failed",
+                                "账号或密码错误", "10.0.0.9", "Mozilla/5.0"),
+                        new LoginLog(99L, 10L, "r***@example.com", "tenant", "failed",
+                                "账号或密码错误", "10.0.0.9", "Mozilla/5.0")
+                )
+        );
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "loginLogMapper", loginLogMapper);
+
+        List<Map<String, Object>> logs = service.loginLogs("failed", "tenant",
+                "2026-05-18 10:00:00", "2026-05-18 11:00:00");
+
+        assertEquals(1, logs.size());
+        assertEquals("high", logs.get(0).get("riskLevel"));
+        assertEquals(3, logs.get(0).get("ipFailureCount"));
+        assertEquals("同一 IP 近期失败 3 次", logs.get(0).get("riskReason"));
+    }
+
+    /**
      * 验证平台登录日志导出复用筛选和风险字段，且只输出脱敏账号等审计信息。
      */
     @Test
@@ -1350,8 +1386,8 @@ class SaasConsoleQueryServiceTest {
         service.loginLogs("success", "tenant", "2026-05-18 00:00:00", "2026-05-18 23:59:59");
 
         ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
-        verify(loginLogMapper).selectList(queryCaptor.capture());
-        String sqlSegment = queryCaptor.getValue().getSqlSegment();
+        verify(loginLogMapper, times(2)).selectList(queryCaptor.capture());
+        String sqlSegment = queryCaptor.getAllValues().get(0).getSqlSegment();
         assertTrue(sqlSegment.contains("login_result"));
         assertTrue(sqlSegment.contains("user_type"));
         assertTrue(sqlSegment.contains("created_at"));

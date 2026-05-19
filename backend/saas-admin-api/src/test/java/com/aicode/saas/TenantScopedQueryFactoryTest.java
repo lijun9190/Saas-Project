@@ -1,6 +1,7 @@
 package com.aicode.saas;
 
 import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
 import com.aicode.saas.module.billing.model.Order;
@@ -48,6 +49,21 @@ class TenantScopedQueryFactoryTest {
         assertTrue(query.getParamNameValuePairs().containsValue(88L));
         assertTrue(query.getParamNameValuePairs().values().stream()
                 .anyMatch(value -> String.valueOf(value).contains("未来")));
+    }
+
+    /**
+     * 验证联系人查询会同时绑定当前租户和客户编号，避免同编号客户跨租户串读联系人。
+     */
+    @Test
+    void shouldCreateTenantScopedContactQuery() {
+        QueryWrapper<Contact> query = TenantScopedQueryFactory.forTenant(88L)
+                .contactQuery(901L);
+
+        String sqlSegment = query.getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("customer_id"));
+        assertTrue(query.getParamNameValuePairs().containsValue(88L));
+        assertTrue(query.getParamNameValuePairs().containsValue(901L));
     }
 
     /**

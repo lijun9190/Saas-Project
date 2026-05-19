@@ -1,6 +1,7 @@
 package com.aicode.saas.service;
 
 import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
 import com.aicode.saas.module.billing.model.Order;
@@ -43,6 +44,15 @@ public class TenantScopedQueryFactory {
      */
     public QueryWrapper<Customer> customerQuery() {
         return new QueryWrapper<Customer>().eq("tenant_id", tenantId);
+    }
+
+    /**
+     * 创建联系人查询条件，同时绑定当前租户和客户编号，避免客户联系人跨租户串读。
+     */
+    public QueryWrapper<Contact> contactQuery(Long customerId) {
+        return new QueryWrapper<Contact>()
+                .eq("tenant_id", tenantId)
+                .eq("customer_id", customerId);
     }
 
     /**

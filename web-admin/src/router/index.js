@@ -12,6 +12,7 @@ import PlatformTenants from '../views/PlatformTenants.vue'
 import PlatformUsers from '../views/PlatformUsers.vue'
 import PlatformOrders from '../views/PlatformOrders.vue'
 import PlatformPlans from '../views/PlatformPlans.vue'
+import PlatformRolePermissions from '../views/PlatformRolePermissions.vue'
 import PlatformAuditLogs from '../views/PlatformAuditLogs.vue'
 import PlatformLoginLogs from '../views/PlatformLoginLogs.vue'
 
@@ -30,6 +31,7 @@ const router = new Router({
     { path: '/platform/dashboard', component: PlatformDashboard, meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/tenants', component: PlatformTenants, meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/users', component: PlatformUsers, meta: { requiresAuth: true, space: 'platform' } },
+    { path: '/platform/rbac/roles', component: PlatformRolePermissions, meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/orders', component: PlatformOrders, meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/plans', component: PlatformPlans, meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/audit-logs', component: PlatformAuditLogs, meta: { requiresAuth: true, space: 'platform' } },

@@ -91,6 +91,24 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证 CRM 独立联系人表包含租户和客户边界字段，联系人读写必须能按租户隔离。
+     */
+    @Test
+    void shouldPersistCrmContactTableWithTenantBoundary() throws IOException {
+        String contactDefinition = tableDefinition("crm_contact", "CRM联系人表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(contactDefinition)
+                .find());
+        assertTrue(Pattern.compile("customer_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'客户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(contactDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_customer\\s+\\(tenant_id,\\s*customer_id\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(contactDefinition)
+                .find());
+    }
+
+    /**
      * 验证 RBAC 基础表存在角色、权限和角色权限关系，支持后续菜单与按钮权限落库。
      */
     @Test

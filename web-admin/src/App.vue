@@ -37,6 +37,7 @@ export default {
           { path: '/platform/dashboard', label: '平台概览' },
           { path: '/platform/tenants', label: '租户管理' },
           { path: '/platform/users', label: '用户管理' },
+          { path: '/platform/rbac/roles', label: '角色权限' },
           { path: '/platform/orders', label: '订单管理' },
           { path: '/platform/plans', label: '套餐配置' },
           { path: '/platform/audit-logs', label: '审计日志' },

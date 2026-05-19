@@ -45,6 +45,16 @@ export function updatePlatformUsersStatus(data) {
   return request.patch('/api/platform/users/status', data)
 }
 
+// 查询平台 RBAC 角色权限摘要。
+export function fetchPlatformRbacRoles(params = {}) {
+  return request.get('/api/platform/rbac/roles', { params })
+}
+
+// 更新指定角色的权限集合，后端会校验角色、权限并写入审计日志。
+export function updatePlatformRolePermissions(roleCode, data) {
+  return request.put(`/api/platform/rbac/roles/${encodeURIComponent(roleCode)}/permissions`, data)
+}
+
 // 查询平台订单列表。
 export function fetchPlatformOrders(params = {}) {
   return request.get('/api/platform/orders', { params })

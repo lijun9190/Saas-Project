@@ -13,9 +13,11 @@ import com.aicode.saas.module.billing.model.PaymentCallbackRecord;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
+import com.aicode.saas.module.crm.mapper.ContactMapper;
 import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
 import com.aicode.saas.module.rbac.mapper.PermissionMapper;
@@ -109,6 +111,9 @@ class SaasApiSecurityTest {
 
     @MockBean
     private CustomerMapper customerMapper;
+
+    @MockBean
+    private ContactMapper contactMapper;
 
     @MockBean
     private TenantMapper tenantMapper;
@@ -1881,6 +1886,86 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.ownerUserId").value(1))
                 .andExpect(jsonPath("$.data.sourceLeadId").value(301))
                 .andExpect(jsonPath("$.data.contactName").value("陈总"));
+    }
+
+    /**
+     * 验证联系人列表只按当前登录租户和当前客户读取，前端伪造 tenantId 不能切换范围。
+     */
+    @Test
+    void shouldLoadCustomerContactsWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "真实客户", 1L, 301L, "陈总"));
+        when(contactMapper.selectList(argThat(wrapper -> {
+            String sqlSegment = ((QueryWrapper<Contact>) wrapper).getSqlSegment();
+            return sqlSegment.contains("tenant_id") && sqlSegment.contains("customer_id");
+        }))).thenReturn(Arrays.asList(
+                new Contact(3011L, 1L, 901L, "陈总", "CEO", "13800000000", "chen@example.com", true)
+        ));
+
+        mockMvc.perform(get("/api/tenant/crm/customers/901/contacts")
+                        .param("tenantId", "999")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[0].id").value(3011))
+                .andExpect(jsonPath("$.data[0].tenantId").value(1))
+                .andExpect(jsonPath("$.data[0].customerId").value(901))
+                .andExpect(jsonPath("$.data[0].name").value("陈总"))
+                .andExpect(jsonPath("$.data[0].title").value("CEO"))
+                .andExpect(jsonPath("$.data[0].phone").value("13800000000"))
+                .andExpect(jsonPath("$.data[0].email").value("chen@example.com"))
+                .andExpect(jsonPath("$.data[0].primary").value(true));
+    }
+
+    /**
+     * 验证新增联系人时租户编号来自登录态，且客户必须先在当前租户边界内校验通过。
+     */
+    @Test
+    void shouldCreateCustomerContactWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "真实客户", 1L, 301L, "陈总"));
+        doAnswer(invocation -> {
+            Contact contact = invocation.getArgument(0);
+            ReflectionTestUtils.setField(contact, "id", 3012L);
+            return 1;
+        }).when(contactMapper).insert(any(Contact.class));
+
+        mockMvc.perform(post("/api/tenant/crm/customers/901/contacts")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"customerId\":777,\"name\":\"李总\",\"title\":\"采购负责人\",\"phone\":\"13900000000\",\"email\":\"li@example.com\",\"primary\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.id").value(3012))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.customerId").value(901))
+                .andExpect(jsonPath("$.data.name").value("李总"))
+                .andExpect(jsonPath("$.data.primary").value(true));
+
+        org.mockito.ArgumentCaptor<Contact> contactCaptor = org.mockito.ArgumentCaptor.forClass(Contact.class);
+        verify(contactMapper).insert(contactCaptor.capture());
+        Contact insertedContact = contactCaptor.getValue();
+        Assertions.assertEquals(1L, insertedContact.getTenantId());
+        Assertions.assertEquals(901L, insertedContact.getCustomerId());
+        Assertions.assertEquals("李总", insertedContact.getName());
+    }
+
+    /**
+     * 验证客户不属于当前登录租户时不会新增联系人，避免租户 A 给租户 B 客户写入联系人。
+     */
+    @Test
+    void shouldRejectCreatingContactForCustomerOutsideCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(customerMapper.selectOne(any())).thenReturn(null);
+
+        mockMvc.perform(post("/api/tenant/crm/customers/902/contacts")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"name\":\"越权联系人\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+
+        verify(contactMapper, never()).insert(any(Contact.class));
     }
 
     /**
