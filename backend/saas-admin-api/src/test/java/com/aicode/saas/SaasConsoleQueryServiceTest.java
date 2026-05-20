@@ -2642,14 +2642,15 @@ class SaasConsoleQueryServiceTest {
         Tenant activeTenant = new Tenant(88L, "真实企业");
         Tenant inactiveTenant = new Tenant(89L, "停用企业");
         inactiveTenant.changeStatus("inactive");
-        Order paidBasicOrder = new Order(701L, 88L, "SO-PAID-701", "basic", "wechat", 9900);
+        Order paidBasicOrder = new Order(701L, 88L, "SO-PAID-701", "basic", "renewal", "wechat", 9900);
         paidBasicOrder.markPaid("wx-paid-701");
         Order paidProOrder = new Order(702L, 89L, "SO-PAID-702", "professional", "alipay", 29900);
         paidProOrder.markPaid("ali-paid-702");
-        Order failedOrder = new Order(703L, 88L, "SO-FAIL-703", "basic", "wechat", 9900);
+        Order failedOrder = new Order(703L, 88L, "SO-FAIL-703", "basic", "renewal", "wechat", 9900);
         failedOrder.markFailed("wx-fail-703", "余额不足");
         LocalDateTime todayNoon = LocalDateTime.now().withHour(12).withMinute(0).withSecond(0).withNano(0);
-        ReflectionTestUtils.setField(paidBasicOrder, "paidAt", todayNoon.minusDays(1));
+        ReflectionTestUtils.setField(paidBasicOrder, "paidAt", null);
+        ReflectionTestUtils.setField(paidBasicOrder, "createdAt", todayNoon.minusDays(1));
         ReflectionTestUtils.setField(paidProOrder, "paidAt", null);
         ReflectionTestUtils.setField(paidProOrder, "createdAt", todayNoon.minusDays(2));
         ReflectionTestUtils.setField(failedOrder, "createdAt", todayNoon.minusDays(1));
@@ -2680,6 +2681,10 @@ class SaasConsoleQueryServiceTest {
         assertEquals(19900L, overview.get("averagePaidOrderAmountCent"));
         assertEquals(2L, overview.get("recent7PaidTenantCount"));
         assertEquals(100L, overview.get("recent7PaidTenantRate"));
+        assertEquals(1L, overview.get("recent7RenewalOrderCount"));
+        assertEquals(9900L, overview.get("recent7RenewalAmountCent"));
+        assertEquals(1L, overview.get("recent7RenewalTenantCount"));
+        assertEquals(50L, overview.get("recent7RenewalOrderRate"));
         assertEquals(20L, overview.get("customerUsage"));
         assertEquals(21L, overview.get("leadCount"));
         List<Map<String, Object>> revenueByChannel = (List<Map<String, Object>>) overview.get("revenueByChannel");
@@ -2725,11 +2730,11 @@ class SaasConsoleQueryServiceTest {
         PlatformMetricsQueryService metricsQueryService = new PlatformMetricsQueryService(
                 missingProvider(), missingProvider(), missingProvider(), missingProvider());
         List<Map<String, Object>> fallbackOrders = Arrays.asList(
-                map("tenantId", 88L, "status", "paid", "channel", "wechat", "planCode", "basic",
+                map("tenantId", 88L, "status", "paid", "orderType", "renewal", "channel", "wechat", "planCode", "basic",
                         "amountCent", 9900, "paidAt", LocalDateTime.now().minusDays(1)),
-                map("tenantId", 88L, "status", "paid", "channel", "wechat", "planCode", "professional",
+                map("tenantId", 88L, "status", "paid", "orderType", "purchase", "channel", "wechat", "planCode", "professional",
                         "amountCent", 29900, "paidAt", LocalDateTime.now().minusDays(2)),
-                map("tenantId", 89L, "status", "pending", "channel", "alipay", "planCode", "professional",
+                map("tenantId", 89L, "status", "pending", "orderType", "renewal", "channel", "alipay", "planCode", "professional",
                         "amountCent", 29900, "createdAt", LocalDateTime.now().minusDays(1))
         );
 
@@ -2747,6 +2752,10 @@ class SaasConsoleQueryServiceTest {
         assertEquals(19900L, overview.get("averagePaidOrderAmountCent"));
         assertEquals(1L, overview.get("recent7PaidTenantCount"));
         assertEquals(50L, overview.get("recent7PaidTenantRate"));
+        assertEquals(1L, overview.get("recent7RenewalOrderCount"));
+        assertEquals(9900L, overview.get("recent7RenewalAmountCent"));
+        assertEquals(1L, overview.get("recent7RenewalTenantCount"));
+        assertEquals(50L, overview.get("recent7RenewalOrderRate"));
         List<Map<String, Object>> revenueByPlan = (List<Map<String, Object>>) overview.get("revenueByPlan");
         assertNotNull(revenueByPlan);
         assertEquals(2, revenueByPlan.size());

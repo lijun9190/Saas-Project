@@ -69,3 +69,16 @@ test('平台概览页面展示最近 7 天付费租户指标', () => {
   assert(source.includes('最近 7 天付费租户'))
   assert(source.includes('最近 7 天付费租户占比'))
 })
+
+test('平台概览页面展示最近 7 天续费转化指标', () => {
+  const source = readProjectFile('src/views/PlatformDashboard.vue')
+
+  assert(source.includes('recent7RenewalOrderCount'))
+  assert(source.includes('recent7RenewalAmountCent'))
+  assert(source.includes('recent7RenewalTenantCount'))
+  assert(source.includes('recent7RenewalOrderRate'))
+  assert(source.includes('最近 7 天续费订单'))
+  assert(source.includes('最近 7 天续费收入'))
+  assert(source.includes('最近 7 天续费租户'))
+  assert(source.includes('最近 7 天续费订单占比'))
+})
