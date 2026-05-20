@@ -1,6 +1,7 @@
 package com.aicode.saas;
 
 import com.aicode.saas.service.PlanEntitlementService;
+import com.aicode.saas.service.SubscriptionExpiryJobMonitor;
 import com.aicode.saas.service.SubscriptionExpiryScheduler;
 import org.junit.jupiter.api.Test;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -10,6 +11,7 @@ import java.lang.reflect.Method;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
 
 /**
@@ -44,10 +46,35 @@ class SubscriptionExpirySchedulerTest {
     @Test
     void shouldDelegateExpiredSubscriptionDowngradeToEntitlementService() {
         PlanEntitlementService entitlementService = mock(PlanEntitlementService.class);
-        SubscriptionExpiryScheduler scheduler = new SubscriptionExpiryScheduler(entitlementService);
+        SubscriptionExpiryJobMonitor jobMonitor = new SubscriptionExpiryJobMonitor();
+        when(entitlementService.downgradeExpiredSubscriptionsWithSummary())
+                .thenReturn(new PlanEntitlementService.SubscriptionDowngradeSummary(2, 2, 1, 0, 1));
+        SubscriptionExpiryScheduler scheduler = new SubscriptionExpiryScheduler(entitlementService, jobMonitor);
 
         scheduler.downgradeExpiredSubscriptions();
 
         verify(entitlementService).downgradeExpiredSubscriptionsWithSummary();
+        assertTrue("SUCCESS".equals(jobMonitor.getLastRun().getStatus()));
+    }
+
+    /**
+     * 验证自动调度失败会进入观测快照，避免真实定时任务失败后只能依赖日志排查。
+     */
+    @Test
+    void shouldRecordFailureSnapshotWhenScheduledDowngradeFails() {
+        PlanEntitlementService entitlementService = mock(PlanEntitlementService.class);
+        SubscriptionExpiryJobMonitor jobMonitor = new SubscriptionExpiryJobMonitor();
+        when(entitlementService.downgradeExpiredSubscriptionsWithSummary())
+                .thenThrow(new IllegalStateException("database unavailable password=secret"));
+        SubscriptionExpiryScheduler scheduler = new SubscriptionExpiryScheduler(entitlementService, jobMonitor);
+
+        try {
+            scheduler.downgradeExpiredSubscriptions();
+        } catch (IllegalStateException ignored) {
+            // 调度层记录失败快照后继续抛出异常，便于外层调度日志保留失败信号。
+        }
+
+        assertTrue("FAILED".equals(jobMonitor.getLastRun().getStatus()));
+        assertTrue(!jobMonitor.getLastRun().getErrorSummary().contains("secret"));
     }
 }
