@@ -1226,6 +1226,49 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台运营可触发订阅到期降级调度入口，并返回批处理统计；普通租户用户仍被平台权限拦截。
+     */
+    @Test
+    void shouldAllowPlatformUserToTriggerExpiredSubscriptionDowngradeScheduler() throws Exception {
+        String tenantToken = login("tenant-admin@example.com");
+        String platformToken = login("platform-admin@example.com");
+        Subscription expiredPaid = new Subscription(701L, 88L, "basic", "payment");
+        ReflectionTestUtils.setField(expiredPaid, "expiresAt", LocalDateTime.now().minusDays(2));
+        Subscription expiredFree = new Subscription(702L, 99L, "free", "system_default");
+        ReflectionTestUtils.setField(expiredFree, "expiresAt", LocalDateTime.now().minusDays(1));
+        Subscription validPaid = new Subscription(703L, 100L, "professional", "payment");
+        ReflectionTestUtils.setField(validPaid, "expiresAt", LocalDateTime.now().plusDays(5));
+        when(subscriptionMapper.selectList(any())).thenReturn(Arrays.asList(expiredPaid, expiredFree, validPaid));
+
+        mockMvc.perform(post("/api/platform/subscription-expiries/downgrade-expired")
+                        .header("Authorization", "Bearer " + tenantToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/platform/subscription-expiries/downgrade-expired")
+                        .header("Authorization", "Bearer " + platformToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.processedCount").value(2))
+                .andExpect(jsonPath("$.data.downgradedCount").value(1))
+                .andExpect(jsonPath("$.data.repairedCount").value(1))
+                .andExpect(jsonPath("$.data.skippedCount").value(1));
+
+        verify(subscriptionMapper).updateById(expiredPaid);
+        verify(subscriptionMapper).updateById(expiredFree);
+        verify(subscriptionMapper, never()).updateById(validPaid);
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertNull(auditLog.getTenantId());
+        Assertions.assertEquals(2L, auditLog.getActorUserId());
+        Assertions.assertEquals("subscription.expired_downgrade_triggered", auditLog.getAction());
+        Assertions.assertTrue(auditLog.getDetail().contains("降级=1"));
+        Assertions.assertFalse(auditLog.getDetail().toLowerCase().contains("token"));
+        Assertions.assertFalse(auditLog.getDetail().contains("密码"));
+    }
+
+    /**
      * 验证平台记录订阅到期提醒会写入审计，普通租户账号仍不能访问平台接口。
      */
     @Test

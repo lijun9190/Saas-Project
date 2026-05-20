@@ -119,21 +119,36 @@ public class PlanEntitlementService {
      * 降级已过期的 active 付费订阅，供后续定时任务或平台批处理入口调用。
      */
     public int downgradeExpiredSubscriptions() {
+        return downgradeExpiredSubscriptionsWithSummary().getDowngradedCount();
+    }
+
+    /**
+     * 批量处理已过期订阅并返回运营统计，平台入口和后续定时任务可用该结果做告警与审计。
+     */
+    public SubscriptionDowngradeSummary downgradeExpiredSubscriptionsWithSummary() {
         SubscriptionMapper subscriptionMapper = requireMapper(subscriptionMapperProvider, "订阅查询组件不可用");
         LocalDateTime now = LocalDateTime.now();
         List<Subscription> subscriptions = subscriptionMapper.selectList(new QueryWrapper<Subscription>()
                 .eq("status", "active")
                 .le("expires_at", now));
+        int candidateCount = subscriptions == null ? 0 : subscriptions.size();
+        int processedCount = 0;
         int downgradedCount = 0;
+        int repairedCount = 0;
+        if (subscriptions == null) {
+            return new SubscriptionDowngradeSummary(0, 0, 0, 0, 0);
+        }
         for (Subscription subscription : subscriptions) {
             if (!isOverdueActiveSubscription(subscription, now)) {
                 // Mapper 或测试桩返回非过期数据时再次兜底，避免误降级未到期订阅。
                 continue;
             }
+            processedCount++;
             String previousPlanCode = subscription.getPlanCode();
             if (FREE_PLAN_CODE.equals(previousPlanCode)) {
                 subscription.repairFreeEntitlementAfterExpiry();
                 subscriptionMapper.updateById(subscription);
+                repairedCount++;
                 continue;
             }
             subscription.downgradeToFreeAfterExpiry();
@@ -141,7 +156,8 @@ public class PlanEntitlementService {
             writeSubscriptionDowngradeAudit(subscription.getTenantId(), previousPlanCode);
             downgradedCount++;
         }
-        return downgradedCount;
+        return new SubscriptionDowngradeSummary(candidateCount, processedCount, downgradedCount, repairedCount,
+                candidateCount - processedCount);
     }
 
     /**
@@ -289,5 +305,34 @@ public class PlanEntitlementService {
         public Long getMemberUsage() { return memberUsage; }
         public boolean isExportEnabled() { return exportEnabled; }
         public boolean isAnalyticsEnabled() { return analyticsEnabled; }
+    }
+
+    /**
+     * 订阅到期降级批处理结果，供平台运营和调度任务观察处理规模、实际降级和幂等修复数量。
+     */
+    public static class SubscriptionDowngradeSummary {
+        private final int candidateCount;
+        private final int processedCount;
+        private final int downgradedCount;
+        private final int repairedCount;
+        private final int skippedCount;
+
+        /**
+         * 创建不可变批处理统计，避免控制器直接暴露订阅明细或任何敏感信息。
+         */
+        public SubscriptionDowngradeSummary(int candidateCount, int processedCount, int downgradedCount,
+                                            int repairedCount, int skippedCount) {
+            this.candidateCount = candidateCount;
+            this.processedCount = processedCount;
+            this.downgradedCount = downgradedCount;
+            this.repairedCount = repairedCount;
+            this.skippedCount = skippedCount;
+        }
+
+        public int getCandidateCount() { return candidateCount; }
+        public int getProcessedCount() { return processedCount; }
+        public int getDowngradedCount() { return downgradedCount; }
+        public int getRepairedCount() { return repairedCount; }
+        public int getSkippedCount() { return skippedCount; }
     }
 }
