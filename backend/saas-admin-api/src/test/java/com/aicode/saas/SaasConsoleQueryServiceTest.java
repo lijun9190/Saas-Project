@@ -26,6 +26,8 @@ import com.aicode.saas.security.SecurityUsers;
 import com.aicode.saas.service.PlatformMetricsQueryService;
 import com.aicode.saas.service.PlanEntitlementService;
 import com.aicode.saas.service.SaasConsoleQueryService;
+import com.aicode.saas.service.SubscriptionExpiryJobMonitor;
+import com.aicode.saas.service.SubscriptionExpiryJobRun;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.mockito.ArgumentCaptor;
@@ -43,6 +45,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -3546,6 +3549,37 @@ class SaasConsoleQueryServiceTest {
 
         assertEquals("企业名称不能为空", exception.getMessage());
         verify(tenantMapper, never()).updateById(any(Tenant.class));
+    }
+
+    /**
+     * 验证平台手动触发降级失败时会写入最近一次失败快照，便于内测排查真实执行结果。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRecordSubscriptionDowngradeFailureSnapshotForPlatformTrigger() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanEntitlementService entitlementService = mock(PlanEntitlementService.class);
+        ObjectProvider<PlanEntitlementService> entitlementServiceProvider = mock(ObjectProvider.class);
+        when(entitlementServiceProvider.getIfAvailable()).thenReturn(entitlementService);
+        IllegalStateException error = new IllegalStateException("执行失败 token=abc password=secret");
+        when(entitlementService.downgradeExpiredSubscriptionsWithSummary()).thenThrow(error);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), entitlementServiceProvider);
+        SubscriptionExpiryJobMonitor monitor = new SubscriptionExpiryJobMonitor();
+        ReflectionTestUtils.setField(service, "subscriptionExpiryJobMonitor", monitor);
+
+        IllegalStateException thrown = assertThrows(IllegalStateException.class,
+                () -> service.downgradeExpiredSubscriptionsForPlatform(2L));
+
+        SubscriptionExpiryJobRun lastRun = monitor.getLastRun();
+        assertSame(error, thrown);
+        assertNotNull(lastRun);
+        assertEquals("FAILED", lastRun.getStatus());
+        assertEquals("IllegalStateException", lastRun.getErrorType());
+        assertFalse(lastRun.getErrorSummary().toLowerCase().contains("token"));
+        assertFalse(lastRun.getErrorSummary().toLowerCase().contains("password"));
+        assertFalse(lastRun.getErrorSummary().contains("secret"));
     }
 
     @SuppressWarnings("unchecked")
