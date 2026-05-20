@@ -46,7 +46,7 @@
       </el-table-column>
     </el-table>
 
-    <el-dialog title="租户详情" :visible.sync="detailDialogVisible" width="720px">
+    <el-dialog title="租户详情" :visible.sync="detailDialogVisible" width="720px" @closed="resetTenantDetail">
       <div v-loading="detailLoading">
         <el-descriptions v-if="tenantDetail" :column="2" border size="small">
           <el-descriptions-item label="企业名称">{{ tenantDetail.name }}</el-descriptions-item>
@@ -73,6 +73,23 @@
           <el-table-column prop="amountCent" label="金额（分）" width="100" />
           <el-table-column prop="status" label="状态" width="90" />
           <el-table-column prop="handlingStatus" label="处理状态" width="100" />
+        </el-table>
+
+        <h3 class="detail-title">状态变更历史</h3>
+        <el-table
+          :data="tenantStatusHistory"
+          size="small"
+          v-loading="statusHistoryLoading"
+          empty-text="暂无状态变更记录"
+        >
+          <el-table-column prop="createdAt" label="时间" min-width="150" />
+          <el-table-column prop="actionLabel" label="动作" width="110" />
+          <el-table-column prop="detail" label="原因/详情" min-width="180">
+            <template slot-scope="{ row }">{{ row.detail || '-' }}</template>
+          </el-table-column>
+          <el-table-column prop="actor" label="操作者" min-width="120">
+            <template slot-scope="{ row }">{{ row.actor || '-' }}</template>
+          </el-table-column>
         </el-table>
       </div>
       <span slot="footer">
@@ -118,6 +135,7 @@
 import {
   createPlatformTenant,
   fetchPlatformTenantDetail,
+  fetchPlatformTenantStatusHistory,
   fetchPlatformPlans,
   fetchPlatformTenants,
   manualAdjustTenantSubscription,
@@ -136,6 +154,9 @@ export default {
       detailDialogVisible: false,
       detailLoading: false,
       tenantDetail: null,
+      currentDetailTenantId: null,
+      statusHistoryLoading: false,
+      tenantStatusHistory: [],
       manualDialogVisible: false,
       manualForm: {
         tenantId: null,
@@ -216,15 +237,41 @@ export default {
     },
     // 打开租户详情弹窗，详情数据来自平台真实聚合接口，避免列表字段不足影响运营判断。
     async openTenantDetail(row) {
+      this.resetTenantDetail()
+      const tenantId = row.tenantId
+      this.currentDetailTenantId = tenantId
       this.detailDialogVisible = true
       this.detailLoading = true
-      this.tenantDetail = null
+      this.statusHistoryLoading = true
       try {
-        const response = await fetchPlatformTenantDetail(row.tenantId)
-        this.tenantDetail = response.data.data
+        const [detailResponse] = await Promise.all([
+          fetchPlatformTenantDetail(row.tenantId),
+          this.loadTenantStatusHistory(tenantId)
+        ])
+        if (this.currentDetailTenantId === tenantId) {
+          this.tenantDetail = detailResponse.data.data
+        }
       } finally {
-        this.detailLoading = false
+        if (this.currentDetailTenantId === tenantId) {
+          this.detailLoading = false
+          this.statusHistoryLoading = false
+        }
       }
+    },
+    // 加载租户状态变更历史，只展示后端返回的脱敏审计字段，避免暴露敏感信息。
+    async loadTenantStatusHistory(tenantId) {
+      const response = await fetchPlatformTenantStatusHistory(tenantId)
+      if (this.currentDetailTenantId === tenantId) {
+        this.tenantStatusHistory = response.data.data || []
+      }
+    },
+    // 清理租户详情弹窗状态，避免重新打开时短暂展示上一租户的状态历史。
+    resetTenantDetail() {
+      this.tenantDetail = null
+      this.currentDetailTenantId = null
+      this.tenantStatusHistory = []
+      this.detailLoading = false
+      this.statusHistoryLoading = false
     },
     // 打开手动调整弹窗，操作必须记录原因以便后续审计追踪。
     openManualSubscription(row) {
