@@ -395,6 +395,7 @@
 - 平台概览页面已展示最近 7 天收入趋势基础表格，并保留接口加载态。
 - 平台概览已新增渠道收入分布 `revenueByChannel` 和套餐收入分布 `revenueByPlan`，只统计 paid 订单的金额和订单数，不返回支付流水或失败原因等敏感排障字段。
 - 平台概览已新增支付成功率、异常订单率和平均客单价，帮助运营在首页判断订单转化质量和异常风险。
+- 平台概览已新增停用租户数、活跃租户占比和停用租户占比，基于租户状态计算企业健康度，不触碰订阅到期 worker 和支付排障字段。
 - 平台已支持启用和停用真实租户，并写入 `tenant.status_changed` 平台审计日志。
 - 平台租户启停用已要求填写状态变更原因，原因写入租户表并进入平台审计摘要。
 - 租户企业资料维护成功后会写入 `tenant.profile_updated` 审计日志。
@@ -411,7 +412,7 @@
 
 未完成：
 
-- 平台概览已有独立统计服务、基础 7 天收入趋势、渠道和套餐收入分布、支付成功率、异常订单率和平均客单价，但仍需继续扩展更多时间维度、转化率和留存统计。
+- 平台概览已有独立统计服务、基础 7 天收入趋势、渠道和套餐收入分布、支付成功率、异常订单率、平均客单价和租户启停用占比，但仍需继续扩展更多时间维度、转化率和留存统计。
 - 平台运营操作、失败支付、RBAC 变更尚未全部强制审计，当前已新增租户详情和订单详情查看审计。
 - 登录日志尚未支持地理位置，设备指纹仍是基础摘要策略。
 - 平台运营账号管理已具备操作历史聚合、按动作/时间筛选和导出能力，仍缺少详情页联动和更细账号安全策略。
@@ -421,7 +422,7 @@
 
 - 增加平台操作审计服务或切面，继续覆盖跨租户读取、订单处置和 RBAC 变更。
 - 补充登录日志地理位置、设备指纹策略优化和更细化的异常统计能力。
-- 扩展独立运营统计查询服务，补齐渠道、套餐、转化率等更多时间维度统计、平台账号详情页联动和更多跨租户操作审计覆盖。
+- 扩展独立运营统计查询服务，补齐转化率、留存等更多时间维度统计、平台账号详情页联动和更多跨租户操作审计覆盖。
 
 ## 验证与服务状态
 
@@ -432,7 +433,7 @@
 - 用户已明确说明前后端由用户手动启动，后续默认不主动启动服务。
 - 本轮未启动后端和前端服务，未做真实 MySQL 联调。
 
-## 本轮迭代总结：平台租户状态历史筛选导出并行推进
+## 本轮迭代总结：平台概览租户启停用占比
 
 当前整体完成度：约 87%
 
@@ -441,7 +442,7 @@
    - 下一步：租户用户找回密码、登录日志地理位置、设备指纹策略优化和注册链路真实数据库集成测试。
 
 2. 企业租户：65%
-   - 平台租户详情的状态变更历史已支持状态筛选、时间范围筛选和 CSV 导出，可追踪并留存企业启用、停用和恢复原因。
+   - 本轮复用租户状态字段计算活跃/停用租户占比，未调整租户详情、启停用和状态历史流程。
    - 下一步：停用企业续费/申诉入口、平台处置指引、多企业切换和更完整企业档案字段。
 
 3. 成员与权限：90%
@@ -449,7 +450,7 @@
    - 下一步：继续把按钮级强拦截扩展到后续新增 CRM 协作动作，并补齐数据权限模型、平台账号详情页联动和更细账号安全策略。
 
 4. 多租户数据隔离：68%
-   - 平台租户状态历史筛选和导出会先校验目标租户存在，并按审计详情前缀限定目标企业，避免误展示或导出其他租户状态记录。
+   - 本轮统计为平台侧全局概览指标，未新增租户后台数据读取入口，也未信任前端传入的 `tenantId`。
    - 下一步：覆盖剩余租户查询，增加真实数据库越权测试，评估 MyBatis-Plus 全局租户拦截，并继续补齐跨租户读取审计。
 
 5. 核心 CRM 业务：85%
@@ -465,19 +466,16 @@
    - 下一步：补齐到期任务、升级降级、退款能力和历史订单 `order_type` 回填验证。
 
 8. 运营后台与审计日志：94%
-   - 平台租户状态变更历史列表接口已支持 `status`、`startTime`、`endTime` 筛选，并新增导出接口返回后端脱敏 CSV。
-   - 平台租户详情弹窗已新增状态筛选、时间范围、查询、重置和导出入口，关闭或切换租户时会清理筛选和导出状态。
+   - 平台概览统计服务已新增 `inactiveTenantCount`、`activeTenantRate` 和 `inactiveTenantRate`，按租户状态直接计算，不读取订阅到期任务状态，也不返回支付流水、失败原因、密码或 Token。
+   - 平台概览页面已展示停用租户、活跃租户占比和停用租户占比，并为新字段设置默认值。
    - 下一步：扩展更多时间维度、转化率和留存统计，继续补齐平台操作审计服务或切面，并增加平台账号详情页联动和更多跨租户读取审计。
 
 验证情况：
 
-- 已按多 agent 并行执行：Worker A 负责后端租户状态历史筛选、导出接口、服务层和安全测试；Worker B 负责前端租户详情状态历史筛选、导出入口、API 方法和轻量测试；主线程负责合并、验证、`plan.md` 更新和最终中文提交。
-- 已按 TDD 先观察失败：后端新增筛选和导出测试先因新方法签名和导出方法缺失编译失败；前端新增轻量测试先因缺少 params 透传、导出 API 和筛选控件失败。
-- Worker A 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest,SaasApiSecurityTest" test`，216 个测试通过。
-- Worker B 已执行 `node web-admin\tests\platformTenantStatusHistory.test.js`，5 个测试通过；已补跑 `node web-admin\tests\platformUsersOperationHistory.test.js`，5 个测试通过；在独立 worktree 执行 `npm run build` 因依赖未安装缺少 `vue-cli-service` 未通过。
-- 主线程已重新执行后端定向测试 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest,SaasApiSecurityTest" test`，216 个测试通过。
-- 主线程已执行完整后端测试 `mvn -f backend\pom.xml -pl saas-admin-api test`，288 个测试通过，0 失败。
-- 主线程已执行前端轻量测试 `node web-admin\tests\platformTenantStatusHistory.test.js`，5 个测试通过；`node web-admin\tests\platformUsersOperationHistory.test.js`，5 个测试通过。
-- 主线程已执行前端生产构建 `npm run build`，构建通过；Vue CLI 仍提示 vendor 包体积超过建议阈值，未影响构建结果。
-- 本轮未执行 `DROP DATABASE`、`DROP TABLE`、`TRUNCATE` 或任何真实数据库清空操作；未做真实 MySQL 联调，仍待用户提供真实数据库环境验证租户状态历史筛选、导出、审计详情前缀匹配和查询性能表现。
+- 已按 TDD 先观察失败：后端新增租户启停用占比断言先因 `inactiveTenantCount` 等字段缺失失败；前端新增轻量测试先因页面缺少新字段失败。
+- 已执行后端定向测试 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldAggregatePlatformOverviewRevenueAndUsageFromMappers" test`，1 个测试通过。
+- 已执行后端相关测试类 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest" test`，85 个测试通过。
+- 已执行前端轻量测试 `node web-admin\tests\platformDashboard.test.js`，4 个测试通过。
+- 已尝试执行前端生产构建 `npm run build`，未通过，原因是当前 worktree 缺少 `vue-cli-service`，依赖未安装或 `node_modules` 不完整。
+- 本轮未执行 `DROP DATABASE`、`DROP TABLE`、`TRUNCATE` 或任何真实数据库清空操作；未做真实 MySQL 联调，仍待用户提供真实数据库环境验证平台概览租户状态占比统计。
 - 本轮按项目规则未启动或重启后端、前端服务。
