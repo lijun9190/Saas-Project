@@ -30,7 +30,7 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
     }
 
     /**
-     * 配置无状态 API 安全策略，平台后台必须具备平台角色。
+     * 配置无状态 API 安全策略，租户后台和平台后台都先在安全链校验各自角色边界。
      */
     @Override
     protected void configure(HttpSecurity http) throws Exception {
@@ -43,6 +43,7 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
                 .antMatchers("/api/auth/login", "/api/auth/register", "/api/auth/password/forgot").permitAll()
                 .antMatchers("/api/auth/logout", "/api/auth/me").authenticated()
                 .antMatchers("/api/platform/**").hasRole("PLATFORM")
+                .antMatchers("/api/tenant/**").hasRole("TENANT")
                 .anyRequest().authenticated()
                 .and()
                 .exceptionHandling()

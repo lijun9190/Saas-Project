@@ -11,6 +11,8 @@ import com.aicode.saas.service.TenantScopedQueryFactory;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -127,5 +129,23 @@ class TenantScopedQueryFactoryTest {
         assertTrue(sqlSegment.contains("status"));
         assertTrue(query.getParamNameValuePairs().containsValue(88L));
         assertTrue(query.getParamNameValuePairs().containsValue("active"));
+    }
+
+    /**
+     * 验证租户编号必须以精确等值参数绑定，避免后续查询改成字符串包含或模糊匹配导致 88 误命中 889。
+     */
+    @Test
+    void shouldBindTenantIdWithExactEqualityInsteadOfStringMatching() {
+        QueryWrapper<Customer> query = TenantScopedQueryFactory.forTenant(88L)
+                .customerQuery()
+                .like("name", "tenantId=889 客户");
+
+        String sqlSegment = query.getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id ="));
+        assertFalse(sqlSegment.contains("tenant_id LIKE"));
+        assertEquals(1, query.getParamNameValuePairs().values().stream()
+                .filter(value -> Long.valueOf(88L).equals(value))
+                .count());
+        assertFalse(query.getParamNameValuePairs().containsValue(889L));
     }
 }
