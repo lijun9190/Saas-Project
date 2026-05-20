@@ -58,6 +58,9 @@ public class PlatformMetricsQueryService {
         return row(
                 "tenantCount", tenantRows.size(),
                 "activeTenantCount", countTenantsByStatus(tenantRows, "active"),
+                "inactiveTenantCount", countTenantsByStatus(tenantRows, "inactive"),
+                "activeTenantRate", ratePercent(countTenantsByStatus(tenantRows, "active"), tenantRows.size()),
+                "inactiveTenantRate", ratePercent(countTenantsByStatus(tenantRows, "inactive"), tenantRows.size()),
                 "paidOrderCount", countOrdersByStatus(orderRows, "paid"),
                 "pendingOrderCount", countOrdersByStatus(orderRows, "pending"),
                 "failedOrderCount", countOrdersByStatus(orderRows, "failed"),

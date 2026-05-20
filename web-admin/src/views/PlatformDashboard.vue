@@ -9,6 +9,9 @@
     <div class="metric-grid">
       <div class="metric"><span>租户数</span><strong>{{ overview.tenantCount }}</strong></div>
       <div class="metric"><span>活跃租户</span><strong>{{ overview.activeTenantCount }}</strong></div>
+      <div class="metric"><span>停用租户</span><strong>{{ overview.inactiveTenantCount }}</strong></div>
+      <div class="metric"><span>活跃租户占比</span><strong>{{ overview.activeTenantRate }}%</strong></div>
+      <div class="metric"><span>停用租户占比</span><strong>{{ overview.inactiveTenantRate }}%</strong></div>
       <div class="metric"><span>付费订单</span><strong>{{ overview.paidOrderCount }}</strong></div>
       <div class="metric"><span>待处理订单</span><strong>{{ overview.pendingOrderCount }}</strong></div>
       <div class="metric"><span>异常订单</span><strong>{{ overview.failedOrderCount }}</strong></div>
@@ -63,6 +66,9 @@ export default {
       overview: {
         tenantCount: 0,
         activeTenantCount: 0,
+        inactiveTenantCount: 0,
+        activeTenantRate: 0,
+        inactiveTenantRate: 0,
         paidOrderCount: 0,
         pendingOrderCount: 0,
         failedOrderCount: 0,

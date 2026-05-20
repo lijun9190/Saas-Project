@@ -2286,6 +2286,9 @@ class SaasConsoleQueryServiceTest {
 
         assertEquals(2, overview.get("tenantCount"));
         assertEquals(1L, overview.get("activeTenantCount"));
+        assertEquals(1L, overview.get("inactiveTenantCount"));
+        assertEquals(50L, overview.get("activeTenantRate"));
+        assertEquals(50L, overview.get("inactiveTenantRate"));
         assertEquals(2L, overview.get("paidOrderCount"));
         assertEquals(1L, overview.get("failedOrderCount"));
         assertEquals(39800L, overview.get("paidAmountCent"));

@@ -49,3 +49,14 @@ test('平台概览页面展示支付成功率、异常订单率和平均客单�
   assert(source.includes('异常订单率'))
   assert(source.includes('平均客单价'))
 })
+
+test('平台概览页面展示租户启停用占比指标', () => {
+  const source = readProjectFile('src/views/PlatformDashboard.vue')
+
+  assert(source.includes('inactiveTenantCount'))
+  assert(source.includes('activeTenantRate'))
+  assert(source.includes('inactiveTenantRate'))
+  assert(source.includes('停用租户'))
+  assert(source.includes('活跃租户占比'))
+  assert(source.includes('停用租户占比'))
+})
