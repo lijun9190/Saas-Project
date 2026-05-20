@@ -2279,6 +2279,32 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 触发订阅到期自动降级批处理，入口不接收租户编号，统一由服务端扫描过期订阅供运营或调度任务调用。
+     */
+    public Map<String, Object> downgradeExpiredSubscriptionsForPlatform(Long actorUserId) {
+        PlanEntitlementService entitlementService = planEntitlementServiceProvider.getIfAvailable();
+        if (entitlementService == null) {
+            throw new IllegalStateException("套餐权益服务不可用");
+        }
+        PlanEntitlementService.SubscriptionDowngradeSummary summary =
+                entitlementService.downgradeExpiredSubscriptionsWithSummary();
+        // 平台触发日志只记录批处理统计，不输出订阅明细、支付流水、Token 或其他敏感信息。
+        writePlatformAuditLog(actorUserId, "subscription.expired_downgrade_triggered",
+                "平台触发订阅到期降级，候选=" + summary.getCandidateCount()
+                        + "，处理=" + summary.getProcessedCount()
+                        + "，降级=" + summary.getDowngradedCount()
+                        + "，修复=" + summary.getRepairedCount()
+                        + "，跳过=" + summary.getSkippedCount());
+        return row(
+                "candidateCount", summary.getCandidateCount(),
+                "processedCount", summary.getProcessedCount(),
+                "downgradedCount", summary.getDowngradedCount(),
+                "repairedCount", summary.getRepairedCount(),
+                "skippedCount", summary.getSkippedCount()
+        );
+    }
+
+    /**
      * 记录平台订阅到期提醒动作，仅写入平台审计日志，不触发短信、邮件或其他外部通知。
      */
     public Map<String, Object> recordSubscriptionExpiryReminder(Long actorUserId, Long tenantId, Map<String, Object> body) {

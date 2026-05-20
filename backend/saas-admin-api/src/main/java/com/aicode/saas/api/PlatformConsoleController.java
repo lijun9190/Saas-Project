@@ -73,6 +73,15 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 触发订阅到期自动降级，作为平台运营手动入口，后续可直接挂接定时任务复用同一服务能力。
+     */
+    @PostMapping("/subscription-expiries/downgrade-expired")
+    public ApiResponse<Map<String, Object>> downgradeExpiredSubscriptions(Authentication authentication) {
+        return ApiResponse.success(queryService.downgradeExpiredSubscriptionsForPlatform(
+                CurrentUser.userId(authentication)));
+    }
+
+    /**
      * 记录订阅到期提醒动作，只写平台审计日志，不触发真实外部通知。
      */
     @PostMapping("/subscription-expiries/{tenantId}/reminders")
