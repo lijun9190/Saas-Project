@@ -20,6 +20,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -77,6 +78,34 @@ class RealMysqlTenantIsolationIntegrationTest {
     }
 
     /**
+     * 验证重复邮箱触发真实唯一键异常时，注册事务中已写入的租户不会被部分提交。
+     */
+    @Test
+    void shouldRollbackTenantCreationWhenDuplicateEmailBreaksRegistrationTransaction() throws Exception {
+        initializeSchema();
+        String unique = uniqueSuffix();
+        String duplicatedEmail = "duplicate-" + unique + "@example.test";
+
+        try (Connection connection = openConnection()) {
+            insertUser(connection, "已存在用户-" + unique, duplicatedEmail, "hash-existing-" + unique);
+            connection.setAutoCommit(false);
+            try {
+                long tenantId = insertTenant(connection, "应回滚企业-" + unique);
+
+                SQLException error = assertThrows(SQLException.class,
+                        () -> insertUser(connection, "重复邮箱用户-" + unique, duplicatedEmail, "hash-duplicate-" + unique));
+                assertTrue(error.getMessage().toLowerCase(Locale.ROOT).contains("duplicate")
+                        || "23000".equals(error.getSQLState()));
+
+                connection.rollback();
+                assertEquals(0, countByLong(connection, "tenant", "id", tenantId));
+            } finally {
+                connection.setAutoCommit(true);
+            }
+        }
+    }
+
+    /**
      * 验证 CRM 客户查询必须使用精确租户条件，tenantId=88 不会误读 tenantId=889 的客户。
      */
     @Test
@@ -113,6 +142,43 @@ class RealMysqlTenantIsolationIntegrationTest {
 
             assertTrue(tenant1ContactIds.contains(tenant1ContactId));
             assertFalse(tenant1ContactIds.contains(tenant2ContactId));
+        }
+    }
+
+    /**
+     * 验证真实订单表按租户精确读取，租户后台不能通过订单编号或状态筛选串读其他租户订单。
+     */
+    @Test
+    void shouldReadOrdersOnlyInsideCurrentTenantFromMysql() throws Exception {
+        initializeSchema();
+        String unique = uniqueSuffix();
+
+        try (Connection connection = openConnection()) {
+            long tenant1OrderId = insertOrder(connection, 8101L, "ORDER-8101-" + unique, "basic", "renewal");
+            long tenant2OrderId = insertOrder(connection, 8102L, "ORDER-8102-" + unique, "professional", "renewal");
+
+            List<Long> tenant1OrderIds = selectOrderIdsByTenant(connection, 8101L);
+
+            assertTrue(tenant1OrderIds.contains(tenant1OrderId));
+            assertFalse(tenant1OrderIds.contains(tenant2OrderId));
+        }
+    }
+
+    /**
+     * 验证订阅表在真实 MySQL 下强制一个租户只有一条当前订阅，避免权益计算出现多条来源冲突。
+     */
+    @Test
+    void shouldRejectDuplicateCurrentSubscriptionForSameTenantFromMysql() throws Exception {
+        initializeSchema();
+        long tenantId = 820000L + System.nanoTime() % 100000L;
+
+        try (Connection connection = openConnection()) {
+            insertSubscription(connection, tenantId, "free", "system_default");
+
+            SQLException error = assertThrows(SQLException.class,
+                    () -> insertSubscription(connection, tenantId, "professional", "payment"));
+            assertTrue(error.getMessage().toLowerCase(Locale.ROOT).contains("duplicate")
+                    || "23000".equals(error.getSQLState()));
         }
     }
 
@@ -210,6 +276,23 @@ class RealMysqlTenantIsolationIntegrationTest {
     }
 
     /**
+     * 插入套餐订单，用真实订单表验证订阅和支付链路的租户边界。
+     */
+    private long insertOrder(Connection connection, long tenantId, String orderNo, String planCode, String orderType)
+            throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "INSERT INTO billing_order (tenant_id, order_no, plan_code, order_type, channel, amount_cent, status) VALUES (?, ?, ?, ?, 'mock', 9900, 'pending')",
+                Statement.RETURN_GENERATED_KEYS)) {
+            statement.setLong(1, tenantId);
+            statement.setString(2, orderNo);
+            statement.setString(3, planCode);
+            statement.setString(4, orderType);
+            statement.executeUpdate();
+            return generatedId(statement);
+        }
+    }
+
+    /**
      * 插入 CRM 客户，用真实表数据验证租户隔离查询。
      */
     private long insertCustomer(Connection connection, long tenantId, String name, long ownerUserId) throws SQLException {
@@ -266,6 +349,23 @@ class RealMysqlTenantIsolationIntegrationTest {
                 "SELECT id FROM crm_contact WHERE tenant_id = ? AND customer_id = ?")) {
             statement.setLong(1, tenantId);
             statement.setLong(2, customerId);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    ids.add(resultSet.getLong("id"));
+                }
+            }
+        }
+        return ids;
+    }
+
+    /**
+     * 按租户边界读取订单编号，模拟租户账单中心只查看当前企业订单。
+     */
+    private List<Long> selectOrderIdsByTenant(Connection connection, long tenantId) throws SQLException {
+        List<Long> ids = new ArrayList<>();
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT id FROM billing_order WHERE tenant_id = ?")) {
+            statement.setLong(1, tenantId);
             try (ResultSet resultSet = statement.executeQuery()) {
                 while (resultSet.next()) {
                     ids.add(resultSet.getLong("id"));
