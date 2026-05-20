@@ -1054,7 +1054,8 @@ class SaasApiSecurityTest {
         Assertions.assertNull(auditLog.getTenantId());
         Assertions.assertEquals(2L, auditLog.getActorUserId());
         Assertions.assertEquals("user.created", auditLog.getAction());
-        Assertions.assertEquals("平台创建用户 platform-operator@example.com，角色=platform_operator", auditLog.getDetail());
+        Assertions.assertEquals("平台用户 12 已创建，邮箱=platform-operator@example.com，角色=platform_operator",
+                auditLog.getDetail());
     }
 
     /**
@@ -1193,6 +1194,47 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.message").value("只能修改平台用户角色"));
 
         verify(userAccountMapper, never()).updateById(any(UserAccount.class));
+    }
+
+    /**
+     * 验证平台账号可查看平台用户操作历史，接口只返回脱敏审计字段并沿用平台安全边界。
+     */
+    @Test
+    void shouldLoadPlatformUserOperationHistory() throws Exception {
+        String token = login("platform-admin@example.com");
+        UserAccount platformAccount = new UserAccount(10L, "真实运营", "real-platform@example.com", "[REDACTED]");
+        platformAccount.changeIdentity("platform", "platform_operator");
+        when(userAccountMapper.selectById(10L)).thenReturn(platformAccount);
+        when(userAccountMapper.selectById(2L)).thenReturn(new UserAccount(2L, "平台管理员",
+                "platform-admin@example.com", "[REDACTED]"));
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new AuditLog(301L, null, 2L, "user.password_reset", "平台用户 10 密码已重置"),
+                new AuditLog(302L, null, 2L, "user.status_changed_batch", "批量更新平台用户状态为 inactive，用户=8,10,12")
+        ));
+
+        mockMvc.perform(get("/api/platform/users/10/operation-history")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[0].id").value(301))
+                .andExpect(jsonPath("$.data[0].action").value("user.password_reset"))
+                .andExpect(jsonPath("$.data[0].actionLabel").value("重置密码"))
+                .andExpect(jsonPath("$.data[0].actorUserId").value(2))
+                .andExpect(jsonPath("$.data[0].actor").value("平台管理员"))
+                .andExpect(jsonPath("$.data[0].passwordHash").doesNotExist())
+                .andExpect(jsonPath("$.data[1].action").value("user.status_changed_batch"));
+    }
+
+    /**
+     * 验证普通租户用户不能访问平台用户操作历史接口。
+     */
+    @Test
+    void shouldRejectTenantUserWhenLoadingPlatformUserOperationHistory() throws Exception {
+        String token = login("tenant-admin@example.com");
+
+        mockMvc.perform(get("/api/platform/users/10/operation-history")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
     }
 
     /**

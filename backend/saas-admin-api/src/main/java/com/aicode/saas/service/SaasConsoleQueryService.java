@@ -2433,7 +2433,7 @@ public class SaasConsoleQueryService {
         account.changeIdentity("platform", roleCode);
         userAccountMapper.insert(account);
         writePlatformAuditLog(actorUserId, "user.created",
-                "平台创建用户 " + email + "，角色=" + roleCode);
+                "平台用户 " + account.getId() + " 已创建，邮箱=" + email + "，角色=" + roleCode);
         return userAccountRow(account);
     }
 
@@ -2550,6 +2550,137 @@ public class SaasConsoleQueryService {
                 "status", status,
                 "userIds", userIds
         );
+    }
+
+    /**
+     * 查询平台账号操作历史，先校验目标账号真实存在且属于平台用户，再按审计日志聚合最近操作。
+     */
+    public List<Map<String, Object>> platformUserOperationHistory(Long userId) {
+        UserAccountMapper userAccountMapper = requireUserAccountMapper();
+        UserAccount account = userAccountMapper.selectById(userId);
+        if (account == null) {
+            throw new IllegalArgumentException("用户账号不存在");
+        }
+        if (!"platform".equals(account.getUserType())) {
+            throw new IllegalArgumentException("只能查看平台用户操作历史");
+        }
+        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
+        if (auditLogMapper == null) {
+            return new ArrayList<>();
+        }
+        List<AuditLog> logs;
+        try {
+            logs = auditLogMapper.selectList(new QueryWrapper<AuditLog>()
+                    .in("action", "user.created", "user.password_reset", "user.role_changed",
+                            "user.status_changed", "user.status_changed_batch")
+                    .orderByDesc("created_at")
+                    .last("limit 200"));
+        } catch (RuntimeException ex) {
+            // 操作历史是平台用户详情的辅助信息，真实审计表异常时降级为空列表，避免把 SQL 或堆栈暴露给前端。
+            log.warn("平台用户操作历史查询失败，已返回空列表: userId={}, errorType={}",
+                    userId, ex.getClass().getSimpleName());
+            return new ArrayList<>();
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (logs == null) {
+            return rows;
+        }
+        for (AuditLog log : logs) {
+            if (!isPlatformUserOperationLogForTarget(log, userId)) {
+                continue;
+            }
+            rows.add(platformUserOperationHistoryRow(log));
+            if (rows.size() >= 50) {
+                break;
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 判断平台用户操作审计是否指向目标用户，单人操作匹配“平台用户 {id}”，批量操作匹配“用户=1,2,3”。
+     */
+    private boolean isPlatformUserOperationLogForTarget(AuditLog log, Long userId) {
+        if (log == null || log.getAction() == null || log.getDetail() == null) {
+            return false;
+        }
+        if ("user.status_changed_batch".equals(log.getAction())) {
+            return batchUserOperationContains(log.getDetail(), userId);
+        }
+        return log.getDetail().contains("平台用户 " + userId + " ");
+    }
+
+    /**
+     * 从批量状态变更审计摘要中解析用户编号列表，避免用户 1 误匹配用户 10。
+     */
+    private boolean batchUserOperationContains(String detail, Long userId) {
+        int start = detail.indexOf("用户=");
+        if (start < 0) {
+            return false;
+        }
+        String userIdsText = detail.substring(start + "用户=".length());
+        for (String value : userIdsText.split(",")) {
+            if (String.valueOf(userId).equals(value.trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 将平台用户操作审计转换为前端展示字段，只返回动作、操作者和脱敏后的审计摘要。
+     */
+    private Map<String, Object> platformUserOperationHistoryRow(AuditLog log) {
+        return row(
+                "id", log.getId(),
+                "action", log.getAction(),
+                "actionLabel", platformUserOperationActionLabel(log.getAction()),
+                "detail", sanitizedAuditDetail(log.getDetail()),
+                "actorUserId", log.getActorUserId(),
+                "actor", nullableActorName(log.getActorUserId()),
+                "createdAt", log.getCreatedAt()
+        );
+    }
+
+    /**
+     * 将平台用户审计动作转换为运营可读文案，减少前端重复维护动作字典。
+     */
+    private String platformUserOperationActionLabel(String action) {
+        if ("user.created".equals(action)) {
+            return "创建账号";
+        }
+        if ("user.password_reset".equals(action)) {
+            return "重置密码";
+        }
+        if ("user.role_changed".equals(action)) {
+            return "调整角色";
+        }
+        if ("user.status_changed".equals(action)) {
+            return "启停用";
+        }
+        if ("user.status_changed_batch".equals(action)) {
+            return "批量启停用";
+        }
+        return action;
+    }
+
+    /**
+     * 对异常审计摘要做兜底脱敏，避免历史脏日志中的密码摘要、Token 或密钥出现在接口响应。
+     */
+    private String sanitizedAuditDetail(String detail) {
+        if (detail == null) {
+            return null;
+        }
+        String loweredDetail = detail.toLowerCase();
+        if (loweredDetail.contains("passwordhash")
+                || loweredDetail.contains("token")
+                || loweredDetail.contains("secret")
+                || loweredDetail.contains("api key")
+                || detail.contains("密码摘要")
+                || detail.contains("密钥")) {
+            return "[敏感审计详情已脱敏]";
+        }
+        return detail;
     }
 
     /**
