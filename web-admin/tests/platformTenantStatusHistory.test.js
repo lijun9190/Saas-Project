@@ -64,6 +64,27 @@ test('平台租户详情弹窗展示状态变更历史筛选控件、表格核�
   assert(!source.includes('secret'))
 })
 
+test('平台租户详情展示当前订阅到期状态和剩余天数', () => {
+  const source = readProjectFile('src/views/PlatformTenants.vue')
+
+  assert(source.includes('label="订阅到期状态"'))
+  assert(source.includes('tenantDetail.subscription.expiryStatus'))
+  assert(source.includes('subscriptionExpiryTagType(tenantDetail.subscription.expiryStatus)'))
+  assert(source.includes('expiryStatusText(status)'))
+  assert(source.includes('expiringSoon'))
+  assert(source.includes('即将到期'))
+  assert(source.includes('expired'))
+  assert(source.includes('已到期'))
+  assert(source.includes('active'))
+  assert(source.includes('未到期'))
+  assert(source.includes('unknown'))
+  assert(source.includes('待核对'))
+  assert(source.includes('label="剩余天数"'))
+  assert(source.includes('tenantDetail.subscription.remainingDays'))
+  assert(source.includes('label="到期时间"'))
+  assert(source.includes('tenantDetail.subscription.expiresAt'))
+})
+
 test('平台租户详情关闭或重新打开时清理上一租户状态历史', () => {
   const source = readProjectFile('src/views/PlatformTenants.vue')
 

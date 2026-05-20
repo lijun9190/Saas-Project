@@ -58,6 +58,15 @@
           <el-descriptions-item label="联系邮箱">{{ tenantDetail.contactEmail || '-' }}</el-descriptions-item>
           <el-descriptions-item label="当前套餐">{{ tenantDetail.subscription.planName }}</el-descriptions-item>
           <el-descriptions-item label="订阅来源">{{ tenantDetail.subscription.source }}</el-descriptions-item>
+          <el-descriptions-item label="订阅到期状态">
+            <el-tag :type="subscriptionExpiryTagType(tenantDetail.subscription.expiryStatus)" size="small">
+              {{ expiryStatusText(tenantDetail.subscription.expiryStatus) }}
+            </el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="剩余天数">
+            {{ tenantDetail.subscription.remainingDays === null || tenantDetail.subscription.remainingDays === undefined ? '-' : tenantDetail.subscription.remainingDays }}
+          </el-descriptions-item>
+          <el-descriptions-item label="到期时间">{{ tenantDetail.subscription.expiresAt || '-' }}</el-descriptions-item>
           <el-descriptions-item label="成员数">{{ tenantDetail.memberCount }}</el-descriptions-item>
           <el-descriptions-item label="客户容量">
             {{ tenantDetail.customerUsage }} / {{ tenantDetail.customerLimit }}
@@ -308,6 +317,26 @@ export default {
     // 将后端状态码转换为平台运营可读文本，避免直接展示内部枚举。
     statusText(status) {
       return status === 'active' ? '启用中' : '已停用'
+    },
+    // 将订阅到期状态转换为运营可读文案，避免页面直接暴露后端枚举。
+    expiryStatusText(status) {
+      const textMap = {
+        active: '未到期',
+        expiringSoon: '即将到期',
+        expired: '已到期',
+        unknown: '待核对'
+      }
+      return textMap[status] || '待核对'
+    },
+    // 根据订阅到期状态选择标签类型，帮助运营快速识别已到期和即将到期租户。
+    subscriptionExpiryTagType(status) {
+      const typeMap = {
+        active: 'success',
+        expiringSoon: 'warning',
+        expired: 'danger',
+        unknown: 'info'
+      }
+      return typeMap[status] || 'info'
     },
     // 打开租户详情弹窗，详情数据来自平台真实聚合接口，避免列表字段不足影响运营判断。
     async openTenantDetail(row) {

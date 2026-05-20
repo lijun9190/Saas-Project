@@ -34,6 +34,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
@@ -1028,6 +1029,70 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台租户详情会把未到期订阅标记为 active，并返回剩余天数供运营判断续费窗口。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldMarkTenantSubscriptionExpiryAsActiveWhenExpiresAfterSevenDays() {
+        SaasConsoleQueryService service = platformTenantDetailServiceWithSubscription(
+                subscriptionWithExpiresAt(LocalDate.now().plusDays(12).atStartOfDay()));
+
+        Map<String, Object> detail = service.platformTenantDetail(88L);
+
+        Map<String, Object> subscription = (Map<String, Object>) detail.get("subscription");
+        assertEquals("active", subscription.get("expiryStatus"));
+        assertEquals(12L, subscription.get("remainingDays"));
+    }
+
+    /**
+     * 验证平台租户详情会把 7 天内到期订阅标记为 expiringSoon，便于运营提前跟进续费。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldMarkTenantSubscriptionExpiryAsExpiringSoonWithinSevenDays() {
+        SaasConsoleQueryService service = platformTenantDetailServiceWithSubscription(
+                subscriptionWithExpiresAt(LocalDate.now().plusDays(7).atStartOfDay()));
+
+        Map<String, Object> detail = service.platformTenantDetail(88L);
+
+        Map<String, Object> subscription = (Map<String, Object>) detail.get("subscription");
+        assertEquals("expiringSoon", subscription.get("expiryStatus"));
+        assertEquals(7L, subscription.get("remainingDays"));
+    }
+
+    /**
+     * 验证平台租户详情会把已到期订阅标记为 expired，并把剩余天数归零避免前端误读负数。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldMarkTenantSubscriptionExpiryAsExpiredWhenExpiresBeforeToday() {
+        SaasConsoleQueryService service = platformTenantDetailServiceWithSubscription(
+                subscriptionWithExpiresAt(LocalDate.now().minusDays(1).atStartOfDay()));
+
+        Map<String, Object> detail = service.platformTenantDetail(88L);
+
+        Map<String, Object> subscription = (Map<String, Object>) detail.get("subscription");
+        assertEquals("expired", subscription.get("expiryStatus"));
+        assertEquals(0L, subscription.get("remainingDays"));
+    }
+
+    /**
+     * 验证平台租户详情对无到期时间的历史订阅返回 unknown，提示运营该记录仍需迁移或人工核对。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldMarkTenantSubscriptionExpiryAsUnknownWhenExpiresAtMissing() {
+        SaasConsoleQueryService service = platformTenantDetailServiceWithSubscription(
+                subscriptionWithExpiresAt(null));
+
+        Map<String, Object> detail = service.platformTenantDetail(88L);
+
+        Map<String, Object> subscription = (Map<String, Object>) detail.get("subscription");
+        assertEquals("unknown", subscription.get("expiryStatus"));
+        assertEquals(null, subscription.get("remainingDays"));
+    }
+
+    /**
      * 验证平台租户详情在企业不存在时返回清晰错误，避免平台页面展示空聚合数据。
      */
     @Test
@@ -1046,6 +1111,38 @@ class SaasConsoleQueryServiceTest {
                 () -> service.platformTenantDetail(404L));
 
         assertEquals("企业不存在", exception.getMessage());
+    }
+
+    /**
+     * 构造只依赖租户、订阅和套餐 Mapper 的平台租户详情服务，便于聚焦验证订阅到期展示字段。
+     */
+    @SuppressWarnings("unchecked")
+    private SaasConsoleQueryService platformTenantDetailServiceWithSubscription(Subscription subscription) {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "真实企业"));
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(subscription);
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        return new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                tenantMapperProvider, missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+    }
+
+    /**
+     * 构造指定到期时间的 active 订阅，测试只关注平台运营侧到期状态派生逻辑。
+     */
+    private Subscription subscriptionWithExpiresAt(LocalDateTime expiresAt) {
+        Subscription subscription = new Subscription(601L, 88L, "basic", "payment");
+        ReflectionTestUtils.setField(subscription, "expiresAt", expiresAt);
+        return subscription;
     }
 
     /**
