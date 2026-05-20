@@ -321,14 +321,15 @@ public class PlatformConsoleController {
     }
 
     /**
-     * 查询平台登录日志，支持按登录结果、用户类型和登录时间范围筛选。
+     * 查询平台登录日志，支持按登录结果、用户类型、登录时间和安全关键字筛选。
      */
     @GetMapping("/login-logs")
     public ApiResponse<List<Map<String, Object>>> loginLogs(@RequestParam(required = false) String loginResult,
                                                             @RequestParam(required = false) String userType,
                                                             @RequestParam(required = false) String startTime,
-                                                            @RequestParam(required = false) String endTime) {
-        return ApiResponse.success(queryService.loginLogs(loginResult, userType, startTime, endTime));
+                                                            @RequestParam(required = false) String endTime,
+                                                            @RequestParam(required = false) String keyword) {
+        return ApiResponse.success(queryService.loginLogs(loginResult, userType, startTime, endTime, keyword));
     }
 
     /**
@@ -338,7 +339,8 @@ public class PlatformConsoleController {
     public ApiResponse<Map<String, Object>> exportLoginLogs(@RequestParam(required = false) String loginResult,
                                                             @RequestParam(required = false) String userType,
                                                             @RequestParam(required = false) String startTime,
-                                                            @RequestParam(required = false) String endTime) {
-        return ApiResponse.success(queryService.exportPlatformLoginLogs(loginResult, userType, startTime, endTime));
+                                                            @RequestParam(required = false) String endTime,
+                                                            @RequestParam(required = false) String keyword) {
+        return ApiResponse.success(queryService.exportPlatformLoginLogs(loginResult, userType, startTime, endTime, keyword));
     }
 }

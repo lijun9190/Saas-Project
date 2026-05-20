@@ -2151,6 +2151,45 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台登录日志关键字筛选会下推到 IP、脱敏账号和设备指纹字段，并且返回内容不包含敏感字段。
+     */
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void shouldFilterLoginLogsBySafeKeywordWithoutSensitiveFields() {
+        LoginLogMapper loginLogMapper = mock(LoginLogMapper.class);
+        LoginLog loginLog = new LoginLog(99L, 10L, "r***@example.com", "tenant",
+                "failed", "账号或密码错误", "10.0.0.9", "Mozilla/5.0");
+        ReflectionTestUtils.setField(loginLog, "deviceFingerprint", "a1b2c3d4e5f60708");
+        when(loginLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(loginLog));
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "loginLogMapper", loginLogMapper);
+
+        List<Map<String, Object>> logs = service.loginLogs("failed", "tenant",
+                "2026-05-18 10:00:00", "2026-05-18 11:00:00", "10.0.0.9");
+
+        assertEquals(1, logs.size());
+        assertEquals("10.0.0.9", logs.get(0).get("ipAddress"));
+        assertEquals("r***@example.com", logs.get(0).get("loginAccount"));
+        assertEquals("a1b2c3d4e5f60708", logs.get(0).get("deviceFingerprint"));
+        assertFalse(logs.get(0).containsKey("password"));
+        assertFalse(logs.get(0).containsKey("passwordHash"));
+        assertFalse(logs.get(0).containsKey("token"));
+        assertFalse(logs.get(0).containsKey("secret"));
+        ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(loginLogMapper, times(3)).selectList(queryCaptor.capture());
+        QueryWrapper firstQuery = queryCaptor.getAllValues().get(0);
+        String sqlSegment = firstQuery.getSqlSegment();
+        assertTrue(sqlSegment.contains("ip_address"));
+        assertTrue(sqlSegment.contains("login_account"));
+        assertTrue(sqlSegment.contains("device_fingerprint"));
+        assertTrue(firstQuery.getParamNameValuePairs().values().stream()
+                .anyMatch(value -> String.valueOf(value).contains("10.0.0.9")));
+    }
+
+    /**
      * 验证平台登录日志时间范围筛选会下推到真实查询条件，避免平台运营只能在前端过滤最近记录。
      */
     @Test

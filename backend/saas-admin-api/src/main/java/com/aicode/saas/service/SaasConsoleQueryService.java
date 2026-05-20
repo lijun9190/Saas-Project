@@ -3255,8 +3255,17 @@ public class SaasConsoleQueryService {
      * 查询平台登录日志列表，结构化展示登录结果、来源和失败原因，便于安全排查。
      */
     public List<Map<String, Object>> loginLogs(String loginResult, String userType, String startTime, String endTime) {
+        return loginLogs(loginResult, userType, startTime, endTime, null);
+    }
+
+    /**
+     * 查询平台登录日志列表，支持用安全关键字匹配 IP、脱敏账号和设备短指纹。
+     */
+    public List<Map<String, Object>> loginLogs(String loginResult, String userType, String startTime, String endTime,
+                                               String keyword) {
         String normalizedResult = optionalString(loginResult);
         String normalizedUserType = optionalString(userType);
+        String normalizedKeyword = optionalString(keyword);
         LocalDateTime normalizedStartTime = parseLoginLogTime(startTime, false);
         LocalDateTime normalizedEndTime = parseLoginLogTime(endTime, true);
         if (loginLogMapper != null) {
@@ -3273,6 +3282,14 @@ public class SaasConsoleQueryService {
             if (normalizedEndTime != null) {
                 query.le("created_at", normalizedEndTime);
             }
+            if (normalizedKeyword != null) {
+                // 关键字只匹配登录日志中的安全字段，避免引入原始账号、密码或 Token 查询面。
+                query.and(wrapper -> wrapper.like("ip_address", normalizedKeyword)
+                        .or()
+                        .like("login_account", normalizedKeyword)
+                        .or()
+                        .like("device_fingerprint", normalizedKeyword));
+            }
             List<LoginLog> persistedLogs = loginLogMapper.selectList(query);
             if (persistedLogs != null && !persistedLogs.isEmpty()) {
                 Map<String, Integer> ipFailureCounts = loginIpFailureCounts(persistedLogs);
@@ -3286,7 +3303,7 @@ public class SaasConsoleQueryService {
                 return rows;
             }
         }
-        return demoLoginLogs(normalizedResult, normalizedUserType);
+        return demoLoginLogs(normalizedResult, normalizedUserType, normalizedKeyword);
     }
 
     /**
@@ -3294,7 +3311,15 @@ public class SaasConsoleQueryService {
      */
     public Map<String, Object> exportPlatformLoginLogs(String loginResult, String userType,
                                                        String startTime, String endTime) {
-        List<Map<String, Object>> rows = loginLogs(loginResult, userType, startTime, endTime);
+        return exportPlatformLoginLogs(loginResult, userType, startTime, endTime, null);
+    }
+
+    /**
+     * 导出平台登录日志，复用包含安全关键字在内的筛选条件并保持导出字段脱敏。
+     */
+    public Map<String, Object> exportPlatformLoginLogs(String loginResult, String userType,
+                                                       String startTime, String endTime, String keyword) {
+        List<Map<String, Object>> rows = loginLogs(loginResult, userType, startTime, endTime, keyword);
         return row(
                 "filename", "platform-login-logs.csv",
                 "content", loginLogExportCsv(rows),
@@ -3325,6 +3350,13 @@ public class SaasConsoleQueryService {
      * 生成演示登录日志，数据库未初始化时仍可让平台页面保持可用。
      */
     private List<Map<String, Object>> demoLoginLogs(String loginResult, String userType) {
+        return demoLoginLogs(loginResult, userType, null);
+    }
+
+    /**
+     * 生成演示登录日志并应用安全关键字筛选，保证数据库不可用时页面行为仍与真实查询一致。
+     */
+    private List<Map<String, Object>> demoLoginLogs(String loginResult, String userType, String keyword) {
         List<Map<String, Object>> rows = new ArrayList<>();
         rows.add(row("tenantName", "星河科技", "actor", "租户管理员", "loginAccount", "t***@example.com",
                 "userType", "tenant", "loginResult", "success", "failureReason", null,
@@ -3341,7 +3373,31 @@ public class SaasConsoleQueryService {
         return rows.stream()
                 .filter(row -> loginResult == null || loginResult.equals(row.get("loginResult")))
                 .filter(row -> userType == null || userType.equals(row.get("userType")))
+                .filter(row -> loginLogMatchesKeyword(row, keyword))
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * 判断登录日志展示行是否命中安全关键字，仅比较 IP、脱敏账号和设备短指纹。
+     */
+    private boolean loginLogMatchesKeyword(Map<String, Object> row, String keyword) {
+        String normalizedKeyword = optionalString(keyword);
+        if (normalizedKeyword == null) {
+            return true;
+        }
+        return containsIgnoreCase(row.get("ipAddress"), normalizedKeyword)
+                || containsIgnoreCase(row.get("loginAccount"), normalizedKeyword)
+                || containsIgnoreCase(row.get("deviceFingerprint"), normalizedKeyword);
+    }
+
+    /**
+     * 执行大小写不敏感的包含判断，用于演示数据兜底筛选。
+     */
+    private boolean containsIgnoreCase(Object value, String keyword) {
+        if (value == null) {
+            return false;
+        }
+        return String.valueOf(value).toLowerCase().contains(keyword.toLowerCase());
     }
 
     /**
