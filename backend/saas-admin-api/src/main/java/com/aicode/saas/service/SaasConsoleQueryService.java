@@ -3622,7 +3622,7 @@ public class SaasConsoleQueryService {
     }
 
     /**
-     * 查询平台登录日志列表，支持用安全关键字匹配 IP、脱敏账号和设备短指纹。
+     * 查询平台登录日志列表，支持用安全关键字匹配 IP、脱敏账号、设备短指纹和粗粒度登录地区。
      */
     public List<Map<String, Object>> loginLogs(String loginResult, String userType, String startTime, String endTime,
                                                String keyword) {
@@ -3651,7 +3651,9 @@ public class SaasConsoleQueryService {
                         .or()
                         .like("login_account", normalizedKeyword)
                         .or()
-                        .like("device_fingerprint", normalizedKeyword));
+                        .like("device_fingerprint", normalizedKeyword)
+                        .or()
+                        .like("login_region", normalizedKeyword));
             }
             List<LoginLog> persistedLogs = loginLogMapper.selectList(query);
             if (persistedLogs != null && !persistedLogs.isEmpty()) {
@@ -3724,15 +3726,18 @@ public class SaasConsoleQueryService {
         rows.add(row("tenantName", "星河科技", "actor", "租户管理员", "loginAccount", "t***@example.com",
                 "userType", "tenant", "loginResult", "success", "failureReason", null,
                 "riskLevel", "low", "riskLabel", "正常", "riskReason", null, "ipFailureCount", 0,
-                "ipAddress", "127.0.0.1", "userAgent", "Demo Browser", "deviceFingerprint", "0000000000000001"));
+                "loginRegion", "本机地址", "ipAddress", "127.0.0.1", "userAgent", "Demo Browser",
+                "deviceFingerprint", "0000000000000001"));
         rows.add(row("tenantName", "平台", "actor", "平台管理员", "loginAccount", "p***@example.com",
                 "userType", "platform", "loginResult", "success", "failureReason", null,
                 "riskLevel", "low", "riskLabel", "正常", "riskReason", null, "ipFailureCount", 0,
-                "ipAddress", "127.0.0.1", "userAgent", "Demo Browser", "deviceFingerprint", "0000000000000002"));
+                "loginRegion", "本机地址", "ipAddress", "127.0.0.1", "userAgent", "Demo Browser",
+                "deviceFingerprint", "0000000000000002"));
         rows.add(row("tenantName", "平台", "actor", "-", "loginAccount", "w***@example.com",
                 "userType", "unknown", "loginResult", "failed", "failureReason", "账号或密码错误",
                 "riskLevel", "high", "riskLabel", "高风险", "riskReason", "未知账号登录失败", "ipFailureCount", 1,
-                "ipAddress", "127.0.0.1", "userAgent", "Demo Browser", "deviceFingerprint", "0000000000000003"));
+                "loginRegion", "本机地址", "ipAddress", "127.0.0.1", "userAgent", "Demo Browser",
+                "deviceFingerprint", "0000000000000003"));
         return rows.stream()
                 .filter(row -> loginResult == null || loginResult.equals(row.get("loginResult")))
                 .filter(row -> userType == null || userType.equals(row.get("userType")))
@@ -3741,7 +3746,7 @@ public class SaasConsoleQueryService {
     }
 
     /**
-     * 判断登录日志展示行是否命中安全关键字，仅比较 IP、脱敏账号和设备短指纹。
+     * 判断登录日志展示行是否命中安全关键字，仅比较 IP、脱敏账号、设备短指纹和粗粒度地区。
      */
     private boolean loginLogMatchesKeyword(Map<String, Object> row, String keyword) {
         String normalizedKeyword = optionalString(keyword);
@@ -3750,7 +3755,8 @@ public class SaasConsoleQueryService {
         }
         return containsIgnoreCase(row.get("ipAddress"), normalizedKeyword)
                 || containsIgnoreCase(row.get("loginAccount"), normalizedKeyword)
-                || containsIgnoreCase(row.get("deviceFingerprint"), normalizedKeyword);
+                || containsIgnoreCase(row.get("deviceFingerprint"), normalizedKeyword)
+                || containsIgnoreCase(row.get("loginRegion"), normalizedKeyword);
     }
 
     /**
@@ -3767,7 +3773,7 @@ public class SaasConsoleQueryService {
      * 生成平台登录日志 CSV，刻意不包含密码、Token、证书等敏感字段。
      */
     private String loginLogExportCsv(List<Map<String, Object>> rows) {
-        StringBuilder content = new StringBuilder("时间,企业,用户,登录账号,用户类型,结果,风险,失败次数,风险原因,失败原因,IP,UA,设备指纹\n");
+        StringBuilder content = new StringBuilder("时间,企业,用户,登录账号,用户类型,结果,风险,失败次数,风险原因,失败原因,登录地区,IP,UA,设备指纹\n");
         for (Map<String, Object> row : rows) {
             content.append(csvValue(row.get("createdAt"))).append(',')
                     .append(csvValue(row.get("tenantName"))).append(',')
@@ -3779,6 +3785,7 @@ public class SaasConsoleQueryService {
                     .append(csvValue(row.get("ipFailureCount"))).append(',')
                     .append(csvValue(row.get("riskReason"))).append(',')
                     .append(csvValue(row.get("failureReason"))).append(',')
+                    .append(csvValue(row.get("loginRegion"))).append(',')
                     .append(csvValue(row.get("ipAddress"))).append(',')
                     .append(csvValue(row.get("userAgent"))).append(',')
                     .append(csvValue(row.get("deviceFingerprint"))).append('\n');
@@ -3826,11 +3833,55 @@ public class SaasConsoleQueryService {
                 "ipFailureCount", Math.max(Math.max(ipFailureCount, recent24HourIpFailureCount), sevenDayIpFailureCount),
                 "accountFailureCount", Math.max(Math.max(accountFailureCount, recent24HourAccountFailureCount), sevenDayAccountFailureCount),
                 "deviceFailureCount", Math.max(Math.max(deviceFailureCount, recent24HourDeviceFailureCount), sevenDayDeviceFailureCount),
+                "loginRegion", displayLoginRegion(loginLog),
                 "ipAddress", loginLog.getIpAddress(),
                 "userAgent", loginLog.getUserAgent(),
                 "deviceFingerprint", loginLog.getDeviceFingerprint(),
                 "createdAt", loginLog.getCreatedAt()
         );
+    }
+
+    /**
+     * 兼容历史登录日志缺少地区字段的情况，避免平台审计列表出现空白值。
+     */
+    private String displayLoginRegion(LoginLog loginLog) {
+        String normalizedRegion = optionalString(loginLog.getLoginRegion());
+        if (normalizedRegion == null) {
+            normalizedRegion = coarseLoginRegion(loginLog.getIpAddress());
+        }
+        return normalizedRegion == null ? "未知地区" : normalizedRegion;
+    }
+
+    /**
+     * 历史登录日志缺少 login_region 时，按已保存 IP 生成同样的粗粒度地区兜底。
+     */
+    private String coarseLoginRegion(String ipAddress) {
+        String normalizedIp = optionalString(ipAddress);
+        if (normalizedIp == null) {
+            return null;
+        }
+        if ("127.0.0.1".equals(normalizedIp) || "::1".equals(normalizedIp) || "0:0:0:0:0:0:0:1".equals(normalizedIp)) {
+            return "本机地址";
+        }
+        if (normalizedIp.startsWith("10.") || normalizedIp.startsWith("192.168.")
+                || normalizedIp.startsWith("fc") || normalizedIp.startsWith("fd")
+                || normalizedIp.startsWith("fe80:")) {
+            return "内网地址";
+        }
+        if (normalizedIp.startsWith("172.")) {
+            String[] segments = normalizedIp.split("\\.");
+            if (segments.length > 1) {
+                try {
+                    int secondSegment = Integer.parseInt(segments[1]);
+                    if (secondSegment >= 16 && secondSegment <= 31) {
+                        return "内网地址";
+                    }
+                } catch (NumberFormatException ignored) {
+                    // 非标准 IPv4 文本不做精确解析，继续按公网地址兜底。
+                }
+            }
+        }
+        return "公网地址";
     }
 
     /**

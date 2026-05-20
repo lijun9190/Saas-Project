@@ -157,6 +157,46 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证登录成功会写入非精确登录地区，平台只保留内网/本机/公网等区域归类。
+     */
+    @Test
+    void shouldWriteCoarseLoginRegionWhenLoginSucceeds() throws Exception {
+        mockMvc.perform(post("/api/auth/login")
+                        .with(request -> {
+                            request.setRemoteAddr("10.0.0.8");
+                            return request;
+                        })
+                        .contentType("application/json")
+                        .content("{\"email\":\"tenant-admin@example.com\",\"password\":\"12345678\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
+
+        org.mockito.ArgumentCaptor<LoginLog> loginLogCaptor = org.mockito.ArgumentCaptor.forClass(LoginLog.class);
+        verify(loginLogMapper).insert(loginLogCaptor.capture());
+        Assertions.assertEquals("内网地址", reflectedLoginRegion(loginLogCaptor.getValue()));
+    }
+
+    /**
+     * 验证登录失败同样写入非精确登录地区，避免只记录成功登录来源而漏掉异常尝试。
+     */
+    @Test
+    void shouldWriteCoarseLoginRegionWhenLoginFails() throws Exception {
+        mockMvc.perform(post("/api/auth/login")
+                        .with(request -> {
+                            request.setRemoteAddr("203.0.113.10");
+                            return request;
+                        })
+                        .contentType("application/json")
+                        .content("{\"email\":\"tenant-admin@example.com\",\"password\":\"bad-password\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+
+        org.mockito.ArgumentCaptor<LoginLog> loginLogCaptor = org.mockito.ArgumentCaptor.forClass(LoginLog.class);
+        verify(loginLogMapper).insert(loginLogCaptor.capture());
+        Assertions.assertEquals("公网地址", reflectedLoginRegion(loginLogCaptor.getValue()));
+    }
+
+    /**
      * 验证真实用户登录时审计写入异常不会放大成登录接口 500。
      */
     @Test
@@ -3542,6 +3582,22 @@ class SaasApiSecurityTest {
             return "[missing]";
         } catch (IllegalAccessException ex) {
             throw new IllegalStateException("无法读取订单类型", ex);
+        }
+    }
+
+    /**
+     * 通过反射读取登录地区，让 RED 阶段能明确暴露模型尚未持久化 loginRegion 字段。
+     */
+    private String reflectedLoginRegion(LoginLog loginLog) {
+        try {
+            java.lang.reflect.Field field = LoginLog.class.getDeclaredField("loginRegion");
+            field.setAccessible(true);
+            Object value = field.get(loginLog);
+            return value == null ? null : String.valueOf(value);
+        } catch (NoSuchFieldException ex) {
+            return "[missing]";
+        } catch (IllegalAccessException ex) {
+            throw new IllegalStateException("无法读取登录地区", ex);
         }
     }
 

@@ -21,6 +21,7 @@ public class LoginLog {
     private String ipAddress;
     private String userAgent;
     private String deviceFingerprint;
+    private String loginRegion;
     private LocalDateTime createdAt;
 
     /**
@@ -43,6 +44,16 @@ public class LoginLog {
     public LoginLog(Long tenantId, Long actorUserId, String loginAccount, String userType,
                     String loginResult, String failureReason, String ipAddress, String userAgent,
                     String deviceFingerprint) {
+        this(tenantId, actorUserId, loginAccount, userType, loginResult, failureReason, ipAddress, userAgent,
+                deviceFingerprint, null);
+    }
+
+    /**
+     * 创建登录日志并保存粗粒度登录地区，地区只按 IP 归类，不保存精确地理位置。
+     */
+    public LoginLog(Long tenantId, Long actorUserId, String loginAccount, String userType,
+                    String loginResult, String failureReason, String ipAddress, String userAgent,
+                    String deviceFingerprint, String loginRegion) {
         this.tenantId = tenantId;
         this.actorUserId = actorUserId;
         this.loginAccount = loginAccount;
@@ -52,6 +63,7 @@ public class LoginLog {
         this.ipAddress = ipAddress;
         this.userAgent = userAgent;
         this.deviceFingerprint = deviceFingerprint;
+        this.loginRegion = loginRegion;
         this.createdAt = LocalDateTime.now();
     }
 
@@ -65,5 +77,6 @@ public class LoginLog {
     public String getIpAddress() { return ipAddress; }
     public String getUserAgent() { return userAgent; }
     public String getDeviceFingerprint() { return deviceFingerprint; }
+    public String getLoginRegion() { return loginRegion; }
     public LocalDateTime getCreatedAt() { return createdAt; }
 }
