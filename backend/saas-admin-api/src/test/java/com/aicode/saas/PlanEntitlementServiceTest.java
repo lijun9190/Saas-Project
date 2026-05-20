@@ -1,5 +1,7 @@
 package com.aicode.saas;
 
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.billing.mapper.PlanMapper;
 import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
 import com.aicode.saas.module.billing.model.Plan;
@@ -9,9 +11,11 @@ import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.service.PlanEntitlementService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.util.Arrays;
 import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -19,7 +23,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -199,6 +206,71 @@ class PlanEntitlementServiceTest {
         IllegalStateException error = assertThrows(IllegalStateException.class, () -> service.currentEntitlement(88L));
 
         assertEquals("当前租户订阅已过期，请续费后继续使用", error.getMessage());
+    }
+
+    /**
+     * 验证到期降级任务只处理已过期的 active 付费订阅，并写入不包含敏感信息的租户审计。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldDowngradeOverduePaidSubscriptionsToFreeAndWriteAuditLog() {
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        Subscription expiredPaid = new Subscription(8L, 88L, "basic", "payment");
+        ReflectionTestUtils.setField(expiredPaid, "expiresAt", LocalDateTime.now().minusDays(1));
+        Subscription validPaid = new Subscription(9L, 99L, "professional", "payment");
+        ReflectionTestUtils.setField(validPaid, "expiresAt", LocalDateTime.now().plusDays(3));
+        when(subscriptionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(expiredPaid, validPaid));
+        PlanEntitlementService service = new PlanEntitlementService(provider(subscriptionMapper), provider(planMapper),
+                provider(customerMapper), provider(tenantMemberMapper), provider(auditLogMapper));
+
+        int downgradedCount = service.downgradeExpiredSubscriptions();
+
+        assertEquals(1, downgradedCount);
+        assertEquals("free", expiredPaid.getPlanCode());
+        assertEquals("active", expiredPaid.getStatus());
+        assertEquals("subscription_expired_downgrade", expiredPaid.getSource());
+        assertEquals("professional", validPaid.getPlanCode());
+        verify(subscriptionMapper).updateById(expiredPaid);
+        verify(subscriptionMapper, never()).updateById(validPaid);
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(88L, auditLog.getTenantId());
+        assertEquals("subscription.expired_downgraded", auditLog.getAction());
+        assertTrue(auditLog.getDetail().contains("basic"));
+        assertFalse(auditLog.getDetail().toLowerCase().contains("token"));
+        assertFalse(auditLog.getDetail().contains("密码"));
+    }
+
+    /**
+     * 验证已是免费版的过期 active 订阅幂等修复为可用免费权益，不重复写入降级审计。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRepairExpiredFreeSubscriptionIdempotentlyWithoutDowngradeAudit() {
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        Subscription expiredFree = new Subscription(10L, 66L, "free", "system_default");
+        ReflectionTestUtils.setField(expiredFree, "expiresAt", LocalDateTime.now().minusDays(2));
+        when(subscriptionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(expiredFree));
+        PlanEntitlementService service = new PlanEntitlementService(provider(subscriptionMapper), provider(planMapper),
+                provider(customerMapper), provider(tenantMemberMapper), provider(auditLogMapper));
+
+        int downgradedCount = service.downgradeExpiredSubscriptions();
+
+        assertEquals(0, downgradedCount);
+        assertEquals("free", expiredFree.getPlanCode());
+        assertEquals("active", expiredFree.getStatus());
+        assertEquals("subscription_free_repaired", expiredFree.getSource());
+        verify(subscriptionMapper).updateById(expiredFree);
+        verify(auditLogMapper, never()).insert(argThat(log -> "subscription.expired_downgraded".equals(log.getAction())));
     }
 
     @SuppressWarnings("unchecked")
