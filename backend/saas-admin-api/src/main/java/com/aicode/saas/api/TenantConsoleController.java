@@ -155,7 +155,8 @@ public class TenantConsoleController {
     public ApiResponse<List<Map<String, Object>>> leads(Authentication authentication,
                                                         @RequestParam(required = false) String keyword) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantLeads(context.getTenantId(), keyword));
+        return ApiResponse.success(queryService.tenantLeads(context.getTenantId(), keyword,
+                context.getUserId(), context.getRoleCode()));
     }
 
     /**
@@ -171,7 +172,8 @@ public class TenantConsoleController {
                                                       @RequestParam(defaultValue = "10") long pageSize) {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.tenantLeadsPage(context.getTenantId(),
-                keyword, status, source, ownerUserId, page, pageSize));
+                keyword, status, source, ownerUserId, page, pageSize,
+                context.getUserId(), context.getRoleCode()));
     }
 
     /**
@@ -182,7 +184,7 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "customer.export");
         return ApiResponse.success(queryService.exportTenantLeads(context.getTenantId(),
-                context.getUserId()));
+                context.getUserId(), context.getRoleCode()));
     }
 
     /**
@@ -239,7 +241,8 @@ public class TenantConsoleController {
     public ApiResponse<List<Map<String, Object>>> leadFollowRecords(Authentication authentication,
                                                                     @PathVariable Long leadId) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantLeadFollowRecords(context.getTenantId(), leadId));
+        return ApiResponse.success(queryService.tenantLeadFollowRecords(context.getTenantId(), leadId,
+                context.getUserId(), context.getRoleCode()));
     }
 
     /**
@@ -284,7 +287,8 @@ public class TenantConsoleController {
     public ApiResponse<List<Map<String, Object>>> customers(Authentication authentication,
                                                             @RequestParam(required = false) String keyword) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantCustomers(context.getTenantId(), keyword));
+        return ApiResponse.success(queryService.tenantCustomers(context.getTenantId(), keyword,
+                context.getUserId(), context.getRoleCode()));
     }
 
     /**
@@ -297,7 +301,7 @@ public class TenantConsoleController {
                                                           @RequestParam(defaultValue = "10") long pageSize) {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.tenantCustomersPage(context.getTenantId(),
-                keyword, page, pageSize));
+                keyword, page, pageSize, context.getUserId(), context.getRoleCode()));
     }
 
     /**
@@ -308,7 +312,7 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "customer.export");
         return ApiResponse.success(queryService.exportTenantCustomers(context.getTenantId(),
-                context.getUserId()));
+                context.getUserId(), context.getRoleCode()));
     }
 
     /**
@@ -329,7 +333,8 @@ public class TenantConsoleController {
     @GetMapping("/crm/customers/{customerId}")
     public ApiResponse<Map<String, Object>> customerDetail(Authentication authentication, @PathVariable Long customerId) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantCustomerDetail(context.getTenantId(), customerId));
+        return ApiResponse.success(queryService.tenantCustomerDetail(context.getTenantId(), customerId,
+                context.getUserId(), context.getRoleCode()));
     }
 
     /**
@@ -339,7 +344,8 @@ public class TenantConsoleController {
     public ApiResponse<List<Map<String, Object>>> customerContacts(Authentication authentication,
                                                                    @PathVariable Long customerId) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantCustomerContacts(context.getTenantId(), customerId));
+        return ApiResponse.success(queryService.tenantCustomerContacts(context.getTenantId(), customerId,
+                context.getUserId(), context.getRoleCode()));
     }
 
     /**
@@ -351,7 +357,7 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "contact.export");
         return ApiResponse.success(queryService.exportTenantCustomerContacts(context.getTenantId(),
-                context.getUserId(), customerId));
+                context.getUserId(), customerId, context.getRoleCode()));
     }
 
     /**
