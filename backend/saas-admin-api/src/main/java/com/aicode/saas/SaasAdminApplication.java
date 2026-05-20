@@ -2,11 +2,13 @@ package com.aicode.saas;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
  * SaaS 后台 API 启动类，负责启动 Spring Boot 管理端服务。
  */
 @SpringBootApplication
+@EnableScheduling
 public class SaasAdminApplication {
 
     /**
