@@ -21,16 +21,9 @@
       <div class="metric"><span>平均客单价（分）</span><strong>{{ overview.averagePaidOrderAmountCent }}</strong></div>
       <div class="metric"><span>最近 7 天付费租户</span><strong>{{ overview.recent7PaidTenantCount }}</strong></div>
       <div class="metric"><span>最近 7 天付费租户占比</span><strong>{{ overview.recent7PaidTenantRate }}%</strong></div>
-      <div class="metric"><span>最近 7 天续费订单</span><strong>{{ overview.recent7RenewalOrderCount }}</strong></div>
-      <div class="metric"><span>最近 7 天续费收入（分）</span><strong>{{ overview.recent7RenewalAmountCent }}</strong></div>
-      <div class="metric"><span>最近 7 天续费租户</span><strong>{{ overview.recent7RenewalTenantCount }}</strong></div>
-      <div class="metric"><span>最近 7 天续费订单占比</span><strong>{{ overview.recent7RenewalOrderRate }}%</strong></div>
-      <div class="metric"><span>订阅到期提醒效果</span><strong>{{ overview.recent7ExpiryReminderRenewalRate }}%</strong></div>
-      <div class="metric"><span>提醒次数</span><strong>{{ overview.recent7ExpiryReminderCount }}</strong></div>
-      <div class="metric"><span>提醒租户</span><strong>{{ overview.recent7ExpiryReminderTenantCount }}</strong></div>
-      <div class="metric"><span>提醒后续费订单</span><strong>{{ overview.recent7ExpiryReminderRenewalOrderCount }}</strong></div>
-      <div class="metric"><span>提醒后续费收入（分）</span><strong>{{ overview.recent7ExpiryReminderRenewalAmountCent }}</strong></div>
-      <div class="metric"><span>提醒后续费租户</span><strong>{{ overview.recent7ExpiryReminderRenewalTenantCount }}</strong></div>
+      <div v-for="card in renewalMetricCards" :key="card.label" class="metric">
+        <span>{{ card.label }}</span><strong>{{ card.value }}</strong>
+      </div>
       <div class="metric"><span>客户使用量</span><strong>{{ overview.customerUsage }}</strong></div>
       <div class="metric"><span>线索总数</span><strong>{{ overview.leadCount }}</strong></div>
     </div>
@@ -69,6 +62,7 @@
 
 <script>
 import { fetchPlatformOverview } from '../api/platform'
+import { buildRenewalMetricCards } from '../utils/platformDashboardMetrics'
 
 export default {
   name: 'PlatformDashboard',
@@ -110,6 +104,12 @@ export default {
   },
   async created() {
     await this.loadOverview()
+  },
+  computed: {
+    // 将续费和提醒后转化指标集中构造，避免空值在模板中被误展示为 undefined%。
+    renewalMetricCards() {
+      return buildRenewalMetricCards(this.overview)
+    }
   },
   methods: {
     // 加载平台概览统计，避免首页关键指标写死。

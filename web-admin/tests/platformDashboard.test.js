@@ -73,14 +73,13 @@ test('平台概览页面展示最近 7 天付费租户指标', () => {
 test('平台概览页面展示最近 7 天续费转化指标', () => {
   const source = readProjectFile('src/views/PlatformDashboard.vue')
 
+  assert(source.includes("import { buildRenewalMetricCards } from '../utils/platformDashboardMetrics'"))
+  assert(source.includes('renewalMetricCards'))
+  assert(source.includes('buildRenewalMetricCards(this.overview)'))
   assert(source.includes('recent7RenewalOrderCount'))
   assert(source.includes('recent7RenewalAmountCent'))
   assert(source.includes('recent7RenewalTenantCount'))
   assert(source.includes('recent7RenewalOrderRate'))
-  assert(source.includes('最近 7 天续费订单'))
-  assert(source.includes('最近 7 天续费收入'))
-  assert(source.includes('最近 7 天续费租户'))
-  assert(source.includes('最近 7 天续费订单占比'))
 })
 
 test('平台概览页面展示订阅到期提醒效果指标并提供空值兜底', () => {
@@ -92,7 +91,7 @@ test('平台概览页面展示订阅到期提醒效果指标并提供空值兜�
   assert(source.includes('recent7ExpiryReminderRenewalAmountCent'))
   assert(source.includes('recent7ExpiryReminderRenewalTenantCount'))
   assert(source.includes('recent7ExpiryReminderRenewalRate'))
-  assert(source.includes('订阅到期提醒效果'))
-  assert(source.includes('提醒次数'))
-  assert(source.includes('提醒后续费收入'))
+  assert(source.includes('buildRenewalMetricCards'))
+  assert(source.includes('card.label'))
+  assert(source.includes('card.value'))
 })
