@@ -35,9 +35,24 @@
         />
         <el-button size="small" @click="resetFilters">重置</el-button>
         <el-button size="small" :loading="exporting" @click="exportSubscriptions">导出</el-button>
+        <el-button
+          size="small"
+          type="primary"
+          :disabled="selectedSubscriptions.length === 0"
+          @click="openBatchReminderDialog"
+        >
+          批量提醒
+        </el-button>
       </div>
 
-      <el-table v-loading="loading" :data="subscriptions" stripe empty-text="暂无订阅到期记录">
+      <el-table
+        v-loading="loading"
+        :data="subscriptions"
+        stripe
+        empty-text="暂无订阅到期记录"
+        @selection-change="handleSelectionChange"
+      >
+        <el-table-column type="selection" width="48" />
         <el-table-column prop="tenantId" label="租户ID" width="90" />
         <el-table-column prop="tenantName" label="租户名称" min-width="150" />
         <el-table-column prop="tenantStatus" label="租户状态" width="110">
@@ -89,6 +104,29 @@
         <el-button type="primary" :loading="reminderSubmitting" @click="submitReminder">保存</el-button>
       </span>
     </el-dialog>
+
+    <el-dialog title="批量提醒" :visible.sync="batchReminderDialogVisible" width="520px" @closed="resetBatchReminderDialog">
+      <el-form :model="batchReminderForm" label-width="96px">
+        <el-form-item label="提醒数量">
+          <span>{{ selectedSubscriptions.length }} 个租户</span>
+        </el-form-item>
+        <el-form-item label="提醒方式">
+          <el-select v-model="batchReminderForm.remindChannel" placeholder="提醒方式" style="width: 100%">
+            <el-option label="人工记录" value="manual" />
+            <el-option label="电话" value="phone" />
+            <el-option label="微信" value="wechat" />
+            <el-option label="邮件" value="email" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model.trim="batchReminderForm.note" type="textarea" :rows="4" placeholder="记录本次批量提醒结果" />
+        </el-form-item>
+      </el-form>
+      <span slot="footer">
+        <el-button @click="batchReminderDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="batchReminderSubmitting" @click="submitBatchReminder">保存</el-button>
+      </span>
+    </el-dialog>
   </section>
 </template>
 
@@ -96,6 +134,7 @@
 import {
   exportPlatformSubscriptionExpiries,
   fetchPlatformSubscriptionExpiries,
+  recordPlatformSubscriptionExpiryBatchReminder,
   recordPlatformSubscriptionExpiryReminder
 } from '../api/platform'
 
@@ -121,11 +160,15 @@ export default {
       loading: false,
       exporting: false,
       reminderDialogVisible: false,
+      batchReminderDialogVisible: false,
       reminderSubmitting: false,
+      batchReminderSubmitting: false,
       filters: createDefaultFilters(),
       subscriptions: [],
+      selectedSubscriptions: [],
       currentReminderTenant: null,
-      reminderForm: createDefaultReminderForm()
+      reminderForm: createDefaultReminderForm(),
+      batchReminderForm: createDefaultReminderForm()
     }
   },
   async created() {
@@ -180,10 +223,25 @@ export default {
       this.reminderForm = createDefaultReminderForm()
       this.reminderDialogVisible = true
     },
+    handleSelectionChange(selection) {
+      this.selectedSubscriptions = selection
+    },
+    openBatchReminderDialog() {
+      if (this.selectedSubscriptions.length === 0) {
+        this.$message.warning('请选择需要提醒的租户')
+        return
+      }
+      this.batchReminderForm = createDefaultReminderForm()
+      this.batchReminderDialogVisible = true
+    },
     resetReminderDialog() {
       this.currentReminderTenant = null
       this.reminderForm = createDefaultReminderForm()
       this.reminderSubmitting = false
+    },
+    resetBatchReminderDialog() {
+      this.batchReminderForm = createDefaultReminderForm()
+      this.batchReminderSubmitting = false
     },
     // 保存提醒记录只写平台审计，真实通知能力后续由独立任务接入。
     async submitReminder() {
@@ -202,6 +260,32 @@ export default {
         await this.loadSubscriptions()
       } finally {
         this.reminderSubmitting = false
+      }
+    },
+    // 批量保存提醒记录时只提交租户编号、提醒渠道和备注，避免把列表中的非必要字段写入审计。
+    async submitBatchReminder() {
+      if (this.selectedSubscriptions.length === 0) {
+        this.$message.warning('请选择需要提醒的租户')
+        return
+      }
+      if (!this.batchReminderForm.note) {
+        this.$message.warning('请输入提醒备注')
+        return
+      }
+      const payload = {
+        tenantIds: this.selectedSubscriptions.map(row => row.tenantId),
+        remindChannel: this.batchReminderForm.remindChannel,
+        note: this.batchReminderForm.note
+      }
+      this.batchReminderSubmitting = true
+      try {
+        const response = await recordPlatformSubscriptionExpiryBatchReminder(payload)
+        const result = response.data.data || {}
+        this.$message.success(`已批量保存 ${result.count || payload.tenantIds.length} 条提醒记录`)
+        this.batchReminderDialogVisible = false
+        await this.loadSubscriptions()
+      } finally {
+        this.batchReminderSubmitting = false
       }
     },
     expiryStatusText(status) {

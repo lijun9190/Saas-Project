@@ -25,6 +25,8 @@ test('平台订阅到期 API 提供列表、导出和提醒记录方法', () => 
   assert(source.includes("request.get('/api/platform/subscription-expiries/export', { params })"))
   assert(source.includes('export function recordPlatformSubscriptionExpiryReminder(tenantId, data)'))
   assert(source.includes('request.post(`/api/platform/subscription-expiries/${tenantId}/reminders`, data)'))
+  assert(source.includes('export function recordPlatformSubscriptionExpiryBatchReminder(data)'))
+  assert(source.includes("request.post('/api/platform/subscription-expiries/reminders/batch', data)"))
 })
 
 test('平台订阅到期页面注册路由和侧边栏入口', () => {
@@ -74,4 +76,24 @@ test('平台订阅到期页面导出和提醒后刷新列表', () => {
   assert(source.includes('recordPlatformSubscriptionExpiryReminder(this.currentReminderTenant.tenantId, this.reminderForm)'))
   assert(source.includes('await this.loadSubscriptions()'))
   assert(source.includes('this.$message.success'))
+})
+
+test('平台订阅到期页面支持多选租户并批量提醒', () => {
+  const source = readProjectFile('src/views/PlatformSubscriptionExpiries.vue')
+
+  assert(source.includes('recordPlatformSubscriptionExpiryBatchReminder'))
+  assert(source.includes('type="selection"'))
+  assert(source.includes('@selection-change="handleSelectionChange"'))
+  assert(source.includes('selectedSubscriptions'))
+  assert(source.includes('批量提醒'))
+  assert(source.includes('batchReminderDialogVisible'))
+  assert(source.includes('batchReminderForm'))
+  assert(source.includes('openBatchReminderDialog'))
+  assert(source.includes('submitBatchReminder'))
+  assert(source.includes('tenantIds: this.selectedSubscriptions.map(row => row.tenantId)'))
+  assert(source.includes('recordPlatformSubscriptionExpiryBatchReminder(payload)'))
+  assert(source.includes('已批量保存'))
+  assert(!source.toLowerCase().includes('password'))
+  assert(!source.toLowerCase().includes('token'))
+  assert(!source.toLowerCase().includes('secret'))
 })

@@ -57,6 +57,7 @@ import java.util.List;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
@@ -1031,6 +1032,37 @@ class SaasApiSecurityTest {
 
         org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
         verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        Assertions.assertEquals("subscription.expiry_reminded", logs.get(logs.size() - 1).getAction());
+    }
+
+    /**
+     * 验证平台批量记录订阅到期提醒仍受 /api/platform 权限边界保护，普通租户账号不能访问。
+     */
+    @Test
+    void shouldRecordSubscriptionExpiryBatchReminderForPlatformUserOnly() throws Exception {
+        String platformToken = login("platform-admin@example.com");
+        String tenantToken = login("tenant-admin@example.com");
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "北辰咨询"));
+        when(tenantMapper.selectById(89L)).thenReturn(new Tenant(89L, "星河科技"));
+
+        mockMvc.perform(post("/api/platform/subscription-expiries/reminders/batch")
+                        .header("Authorization", "Bearer " + tenantToken)
+                        .contentType("application/json")
+                        .content("{\"tenantIds\":[88,89],\"remindChannel\":\"email\",\"note\":\"统一发送续费提醒\"}"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/platform/subscription-expiries/reminders/batch")
+                        .header("Authorization", "Bearer " + platformToken)
+                        .contentType("application/json")
+                        .content("{\"tenantIds\":[88,89],\"remindChannel\":\"email\",\"note\":\"统一发送续费提醒\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.count").value(2))
+                .andExpect(jsonPath("$.data.remindChannel").value("email"));
+
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeast(2)).insert(auditLogCaptor.capture());
         List<AuditLog> logs = auditLogCaptor.getAllValues();
         Assertions.assertEquals("subscription.expiry_reminded", logs.get(logs.size() - 1).getAction());
     }

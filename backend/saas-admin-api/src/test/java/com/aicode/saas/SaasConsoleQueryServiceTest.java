@@ -1314,6 +1314,44 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台可对多个订阅到期租户记录同一提醒渠道和备注，每个目标租户都要形成独立审计留痕。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRecordPlatformSubscriptionExpiryBatchReminderAudit() {
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "北辰咨询"));
+        when(tenantMapper.selectById(89L)).thenReturn(new Tenant(89L, "星河科技"));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(mock(SecurityUsers.class), missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> result = service.recordSubscriptionExpiryBatchReminder(2L, map(
+                "tenantIds", Arrays.asList(88L, 89L),
+                "remindChannel", "email",
+                "note", "统一发送续费提醒，不记录凭证"
+        ));
+
+        assertEquals(2, result.get("count"));
+        assertEquals("email", result.get("remindChannel"));
+        assertEquals(Arrays.asList(88L, 89L), result.get("tenantIds"));
+        assertEquals("统一发送续费提醒，不记录凭证", result.get("note"));
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, times(2)).insert(auditLogCaptor.capture());
+        List<AuditLog> auditLogs = auditLogCaptor.getAllValues();
+        assertEquals("subscription.expiry_reminded", auditLogs.get(0).getAction());
+        assertEquals("订阅到期批量提醒 tenantId=88，tenantName=北辰咨询，channel=email，note=统一发送续费提醒，不记录凭证",
+                auditLogs.get(0).getDetail());
+        assertEquals("订阅到期批量提醒 tenantId=89，tenantName=星河科技，channel=email，note=统一发送续费提醒，不记录凭证",
+                auditLogs.get(1).getDetail());
+    }
+
+    /**
      * 构造指定租户和套餐的订阅记录，便于测试平台订阅到期队列。
      */
     private Subscription subscriptionRecord(Long id, Long tenantId, String planCode, LocalDateTime expiresAt) {
