@@ -10,6 +10,21 @@ export function fetchPlatformTenants() {
   return request.get('/api/platform/tenants')
 }
 
+// 查询平台订阅到期运营队列。
+export function fetchPlatformSubscriptionExpiries(params = {}) {
+  return request.get('/api/platform/subscription-expiries', { params })
+}
+
+// 导出平台订阅到期运营队列，CSV 内容由后端脱敏生成。
+export function exportPlatformSubscriptionExpiries(params = {}) {
+  return request.get('/api/platform/subscription-expiries/export', { params })
+}
+
+// 记录平台订阅到期提醒动作，只写审计日志，不触发真实外部通知。
+export function recordPlatformSubscriptionExpiryReminder(tenantId, data) {
+  return request.post(`/api/platform/subscription-expiries/${tenantId}/reminders`, data)
+}
+
 // 查询单个租户详情，供平台运营查看订阅、使用量和近期订单。
 export function fetchPlatformTenantDetail(tenantId) {
   return request.get(`/api/platform/tenants/${tenantId}`)

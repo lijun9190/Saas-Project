@@ -16,6 +16,7 @@ import PlatformRolePermissions from '../views/PlatformRolePermissions.vue'
 import PlatformPermissions from '../views/PlatformPermissions.vue'
 import PlatformAuditLogs from '../views/PlatformAuditLogs.vue'
 import PlatformLoginLogs from '../views/PlatformLoginLogs.vue'
+import PlatformSubscriptionExpiries from '../views/PlatformSubscriptionExpiries.vue'
 
 Vue.use(Router)
 
@@ -31,6 +32,7 @@ const router = new Router({
     { path: '/tenant/billing', component: BillingCenter, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/platform/dashboard', component: PlatformDashboard, meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/tenants', component: PlatformTenants, meta: { requiresAuth: true, space: 'platform' } },
+    { path: '/platform/subscription-expiries', component: PlatformSubscriptionExpiries, meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/users', component: PlatformUsers, meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/rbac/roles', component: PlatformRolePermissions, meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/rbac/permissions', component: PlatformPermissions, meta: { requiresAuth: true, space: 'platform' } },

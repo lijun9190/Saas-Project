@@ -53,6 +53,37 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 查询平台订阅到期运营队列，支持按到期状态、套餐和租户关键字筛选。
+     */
+    @GetMapping("/subscription-expiries")
+    public ApiResponse<List<Map<String, Object>>> subscriptionExpiries(@RequestParam(required = false) String expiryStatus,
+                                                                       @RequestParam(required = false) String planCode,
+                                                                       @RequestParam(required = false) String keyword) {
+        return ApiResponse.success(queryService.platformSubscriptionExpiries(expiryStatus, planCode, keyword));
+    }
+
+    /**
+     * 导出平台订阅到期运营队列，后端生成脱敏 CSV 文本。
+     */
+    @GetMapping("/subscription-expiries/export")
+    public ApiResponse<Map<String, Object>> exportSubscriptionExpiries(@RequestParam(required = false) String expiryStatus,
+                                                                       @RequestParam(required = false) String planCode,
+                                                                       @RequestParam(required = false) String keyword) {
+        return ApiResponse.success(queryService.exportPlatformSubscriptionExpiries(expiryStatus, planCode, keyword));
+    }
+
+    /**
+     * 记录订阅到期提醒动作，只写平台审计日志，不触发真实外部通知。
+     */
+    @PostMapping("/subscription-expiries/{tenantId}/reminders")
+    public ApiResponse<Map<String, Object>> recordSubscriptionExpiryReminder(Authentication authentication,
+                                                                            @PathVariable Long tenantId,
+                                                                            @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.recordSubscriptionExpiryReminder(CurrentUser.userId(authentication),
+                tenantId, body));
+    }
+
+    /**
      * 查询平台租户详情，供运营查看单个企业订阅、使用量和近期订单。
      */
     @GetMapping("/tenants/{tenantId}")

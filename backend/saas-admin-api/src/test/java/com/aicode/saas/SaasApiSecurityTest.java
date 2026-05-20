@@ -979,6 +979,63 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台账号可查询订阅到期运营队列，并按到期状态返回安全字段。
+     */
+    @Test
+    void shouldListPlatformSubscriptionExpiriesForPlatformUser() throws Exception {
+        String token = login("platform-admin@example.com");
+        Subscription subscription = new Subscription(601L, 88L, "basic", "payment");
+        ReflectionTestUtils.setField(subscription, "expiresAt", LocalDateTime.now().minusDays(1));
+        when(subscriptionMapper.selectList(any())).thenReturn(Arrays.asList(subscription));
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "北辰咨询"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+
+        mockMvc.perform(get("/api/platform/subscription-expiries")
+                        .param("expiryStatus", "expired")
+                        .param("planCode", "basic")
+                        .param("keyword", "北辰")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[0].tenantId").value(88))
+                .andExpect(jsonPath("$.data[0].tenantName").value("北辰咨询"))
+                .andExpect(jsonPath("$.data[0].planCode").value("basic"))
+                .andExpect(jsonPath("$.data[0].expiryStatus").value("expired"))
+                .andExpect(jsonPath("$.data[0].providerTradeNo").doesNotExist())
+                .andExpect(jsonPath("$.data[0].password").doesNotExist());
+    }
+
+    /**
+     * 验证平台记录订阅到期提醒会写入审计，普通租户账号仍不能访问平台接口。
+     */
+    @Test
+    void shouldRecordSubscriptionExpiryReminderForPlatformUserOnly() throws Exception {
+        String platformToken = login("platform-admin@example.com");
+        String tenantToken = login("tenant-admin@example.com");
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "北辰咨询"));
+
+        mockMvc.perform(post("/api/platform/subscription-expiries/88/reminders")
+                        .header("Authorization", "Bearer " + tenantToken)
+                        .contentType("application/json")
+                        .content("{\"remindChannel\":\"phone\",\"note\":\"已电话提醒客户续费\"}"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/platform/subscription-expiries/88/reminders")
+                        .header("Authorization", "Bearer " + platformToken)
+                        .contentType("application/json")
+                        .content("{\"remindChannel\":\"phone\",\"note\":\"已电话提醒客户续费\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.tenantId").value(88))
+                .andExpect(jsonPath("$.data.remindChannel").value("phone"));
+
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        Assertions.assertEquals("subscription.expiry_reminded", logs.get(logs.size() - 1).getAction());
+    }
+
+    /**
      * 验证已停用租户即使持有旧 Token，也不能继续访问租户后台接口。
      */
     @Test

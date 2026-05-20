@@ -445,70 +445,48 @@
 - 用户已明确说明前后端由用户手动启动，后续默认不主动启动服务。
 - 本轮未启动后端和前端服务，未做真实 MySQL 联调。
 
-## 本轮迭代总结：登录日志筛选、订阅到期和概览指标并行推进
+## 本轮迭代总结：平台订阅到期运营工作台
 
-当前整体完成度：约 88%
+当前整体完成度：约 89%
 
 1. 用户账号：80%
-   - 平台登录日志列表和导出已新增安全关键字筛选，可按 IP、脱敏账号和设备指纹短摘要定位登录记录。
-   - 后端筛选只下推到 `ip_address`、`login_account` 和 `device_fingerprint`，返回与导出内容不包含密码、Token、密钥或密码摘要。
-   - 下一步：租户用户找回密码、登录日志地理位置、设备指纹策略优化和注册链路真实数据库集成测试。
+   - 本轮未改账号注册登录主流程。
+   - 下一步：找回密码、登录日志地理位置与设备指纹增强。
 
 2. 企业租户：65%
-   - 本轮复用租户状态字段计算活跃/停用租户占比，未调整租户详情、启停用和状态历史流程。
-   - 平台租户详情继续作为单租户运营排查入口，本轮未调整企业资料、启停用和状态历史逻辑。
-   - 下一步：停用企业续费/申诉入口、平台处置指引、多企业切换和更完整企业档案字段。
+   - 本轮未改企业资料与多企业切换能力。
+   - 下一步：停用企业续费/申诉流程与多企业切换设计。
 
 3. 成员与权限：90%
-   - 本轮未调整 RBAC、按钮权限和平台账号权限策略。
-   - 下一步：继续把按钮级强拦截扩展到后续新增 CRM 协作动作，并补齐数据权限模型、平台账号详情页联动和更细账号安全策略。
+   - 本轮新增平台订阅到期运营接口访问边界验证，普通租户用户仍不可访问 `/api/platform/**`。
+   - 下一步：继续补齐按钮级后端强拦截和数据权限。
 
 4. 多租户数据隔离：68%
-   - 本轮统计为平台侧全局概览指标，未新增租户后台数据读取入口，也未信任前端传入的 `tenantId`。
-   - 平台租户详情仍按指定租户编号读取订阅、套餐和使用量，未新增租户侧可伪造的查询条件，也未向租户后台暴露跨租户字段。
-   - 下一步：覆盖剩余租户查询，增加真实数据库越权测试，评估 MyBatis-Plus 全局租户拦截，并继续补齐跨租户读取审计。
+   - 到期列表、导出和提醒均走平台运营接口，租户侧不可跨租户读取。
+   - 提醒记录要求平台权限并按目标租户写审计，不信任前端租户上下文。
+   - 下一步：补更多跨租户读取审计和真实库越权测试。
 
 5. 核心 CRM 业务：85%
-   - 本轮未调整 CRM 线索、客户、联系人、导入导出和跟进能力。
-   - 下一步：补充真实 MySQL 迁移验证、存量多主联系人数据清理策略、更多真实数据库分页与租户隔离测试。
+   - 本轮未改 CRM 线索/客户/联系人主流程。
+   - 下一步：继续推进真实 MySQL 场景覆盖与分页隔离测试。
 
-6. 套餐权益：67%
-   - 平台租户详情已基于当前订阅 `expires_at` 返回 `expiryStatus` 和 `remainingDays`，覆盖未到期、7 天内到期、已到期和无到期时间历史订阅。
-   - 下一步：补充真实 MySQL 迁移验证，明确历史订阅 `expires_at` 回填策略，并设计无到期时间订阅的人工核对流程。
+6. 套餐权益：70%
+   - 平台新增“订阅到期运营队列”能力：到期状态筛选、套餐筛选、租户关键字筛选。
+   - 新增到期列表 CSV 导出，字段脱敏且不含敏感数据。
+   - 下一步：补齐到期任务、自动降级和历史数据回填策略。
 
-7. 订单订阅：73%
-   - 当前订阅摘要已补齐到期状态、剩余天数和到期时间字段，平台运营可在租户详情中判断即将到期或已到期租户。
-   - 下一步：补齐到期任务、到期提醒、自动降级、升级降级、退款能力和历史订单 `order_type` 回填验证。
+7. 订单订阅：74%
+   - 新增到期提醒记录能力，支持记录提醒渠道、备注并写入审计日志。
+   - 下一步：继续推进续费转化闭环与退款/升级降级能力。
 
-8. 运营后台与审计日志：95%
-   - 平台概览统计服务已新增 `inactiveTenantCount`、`activeTenantRate` 和 `inactiveTenantRate`，按租户状态直接计算，不读取订阅到期任务状态，也不返回支付流水、失败原因、密码或 Token。
-   - 平台概览页面已展示停用租户、活跃租户占比和停用租户占比，并为新字段设置默认值。
-   - 平台登录日志接口、导出接口和前端页面已新增 `keyword` 筛选，统一匹配 IP、脱敏账号和设备指纹短摘要。
-   - 登录日志页面已新增安全关键字输入框和设备指纹展示列，查询、重置和导出都会复用同一组筛选参数。
-   - 平台租户详情弹窗已展示订阅到期状态标签、剩余天数和到期时间，并将 `active`、`expiringSoon`、`expired`、`unknown` 转换为运营可读中文文案。
-   - 下一步：扩展更多时间维度、转化率和留存统计，继续补齐平台操作审计服务或切面，并增加平台账号详情页联动和更多跨租户读取审计。
+8. 运营后台与审计日志：96%
+   - 新增平台页面“订阅到期”及菜单入口，形成列表筛选、导出、提醒闭环。
+   - 后端新增 `/api/platform/subscription-expiries`、`/export`、`/{tenantId}/reminders` 三个接口并完成权限测试。
+   - 提醒动作写入 `subscription.expiry_reminded` 审计事件，导出和列表输出不包含密码、Token、密钥等敏感字段。
+   - 下一步：扩展批量提醒、提醒效果回收与运营统计联动。
 
 验证情况：
 
-- 已按 TDD 先观察失败：后端新增租户启停用占比断言先因 `inactiveTenantCount` 等字段缺失失败；前端新增轻量测试先因页面缺少新字段失败。
-- 已执行后端定向测试 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldAggregatePlatformOverviewRevenueAndUsageFromMappers" test`，1 个测试通过。
-- 已执行后端相关测试类 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest" test`，85 个测试通过。
-- 已执行前端轻量测试 `node web-admin\tests\platformDashboard.test.js`，4 个测试通过。
-- 已按 TDD 先观察失败：后端新增 `keyword` 筛选测试先因 `loginLogs` 缺少第五个参数编译失败；前端新增轻量测试先因页面缺少 `keyword` 筛选控件失败。
-- 已执行后端单测 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldFilterLoginLogsBySafeKeywordWithoutSensitiveFields" test`，1 个测试通过。
-- 已执行后端相关测试 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest,SaasApiSecurityTest" test`，217 个测试通过，0 失败。
-- 已执行前端轻量测试 `node web-admin\tests\platformLoginLogsFilter.test.js`，3 个测试通过。
-- 已按 TDD 先补后端服务测试并观察失败：新增订阅到期边界用例先因 `expiryStatus` 缺失失败；主线程继续补充“当天稍早已过期”用例，先观察到 `expiringSoon` 误判，再修复为 `expired`。
-- 已补平台租户详情接口测试，确认 `/api/platform/tenants/{tenantId}` 响应包含 `expiryStatus` 和 `remainingDays`。
-- 已补前端轻量测试并观察失败：平台租户详情页面先因缺少“订阅到期状态”展示失败，随后补充展示后转绿。
-- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest,SaasApiSecurityTest" test`，220 个测试通过。
-- 已执行 `node web-admin\tests\platformTenantStatusHistory.test.js`，6 个测试通过。
-- 已执行 `npm install` 安装前端锁文件依赖，`node_modules` 未进入 Git 变更。
-- 已执行 `npm run build`，前端生产构建通过；Vue CLI 仍提示 vendor 包体积超过建议阈值，未影响构建结果。
-- 主线程已重新执行完整后端测试 `mvn -f backend\pom.xml -pl saas-admin-api test`，294 个测试通过，0 失败。
-- 主线程已重新执行前端轻量测试 `node web-admin\tests\platformDashboard.test.js`，4 个测试通过。
-- 主线程已重新执行前端轻量测试 `node web-admin\tests\platformLoginLogsFilter.test.js`，3 个测试通过。
-- 主线程已重新执行前端轻量测试 `node web-admin\tests\platformTenantStatusHistory.test.js`，6 个测试通过。
-- 主线程已重新执行前端生产构建 `npm run build`，构建通过；Vue CLI 仍提示 vendor 包体积超过建议阈值，未影响构建结果。
-- 本轮未执行 `DROP DATABASE`、`DROP TABLE`、`TRUNCATE` 或任何真实数据库清空操作；未启动或重启后端、前端服务。
-- 本轮未做真实 MySQL 联调，仍待用户提供真实数据库环境验证平台概览租户状态占比统计、登录日志关键字筛选查询性能、历史空 `expires_at` 数据和订阅到期展示。
+- 已执行 `node web-admin\tests\platformSubscriptionExpiries.test.js`，4 个测试通过。
+- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest,SaasApiSecurityTest" test`，228 个测试通过，0 失败。
+- 本轮未启动前后端服务，未做真实 MySQL 联调。
