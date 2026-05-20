@@ -7,7 +7,7 @@
 
 当前阶段：准商业 SaaS 基础系统雏形
 
-整体完成度：约 86%
+整体完成度：约 87%
 
 总体判断：
 
@@ -41,7 +41,7 @@
 - 平台用户操作历史已支持按动作和时间范围筛选，并可导出脱敏 CSV，便于运营排查账号处置过程。
 - 租户用户已支持自助修改密码，旧密码校验通过后只写入 BCrypt 新摘要，响应不返回密码、摘要或 Token。
 - 平台订单详情查看已写入 `order.detail_viewed` 审计日志，审计详情只记录订单号，避免支付流水和失败原因进入审计摘要。
-- 本轮继续多 agent 并行推进登录安全、CRM 按钮权限和平台运营统计：登录日志已新增不可逆设备指纹，客户删除和联系人维护/导入/导出已接入后端按钮级强拦截，平台概览已新增支付成功率、异常订单率和平均客单价。
+- 平台租户详情已新增状态变更历史查询和前端展示，可按真实审计日志追踪企业启用、停用及恢复原因。
 - 当前仍处于 Demo 到真实商业能力迁移阶段，完整 RBAC、全局租户拦截、真实支付、运营统计和真实 MySQL 集成验证仍未完成。
 
 ## 1. 用户账号
@@ -92,7 +92,7 @@
 
 ## 2. 企业租户
 
-当前进度：63%
+当前进度：64%
 
 已完成：
 
@@ -106,6 +106,7 @@
 - 租户后台 API 已开始统一从 JWT 登录上下文获取当前 `tenantId`。
 - 平台后台已支持启用和停用真实租户，状态写入 `tenant.status` 并记录平台审计日志。
 - 平台租户启停用已支持结构化 `status_reason`，租户列表和详情可展示停用或恢复原因。
+- 平台租户详情已新增状态变更历史列表，可从 `tenant.status_changed` 审计日志追踪企业启用、停用和恢复原因。
 - 企业停用状态已接入后端登录和租户后台访问拦截，已签发 Token 在访问租户后台接口时也会被拒绝。
 - 登录页和全局请求拦截已展示企业停用提示，旧 Token 被拦截后会清理本地会话并回到登录页。
 
@@ -346,7 +347,7 @@
 
 ## 8. 运营后台与审计日志
 
-当前进度：92%
+当前进度：93%
 
 已完成：
 
@@ -386,6 +387,7 @@
 - 平台租户页已支持手动调整租户套餐，保存时会写入订阅表并刷新租户当前套餐。
 - 平台租户详情已支持聚合企业资料、当前订阅、成员数、客户容量、线索数和近期订单。
 - 平台租户详情查看已写入 `tenant.detail_viewed` 平台审计日志，便于追踪运营账号跨租户读取行为。
+- 平台租户状态变更历史接口已支持按租户读取最近 20 条 `tenant.status_changed` 审计记录，详情页可展示时间、动作、原因和操作者。
 - 平台概览已补齐活跃租户数、异常订单数、已支付金额、客户使用量和线索总数等运营统计字段。
 - 平台概览统计已抽取到独立 `PlatformMetricsQueryService`，并新增最近 7 天收入趋势 `revenueTrend`，按 paid 订单和 `paidAt` 优先、`createdAt` 兜底聚合。
 - 平台概览页面已展示最近 7 天收入趋势基础表格，并保留接口加载态。
@@ -416,7 +418,7 @@
 
 - 增加平台操作审计服务或切面，继续覆盖跨租户读取、订单处置和 RBAC 变更。
 - 补充登录日志地理位置、设备指纹策略优化和更细化的异常统计能力。
-- 扩展独立运营统计查询服务，补齐渠道、套餐、转化率等更多时间维度统计、停用/恢复原因历史记录和平台账号详情页联动。
+- 扩展独立运营统计查询服务，补齐渠道、套餐、转化率等更多时间维度统计、停用/恢复原因历史筛选导出和平台账号详情页联动。
 
 ## 验证与服务状态
 
@@ -427,24 +429,24 @@
 - 用户已明确说明前后端由用户手动启动，后续默认不主动启动服务。
 - 本轮未启动后端和前端服务，未做真实 MySQL 联调。
 
-## 本轮迭代总结：平台用户操作历史筛选导出并行推进
+## 本轮迭代总结：平台租户状态变更历史并行推进
 
-当前整体完成度：约 86%
+当前整体完成度：约 87%
 
 1. 用户账号：79%
    - 本轮未调整登录、注册、自助改密和登录日志逻辑。
    - 下一步：租户用户找回密码、登录日志地理位置、设备指纹策略优化和注册链路真实数据库集成测试。
 
-2. 企业租户：63%
-   - 本轮未调整企业资料、多企业切换和停用申诉流程。
-   - 下一步：停用企业续费/申诉入口、平台处置指引、多企业切换和状态原因历史记录。
+2. 企业租户：64%
+   - 平台租户详情已新增状态变更历史展示，可追踪企业启用、停用和恢复原因。
+   - 下一步：停用企业续费/申诉入口、平台处置指引、多企业切换和更完整企业档案字段。
 
 3. 成员与权限：90%
-   - 平台用户操作历史已新增动作筛选、时间范围筛选和导出能力，查询前仍校验目标账号存在且属于平台账号。
+   - 本轮未调整 RBAC、按钮权限和平台账号权限策略。
    - 下一步：继续把按钮级强拦截扩展到后续新增 CRM 协作动作，并补齐数据权限模型、平台账号详情页联动和更细账号安全策略。
 
 4. 多租户数据隔离：68%
-   - 本轮未调整租户业务数据查询和写入范围；平台用户操作历史只允许查看 `userType=platform` 的账号审计，避免把租户账号纳入平台账号运营视图。
+   - 平台租户状态历史查询会先校验目标租户存在，并按审计详情前缀限定目标企业，避免误展示其他租户状态记录。
    - 下一步：覆盖剩余租户查询，增加真实数据库越权测试，评估 MyBatis-Plus 全局租户拦截，并继续补齐跨租户读取审计。
 
 5. 核心 CRM 业务：85%
@@ -459,20 +461,20 @@
    - 本轮未调整订单创建、支付模拟、续费、订阅到期和订单状态机。
    - 下一步：补齐到期任务、升级降级、退款能力和历史订单 `order_type` 回填验证。
 
-8. 运营后台与审计日志：92%
-   - 平台用户操作历史接口已支持 `action`、`startTime`、`endTime` 筛选，并新增导出接口返回脱敏 CSV。
-   - 平台用户页操作历史弹窗已新增动作筛选、时间范围筛选、查询、重置和导出按钮，导出成功后按后端文件名下载 CSV。
-   - 下一步：扩展更多时间维度、转化率和留存统计，继续补齐平台操作审计服务或切面，并增加平台账号详情页联动和更细账号安全策略。
+8. 运营后台与审计日志：93%
+   - 平台租户状态变更历史接口已新增 `GET /api/platform/tenants/{tenantId}/status-history`，从 `tenant.status_changed` 审计日志读取最近 20 条状态记录。
+   - 平台租户详情弹窗已展示状态变更历史，包含时间、动作、原因/详情和操作者，并在关闭或切换租户时清理旧历史。
+   - 下一步：扩展更多时间维度、转化率和留存统计，继续补齐平台操作审计服务或切面，并增加状态历史筛选导出和平台账号详情页联动。
 
 验证情况：
 
-- 已按多 agent 并行执行：Worker A 负责后端平台用户操作历史筛选、导出接口、服务层和安全测试；Worker B 负责前端平台用户操作历史筛选、导出入口、API 方法和轻量测试；主线程负责合并、`plan.md` 更新和最终验证。
-- 已按 TDD 先观察失败：后端新增服务层测试先因新签名和导出方法缺失编译失败；前端新增轻量测试先因缺少 params 透传 API 失败。
-- Worker A 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest" test`，80 个测试通过；已执行平台用户操作历史接口定向测试，6 个测试通过；已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest,SaasApiSecurityTest" test`，209 个测试通过。
-- Worker B 已执行前端轻量测试 `node web-admin\tests\platformUsersOperationHistory.test.js`，5 个测试通过；已执行 `node web-admin\tests\platformUsersRoleChange.test.js`，3 个测试通过；已执行 `node web-admin\tests\platformUsersPasswordReset.test.js`，3 个测试通过；在独立 worktree 执行 `npm run build` 因依赖未安装缺少 `vue-cli-service` 未通过。
-- 主线程已执行前端轻量测试 `node web-admin\tests\platformUsersOperationHistory.test.js`、`node web-admin\tests\platformUsersRoleChange.test.js`、`node web-admin\tests\platformUsersPasswordReset.test.js`，共 11 个测试通过。
-- 主线程曾执行完整后端测试 `mvn -f backend\pom.xml -pl saas-admin-api test`，首次出现 `SaasApiSecurityTest` Spring 测试上下文级联错误；随后单独执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasApiSecurityTest" test`，129 个测试通过。
-- 主线程已补跑完整后端测试 `mvn -f backend\pom.xml -pl saas-admin-api test`，281 个测试通过，0 失败。
-- 主线程已补跑前端生产构建 `npm run build`，构建通过；Vue CLI 仍提示 vendor 包体积超过建议阈值，未影响构建结果。
-- 本轮未执行 `DROP DATABASE`、`DROP TABLE`、`TRUNCATE` 或任何真实数据库清空操作；未做真实 MySQL 联调，仍待用户提供真实数据库环境验证平台用户操作历史筛选、导出和审计脱敏表现。
+- 已按多 agent 并行执行：Worker A 负责后端租户状态历史接口、服务层和安全测试；Worker B 负责前端租户详情状态历史展示、API 方法和轻量测试；主线程负责合并、验证、`plan.md` 更新和最终中文提交。
+- 已按 TDD 先观察失败：后端新增服务层和接口测试先因 `platformTenantStatusHistory` 缺失编译失败；前端新增轻量测试先因缺少状态历史 API 方法和页面引用失败。
+- Worker A 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest,SaasApiSecurityTest" test`，213 个测试通过。
+- Worker B 已执行 `node web-admin\tests\platformTenantStatusHistory.test.js`，4 个测试通过；已补跑 `node web-admin\tests\platformUsersOperationHistory.test.js`，5 个测试通过；已补跑 `node web-admin\tests\platformDashboard.test.js`，3 个测试通过；在独立 worktree 执行 `npm run build` 因依赖未安装缺少 `vue-cli-service` 未通过。
+- 主线程已重新执行后端定向测试 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest,SaasApiSecurityTest" test`，213 个测试通过。
+- 主线程已执行完整后端测试 `mvn -f backend\pom.xml -pl saas-admin-api test`，285 个测试通过，0 失败。
+- 主线程已执行前端轻量测试 `node web-admin\tests\platformTenantStatusHistory.test.js`，4 个测试通过；`node web-admin\tests\platformUsersOperationHistory.test.js`，5 个测试通过。
+- 主线程已执行前端生产构建 `npm run build`，构建通过；Vue CLI 仍提示 vendor 包体积超过建议阈值，未影响构建结果。
+- 本轮未执行 `DROP DATABASE`、`DROP TABLE`、`TRUNCATE` 或任何真实数据库清空操作；未做真实 MySQL 联调，仍待用户提供真实数据库环境验证租户状态历史查询和审计详情前缀匹配表现。
 - 本轮按项目规则未启动或重启后端、前端服务。
