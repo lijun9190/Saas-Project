@@ -471,6 +471,8 @@
 - Worker A 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest" test`，80 个测试通过；已执行平台用户操作历史接口定向测试，6 个测试通过；已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest,SaasApiSecurityTest" test`，209 个测试通过。
 - Worker B 已执行前端轻量测试 `node web-admin\tests\platformUsersOperationHistory.test.js`，5 个测试通过；已执行 `node web-admin\tests\platformUsersRoleChange.test.js`，3 个测试通过；已执行 `node web-admin\tests\platformUsersPasswordReset.test.js`，3 个测试通过；在独立 worktree 执行 `npm run build` 因依赖未安装缺少 `vue-cli-service` 未通过。
 - 主线程已执行前端轻量测试 `node web-admin\tests\platformUsersOperationHistory.test.js`、`node web-admin\tests\platformUsersRoleChange.test.js`、`node web-admin\tests\platformUsersPasswordReset.test.js`，共 11 个测试通过。
-- 主线程执行完整后端测试 `mvn -f backend\pom.xml -pl saas-admin-api test` 时，`SaasApiSecurityTest` 出现 Spring 测试上下文级联错误；随后单独执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasApiSecurityTest" test`，129 个测试通过。完整后端测试和前端生产构建后续仍需补跑。
+- 主线程曾执行完整后端测试 `mvn -f backend\pom.xml -pl saas-admin-api test`，首次出现 `SaasApiSecurityTest` Spring 测试上下文级联错误；随后单独执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasApiSecurityTest" test`，129 个测试通过。
+- 主线程已补跑完整后端测试 `mvn -f backend\pom.xml -pl saas-admin-api test`，281 个测试通过，0 失败。
+- 主线程已补跑前端生产构建 `npm run build`，构建通过；Vue CLI 仍提示 vendor 包体积超过建议阈值，未影响构建结果。
 - 本轮未执行 `DROP DATABASE`、`DROP TABLE`、`TRUNCATE` 或任何真实数据库清空操作；未做真实 MySQL 联调，仍待用户提供真实数据库环境验证平台用户操作历史筛选、导出和审计脱敏表现。
 - 本轮按项目规则未启动或重启后端、前端服务。
