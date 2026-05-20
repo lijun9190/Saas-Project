@@ -30,6 +30,11 @@ export function recordPlatformSubscriptionExpiryBatchReminder(data) {
   return request.post('/api/platform/subscription-expiries/reminders/batch', data)
 }
 
+// 查询指定租户最近订阅到期提醒历史，只返回后端脱敏后的运营字段。
+export function fetchPlatformSubscriptionExpiryReminderHistory(tenantId) {
+  return request.get(`/api/platform/subscription-expiries/${tenantId}/reminders`)
+}
+
 // 查询单个租户详情，供平台运营查看订阅、使用量和近期订单。
 export function fetchPlatformTenantDetail(tenantId) {
   return request.get(`/api/platform/tenants/${tenantId}`)

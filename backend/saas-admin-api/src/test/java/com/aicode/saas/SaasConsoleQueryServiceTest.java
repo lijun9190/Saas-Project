@@ -898,6 +898,68 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台订阅到期提醒历史从审计日志读取，并且 tenantId 精确匹配，避免 88 误命中 889。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldLoadSubscriptionExpiryReminderHistoryWithExactTenantMatch() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "真实企业"));
+        AuditLog newest = new AuditLog(501L, null, 2L, "subscription.expiry_reminded",
+                "订阅到期提醒 tenantId=88，tenantName=真实企业，channel=phone，note=已电话确认续费意向");
+        ReflectionTestUtils.setField(newest, "createdAt", LocalDateTime.of(2026, 5, 20, 10, 0));
+        AuditLog batch = new AuditLog(502L, null, 3L, "subscription.expiry_reminded",
+                "订阅到期批量提醒 tenantId=88，tenantName=真实企业，channel=email，note=统一发送续费提醒");
+        ReflectionTestUtils.setField(batch, "createdAt", LocalDateTime.of(2026, 5, 19, 9, 0));
+        AuditLog otherTenant = new AuditLog(503L, null, 2L, "subscription.expiry_reminded",
+                "订阅到期提醒 tenantId=889，tenantName=其他企业，channel=phone，note=不应出现");
+        AuditLog otherAction = new AuditLog(504L, null, 2L, "tenant.status_changed",
+                "订阅到期提醒 tenantId=88，tenantName=真实企业，channel=phone，note=错误动作");
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(newest, batch, otherTenant, otherAction));
+        when(userAccountMapper.selectById(2L)).thenReturn(new UserAccount(2L, "平台管理员",
+                "platform-admin@example.com", "[REDACTED]"));
+        when(userAccountMapper.selectById(3L)).thenReturn(new UserAccount(3L, "平台运营",
+                "platform-operator@example.com", "[REDACTED]"));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                userAccountMapperProvider, auditLogMapperProvider, missingProvider(), missingProvider());
+
+        List<Map<String, Object>> history = service.platformSubscriptionExpiryReminderHistory(88L);
+
+        assertEquals(2, history.size());
+        assertEquals(501L, history.get(0).get("id"));
+        assertEquals(88L, history.get(0).get("tenantId"));
+        assertEquals("phone", history.get(0).get("channel"));
+        assertEquals("已电话确认续费意向", history.get(0).get("noteSummary"));
+        assertEquals("平台管理员", history.get(0).get("actor"));
+        assertEquals(LocalDateTime.of(2026, 5, 20, 10, 0), history.get(0).get("createdAt"));
+        assertEquals("email", history.get(1).get("channel"));
+        assertEquals("统一发送续费提醒", history.get(1).get("noteSummary"));
+        assertFalse(history.get(0).containsKey("password"));
+        assertFalse(history.get(0).containsKey("token"));
+        assertFalse(history.get(0).containsKey("secret"));
+        assertFalse(history.get(0).containsKey("providerTradeNo"));
+        ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(auditLogMapper).selectList(queryCaptor.capture());
+        assertTrue(queryCaptor.getValue().getSqlSegment().contains("action"));
+        assertTrue(queryCaptor.getValue().getSqlSegment().contains("detail"));
+        assertTrue(queryCaptor.getValue().getParamNameValuePairs().values().stream()
+                .anyMatch(value -> String.valueOf(value).contains("subscription.expiry_reminded")));
+        assertTrue(queryCaptor.getValue().getParamNameValuePairs().values().stream()
+                .anyMatch(value -> String.valueOf(value).contains("订阅到期提醒 tenantId=88，")
+                        || String.valueOf(value).contains("订阅到期批量提醒 tenantId=88，")));
+    }
+
+    /**
      * 验证平台租户状态历史导出复用筛选结果，并且 CSV 只使用后端脱敏后的详情。
      */
     @Test
