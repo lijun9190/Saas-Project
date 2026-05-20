@@ -2722,10 +2722,12 @@ class SaasConsoleQueryServiceTest {
         CustomerMapper customerMapper = mock(CustomerMapper.class);
         LeadMapper leadMapper = mock(LeadMapper.class);
         OrderMapper orderMapper = mock(OrderMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
         ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
         ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
         ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
         ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
         Tenant activeTenant = new Tenant(88L, "真实企业");
         Tenant inactiveTenant = new Tenant(89L, "停用企业");
         inactiveTenant.changeStatus("inactive");
@@ -2741,17 +2743,25 @@ class SaasConsoleQueryServiceTest {
         ReflectionTestUtils.setField(paidProOrder, "paidAt", null);
         ReflectionTestUtils.setField(paidProOrder, "createdAt", todayNoon.minusDays(2));
         ReflectionTestUtils.setField(failedOrder, "createdAt", todayNoon.minusDays(1));
+        AuditLog reminderForRenewedTenant = new AuditLog(801L, null, 2L, "subscription.expiry_reminded",
+                "订阅到期提醒 tenantId=88，tenantName=真实企业，channel=phone，note=已提醒续费");
+        AuditLog reminderForOtherTenant = new AuditLog(802L, null, 2L, "subscription.expiry_reminded",
+                "订阅到期提醒 tenantId=889，tenantName=相似编号企业，channel=email，note=不应命中 88");
+        ReflectionTestUtils.setField(reminderForRenewedTenant, "createdAt", todayNoon.minusDays(2));
+        ReflectionTestUtils.setField(reminderForOtherTenant, "createdAt", todayNoon.minusDays(2));
         when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
         when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
         when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
         when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
         when(tenantMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(activeTenant, inactiveTenant));
         when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(12L, 8L);
         when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(21L);
         when(orderMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(paidBasicOrder, paidProOrder, failedOrder));
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(reminderForRenewedTenant, reminderForOtherTenant));
         SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
                 tenantMapperProvider, missingProvider(), missingProvider(), customerMapperProvider, leadMapperProvider,
-                missingProvider(), missingProvider(), orderMapperProvider, missingProvider());
+                missingProvider(), auditLogMapperProvider, orderMapperProvider, missingProvider());
 
         Map<String, Object> overview = service.platformOverview();
 
@@ -2772,6 +2782,12 @@ class SaasConsoleQueryServiceTest {
         assertEquals(9900L, overview.get("recent7RenewalAmountCent"));
         assertEquals(1L, overview.get("recent7RenewalTenantCount"));
         assertEquals(50L, overview.get("recent7RenewalOrderRate"));
+        assertEquals(2L, overview.get("recent7ExpiryReminderCount"));
+        assertEquals(2L, overview.get("recent7ExpiryReminderTenantCount"));
+        assertEquals(1L, overview.get("recent7ExpiryReminderRenewalOrderCount"));
+        assertEquals(9900L, overview.get("recent7ExpiryReminderRenewalAmountCent"));
+        assertEquals(1L, overview.get("recent7ExpiryReminderRenewalTenantCount"));
+        assertEquals(50L, overview.get("recent7ExpiryReminderRenewalRate"));
         assertEquals(20L, overview.get("customerUsage"));
         assertEquals(21L, overview.get("leadCount"));
         List<Map<String, Object>> revenueByChannel = (List<Map<String, Object>>) overview.get("revenueByChannel");
@@ -2809,13 +2825,49 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证提醒效果统计按审计详情中的 tenantId 精确解析，避免 889 的提醒被 88 的续费订单误命中。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldNotMatchReminderEffectByTenantIdSubstring() {
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        Order renewedOrder = new Order(704L, 88L, "SO-PAID-704", "basic", "renewal", "wechat", 9900);
+        renewedOrder.markPaid("wx-paid-704");
+        LocalDateTime todayNoon = LocalDateTime.now().withHour(12).withMinute(0).withSecond(0).withNano(0);
+        ReflectionTestUtils.setField(renewedOrder, "paidAt", null);
+        ReflectionTestUtils.setField(renewedOrder, "createdAt", todayNoon.minusDays(1));
+        AuditLog similarTenantReminder = new AuditLog(803L, null, 2L, "subscription.expiry_reminded",
+                "订阅到期提醒 tenantId=889，tenantName=相似编号企业，channel=phone，note=只提醒了 889");
+        ReflectionTestUtils.setField(similarTenantReminder, "createdAt", todayNoon.minusDays(2));
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(orderMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(renewedOrder));
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(similarTenantReminder));
+        PlatformMetricsQueryService metricsQueryService = new PlatformMetricsQueryService(
+                missingProvider(), missingProvider(), missingProvider(), orderMapperProvider, auditLogMapperProvider);
+
+        Map<String, Object> overview = metricsQueryService.platformOverview(
+                Arrays.asList(map("tenantId", 88L), map("tenantId", 889L)), null, 0L);
+
+        assertEquals(1L, overview.get("recent7ExpiryReminderCount"));
+        assertEquals(1L, overview.get("recent7ExpiryReminderTenantCount"));
+        assertEquals(0L, overview.get("recent7ExpiryReminderRenewalOrderCount"));
+        assertEquals(0L, overview.get("recent7ExpiryReminderRenewalAmountCent"));
+        assertEquals(0L, overview.get("recent7ExpiryReminderRenewalTenantCount"));
+        assertEquals(0L, overview.get("recent7ExpiryReminderRenewalRate"));
+    }
+
+    /**
      * 验证平台概览兜底订单同样按渠道和套餐聚合，只统计已支付订单并返回非敏感汇总字段。
      */
     @Test
     @SuppressWarnings("unchecked")
     void shouldAggregateFallbackOrdersByChannelAndPlan() {
         PlatformMetricsQueryService metricsQueryService = new PlatformMetricsQueryService(
-                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider());
         List<Map<String, Object>> fallbackOrders = Arrays.asList(
                 map("tenantId", 88L, "status", "paid", "orderType", "renewal", "channel", "wechat", "planCode", "basic",
                         "amountCent", 9900, "paidAt", LocalDateTime.now().minusDays(1)),

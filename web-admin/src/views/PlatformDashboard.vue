@@ -25,6 +25,12 @@
       <div class="metric"><span>最近 7 天续费收入（分）</span><strong>{{ overview.recent7RenewalAmountCent }}</strong></div>
       <div class="metric"><span>最近 7 天续费租户</span><strong>{{ overview.recent7RenewalTenantCount }}</strong></div>
       <div class="metric"><span>最近 7 天续费订单占比</span><strong>{{ overview.recent7RenewalOrderRate }}%</strong></div>
+      <div class="metric"><span>订阅到期提醒效果</span><strong>{{ overview.recent7ExpiryReminderRenewalRate }}%</strong></div>
+      <div class="metric"><span>提醒次数</span><strong>{{ overview.recent7ExpiryReminderCount }}</strong></div>
+      <div class="metric"><span>提醒租户</span><strong>{{ overview.recent7ExpiryReminderTenantCount }}</strong></div>
+      <div class="metric"><span>提醒后续费订单</span><strong>{{ overview.recent7ExpiryReminderRenewalOrderCount }}</strong></div>
+      <div class="metric"><span>提醒后续费收入（分）</span><strong>{{ overview.recent7ExpiryReminderRenewalAmountCent }}</strong></div>
+      <div class="metric"><span>提醒后续费租户</span><strong>{{ overview.recent7ExpiryReminderRenewalTenantCount }}</strong></div>
       <div class="metric"><span>客户使用量</span><strong>{{ overview.customerUsage }}</strong></div>
       <div class="metric"><span>线索总数</span><strong>{{ overview.leadCount }}</strong></div>
     </div>
@@ -88,6 +94,12 @@ export default {
         recent7RenewalAmountCent: 0,
         recent7RenewalTenantCount: 0,
         recent7RenewalOrderRate: 0,
+        recent7ExpiryReminderCount: 0,
+        recent7ExpiryReminderTenantCount: 0,
+        recent7ExpiryReminderRenewalOrderCount: 0,
+        recent7ExpiryReminderRenewalAmountCent: 0,
+        recent7ExpiryReminderRenewalTenantCount: 0,
+        recent7ExpiryReminderRenewalRate: 0,
         customerUsage: 0,
         leadCount: 0,
         revenueTrend: [],
