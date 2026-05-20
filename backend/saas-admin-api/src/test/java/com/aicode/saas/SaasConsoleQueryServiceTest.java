@@ -770,6 +770,120 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台租户状态历史会先校验企业存在，再按平台状态变更审计返回最近记录。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldLoadPlatformTenantStatusHistoryFromAuditLogs() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "真实企业"));
+        AuditLog newest = new AuditLog(301L, null, 2L, "tenant.status_changed",
+                "平台租户 88 状态更新为 inactive，原因=欠费停用");
+        ReflectionTestUtils.setField(newest, "createdAt", LocalDateTime.of(2026, 5, 20, 10, 0));
+        AuditLog older = new AuditLog(302L, null, 3L, "tenant.status_changed",
+                "平台租户 88 状态更新为 active，原因=续费恢复");
+        ReflectionTestUtils.setField(older, "createdAt", LocalDateTime.of(2026, 5, 19, 9, 0));
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(newest, older));
+        when(userAccountMapper.selectById(2L)).thenReturn(new UserAccount(2L, "平台管理员",
+                "platform-admin@example.com", "[REDACTED]"));
+        when(userAccountMapper.selectById(3L)).thenReturn(new UserAccount(3L, "平台运营",
+                "platform-operator@example.com", "[REDACTED]"));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                userAccountMapperProvider, auditLogMapperProvider, missingProvider(), missingProvider());
+
+        List<Map<String, Object>> history = service.platformTenantStatusHistory(88L);
+
+        assertEquals(2, history.size());
+        assertEquals(301L, history.get(0).get("id"));
+        assertEquals(88L, history.get(0).get("tenantId"));
+        assertEquals("tenant.status_changed", history.get(0).get("action"));
+        assertEquals("状态变更", history.get(0).get("actionLabel"));
+        assertEquals("平台租户 88 状态更新为 inactive，原因=欠费停用", history.get(0).get("detail"));
+        assertEquals(2L, history.get(0).get("actorUserId"));
+        assertEquals("平台管理员", history.get(0).get("actor"));
+        assertEquals(LocalDateTime.of(2026, 5, 20, 10, 0), history.get(0).get("createdAt"));
+        assertFalse(history.get(0).containsKey("passwordHash"));
+        assertFalse(history.get(0).containsKey("token"));
+        assertFalse(history.get(0).containsKey("secret"));
+        ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(auditLogMapper).selectList(queryCaptor.capture());
+        String sqlSegment = queryCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("action"));
+        assertTrue(sqlSegment.contains("detail"));
+        assertTrue(queryCaptor.getValue().getParamNameValuePairs().containsValue("tenant.status_changed"));
+        assertTrue(queryCaptor.getValue().getParamNameValuePairs().values().stream()
+                .anyMatch(value -> String.valueOf(value).startsWith("平台租户 88 ")));
+    }
+
+    /**
+     * 验证租户状态历史查询不会把其他租户或其他动作的审计误归入当前企业。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldFilterOtherTenantStatusHistoryRows() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "真实企业"));
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new AuditLog(401L, null, 2L, "tenant.status_changed",
+                        "平台租户 88 状态更新为 inactive，原因=欠费停用"),
+                new AuditLog(402L, null, 2L, "tenant.status_changed",
+                        "平台租户 889 状态更新为 inactive，原因=其他企业"),
+                new AuditLog(403L, null, 2L, "tenant.detail_viewed",
+                        "平台租户 88 状态更新为 inactive，原因=错误动作")
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        List<Map<String, Object>> history = service.platformTenantStatusHistory(88L);
+
+        assertEquals(1, history.size());
+        assertEquals(401L, history.get(0).get("id"));
+        assertEquals("平台租户 88 状态更新为 inactive，原因=欠费停用", history.get(0).get("detail"));
+    }
+
+    /**
+     * 验证租户状态历史在查询审计前先拒绝不存在的企业，避免展示孤立审计数据。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectTenantStatusHistoryWhenTenantMissing() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(tenantMapper.selectById(88L)).thenReturn(null);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.platformTenantStatusHistory(88L));
+
+        assertEquals("企业不存在", exception.getMessage());
+        verify(auditLogMapper, never()).selectList(any(QueryWrapper.class));
+    }
+
+    /**
      * 验证平台租户详情会聚合企业、订阅、套餐、成员、客户、线索和近期订单，支撑运营查看单个企业状态。
      */
     @Test

@@ -84,6 +84,14 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 查询平台租户状态变更历史，数据来自平台审计日志并沿用平台后台访问控制。
+     */
+    @GetMapping("/tenants/{tenantId}/status-history")
+    public ApiResponse<List<Map<String, Object>>> tenantStatusHistory(@PathVariable Long tenantId) {
+        return ApiResponse.success(queryService.platformTenantStatusHistory(tenantId));
+    }
+
+    /**
      * 查询平台用户列表。
      */
     @GetMapping("/users")

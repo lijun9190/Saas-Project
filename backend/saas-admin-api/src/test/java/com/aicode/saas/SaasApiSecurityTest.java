@@ -1022,6 +1022,36 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台账号可查看租户状态变更历史，接口只返回状态审计展示字段和非敏感操作者信息。
+     */
+    @Test
+    void shouldAllowPlatformUserToViewTenantStatusHistory() throws Exception {
+        String token = login("platform-admin@example.com");
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "真实企业"));
+        AuditLog log = new AuditLog(301L, null, 2L, "tenant.status_changed",
+                "平台租户 88 状态更新为 inactive，原因=欠费停用");
+        ReflectionTestUtils.setField(log, "createdAt", LocalDateTime.of(2026, 5, 20, 10, 0));
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(log));
+        when(userAccountMapper.selectById(2L)).thenReturn(new UserAccount(2L, "平台管理员",
+                "platform-admin@example.com", "[REDACTED]"));
+
+        mockMvc.perform(get("/api/platform/tenants/88/status-history")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[0].id").value(301))
+                .andExpect(jsonPath("$.data[0].tenantId").value(88))
+                .andExpect(jsonPath("$.data[0].action").value("tenant.status_changed"))
+                .andExpect(jsonPath("$.data[0].actionLabel").value("状态变更"))
+                .andExpect(jsonPath("$.data[0].detail").value("平台租户 88 状态更新为 inactive，原因=欠费停用"))
+                .andExpect(jsonPath("$.data[0].actorUserId").value(2))
+                .andExpect(jsonPath("$.data[0].actor").value("平台管理员"))
+                .andExpect(jsonPath("$.data[0].createdAt").exists())
+                .andExpect(jsonPath("$.data[0].passwordHash").doesNotExist())
+                .andExpect(jsonPath("$.data[0].token").doesNotExist());
+    }
+
+    /**
      * 验证平台账号可创建真实平台用户，并写入平台用户创建审计日志。
      */
     @Test
