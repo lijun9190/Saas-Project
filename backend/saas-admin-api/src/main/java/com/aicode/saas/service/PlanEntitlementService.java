@@ -1,5 +1,7 @@
 package com.aicode.saas.service;
 
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.billing.mapper.PlanMapper;
 import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
 import com.aicode.saas.module.billing.model.Plan;
@@ -10,9 +12,11 @@ import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 套餐权益校验服务，统一根据租户当前订阅判断容量额度和功能开关。
@@ -20,23 +24,38 @@ import java.time.LocalDateTime;
 @Service
 public class PlanEntitlementService {
     private static final long DEMO_SUBSCRIPTION_DAYS = 30L;
+    private static final String FREE_PLAN_CODE = "free";
 
     private final ObjectProvider<SubscriptionMapper> subscriptionMapperProvider;
     private final ObjectProvider<PlanMapper> planMapperProvider;
     private final ObjectProvider<CustomerMapper> customerMapperProvider;
     private final ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
+    private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
 
     /**
      * 注入订阅、套餐和用量 Mapper，业务接口只需要传入服务端可信租户编号。
+     */
+    @Autowired
+    public PlanEntitlementService(ObjectProvider<SubscriptionMapper> subscriptionMapperProvider,
+                                  ObjectProvider<PlanMapper> planMapperProvider,
+                                  ObjectProvider<CustomerMapper> customerMapperProvider,
+                                  ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                                  ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
+        this.subscriptionMapperProvider = subscriptionMapperProvider;
+        this.planMapperProvider = planMapperProvider;
+        this.customerMapperProvider = customerMapperProvider;
+        this.tenantMemberMapperProvider = tenantMemberMapperProvider;
+        this.auditLogMapperProvider = auditLogMapperProvider;
+    }
+
+    /**
+     * 兼容现有单元测试构造入口，未注入审计 Mapper 时只执行服务能力，不写审计。
      */
     public PlanEntitlementService(ObjectProvider<SubscriptionMapper> subscriptionMapperProvider,
                                   ObjectProvider<PlanMapper> planMapperProvider,
                                   ObjectProvider<CustomerMapper> customerMapperProvider,
                                   ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider) {
-        this.subscriptionMapperProvider = subscriptionMapperProvider;
-        this.planMapperProvider = planMapperProvider;
-        this.customerMapperProvider = customerMapperProvider;
-        this.tenantMemberMapperProvider = tenantMemberMapperProvider;
+        this(subscriptionMapperProvider, planMapperProvider, customerMapperProvider, tenantMemberMapperProvider, null);
     }
 
     /**
@@ -97,6 +116,35 @@ public class PlanEntitlementService {
     }
 
     /**
+     * 降级已过期的 active 付费订阅，供后续定时任务或平台批处理入口调用。
+     */
+    public int downgradeExpiredSubscriptions() {
+        SubscriptionMapper subscriptionMapper = requireMapper(subscriptionMapperProvider, "订阅查询组件不可用");
+        LocalDateTime now = LocalDateTime.now();
+        List<Subscription> subscriptions = subscriptionMapper.selectList(new QueryWrapper<Subscription>()
+                .eq("status", "active")
+                .le("expires_at", now));
+        int downgradedCount = 0;
+        for (Subscription subscription : subscriptions) {
+            if (!isOverdueActiveSubscription(subscription, now)) {
+                // Mapper 或测试桩返回非过期数据时再次兜底，避免误降级未到期订阅。
+                continue;
+            }
+            String previousPlanCode = subscription.getPlanCode();
+            if (FREE_PLAN_CODE.equals(previousPlanCode)) {
+                subscription.repairFreeEntitlementAfterExpiry();
+                subscriptionMapper.updateById(subscription);
+                continue;
+            }
+            subscription.downgradeToFreeAfterExpiry();
+            subscriptionMapper.updateById(subscription);
+            writeSubscriptionDowngradeAudit(subscription.getTenantId(), previousPlanCode);
+            downgradedCount++;
+        }
+        return downgradedCount;
+    }
+
+    /**
      * 查询租户当前生效订阅，订阅不存在说明该租户尚未完成套餐初始化。
      */
     private Subscription activeSubscription(Long tenantId) {
@@ -117,6 +165,9 @@ public class PlanEntitlementService {
     private void validateSubscriptionUsable(Subscription subscription) {
         if (!"active".equals(subscription.getStatus())) {
             throw new IllegalStateException("当前租户订阅已失效");
+        }
+        if (FREE_PLAN_CODE.equals(subscription.getPlanCode())) {
+            return;
         }
         if (subscription.getExpiresAt() != null) {
             // 正式到期字段一旦存在，就作为权益判断事实来源，避免 started_at 被重置后误放行过期订阅。
@@ -172,6 +223,31 @@ public class PlanEntitlementService {
             throw new IllegalStateException(message);
         }
         return mapper;
+    }
+
+    /**
+     * 判断订阅是否仍为 active 且已过期，防止批处理入口误处理未过期或非 active 订阅。
+     */
+    private boolean isOverdueActiveSubscription(Subscription subscription, LocalDateTime now) {
+        return subscription != null
+                && "active".equals(subscription.getStatus())
+                && subscription.getExpiresAt() != null
+                && !subscription.getExpiresAt().isAfter(now);
+    }
+
+    /**
+     * 写入脱敏到期降级审计，详情只包含租户、套餐编码和处理结果，不包含密码、Token、密钥等敏感信息。
+     */
+    private void writeSubscriptionDowngradeAudit(Long tenantId, String previousPlanCode) {
+        if (auditLogMapperProvider == null) {
+            return;
+        }
+        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
+        if (auditLogMapper == null) {
+            return;
+        }
+        auditLogMapper.insert(new AuditLog(null, tenantId, null, "subscription.expired_downgraded",
+                "订阅到期自动降级为免费版，原套餐=" + previousPlanCode));
     }
 
     /**

@@ -62,6 +62,28 @@ public class Subscription {
         this.expiresAt = baseTime.plusDays(30);
     }
 
+    /**
+     * 将过期付费订阅降级为免费版，保持 active 状态以便租户继续使用免费权益。
+     */
+    public void downgradeToFreeAfterExpiry() {
+        this.planCode = "free";
+        this.source = "subscription_expired_downgrade";
+        this.status = "active";
+        this.startedAt = LocalDateTime.now();
+        this.expiresAt = null;
+    }
+
+    /**
+     * 修复已是免费版的过期订阅，避免后续权益校验继续把免费权益视为过期。
+     */
+    public void repairFreeEntitlementAfterExpiry() {
+        this.planCode = "free";
+        this.source = "subscription_free_repaired";
+        this.status = "active";
+        this.startedAt = LocalDateTime.now();
+        this.expiresAt = null;
+    }
+
     public Long getId() { return id; }
     public Long getTenantId() { return tenantId; }
     public String getPlanCode() { return planCode; }
