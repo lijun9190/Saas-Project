@@ -273,6 +273,36 @@ class PlanEntitlementServiceTest {
         verify(auditLogMapper, never()).insert(argThat(log -> "subscription.expired_downgraded".equals(log.getAction())));
     }
 
+    /**
+     * 验证到期降级重复执行保持幂等：第一次降级付费订阅，第二次不再重复计入降级数量。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldNotCountAlreadyDowngradedSubscriptionAgainWhenRunRepeatedly() {
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        Subscription expiredPaid = new Subscription(11L, 88L, "basic", "payment");
+        ReflectionTestUtils.setField(expiredPaid, "expiresAt", LocalDateTime.now().minusDays(1));
+        when(subscriptionMapper.selectList(any(QueryWrapper.class)))
+                .thenReturn(Arrays.asList(expiredPaid))
+                .thenReturn(Arrays.asList(expiredPaid));
+        PlanEntitlementService service = new PlanEntitlementService(provider(subscriptionMapper), provider(planMapper),
+                provider(customerMapper), provider(tenantMemberMapper), provider(auditLogMapper));
+
+        PlanEntitlementService.SubscriptionDowngradeSummary firstSummary =
+                service.downgradeExpiredSubscriptionsWithSummary();
+        PlanEntitlementService.SubscriptionDowngradeSummary secondSummary =
+                service.downgradeExpiredSubscriptionsWithSummary();
+
+        assertEquals(1, firstSummary.getDowngradedCount());
+        assertEquals(0, secondSummary.getProcessedCount());
+        assertEquals(0, secondSummary.getDowngradedCount());
+        assertEquals("free", expiredPaid.getPlanCode());
+    }
+
     @SuppressWarnings("unchecked")
     private <T> ObjectProvider<T> provider(T bean) {
         ObjectProvider<T> provider = mock(ObjectProvider.class);
