@@ -194,6 +194,66 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证退出登录接口必须携带有效登录态，避免匿名请求制造无归属审计记录。
+     */
+    @Test
+    void shouldRejectAnonymousLogout() throws Exception {
+        mockMvc.perform(post("/api/auth/logout"))
+                .andExpect(status().isUnauthorized());
+
+        verify(auditLogMapper, never()).insert(any(AuditLog.class));
+    }
+
+    /**
+     * 验证租户用户退出登录会写入安全审计，响应和审计详情都不能包含 Token。
+     */
+    @Test
+    void shouldLogoutTenantUserAndWriteAuditLogWithoutToken() throws Exception {
+        String token = tenantToken("owner");
+
+        mockMvc.perform(post("/api/auth/logout")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.loggedOut").value(true))
+                .andExpect(jsonPath("$.data.token").doesNotExist());
+
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        Assertions.assertEquals(1L, auditLog.getTenantId());
+        Assertions.assertEquals(10L, auditLog.getActorUserId());
+        Assertions.assertEquals("auth.logout", auditLog.getAction());
+        Assertions.assertFalse(auditLog.getDetail().toLowerCase().contains("token"));
+        Assertions.assertFalse(auditLog.getDetail().contains(token));
+    }
+
+    /**
+     * 验证平台用户退出登录会写入平台级审计，不绑定租户编号。
+     */
+    @Test
+    void shouldLogoutPlatformUserAndWritePlatformAuditLog() throws Exception {
+        String token = jwtTokenService.createToken(new LoginUser(2L, null,
+                "platform-admin@example.com", "platform", "platform_admin"));
+
+        mockMvc.perform(post("/api/auth/logout")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.loggedOut").value(true))
+                .andExpect(jsonPath("$.data.token").doesNotExist());
+
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        Assertions.assertNull(auditLog.getTenantId());
+        Assertions.assertEquals(2L, auditLog.getActorUserId());
+        Assertions.assertEquals("auth.platform_logout", auditLog.getAction());
+        Assertions.assertFalse(auditLog.getDetail().toLowerCase().contains("token"));
+        Assertions.assertFalse(auditLog.getDetail().contains(token));
+    }
+
+    /**
      * 验证租户用户注册成功后会直接拿到 JWT 和租户管理员身份，前端可无缝进入企业后台。
      */
     @Test

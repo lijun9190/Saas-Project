@@ -17,6 +17,7 @@
 </template>
 
 <script>
+import { logout as logoutRequest } from './api/auth'
 import { fetchTenantPermissions } from './api/tenant'
 
 export default {
@@ -90,10 +91,16 @@ export default {
         // 权限接口异常不能替代后端鉴权，保留当前菜单并由具体接口继续返回错误。
       }
     },
-    // 退出登录时清理本地凭证并回到登录页。
-    logout() {
-      this.$store.commit('clearUser')
-      this.$router.replace('/login')
+    // 退出登录时先请求服务端写入审计，失败也继续清理本地凭证，避免用户卡在旧会话。
+    async logout() {
+      try {
+        await logoutRequest()
+      } catch (error) {
+        // 退出接口失败不能阻断本地会话清理，后端认证仍会在后续请求中兜底拦截。
+      } finally {
+        this.$store.commit('clearUser')
+        this.$router.replace('/login')
+      }
     }
   }
 }

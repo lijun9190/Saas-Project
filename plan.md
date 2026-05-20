@@ -48,7 +48,7 @@
 
 ## 1. 用户账号
 
-当前进度：81%
+当前进度：82%
 
 已完成：
 
@@ -78,13 +78,13 @@
 - 平台后台已支持重置真实用户密码，重置时复用密码长度校验、写入 BCrypt 摘要并记录 `user.password_reset` 审计。
 - 平台后台已支持批量启用和停用真实用户账号，并写入批量状态变更审计日志。
 - 租户登录用户已支持通过租户后台接口自助修改密码，旧密码校验通过后只写入 BCrypt 新摘要，响应不返回密码、摘要或 Token。
+- 已新增 `POST /api/auth/logout` 服务端退出登录接口，租户用户和平台账号退出时会写入脱敏审计日志，响应不返回 Token。
 - 本轮已修复登录成功后审计写入异常导致接口 500 的问题，审计失败时仅记录告警，不阻断登录返回 token。
 - 本轮已继续修复真实用户表或成员表查询异常导致演示账号登录 500 的问题，持久化查询失败时会回落演示账号兜底。
 - 登录真实用户时已校验所属企业状态，企业停用后拒绝成员继续登录，并保留失败登录审计。
 
 未完成：
 
-- 未实现服务端退出登录。
 - 未实现租户用户找回密码。
 - 登录日志尚未补充地理位置，设备指纹仍是基于 IP 与 UA 的基础摘要，异常登录统计仍需继续扩展更多维度和阈值策略。
 
@@ -92,6 +92,7 @@
 
 - 增加登录日志地理位置、设备指纹策略优化和更细化的异常登录统计策略。
 - 补充租户用户找回密码和更完整账号运营能力。
+- 如后续需要服务端强制失效 JWT，再设计可横向扩展的 Token 黑名单或版本号机制。
 - 补充真实数据库注册集成测试，覆盖重复邮箱、事务回滚和默认免费订阅初始化。
 
 ## 2. 企业租户
@@ -357,7 +358,7 @@
 
 ## 8. 运营后台与审计日志
 
-当前进度：97%
+当前进度：98%
 
 已完成：
 
@@ -366,6 +367,7 @@
 - 平台租户、用户、订单、审计日志列表已优先读取真实业务表。
 - 真实租户登录、真实平台账号登录、成员管理、模拟支付、CRM 关键写操作已开始写入 `audit_log`。
 - 真实平台账号登录已写入平台登录审计日志，审计表异常时降级告警不阻断运营账号登录。
+- 租户用户退出登录会写入 `auth.logout` 审计日志，平台账号退出登录会写入 `auth.platform_logout` 平台审计日志，审计详情不包含 Token。
 - 失败登录已写入脱敏审计日志，审计表异常时不覆盖原始认证错误。
 - 登录成功和失败审计已记录请求 IP 与 User-Agent，并对 UA 做长度限制和换行清理。
 - 登录成功和失败已同步写入独立 `auth_login_log`，平台可按登录结果、用户类型和登录时间范围查看结构化登录日志。
@@ -448,27 +450,27 @@
 - 用户已明确说明前后端由用户手动启动，后续默认不主动启动服务。
 - 本轮未启动后端和前端服务，未做真实 MySQL 联调。
 
-## 本轮迭代总结：多 agent 并行推进运营安全与订阅运营
+## 本轮迭代总结：新增服务端退出登录审计
 
 当前整体完成度：约 90%
 
-1. 用户账号：81%
-   - 本轮增强平台登录日志异常统计，列表行新增同脱敏账号失败次数和同设备指纹失败次数。
-   - 未改账号注册、登录认证、退出登录和找回密码主流程。
-   - 下一步：补充找回密码、登录日志地理位置和更细设备指纹策略。
+1. 用户账号：82%
+   - 本轮新增 `POST /api/auth/logout`，登录态用户可调用服务端退出接口。
+   - 退出接口当前只记录可审计事件，不引入 JWT 黑名单或分布式 Token 存储。
+   - 下一步：补充找回密码、登录日志地理位置和更细设备指纹策略；如需强制失效 JWT，再设计 Token 黑名单或版本号机制。
 
 2. 企业租户：65%
-   - 本轮未改企业资料与多企业切换能力。
+   - 本轮未改企业资料与多企业切换能力，租户退出审计沿用登录态中的服务端租户编号。
    - 下一步：停用企业续费/申诉流程与多企业切换设计。
 
 3. 成员与权限：90%
-   - 本轮未改成员与 RBAC 主流程，平台概览仍沿用既有 `/api/platform/**` 访问边界。
+   - 本轮未改成员与 RBAC 主流程，退出接口要求认证访问但不新增角色权限分支。
    - 下一步：继续补齐按钮级后端强拦截和数据权限。
 
 4. 多租户数据隔离：68%
-   - 本轮新增统计只读取平台概览聚合数据和平台登录日志聚合，不新增租户侧跨租户查询入口。
-   - 最近 7 天付费租户按订单中的服务端租户编号去重，不信任前端传入租户上下文。
-   - 登录日志统计只使用已脱敏账号和不可逆设备短指纹，不读取原始账号、密码、Token 或密钥。
+   - 租户用户退出审计使用 JWT 登录态中的 `tenantId` 和 `userId`，不读取前端传入租户编号。
+   - 平台账号退出审计写入平台级记录，不绑定租户编号。
+   - 退出响应和审计详情均不包含密码、Token 或密钥。
    - 下一步：补更多跨租户读取审计和真实库越权测试。
 
 5. 核心 CRM 业务：85%
@@ -476,39 +478,24 @@
    - 下一步：继续推进真实 MySQL 场景覆盖与分页隔离测试。
 
 6. 套餐权益：70%
-   - 平台新增“订阅到期运营队列”能力：到期状态筛选、套餐筛选、租户关键字筛选。
-   - 新增到期列表 CSV 导出，字段脱敏且不含敏感数据。
-   - 平台订阅到期运营队列已支持多选租户批量记录同一提醒渠道和备注，后端逐租户写入平台审计。
+   - 本轮未改套餐权益、功能开关和订阅到期判断。
    - 下一步：补齐到期任务、自动降级和历史数据回填策略。
 
 7. 订单订阅：75%
-   - 新增到期提醒记录能力，支持单租户和批量记录提醒渠道、备注并写入审计日志。
-   - 平台概览新增最近 7 天付费租户数和占比，基于 paid 订单、租户编号和订单时间聚合。
-   - 统计输出不包含支付流水、失败原因、密码、Token 或密钥。
+   - 本轮未改订单、支付回调、续费和订阅状态流转。
    - 下一步：继续推进续费转化闭环与退款/升级降级能力，并补齐更细时间维度转化统计。
 
-8. 运营后台与审计日志：97%
-   - 新增平台页面“订阅到期”及菜单入口，形成列表筛选、导出、单租户提醒和批量提醒闭环。
-   - 后端新增 `/api/platform/subscription-expiries/reminders/batch` 批量提醒接口，并继续保持 `/api/platform/**` 平台权限边界。
-   - 提醒动作写入 `subscription.expiry_reminded` 审计事件，单租户和批量提醒均不返回或记录密码、Token、密钥等敏感字段。
-   - 平台登录日志查询在当前窗口内汇总 IP、脱敏账号和设备指纹失败次数，风险原因新增同设备指纹失败和同脱敏账号失败。
-   - 最近 24 小时和 7 天观察窗口继续参与风险判断，并补充设备指纹失败频率统计。
-   - `PlatformMetricsQueryService` 新增最近 7 天付费租户统计和占比，前端平台概览新增对应卡片展示。
-   - 后端测试覆盖真实 Mapper 数据和演示兜底数据两种口径，前端 Node 测试覆盖概览页面字段展示。
-   - 下一步：扩展提醒效果回收、运营统计联动、自动降级任务、地理位置、更细设备指纹策略和留存/续费转化统计。
+8. 运营后台与审计日志：98%
+   - 新增租户退出 `auth.logout` 和平台退出 `auth.platform_logout` 审计写入，审计失败不阻断前端清理本地会话。
+   - 前端退出按钮改为先调用服务端退出接口，再清理 Vuex、LocalStorage 和跳转登录页；接口失败也会继续清理。
+   - 后端已收窄 `/api/auth/**` 放行范围，`/api/auth/logout` 和 `/api/auth/me` 需要认证访问。
+   - 下一步：扩展跨租户读取、订单处置、RBAC 变更等更多平台操作强制审计。
 
 验证情况：
 
-- 已按 TDD 先新增批量提醒后端测试和前端 Node 测试并确认 RED：前端缺少批量 API，后端缺少批量服务方法。
-- 已按 TDD 先执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldSummarizeAccountAndDeviceFailureCountsInCurrentWindow" test`，新增测试因 `accountFailureCount` 为 `null` 失败，确认 RED。
-- 实现登录日志统计后已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldSummarizeAccountAndDeviceFailureCountsInCurrentWindow" test`，1 个测试通过。
-- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest" test`，96 个测试通过，0 失败。
-- 已执行 `node web-admin\tests\platformSubscriptionExpiries.test.js`，5 个测试通过。
-- 已按 TDD 先执行 `node web-admin\tests\platformDashboard.test.js` 和 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldAggregatePlatformOverviewRevenueAndUsageFromMappers+shouldAggregateFallbackOrdersByChannelAndPlan" test` 确认 RED。
-- 已执行 `node web-admin\tests\platformDashboard.test.js`，5 个测试通过。
-- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldAggregatePlatformOverviewRevenueAndUsageFromMappers+shouldAggregateFallbackOrdersByChannelAndPlan" test`，2 个测试通过。
-- 主线程合并后已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest,SaasApiSecurityTest" test`，231 个测试通过，0 失败。
-- 主线程合并后已执行 `node web-admin\tests\platformDashboard.test.js`，5 个测试通过。
-- 主线程合并后已执行 `node web-admin\tests\platformSubscriptionExpiries.test.js`，5 个测试通过。
-- 主线程合并后已执行 `npm run build`，构建通过，仍有 webpack 产物体积警告。
+- 已按 TDD 先新增后端退出登录安全测试和前端 Node 测试并确认 RED：后端 `/api/auth/logout` 返回 404，前端 `api.logout` 不存在。
+- 实现后已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasApiSecurityTest" test`，137 个测试通过，0 失败。
+- 实现后已执行 `node web-admin\tests\authLogout.test.js`，2 个测试通过。
+- 最终已执行 `mvn -f backend\pom.xml -pl saas-admin-api test`，306 个测试通过，0 失败。
+- 最终已执行 `npm run build`，构建通过，仍有 webpack 产物体积警告。
 - 本轮未启动前后端服务，未做真实 MySQL 联调。

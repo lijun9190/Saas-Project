@@ -71,6 +71,19 @@ public class AuthController {
     }
 
     /**
+     * 退出登录接口，记录服务端审计后由前端清理本地会话；当前 JWT 不做服务端黑名单。
+     */
+    @PostMapping("/logout")
+    public ApiResponse<Map<String, Object>> logout(Authentication authentication,
+                                                   HttpServletRequest request) {
+        LoginUser loginUser = (LoginUser) authentication.getPrincipal();
+        securityUsers.logout(loginUser, request.getRemoteAddr(), request.getHeader("User-Agent"));
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("loggedOut", true);
+        return ApiResponse.success(data);
+    }
+
+    /**
      * 当前用户接口，前端刷新页面时可恢复用户身份和后台空间。
      */
     @GetMapping("/me")
