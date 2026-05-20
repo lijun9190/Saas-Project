@@ -79,6 +79,8 @@ public class SaasConsoleQueryService {
     private LoginLogMapper loginLogMapper;
     @Autowired(required = false)
     private PlatformMetricsQueryService platformMetricsQueryService;
+    @Autowired(required = false)
+    private SubscriptionExpiryJobMonitor subscriptionExpiryJobMonitor;
     private final AtomicLong tenantIdGenerator = new AtomicLong(2L);
     private final AtomicLong orderNoGenerator = new AtomicLong(1000L);
     private final List<Map<String, Object>> demoTenants = new ArrayList<>();
@@ -2286,8 +2288,14 @@ public class SaasConsoleQueryService {
         if (entitlementService == null) {
             throw new IllegalStateException("套餐权益服务不可用");
         }
-        PlanEntitlementService.SubscriptionDowngradeSummary summary =
-                entitlementService.downgradeExpiredSubscriptionsWithSummary();
+        PlanEntitlementService.SubscriptionDowngradeSummary summary;
+        if (subscriptionExpiryJobMonitor == null) {
+            summary = entitlementService.downgradeExpiredSubscriptionsWithSummary();
+        } else {
+            // 平台手动触发也复用调度观测组件，确保执行失败时至少留下最近一次脱敏失败快照。
+            summary = subscriptionExpiryJobMonitor.observeDowngradeRun(
+                    entitlementService::downgradeExpiredSubscriptionsWithSummary);
+        }
         // 平台触发日志只记录批处理统计，不输出订阅明细、支付流水、Token 或其他敏感信息。
         writePlatformAuditLog(actorUserId, "subscription.expired_downgrade_triggered",
                 "平台触发订阅到期降级，候选=" + summary.getCandidateCount()
