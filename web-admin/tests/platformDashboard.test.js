@@ -60,3 +60,12 @@ test('平台概览页面展示租户启停用占比指标', () => {
   assert(source.includes('活跃租户占比'))
   assert(source.includes('停用租户占比'))
 })
+
+test('平台概览页面展示最近 7 天付费租户指标', () => {
+  const source = readProjectFile('src/views/PlatformDashboard.vue')
+
+  assert(source.includes('recent7PaidTenantCount'))
+  assert(source.includes('recent7PaidTenantRate'))
+  assert(source.includes('最近 7 天付费租户'))
+  assert(source.includes('最近 7 天付费租户占比'))
+})

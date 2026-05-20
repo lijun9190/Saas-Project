@@ -15,9 +15,11 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 平台运营统计查询服务，集中计算运营概览和收入趋势，避免控制台服务直接散落列表聚合逻辑。
@@ -55,6 +57,7 @@ public class PlatformMetricsQueryService {
         List<Map<String, Object>> orderRows = useFallbackRows(orders, fallbackOrders)
                 ? fallbackOrders : orderMetricRows(orders);
         long leadCount = countAllLeads(fallbackLeadCount);
+        long recent7PaidTenantCount = recent7PaidTenantCount(orderRows);
         return row(
                 "tenantCount", tenantRows.size(),
                 "activeTenantCount", countTenantsByStatus(tenantRows, "active"),
@@ -68,6 +71,8 @@ public class PlatformMetricsQueryService {
                 "paymentSuccessRate", ratePercent(countOrdersByStatus(orderRows, "paid"), orderRows.size()),
                 "failedOrderRate", ratePercent(countOrdersByStatus(orderRows, "failed"), orderRows.size()),
                 "averagePaidOrderAmountCent", averagePaidOrderAmountCent(orderRows),
+                "recent7PaidTenantCount", recent7PaidTenantCount,
+                "recent7PaidTenantRate", ratePercent(recent7PaidTenantCount, tenantRows.size()),
                 "customerUsage", sumCustomerUsage(tenantRows),
                 "leadCount", leadCount,
                 "revenueByChannel", revenueByDimension(orderRows, "channel"),
@@ -133,6 +138,7 @@ public class PlatformMetricsQueryService {
         }
         for (Order order : orders) {
             rows.add(row(
+                    "tenantId", order.getTenantId(),
                     "status", order.getStatus(),
                     "channel", order.getChannel(),
                     "planCode", order.getPlanCode(),
@@ -289,6 +295,27 @@ public class PlatformMetricsQueryService {
     }
 
     /**
+     * 统计最近 7 天内产生已支付订单的去重租户数，只使用订单状态、时间和租户编号，避免输出支付流水或失败排障字段。
+     */
+    private long recent7PaidTenantCount(List<Map<String, Object>> orders) {
+        LocalDate today = LocalDate.now();
+        LocalDate startDate = today.minusDays(6);
+        Set<Long> tenantIds = new HashSet<>();
+        for (Map<String, Object> order : orders) {
+            if (!"paid".equals(order.get("status"))) {
+                continue;
+            }
+            LocalDate orderDate = orderDate(order);
+            Long tenantId = safeNullableLong(order.get("tenantId"));
+            if (tenantId == null || orderDate == null || orderDate.isBefore(startDate) || orderDate.isAfter(today)) {
+                continue;
+            }
+            tenantIds.add(tenantId);
+        }
+        return tenantIds.size();
+    }
+
+    /**
      * 汇总平台客户用量，兼容数字和“已用/上限”两种历史展示格式。
      */
     private long sumCustomerUsage(List<Map<String, Object>> tenants) {
@@ -327,6 +354,23 @@ public class PlatformMetricsQueryService {
             return Long.parseLong(String.valueOf(value).trim());
         } catch (NumberFormatException ex) {
             return 0L;
+        }
+    }
+
+    /**
+     * 读取可为空的租户编号，无法解析时返回 null，避免脏数据进入最近付费租户去重集合。
+     */
+    private Long safeNullableLong(Object value) {
+        if (value instanceof Number) {
+            return ((Number) value).longValue();
+        }
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Long.parseLong(String.valueOf(value).trim());
+        } catch (NumberFormatException ex) {
+            return null;
         }
     }
 

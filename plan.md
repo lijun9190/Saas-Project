@@ -357,7 +357,7 @@
 
 ## 8. 运营后台与审计日志
 
-当前进度：95%
+当前进度：96%
 
 已完成：
 
@@ -408,6 +408,7 @@
 - 平台概览已新增渠道收入分布 `revenueByChannel` 和套餐收入分布 `revenueByPlan`，只统计 paid 订单的金额和订单数，不返回支付流水或失败原因等敏感排障字段。
 - 平台概览已新增支付成功率、异常订单率和平均客单价，帮助运营在首页判断订单转化质量和异常风险。
 - 平台概览已新增停用租户数、活跃租户占比和停用租户占比，基于租户状态计算企业健康度，不触碰订阅到期 worker 和支付排障字段。
+- 平台概览已新增最近 7 天付费租户数和最近 7 天付费租户占比，按 paid 订单、租户编号和支付/创建时间去重统计，不返回支付流水、失败原因、密码或 Token。
 - 平台已支持启用和停用真实租户，并写入 `tenant.status_changed` 平台审计日志。
 - 平台租户启停用已要求填写状态变更原因，原因写入租户表并进入平台审计摘要。
 - 租户企业资料维护成功后会写入 `tenant.profile_updated` 审计日志。
@@ -424,7 +425,7 @@
 
 未完成：
 
-- 平台概览已有独立统计服务、基础 7 天收入趋势、渠道和套餐收入分布、支付成功率、异常订单率、平均客单价和租户启停用占比，但仍需继续扩展更多时间维度、转化率和留存统计。
+- 平台概览已有独立统计服务、基础 7 天收入趋势、最近 7 天付费租户、渠道和套餐收入分布、支付成功率、异常订单率、平均客单价和租户启停用占比，但仍需继续扩展留存、续费转化等更多时间维度统计。
 - 平台运营操作、失败支付、RBAC 变更尚未全部强制审计，当前已新增租户详情和订单详情查看审计。
 - 登录日志尚未支持地理位置，设备指纹仍是基础摘要策略，异常统计还需继续扩展更多策略维度。
 - 平台运营账号管理已具备操作历史聚合、按动作/时间筛选和导出能力，仍缺少详情页联动和更细账号安全策略。
@@ -435,7 +436,7 @@
 
 - 增加平台操作审计服务或切面，继续覆盖跨租户读取、订单处置和 RBAC 变更。
 - 补充登录日志地理位置、设备指纹策略优化和更细化的异常统计能力。
-- 扩展独立运营统计查询服务，补齐转化率、留存等更多时间维度统计、平台账号详情页联动和更多跨租户操作审计覆盖。
+- 继续扩展独立运营统计查询服务，补齐留存、续费转化等更多时间维度统计、平台账号详情页联动和更多跨租户操作审计覆盖。
 - 增加订阅到期租户筛选、提醒记录和运营处置入口，把详情可见性升级为可运营队列。
 
 ## 验证与服务状态
@@ -447,7 +448,7 @@
 - 用户已明确说明前后端由用户手动启动，后续默认不主动启动服务。
 - 本轮未启动后端和前端服务，未做真实 MySQL 联调。
 
-## 本轮迭代总结：平台登录日志异常统计增强
+## 本轮迭代总结：多 agent 并行推进运营安全与订阅运营
 
 当前整体完成度：约 89%
 
@@ -461,11 +462,12 @@
    - 下一步：停用企业续费/申诉流程与多企业切换设计。
 
 3. 成员与权限：90%
-   - 本轮未改 RBAC 授权和按钮级权限逻辑。
+   - 本轮未改成员与 RBAC 主流程，平台概览仍沿用既有 `/api/platform/**` 访问边界。
    - 下一步：继续补齐按钮级后端强拦截和数据权限。
 
 4. 多租户数据隔离：68%
-   - 本轮改动限于平台登录日志查询聚合，不新增租户侧数据读写入口。
+   - 本轮新增统计只读取平台概览聚合数据和平台登录日志聚合，不新增租户侧跨租户查询入口。
+   - 最近 7 天付费租户按订单中的服务端租户编号去重，不信任前端传入租户上下文。
    - 登录日志统计只使用已脱敏账号和不可逆设备短指纹，不读取原始账号、密码、Token 或密钥。
    - 下一步：补更多跨租户读取审计和真实库越权测试。
 
@@ -481,7 +483,9 @@
 
 7. 订单订阅：75%
    - 新增到期提醒记录能力，支持单租户和批量记录提醒渠道、备注并写入审计日志。
-   - 下一步：继续推进续费转化闭环与退款/升级降级能力。
+   - 平台概览新增最近 7 天付费租户数和占比，基于 paid 订单、租户编号和订单时间聚合。
+   - 统计输出不包含支付流水、失败原因、密码、Token 或密钥。
+   - 下一步：继续推进续费转化闭环与退款/升级降级能力，并补齐更细时间维度转化统计。
 
 8. 运营后台与审计日志：97%
    - 新增平台页面“订阅到期”及菜单入口，形成列表筛选、导出、单租户提醒和批量提醒闭环。
@@ -489,7 +493,9 @@
    - 提醒动作写入 `subscription.expiry_reminded` 审计事件，单租户和批量提醒均不返回或记录密码、Token、密钥等敏感字段。
    - 平台登录日志查询在当前窗口内汇总 IP、脱敏账号和设备指纹失败次数，风险原因新增同设备指纹失败和同脱敏账号失败。
    - 最近 24 小时和 7 天观察窗口继续参与风险判断，并补充设备指纹失败频率统计。
-   - 下一步：扩展提醒效果回收、运营统计联动、自动降级任务、地理位置和更细设备指纹策略。
+   - `PlatformMetricsQueryService` 新增最近 7 天付费租户统计和占比，前端平台概览新增对应卡片展示。
+   - 后端测试覆盖真实 Mapper 数据和演示兜底数据两种口径，前端 Node 测试覆盖概览页面字段展示。
+   - 下一步：扩展提醒效果回收、运营统计联动、自动降级任务、地理位置、更细设备指纹策略和留存/续费转化统计。
 
 验证情况：
 
@@ -498,6 +504,9 @@
 - 实现登录日志统计后已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldSummarizeAccountAndDeviceFailureCountsInCurrentWindow" test`，1 个测试通过。
 - 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest" test`，96 个测试通过，0 失败。
 - 已执行 `node web-admin\tests\platformSubscriptionExpiries.test.js`，5 个测试通过。
+- 已按 TDD 先执行 `node web-admin\tests\platformDashboard.test.js` 和 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldAggregatePlatformOverviewRevenueAndUsageFromMappers+shouldAggregateFallbackOrdersByChannelAndPlan" test` 确认 RED。
+- 已执行 `node web-admin\tests\platformDashboard.test.js`，5 个测试通过。
+- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldAggregatePlatformOverviewRevenueAndUsageFromMappers+shouldAggregateFallbackOrdersByChannelAndPlan" test`，2 个测试通过。
 - 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest,SaasApiSecurityTest" test`，230 个测试通过，0 失败。
-- 首次执行 `cd web-admin` 后 `npm run build` 因本地未安装前端依赖缺少 `vue-cli-service` 失败；执行 `npm install` 后再次运行构建通过，仅保留 webpack 产物体积警告。
+- 各 agent worktree 首次执行前端构建时因未安装依赖缺少 `vue-cli-service` 失败；执行 `npm install` 后重跑 `npm run build` 成功，构建仅保留 webpack 产物体积警告。
 - 本轮未启动前后端服务，未做真实 MySQL 联调。
