@@ -50,6 +50,11 @@ export function updatePlatformUserRole(userId, data) {
   return request.patch(`/api/platform/users/${userId}/role`, data)
 }
 
+// 查询平台账号操作历史，详情由后端返回脱敏后的审计摘要。
+export function fetchPlatformUserOperationHistory(userId) {
+  return request.get(`/api/platform/users/${userId}/operation-history`)
+}
+
 // 批量更新平台用户状态。
 export function updatePlatformUsersStatus(data) {
   return request.patch('/api/platform/users/status', data)
