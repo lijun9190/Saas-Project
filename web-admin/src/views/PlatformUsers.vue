@@ -55,10 +55,11 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="180" fixed="right">
+        <el-table-column label="操作" width="250" fixed="right">
           <template slot-scope="{ row }">
             <el-button type="text" size="mini" @click="openResetDialog(row)">重置密码</el-button>
             <el-button type="text" size="mini" @click="openRoleDialog(row)">调整角色</el-button>
+            <el-button type="text" size="mini" @click="openOperationHistoryDialog(row)">操作历史</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -150,12 +151,41 @@
         <el-button type="primary" :loading="roleLoading" @click="submitRoleChange">保存</el-button>
       </span>
     </el-dialog>
+
+    <el-dialog
+      title="操作历史"
+      :visible.sync="historyDialogVisible"
+      width="760px"
+      :close-on-click-modal="false"
+      @closed="resetOperationHistory"
+    >
+      <div class="history-user">
+        <span class="history-user-name">{{ historyTargetName }}</span>
+        <span class="history-user-email">{{ historyTargetEmail }}</span>
+      </div>
+      <el-table
+        v-loading="historyLoading"
+        :data="historyRecords"
+        stripe
+        size="small"
+        empty-text="暂无操作记录"
+      >
+        <el-table-column prop="actionLabel" label="动作标签" width="140" />
+        <el-table-column prop="detail" label="详情" min-width="240" show-overflow-tooltip />
+        <el-table-column prop="actorName" label="操作者" width="140" />
+        <el-table-column prop="createdAt" label="时间" width="180" />
+      </el-table>
+      <span slot="footer">
+        <el-button @click="historyDialogVisible = false">关闭</el-button>
+      </span>
+    </el-dialog>
   </section>
 </template>
 
 <script>
 import {
   createPlatformUser,
+  fetchPlatformUserOperationHistory,
   fetchPlatformUsers,
   resetPlatformUserPassword,
   updatePlatformUserRole,
@@ -200,6 +230,20 @@ function createDefaultRoleForm() {
   }
 }
 
+// 统一操作历史响应结构，兼容后端直接返回数组或分页记录字段。
+function normalizeHistoryRecords(payload) {
+  if (Array.isArray(payload)) {
+    return payload
+  }
+  if (payload && Array.isArray(payload.records)) {
+    return payload.records
+  }
+  if (payload && Array.isArray(payload.list)) {
+    return payload.list
+  }
+  return []
+}
+
 export default {
   name: 'PlatformUsers',
   data() {
@@ -208,12 +252,16 @@ export default {
       createLoading: false,
       resetLoading: false,
       roleLoading: false,
+      historyLoading: false,
       batchLoading: false,
       createDialogVisible: false,
       resetDialogVisible: false,
       roleDialogVisible: false,
+      historyDialogVisible: false,
       users: [],
       selectedRows: [],
+      historyTarget: null,
+      historyRecords: [],
       filters: createDefaultFilters(),
       createForm: createDefaultCreateForm(),
       resetForm: createDefaultResetForm(),
@@ -259,6 +307,14 @@ export default {
         return '-'
       }
       return `${this.roleForm.name}（${this.roleForm.email}）`
+    },
+    // 展示当前操作历史目标姓名，便于运营确认正在查看的账号。
+    historyTargetName() {
+      return this.historyTarget && this.historyTarget.name ? this.historyTarget.name : '-'
+    },
+    // 展示当前操作历史目标邮箱，避免同名账号误判。
+    historyTargetEmail() {
+      return this.historyTarget && this.historyTarget.email ? this.historyTarget.email : '-'
     }
   },
   async created() {
@@ -399,6 +455,36 @@ export default {
         }
       })
     },
+    // 打开平台账号操作历史弹窗，并立即加载该账号最近操作记录。
+    async openOperationHistoryDialog(row) {
+      this.historyTarget = {
+        userId: row.userId,
+        name: row.name,
+        email: row.email
+      }
+      this.historyRecords = []
+      this.historyDialogVisible = true
+      await this.loadOperationHistory()
+    },
+    // 加载平台账号操作历史，错误提示由全局请求拦截器统一处理。
+    async loadOperationHistory() {
+      if (!this.historyTarget || !this.historyTarget.userId) {
+        return
+      }
+      this.historyLoading = true
+      try {
+        const response = await fetchPlatformUserOperationHistory(this.historyTarget.userId)
+        this.historyRecords = normalizeHistoryRecords(response.data.data)
+      } finally {
+        this.historyLoading = false
+      }
+    },
+    // 关闭操作历史弹窗后清理目标用户和记录，避免下一次打开残留旧数据。
+    resetOperationHistory() {
+      this.historyTarget = null
+      this.historyRecords = []
+      this.historyLoading = false
+    },
     // 保存当前表格勾选结果，用于批量启停用。
     handleSelectionChange(rows) {
       this.selectedRows = rows
@@ -453,5 +539,22 @@ export default {
 
 .dialog-select {
   width: 100%;
+}
+
+.history-user {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  margin-bottom: 16px;
+  color: #4b5563;
+}
+
+.history-user-name {
+  font-weight: 600;
+  color: #111827;
+}
+
+.history-user-email {
+  font-size: 13px;
 }
 </style>
