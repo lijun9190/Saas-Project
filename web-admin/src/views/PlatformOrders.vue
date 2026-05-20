@@ -32,6 +32,11 @@
         <el-table-column prop="orderNo" label="订单号" min-width="150" />
         <el-table-column prop="tenantName" label="企业" min-width="140" />
         <el-table-column prop="planName" label="套餐" width="120" />
+        <el-table-column label="类型" width="90">
+          <template slot-scope="{ row }">
+            {{ orderTypeLabel(row.orderType) }}
+          </template>
+        </el-table-column>
         <el-table-column label="状态" width="120">
           <template slot-scope="{ row }">
             <el-tag :type="statusTagType(row.status)" size="small">
@@ -70,6 +75,7 @@
           <el-descriptions-item label="订单号">{{ orderDetail.orderNo }}</el-descriptions-item>
           <el-descriptions-item label="企业">{{ orderDetail.tenantName }}</el-descriptions-item>
           <el-descriptions-item label="套餐">{{ orderDetail.planName }}</el-descriptions-item>
+          <el-descriptions-item label="订单类型">{{ orderTypeLabel(orderDetail.orderType) }}</el-descriptions-item>
           <el-descriptions-item label="渠道">{{ orderDetail.channel }}</el-descriptions-item>
           <el-descriptions-item label="金额（分）">{{ orderDetail.amountCent }}</el-descriptions-item>
           <el-descriptions-item label="订单状态">{{ statusLabel(orderDetail.status) }}</el-descriptions-item>
@@ -280,6 +286,13 @@ export default {
         return 'danger'
       }
       return 'warning'
+    },
+    // 将服务端订单类型映射为平台运营可读文案，便于区分新购与续费。
+    orderTypeLabel(orderType) {
+      if (orderType === 'renewal') {
+        return '续费'
+      }
+      return '新购'
     },
     // 将运营处理状态映射为更易读的文案。
     handlingLabel(status) {

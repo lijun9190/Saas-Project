@@ -31,6 +31,7 @@ import com.aicode.saas.security.SecurityUsers;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -825,8 +826,13 @@ public class SaasConsoleQueryService {
             for (Contact contact : contacts) {
                 // 主联系人导入必须维持同一客户只有一个主联系人，避免 CSV 批量导入破坏业务展示口径。
                 clearOtherPrimaryContactsWhenNeeded(contactMapper, tenantId, customerId, contact.getPrimaryContact());
-                contactMapper.insert(contact);
+                insertContactWithPrimaryConflictHandling(contactMapper, contact);
             }
+        } catch (DataIntegrityViolationException ex) {
+            throw contactPrimaryConflictException(ex);
+        } catch (IllegalStateException ex) {
+            // 已转换过的业务异常必须原样返回，避免主联系人唯一冲突被通用导入失败覆盖。
+            throw ex;
         } catch (RuntimeException ex) {
             // 导入异常只返回业务可理解的通用提示，避免 SQL、驱动堆栈或表结构细节暴露给前端。
             throw new IllegalStateException("联系人导入失败，请稍后重试");
@@ -856,7 +862,7 @@ public class SaasConsoleQueryService {
         ContactMapper contactMapper = requireContactMapper();
         clearOtherPrimaryContactsWhenNeeded(contactMapper, tenantId, customerId, primaryContact);
         Contact contact = new Contact(null, tenantId, customerId, name, title, phone, email, primaryContact);
-        contactMapper.insert(contact);
+        insertContactWithPrimaryConflictHandling(contactMapper, contact);
         writeTenantAuditLog(tenantId, actorUserId, "contact.created",
                 "客户 " + customerId + " 新增联系人 " + name);
         return contactRow(contact);
@@ -880,7 +886,7 @@ public class SaasConsoleQueryService {
         Boolean primaryContact = optionalBooleanValue(body.get("primary"));
         clearOtherPrimaryContactsWhenNeeded(contactMapper, tenantId, customerId, primaryContact);
         contact.updateBasicInfo(name, title, phone, email, primaryContact);
-        contactMapper.updateById(contact);
+        updateContactWithPrimaryConflictHandling(contactMapper, contact);
         writeTenantAuditLog(tenantId, actorUserId, "contact.updated",
                 "客户 " + customerId + " 更新联系人 " + contactId + " 为 " + name);
         return contactRow(contact);
@@ -1519,6 +1525,36 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 新增联系人时将数据库主联系人唯一约束冲突转换为稳定业务错误，避免 SQL 或索引名暴露给前端。
+     */
+    private void insertContactWithPrimaryConflictHandling(ContactMapper contactMapper, Contact contact) {
+        try {
+            contactMapper.insert(contact);
+        } catch (DataIntegrityViolationException ex) {
+            throw contactPrimaryConflictException(ex);
+        }
+    }
+
+    /**
+     * 更新联系人时统一处理数据库主联系人唯一约束冲突，保留现有先清理其他主联系人流程。
+     */
+    private void updateContactWithPrimaryConflictHandling(ContactMapper contactMapper, Contact contact) {
+        try {
+            contactMapper.updateById(contact);
+        } catch (DataIntegrityViolationException ex) {
+            throw contactPrimaryConflictException(ex);
+        }
+    }
+
+    /**
+     * 将底层唯一索引冲突降级为中文业务提示，不把驱动异常、SQL 片段或表结构传给调用方。
+     */
+    private IllegalStateException contactPrimaryConflictException(DataIntegrityViolationException ex) {
+        log.warn("主联系人唯一约束冲突，已转换为业务错误: errorType={}", ex.getClass().getSimpleName());
+        return new IllegalStateException("当前客户已存在主要联系人，请刷新后重试");
+    }
+
+    /**
      * 按当前租户和客户编号读取客户，确保租户后台不能读取或修改其他企业客户资料。
      */
     private Customer loadTenantCustomerWithinTenant(CustomerMapper customerMapper, Long tenantId, Long customerId) {
@@ -1840,7 +1876,7 @@ public class SaasConsoleQueryService {
         if (plan == null) {
             throw new IllegalArgumentException("套餐不存在");
         }
-        Order order = new Order(null, tenantId, nextOrderNo(), plan.getCode(), channel, plan.getPriceCent());
+        Order order = new Order(null, tenantId, nextOrderNo(), plan.getCode(), "purchase", channel, plan.getPriceCent());
         OrderMapper orderMapper = orderMapperProvider.getIfAvailable();
         if (orderMapper != null) {
             orderMapper.insert(order);
@@ -1862,7 +1898,7 @@ public class SaasConsoleQueryService {
         if (plan == null) {
             throw new IllegalArgumentException("套餐不存在");
         }
-        Order order = new Order(null, tenantId, nextOrderNo(), plan.getCode(), channel, plan.getPriceCent());
+        Order order = new Order(null, tenantId, nextOrderNo(), plan.getCode(), "renewal", channel, plan.getPriceCent());
         OrderMapper orderMapper = orderMapperProvider.getIfAvailable();
         if (orderMapper != null) {
             orderMapper.insert(order);
@@ -2555,6 +2591,7 @@ public class SaasConsoleQueryService {
                 "tenantName", tenantName(order.getTenantId()),
                 "planCode", order.getPlanCode(),
                 "planName", planName(order.getPlanCode()),
+                "orderType", normalizedOrderType(order),
                 "channel", order.getChannel(),
                 "amountCent", order.getAmountCent(),
                 "status", order.getStatus(),
@@ -2568,6 +2605,13 @@ public class SaasConsoleQueryService {
                 "createdAt", order.getCreatedAt(),
                 "paidAt", order.getPaidAt()
         );
+    }
+
+    /**
+     * 规范化订单类型展示值，历史订单字段为空时按建表默认的新购订单处理。
+     */
+    private String normalizedOrderType(Order order) {
+        return "renewal".equals(order.getOrderType()) ? "renewal" : "purchase";
     }
 
     /**

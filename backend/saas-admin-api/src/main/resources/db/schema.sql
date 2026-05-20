@@ -99,8 +99,10 @@ CREATE TABLE crm_contact (
   phone VARCHAR(32) NULL COMMENT '联系电话',
   email VARCHAR(128) NULL COMMENT '联系邮箱',
   is_primary TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否主要联系人',
+  primary_customer_id BIGINT GENERATED ALWAYS AS (CASE WHEN is_primary = 1 THEN customer_id ELSE NULL END) STORED COMMENT '主联系人客户ID',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-  INDEX idx_tenant_customer (tenant_id, customer_id)
+  INDEX idx_tenant_customer (tenant_id, customer_id),
+  UNIQUE KEY uk_tenant_primary_contact (tenant_id, primary_customer_id)
 ) COMMENT='CRM联系人表';
 
 CREATE TABLE crm_lead_follow_record (
@@ -139,6 +141,7 @@ CREATE TABLE billing_order (
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
   order_no VARCHAR(64) NOT NULL UNIQUE COMMENT '订单号',
   plan_code VARCHAR(32) NOT NULL COMMENT '套餐编码',
+  order_type VARCHAR(32) NOT NULL DEFAULT 'purchase' COMMENT '订单类型：purchase新购，renewal续费',
   channel VARCHAR(32) NOT NULL COMMENT '支付渠道',
   amount_cent INT NOT NULL COMMENT '金额分',
   status VARCHAR(32) NOT NULL DEFAULT 'pending' COMMENT '状态',

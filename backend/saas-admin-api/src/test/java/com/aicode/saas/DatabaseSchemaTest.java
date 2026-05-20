@@ -91,6 +91,19 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证订单表持久化订单类型，后续平台运营可区分新购和续费订单。
+     */
+    @Test
+    void shouldPersistBillingOrderTypeWithPurchaseDefault() throws IOException {
+        String orderDefinition = tableDefinition("billing_order", "套餐订单表");
+
+        assertTrue(Pattern.compile("order_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'purchase'\\s+COMMENT\\s+'订单类型：purchase新购，renewal续费'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(orderDefinition)
+                .find());
+    }
+
+    /**
      * 验证 CRM 独立联系人表包含租户和客户边界字段，联系人读写必须能按租户隔离。
      */
     @Test
@@ -104,6 +117,23 @@ class DatabaseSchemaTest {
                 .matcher(contactDefinition)
                 .find());
         assertTrue(Pattern.compile("INDEX\\s+idx_tenant_customer\\s+\\(tenant_id,\\s*customer_id\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(contactDefinition)
+                .find());
+    }
+
+    /**
+     * 验证 CRM 联系人表在数据库层限制同一租户同一客户只能有一个主联系人，同时允许多个非主联系人。
+     */
+    @Test
+    void shouldProtectSinglePrimaryContactPerTenantCustomerInDatabase() throws IOException {
+        String contactDefinition = tableDefinition("crm_contact", "CRM联系人表");
+
+        assertTrue(Pattern.compile("primary_customer_id\\s+BIGINT\\s+GENERATED\\s+ALWAYS\\s+AS\\s+\\(\\s*CASE\\s+WHEN\\s+is_primary\\s*=\\s*1\\s+THEN\\s+customer_id\\s+ELSE\\s+NULL\\s+END\\s*\\)\\s+STORED\\s+COMMENT\\s+'主联系人客户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(contactDefinition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_primary_contact\\s+\\(tenant_id,\\s*primary_customer_id\\)",
+                        Pattern.CASE_INSENSITIVE)
                 .matcher(contactDefinition)
                 .find());
     }

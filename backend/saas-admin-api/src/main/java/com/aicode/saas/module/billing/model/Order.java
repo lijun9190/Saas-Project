@@ -15,6 +15,7 @@ public class Order {
     private Long tenantId;
     private String orderNo;
     private String planCode;
+    private String orderType;
     private String channel;
     private int amountCent;
     private String status;
@@ -37,10 +38,18 @@ public class Order {
      * 创建待支付订单，金额来自服务端套餐配置，避免前端传价造成账务风险。
      */
     public Order(Long id, Long tenantId, String orderNo, String planCode, String channel, int amountCent) {
+        this(id, tenantId, orderNo, planCode, "purchase", channel, amountCent);
+    }
+
+    /**
+     * 创建待支付订单并明确订单类型，新购和续费分开落库便于平台运营统计和后续差异化处理。
+     */
+    public Order(Long id, Long tenantId, String orderNo, String planCode, String orderType, String channel, int amountCent) {
         this.id = id;
         this.tenantId = tenantId;
         this.orderNo = orderNo;
         this.planCode = planCode;
+        this.orderType = orderType;
         this.channel = channel;
         this.amountCent = amountCent;
         this.status = "pending";
@@ -81,6 +90,7 @@ public class Order {
     public Long getTenantId() { return tenantId; }
     public String getOrderNo() { return orderNo; }
     public String getPlanCode() { return planCode; }
+    public String getOrderType() { return orderType; }
     public String getChannel() { return channel; }
     public int getAmountCent() { return amountCent; }
     public String getStatus() { return status; }

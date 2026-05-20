@@ -43,6 +43,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.annotation.DirtiesContext;
@@ -948,6 +949,7 @@ class SaasApiSecurityTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data[0].orderNo").value("SO-FAIL-701"))
+                .andExpect(jsonPath("$.data[0].orderType").value("purchase"))
                 .andExpect(jsonPath("$.data[0].status").value("failed"));
     }
 
@@ -970,6 +972,7 @@ class SaasApiSecurityTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.orderNo").value("SO-FAIL-703"))
+                .andExpect(jsonPath("$.data.orderType").value("purchase"))
                 .andExpect(jsonPath("$.data.status").value("failed"))
                 .andExpect(jsonPath("$.data.paymentCallbacks[0].callbackStatus").value("failed"))
                 .andExpect(jsonPath("$.data.paymentCallbacks[0].handledResult").value("state_changed"));
@@ -2085,6 +2088,28 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证新增主联系人遇到数据库唯一约束冲突时返回稳定中文业务错误，不暴露 SQL 或表结构。
+     */
+    @Test
+    void shouldReturnBusinessErrorWhenCreatingDuplicatePrimaryContact() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "真实客户", 1L, 301L, "陈总"));
+        doThrow(new DuplicateKeyException("Duplicate entry '1-901' for key 'uk_tenant_primary_contact'; table crm_contact"))
+                .when(contactMapper).insert(any(Contact.class));
+
+        mockMvc.perform(post("/api/tenant/crm/customers/901/contacts")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"name\":\"王总\",\"primary\":true}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("当前客户已存在主要联系人，请刷新后重试"))
+                .andExpect(jsonPath("$.message").value(not(containsString("Duplicate entry"))))
+                .andExpect(jsonPath("$.message").value(not(containsString("uk_tenant_primary_contact"))))
+                .andExpect(jsonPath("$.message").value(not(containsString("crm_contact"))));
+    }
+
+    /**
      * 验证编辑联系人必须同时命中当前租户、客户和联系人编号，前端伪造 tenantId 或 customerId 不参与更新范围。
      */
     @Test
@@ -2124,6 +2149,29 @@ class SaasApiSecurityTest {
         Assertions.assertEquals(901L, updatedContact.getCustomerId());
         Assertions.assertEquals("王总", updatedContact.getName());
         Assertions.assertEquals(Boolean.TRUE, updatedContact.getPrimaryContact());
+    }
+
+    /**
+     * 验证编辑为主联系人遇到数据库唯一约束冲突时返回稳定中文业务错误，不暴露 SQL 或驱动异常。
+     */
+    @Test
+    void shouldReturnBusinessErrorWhenUpdatingDuplicatePrimaryContact() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "真实客户", 1L, 301L, "陈总"));
+        when(contactMapper.selectOne(any())).thenReturn(new Contact(3012L, 1L, 901L, "旧联系人", "旧职务", null, null, false));
+        doThrow(new DuplicateKeyException("Duplicate entry '1-901' for key 'uk_tenant_primary_contact'; SQL [update crm_contact]"))
+                .when(contactMapper).updateById(any(Contact.class));
+
+        mockMvc.perform(patch("/api/tenant/crm/customers/901/contacts/3012")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"name\":\"王总\",\"primary\":true}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("当前客户已存在主要联系人，请刷新后重试"))
+                .andExpect(jsonPath("$.message").value(not(containsString("Duplicate entry"))))
+                .andExpect(jsonPath("$.message").value(not(containsString("SQL"))))
+                .andExpect(jsonPath("$.message").value(not(containsString("crm_contact"))));
     }
 
     /**
@@ -2264,6 +2312,28 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.message").value("第 2 行联系人姓名不能为空"));
 
         verify(contactMapper, never()).insert(any(Contact.class));
+    }
+
+    /**
+     * 验证导入主联系人遇到数据库唯一约束冲突时返回统一业务错误，而不是通用导入失败或底层 SQL。
+     */
+    @Test
+    void shouldReturnBusinessErrorWhenImportingDuplicatePrimaryContact() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "真实客户", 1L, 301L, "陈总"));
+        doThrow(new DuplicateKeyException("Duplicate entry '1-901' for key 'uk_tenant_primary_contact'; table crm_contact"))
+                .when(contactMapper).insert(any(Contact.class));
+
+        mockMvc.perform(post("/api/tenant/crm/customers/901/contacts/import")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"content\":\"name,title,phone,email,primary\\n王总,采购总监,13900000000,wang@example.com,true\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("当前客户已存在主要联系人，请刷新后重试"))
+                .andExpect(jsonPath("$.message").value(not(containsString("联系人导入失败"))))
+                .andExpect(jsonPath("$.message").value(not(containsString("uk_tenant_primary_contact"))))
+                .andExpect(jsonPath("$.message").value(not(containsString("crm_contact"))));
     }
 
     /**
@@ -2474,10 +2544,13 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.planCode").value("basic"))
                 .andExpect(jsonPath("$.data.channel").value("wechat"))
                 .andExpect(jsonPath("$.data.amountCent").value(9900))
+                .andExpect(jsonPath("$.data.orderType").value("purchase"))
                 .andExpect(jsonPath("$.data.status").value("pending"))
                 .andExpect(jsonPath("$.data.orderNo", not(blankOrNullString())));
 
-        verify(orderMapper).insert(any(Order.class));
+        org.mockito.ArgumentCaptor<Order> orderCaptor = org.mockito.ArgumentCaptor.forClass(Order.class);
+        verify(orderMapper).insert(orderCaptor.capture());
+        Assertions.assertEquals("purchase", reflectedOrderType(orderCaptor.getValue()));
     }
 
     /**
@@ -2500,6 +2573,7 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.planCode").value("professional"))
                 .andExpect(jsonPath("$.data.channel").value("wechat"))
                 .andExpect(jsonPath("$.data.amountCent").value(29900))
+                .andExpect(jsonPath("$.data.orderType").value("renewal"))
                 .andExpect(jsonPath("$.data.status").value("pending"))
                 .andExpect(jsonPath("$.data.renewal").value(true));
 
@@ -2509,6 +2583,7 @@ class SaasApiSecurityTest {
         Assertions.assertEquals(1L, insertedOrder.getTenantId());
         Assertions.assertEquals("professional", insertedOrder.getPlanCode());
         Assertions.assertEquals(29900, insertedOrder.getAmountCent());
+        Assertions.assertEquals("renewal", reflectedOrderType(insertedOrder));
     }
 
     /**
@@ -2693,6 +2768,22 @@ class SaasApiSecurityTest {
      */
     private String tenantToken(String roleCode) {
         return jwtTokenService.createToken(new LoginUser(10L, 1L, "tenant-member@example.com", "tenant", roleCode));
+    }
+
+    /**
+     * 通过反射读取订单类型，让 RED 阶段能明确暴露模型尚未持久化 orderType 字段。
+     */
+    private String reflectedOrderType(Order order) {
+        try {
+            java.lang.reflect.Field field = Order.class.getDeclaredField("orderType");
+            field.setAccessible(true);
+            Object value = field.get(order);
+            return value == null ? null : String.valueOf(value);
+        } catch (NoSuchFieldException ex) {
+            return "[missing]";
+        } catch (IllegalAccessException ex) {
+            throw new IllegalStateException("无法读取订单类型", ex);
+        }
     }
 
     /**

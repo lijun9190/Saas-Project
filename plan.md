@@ -7,7 +7,7 @@
 
 当前阶段：准商业 SaaS 基础系统雏形
 
-整体完成度：约 77%
+整体完成度：约 78%
 
 总体判断：
 
@@ -37,6 +37,7 @@
 - 平台用户管理已支持创建真实平台账号，账号运营从查询、启停用进一步扩展到新增闭环。
 - 平台用户管理已支持重置用户密码，密码只写入 BCrypt 摘要并记录脱敏审计。
 - 上次中断的并行开发已完成收尾：平台权限字典维护、租户联系人导入导出、平台收入趋势统计均已补齐目标测试并通过完整后端测试与前端构建。
+- 本轮并行推进 CRM 主联系人数据库唯一防护和订单类型持久化，联系人并发写入冲突会返回稳定中文业务错误，订单新购/续费类型已落库并在租户与平台页面展示。
 - 当前仍处于 Demo 到真实商业能力迁移阶段，完整 RBAC、全局租户拦截、真实支付、运营统计和真实 MySQL 集成验证仍未完成。
 
 ## 1. 用户账号
@@ -169,7 +170,7 @@
 
 ## 4. 多租户数据隔离
 
-当前进度：65%
+当前进度：66%
 
 已完成：
 
@@ -190,6 +191,7 @@
 - 联系人查询已接入 `TenantScopedQueryFactory.contactQuery`，同时绑定 `tenant_id` 和 `customer_id`，避免同编号客户联系人跨租户串读。
 - 联系人编辑和删除已按登录态租户、客户编号和联系人编号联合限定，前端伪造 `tenantId` 或 `customerId` 不参与更新和删除范围。
 - 联系人导入和导出已先校验客户属于当前登录租户，再按登录态 `tenant_id` 与路径 `customer_id` 查询或写入联系人，前端伪造 `tenantId` 不参与范围判断。
+- 联系人表已新增仅主联系人参与唯一约束的生成列和唯一索引，数据库层进一步防止同租户同客户出现多个主联系人。
 - 租户后台控制器已统一在解析 `TenantContext` 后校验企业启用状态，避免停用企业使用旧 Token 继续访问业务数据。
 
 未完成：
@@ -206,7 +208,7 @@
 
 ## 5. 核心 CRM 业务
 
-当前进度：81%
+当前进度：82%
 
 已完成：
 
@@ -236,15 +238,17 @@
 - 租户客户联系人已新增 CSV 导出和导入接口，导出和导入前都会校验客户属于当前登录租户，查询和写入范围不接收前端伪造 `tenantId`。
 - 联系人导入支持 `name/title/phone/email/primary` 字段，CSV 行校验失败会返回中文行号错误；导入主联系人时会取消同客户其他联系人主标记。
 - 前端客户详情联系人区域已补齐联系人 CSV 导入和导出入口，包含提交态、隐藏文件选择和后端中文错误提示展示。
+- `crm_contact` 已通过 `primary_customer_id` 生成列和 `uk_tenant_primary_contact` 唯一索引限制同一租户同一客户最多一个主联系人，同时允许多个非主联系人。
+- 联系人新增、编辑和导入遇到主联系人唯一约束冲突时会返回“当前客户已存在主要联系人，请刷新后重试”，不会向前端暴露 SQL、索引名或表名。
 
 未完成：
 
 - 客户和线索真实 MySQL 联调仍待用户提供环境验证。
-- 联系人主联系人唯一性仍主要依赖服务端写入流程，数据库约束/索引层面的防护尚未补齐。
+- 联系人主联系人唯一索引尚未在真实 MySQL 历史数据迁移场景下验证，存量多主联系人数据需要迁移前清理策略。
 
 下一步：
 
-- 继续推进真实数据库约束/索引层面的联系人主标记唯一性防护。
+- 补充联系人主联系人唯一索引的真实 MySQL 迁移验证和存量脏数据清理策略。
 - 增加更多真实数据库分页与租户隔离测试。
 - 将 CRM 导入和更多销售协作能力继续迁移为真实持久化能力。
 
@@ -280,7 +284,7 @@
 
 ## 7. 订单订阅
 
-当前进度：70%
+当前进度：72%
 
 已完成：
 
@@ -304,18 +308,21 @@
 - 租户续费订单入口已新增，续费订单套餐来自当前 active 订阅，金额来自服务端套餐定义，不信任前端传入套餐编码。
 - 租户套餐中心已接入续费按钮，调用续费订单接口后展示订单号并刷新套餐订单状态。
 - 租户套餐中心已新增续费入口，可调用续费订单接口创建续费订单并刷新页面订单状态。
+- `billing_order` 已新增 `order_type` 字段，普通套餐订单写入 `purchase`，续费订单写入 `renewal`，历史空值按新购展示。
+- 租户续费结果和平台订单列表/详情已展示订单类型文案，平台运营可区分新购与续费订单。
 
 未完成：
 
 - 未接入微信支付和支付宝。
 - 未实现订单过期、升级降级差价、退款和正式订阅到期任务。
 - 未实现真实第三方支付回调验签与渠道化回调处理。
+- 订单类型字段尚未做真实 MySQL 历史订单回填验证。
 
 下一步：
 
 - 推进真实第三方支付回调接入和渠道验签。
 - 补齐异常订单更完整支付渠道元数据和结构化处理结果。
-- 继续补齐订单类型、到期任务、升级降级和退款能力。
+- 继续补齐到期任务、升级降级和退款能力，并验证历史订单 `order_type` 回填策略。
 
 ## 8. 运营后台与审计日志
 
@@ -388,9 +395,9 @@
 - 用户已明确说明前后端由用户手动启动，后续默认不主动启动服务。
 - 本轮未启动后端和前端服务，未做真实 MySQL 联调。
 
-## 本轮迭代总结：上次并行开发收尾
+## 本轮迭代总结：主联系人唯一性与订单类型持久化
 
-当前整体完成度：约 77%
+当前整体完成度：约 78%
 
 1. 用户账号：76%
    - 本轮未调整用户账号、登录、登录日志和密码管理主流程。
@@ -405,22 +412,23 @@
    - 角色授权保存会拒绝停用或不存在的权限编码，权限字典更新会写入平台审计且不输出密码、Token、证书或密钥。
    - 下一步：补齐平台权限字典独立页面、权限新增能力和数据权限模型。
 
-4. 多租户数据隔离：65%
-   - 联系人导出和导入都先复用客户归属校验，再按当前登录态 `tenantId` 与路径 `customerId` 查询或写入联系人；前端传入或伪造的 `tenantId` 不参与范围判断。
+4. 多租户数据隔离：66%
+   - 联系人表新增仅主联系人参与唯一约束的生成列和唯一索引，在服务端租户边界之外增加数据库层主联系人一致性防护。
    - 下一步：覆盖剩余租户查询，增加真实数据库越权测试，评估 MyBatis-Plus 全局租户拦截。
 
-5. 核心 CRM 业务：81%
-   - 租户客户联系人补齐 CSV 导出和导入接口；导入支持 `name/title/phone/email/primary` 字段，CSV 行校验失败返回中文行号错误，`primary=true` 时会取消同客户其他联系人主标记。
-   - 前端客户详情联系人区域新增导入 CSV、导出 CSV 入口，补齐提交态、隐藏文件选择和后端错误提示展示。
-   - 下一步：真实数据库约束/索引层面的主联系人唯一性防护、更多真实数据库分页与租户隔离测试。
+5. 核心 CRM 业务：82%
+   - `crm_contact` 新增 `primary_customer_id` 生成列和 `uk_tenant_primary_contact` 唯一索引，保证同一租户同一客户最多一个主联系人，同时允许多个非主联系人。
+   - 联系人新增、编辑和导入遇到数据库唯一约束冲突时返回稳定中文业务错误，不暴露 SQL、索引名或表名。
+   - 下一步：补充真实 MySQL 迁移验证、存量多主联系人数据清理策略、更多真实数据库分页与租户隔离测试。
 
 6. 套餐权益：66%
    - 本轮未调整套餐权益校验逻辑。
    - 下一步：补充真实 MySQL 迁移验证，明确历史订阅 `expires_at` 回填策略。
 
-7. 订单订阅：70%
-   - 本轮未调整订单状态机、续费、支付回调和订阅到期主流程；平台收入趋势只读取 paid 订单统计，不改变订单写入逻辑。
-   - 下一步：补齐订单类型、到期任务、升级降级和退款能力。
+7. 订单订阅：72%
+   - `billing_order` 新增 `order_type`，普通套餐订单落库 `purchase`，续费订单落库 `renewal`，订单接口统一返回 `orderType`。
+   - 租户续费结果和平台订单列表/详情已展示新购/续费文案；支付成功、续期和幂等状态机未扩大变更。
+   - 下一步：补齐到期任务、升级降级、退款能力和历史订单 `order_type` 回填验证。
 
 8. 运营后台与审计日志：85%
    - 平台概览统计抽取到 `PlatformMetricsQueryService`，新增最近 7 天收入趋势，按 paid 订单和 `paidAt` 优先、`createdAt` 兜底聚合。
@@ -429,11 +437,11 @@
 
 验证情况：
 
-- 已执行 RBAC 目标测试 `mvn -f backend\pom.xml -pl saas-admin-api -Dtest=RbacPermissionServiceTest test`，16 个测试通过。
-- 已执行控制台服务目标测试 `mvn -f backend\pom.xml -pl saas-admin-api -Dtest=SaasConsoleQueryServiceTest test`，66 个测试通过。
-- 已执行后端接口目标测试 `mvn -f backend\pom.xml -pl saas-admin-api -Dtest=SaasApiSecurityTest test`，104 个测试通过，上次中断记录的平台概览失败已解决。
-- 已执行完整后端测试 `mvn -f backend\pom.xml -pl saas-admin-api test`，232 个测试通过。
-- 已执行前端轻量测试 `node web-admin\tests\platformRbacPage.test.js`、`node web-admin\tests\tenantCustomerContacts.test.js`、`node web-admin\tests\platformDashboard.test.js`、`node web-admin\tests\tenantBillingApi.test.js`，全部通过。
+- 已按 TDD 由并行 worker 先观察失败：主联系人唯一约束缺失、联系人唯一冲突直接冒泡、订单类型字段和前端文案缺失均先失败。
+- 已补充并通过导入主联系人唯一冲突回归测试：`mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasApiSecurityTest#shouldReturnBusinessErrorWhenImportingDuplicatePrimaryContact" test`，1 个测试通过。
+- 已执行后端目标测试 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=DatabaseSchemaTest,SaasApiSecurityTest" test`，117 个测试通过。
+- 已执行完整后端测试 `mvn -f backend\pom.xml -pl saas-admin-api test`，237 个测试通过。
+- 已执行前端轻量测试 `node web-admin\tests\tenantBillingApi.test.js`、`node web-admin\tests\platformDashboard.test.js`、`node web-admin\tests\platformRbacPage.test.js`、`node web-admin\tests\tenantCustomerContacts.test.js`，全部通过。
 - 已执行前端生产构建 `cd web-admin` 后 `npm run build`，构建通过；Vue CLI 仍提示 vendor 包体积超过建议阈值，未影响构建结果。
-- 本轮未修改数据库 schema，未执行 `DROP DATABASE`、`DROP TABLE`、`TRUNCATE` 或任何真实数据库清空操作；未做真实 MySQL 联调，仍待用户提供真实数据库环境验证。
+- 本轮修改了建表脚本但未执行 `DROP DATABASE`、`DROP TABLE`、`TRUNCATE` 或任何真实数据库清空操作；未做真实 MySQL 联调，仍待用户提供真实数据库环境验证生成列、唯一索引和历史数据回填。
 - 本轮按项目规则未启动或重启后端、前端服务。

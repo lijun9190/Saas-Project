@@ -41,3 +41,21 @@ test('创建续费订单调用租户续费订单接口且只提交支付渠道',
     }
   ])
 })
+
+test('租户套餐中心展示续费订单类型文案', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../src/views/BillingCenter.vue'), 'utf8')
+
+  assert(source.includes('订单类型：'))
+  assert(source.includes('orderTypeLabel(renewalOrder.orderType)'))
+  assert(source.includes("orderTypeLabel(orderType)"))
+})
+
+test('平台订单页展示订单类型文案', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../src/views/PlatformOrders.vue'), 'utf8')
+
+  assert(source.includes('label="类型"'))
+  assert(source.includes('orderTypeLabel(row.orderType)'))
+  assert(source.includes('orderTypeLabel(orderDetail.orderType)'))
+  assert(source.includes("return '续费'"))
+  assert(source.includes("return '新购'"))
+})

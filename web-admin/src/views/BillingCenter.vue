@@ -54,6 +54,7 @@
         <div class="renewal-result" v-if="renewalOrder">
           <el-tag type="success" size="small">续费订单已创建</el-tag>
           <p><strong>订单号：</strong>{{ renewalOrder.orderNo }}</p>
+          <p><strong>订单类型：</strong>{{ orderTypeLabel(renewalOrder.orderType) }}</p>
           <p><strong>套餐：</strong>{{ renewalOrder.planCode }}</p>
           <p><strong>金额：</strong>{{ formatPrice(renewalOrder.amountCent) }}</p>
           <p><strong>状态：</strong>{{ renewalOrder.status }}</p>
@@ -187,6 +188,10 @@ export default {
         return '-'
       }
       return `${Number(amountCent) / 100} 元`
+    },
+    // 将服务端订单类型转换为租户可理解的新购/续费文案。
+    orderTypeLabel(orderType) {
+      return orderType === 'renewal' ? '续费' : '新购'
     }
   }
 }
