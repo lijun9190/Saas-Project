@@ -84,6 +84,10 @@ class RbacPermissionServiceTest {
         assertTrue(ownerButtons.get("crm").contains("crm.lead.convert"));
         assertTrue(ownerButtons.get("crm").contains("crm.customer.create"));
         assertTrue(ownerButtons.get("crm").contains("crm.customer.update"));
+        assertTrue(ownerButtons.get("crm").contains("crm.customer.delete"));
+        assertTrue(ownerButtons.get("crm").contains("crm.contact.manage"));
+        assertTrue(ownerButtons.get("crm").contains("crm.contact.import"));
+        assertTrue(ownerButtons.get("crm").contains("crm.contact.export"));
         assertTrue(ownerButtons.get("crm").contains("crm.customer.export"));
         assertEquals(Arrays.asList("member.invite", "member.status", "member.role"), adminButtons.get("member"));
         assertTrue(adminButtons.get("crm").contains("crm.lead.assign"));
@@ -91,12 +95,20 @@ class RbacPermissionServiceTest {
         assertTrue(adminButtons.get("crm").contains("crm.lead.convert"));
         assertTrue(adminButtons.get("crm").contains("crm.customer.create"));
         assertTrue(adminButtons.get("crm").contains("crm.customer.update"));
+        assertTrue(adminButtons.get("crm").contains("crm.customer.delete"));
+        assertTrue(adminButtons.get("crm").contains("crm.contact.manage"));
+        assertTrue(adminButtons.get("crm").contains("crm.contact.import"));
+        assertTrue(adminButtons.get("crm").contains("crm.contact.export"));
         assertTrue(adminButtons.get("crm").contains("crm.customer.export"));
         assertFalse(memberButtons.containsKey("member"));
         assertTrue(memberButtons.get("crm").contains("crm.lead.create"));
         assertTrue(memberButtons.get("crm").contains("crm.lead.convert"));
         assertTrue(memberButtons.get("crm").contains("crm.customer.create"));
         assertTrue(memberButtons.get("crm").contains("crm.customer.update"));
+        assertTrue(memberButtons.get("crm").contains("crm.customer.delete"));
+        assertTrue(memberButtons.get("crm").contains("crm.contact.manage"));
+        assertTrue(memberButtons.get("crm").contains("crm.contact.import"));
+        assertFalse(memberButtons.getOrDefault("crm", Collections.emptyList()).contains("crm.contact.export"));
         assertFalse(memberButtons.getOrDefault("crm", Collections.emptyList()).contains("crm.lead.assign"));
         assertFalse(memberButtons.getOrDefault("crm", Collections.emptyList()).contains("crm.customer.export"));
     }
@@ -371,6 +383,24 @@ class RbacPermissionServiceTest {
                         mapOfNewPermission("platform.audit.view", "重复权限", "platform", "active")));
 
         assertEquals("权限编码已存在", error.getMessage());
+    }
+
+    /**
+     * 验证新增权限时限制编码格式，避免空格、大写或无分段编码进入权限契约。
+     */
+    @Test
+    void shouldRejectInvalidPermissionCodeFormatWhenCreatingPermissionDefinition() {
+        PermissionMapper permissionMapper = mock(PermissionMapper.class);
+        ObjectProvider<PermissionMapper> permissionProvider = mock(ObjectProvider.class);
+        when(permissionProvider.getIfAvailable()).thenReturn(permissionMapper);
+        RbacPermissionService service = new RbacPermissionService(emptyProvider(), permissionProvider,
+                emptyProvider(), emptyProvider());
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> service.createPermissionDefinition(8L,
+                        mapOfNewPermission("Platform Report View", "平台报表查看", "platform", "active")));
+
+        assertEquals("权限编码格式不合法", error.getMessage());
     }
 
     /**

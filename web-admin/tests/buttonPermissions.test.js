@@ -20,18 +20,31 @@ test('权限摘要尚未可用时保留按钮入口', () => {
 
 test('服务端返回空按钮权限时隐藏对应按钮', () => {
   assert.strictEqual(canUseButton({}, 'member.invite'), false)
+  assert.strictEqual(canUseButton({}, 'crm.contact.manage', ['crm.customer.manage']), false)
 })
 
 test('按服务端按钮分组判断成员和客户按钮权限', () => {
   const buttonPermissions = {
     member: ['member.invite', 'member.status'],
-    crm: ['crm.customer.export', 'crm.customer.create', 'crm.lead.create']
+    crm: [
+      'crm.customer.export',
+      'crm.customer.create',
+      'crm.customer.delete',
+      'crm.contact.manage',
+      'crm.contact.import',
+      'crm.contact.export',
+      'crm.lead.create'
+    ]
   }
 
   assert.strictEqual(canUseButton(buttonPermissions, 'member.invite'), true)
   assert.strictEqual(canUseButton(buttonPermissions, 'member.role'), false)
   assert.strictEqual(canUseButton(buttonPermissions, 'crm.customer.export'), true)
   assert.strictEqual(canUseButton(buttonPermissions, 'crm.customer.create'), true)
+  assert.strictEqual(canUseButton(buttonPermissions, 'crm.customer.delete'), true)
+  assert.strictEqual(canUseButton(buttonPermissions, 'crm.contact.manage'), true)
+  assert.strictEqual(canUseButton(buttonPermissions, 'crm.contact.import'), true)
+  assert.strictEqual(canUseButton(buttonPermissions, 'crm.contact.export'), true)
   assert.strictEqual(canUseButton(buttonPermissions, 'crm.lead.create'), true)
 })
 
@@ -43,7 +56,12 @@ test('缺少 buttonPermissions 字段时按既有权限编码兼容推导', () =
   assert.strictEqual(canUseButton(undefined, 'crm.lead.convert', ['crm.lead.manage']), true)
   assert.strictEqual(canUseButton(undefined, 'crm.customer.create', ['crm.customer.manage']), true)
   assert.strictEqual(canUseButton(undefined, 'crm.customer.update', ['crm.customer.manage']), true)
+  assert.strictEqual(canUseButton(undefined, 'crm.customer.delete', ['crm.customer.manage']), true)
+  assert.strictEqual(canUseButton(undefined, 'crm.contact.manage', ['crm.customer.manage']), true)
+  assert.strictEqual(canUseButton(undefined, 'crm.contact.import', ['crm.customer.manage']), true)
+  assert.strictEqual(canUseButton(undefined, 'crm.contact.export', ['customer.export']), true)
   assert.strictEqual(canUseButton(undefined, 'crm.customer.export', ['crm.customer.manage']), false)
+  assert.strictEqual(canUseButton(undefined, 'crm.contact.export', ['crm.customer.manage']), false)
 })
 
 test('线索页使用按钮权限 helper 控制导出、分配、新增和转客户入口', () => {
@@ -67,4 +85,21 @@ test('客户页使用按钮权限 helper 控制新增、编辑和导出入口', 
   assert.ok(source.includes("canUseTenantButton('crm.customer.update')"))
   assert.ok(source.includes("canUseTenantButton('crm.customer.export')"))
   assert.ok(source.includes('buttonPermissionHelper.canUseButton'))
+})
+
+test('客户页使用按钮权限 helper 控制联系人维护和客户删除入口', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/views/TenantCustomers.vue'), 'utf8')
+
+  assert.ok(source.includes("canUseTenantButton('crm.contact.manage')"))
+  assert.ok(source.includes("canUseTenantButton('crm.contact.import')"))
+  assert.ok(source.includes("canUseTenantButton('crm.contact.export')"))
+  assert.ok(source.includes("canUseTenantButton('crm.customer.delete')"))
+  assert.ok(source.includes('deleteTenantCustomer('))
+})
+
+test('租户 API 已封装客户删除接口', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/api/tenant.js'), 'utf8')
+
+  assert.ok(source.includes('export function deleteTenantCustomer(customerId)'))
+  assert.ok(source.includes('request.delete(`/api/tenant/crm/customers/${customerId}`)'))
 })

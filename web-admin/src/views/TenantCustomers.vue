@@ -30,7 +30,7 @@
       <el-table-column prop="name" label="客户名称" />
       <el-table-column prop="contactName" label="联系人" />
       <el-table-column prop="owner" label="负责人" />
-      <el-table-column label="操作" width="180">
+      <el-table-column label="操作" width="230">
         <template slot-scope="scope">
           <el-button type="text" size="small" @click="showCustomerDetail(scope.row)">详情</el-button>
           <el-button
@@ -39,6 +39,14 @@
             size="small"
             @click="openEditDialog(scope.row)"
           >编辑</el-button>
+          <el-button
+            v-if="canUseTenantButton('crm.customer.delete')"
+            type="text"
+            size="small"
+            class="danger-action"
+            :loading="deletingCustomerId === scope.row.id"
+            @click="deleteCustomer(scope.row)"
+          >删除</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -90,8 +98,18 @@
               accept=".csv,text/csv"
               @change="importContactsCsv"
             />
-            <el-button size="mini" :loading="importingContacts" @click="triggerContactCsvImport">导入 CSV</el-button>
-            <el-button size="mini" :loading="exportingContacts" @click="exportContacts">导出 CSV</el-button>
+            <el-button
+              v-if="canUseTenantButton('crm.contact.import')"
+              size="mini"
+              :loading="importingContacts"
+              @click="triggerContactCsvImport"
+            >导入 CSV</el-button>
+            <el-button
+              v-if="canUseTenantButton('crm.contact.export')"
+              size="mini"
+              :loading="exportingContacts"
+              @click="exportContacts"
+            >导出 CSV</el-button>
           </div>
         </div>
         <el-alert
@@ -113,7 +131,7 @@
               <span v-else>否</span>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="130">
+          <el-table-column v-if="canUseTenantButton('crm.contact.manage')" label="操作" width="130">
             <template slot-scope="scope">
               <el-button type="text" size="small" @click="editContact(scope.row)">编辑</el-button>
               <el-button
@@ -127,6 +145,7 @@
           </el-table-column>
         </el-table>
         <el-form
+          v-if="canUseTenantButton('crm.contact.manage')"
           ref="contactForm"
           class="contact-form"
           :model="contactForm"
@@ -174,6 +193,7 @@
 import {
   createTenantCustomerContact,
   createTenantCustomer,
+  deleteTenantCustomer,
   deleteTenantCustomerContact,
   exportTenantCustomerContacts,
   exportTenantCustomers,
@@ -208,6 +228,7 @@ export default {
       savingContact: false,
       importingContacts: false,
       exportingContacts: false,
+      deletingCustomerId: null,
       deletingContactId: null,
       editingCustomerId: null,
       editingContactId: null,
@@ -341,6 +362,32 @@ export default {
         await this.loadCustomers()
       } finally {
         this.savingCustomer = false
+      }
+    },
+    // 删除客户前二次确认，实际删除范围由后端按登录态租户和客户编号强制限定。
+    async deleteCustomer(customer) {
+      try {
+        await this.$confirm(`确认删除客户 ${customer.name || ''}？`, '删除客户', {
+          type: 'warning'
+        })
+      } catch (error) {
+        return
+      }
+      this.deletingCustomerId = customer.id
+      try {
+        await deleteTenantCustomer(customer.id)
+        this.$message.success('客户已删除')
+        if (this.customerDetail && this.customerDetail.id === customer.id) {
+          this.detailDialogVisible = false
+          this.customerDetail = null
+          this.customerContacts = []
+          this.resetContactForm()
+        }
+        await this.loadCustomers()
+      } catch (error) {
+        this.$message.error('客户删除失败')
+      } finally {
+        this.deletingCustomerId = null
       }
     },
     // 读取当前租户客户详情，并在详情弹窗内同步加载独立联系人列表。

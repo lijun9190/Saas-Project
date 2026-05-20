@@ -261,6 +261,90 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证租户登录用户可通过租户后台修改自己的密码，响应不返回明文密码或密码摘要。
+     */
+    @Test
+    void shouldChangeCurrentTenantUserPassword() throws Exception {
+        String token = login("tenant-admin@example.com");
+        BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccount account = new UserAccount(1L, "租户管理员", "tenant-admin@example.com",
+                passwordEncoder.encode("old-pass-123"));
+        when(userAccountMapper.selectById(1L)).thenReturn(account);
+
+        mockMvc.perform(patch("/api/tenant/account/password")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"oldPassword\":\"old-pass-123\",\"newPassword\":\"new-pass-123\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.changed").value(true))
+                .andExpect(jsonPath("$.data.password").doesNotExist())
+                .andExpect(jsonPath("$.data.passwordHash").doesNotExist())
+                .andExpect(jsonPath("$.data.token").doesNotExist());
+
+        Assertions.assertTrue(passwordEncoder.matches("new-pass-123", account.getPasswordHash()));
+        verify(userAccountMapper).updateById(account);
+    }
+
+    /**
+     * 验证旧密码错误时租户改密返回清晰中文错误，并且不会写入新密码摘要。
+     */
+    @Test
+    void shouldRejectTenantPasswordChangeWhenOldPasswordWrong() throws Exception {
+        String token = login("tenant-admin@example.com");
+        UserAccount account = new UserAccount(1L, "租户管理员", "tenant-admin@example.com",
+                new BCryptPasswordEncoder().encode("old-pass-123"));
+        when(userAccountMapper.selectById(1L)).thenReturn(account);
+
+        mockMvc.perform(patch("/api/tenant/account/password")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"oldPassword\":\"wrong-pass\",\"newPassword\":\"new-pass-123\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("旧密码不正确"));
+
+        verify(userAccountMapper, never()).updateById(any(UserAccount.class));
+    }
+
+    /**
+     * 验证新密码过短时租户改密返回清晰中文错误，并且不会查询或更新账号。
+     */
+    @Test
+    void shouldRejectTenantPasswordChangeWhenNewPasswordTooShort() throws Exception {
+        String token = login("tenant-admin@example.com");
+
+        mockMvc.perform(patch("/api/tenant/account/password")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"oldPassword\":\"old-pass-123\",\"newPassword\":\"123\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("密码长度不能少于 6 位"));
+
+        verify(userAccountMapper, never()).updateById(any(UserAccount.class));
+    }
+
+    /**
+     * 验证登录态用户账号不存在时租户改密返回清晰中文错误，不泄露数据库细节。
+     */
+    @Test
+    void shouldRejectTenantPasswordChangeWhenAccountMissing() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(userAccountMapper.selectById(1L)).thenReturn(null);
+
+        mockMvc.perform(patch("/api/tenant/account/password")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"oldPassword\":\"old-pass-123\",\"newPassword\":\"new-pass-123\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("用户账号不存在"));
+
+        verify(userAccountMapper, never()).updateById(any(UserAccount.class));
+    }
+
+    /**
      * 验证普通成员不能绕过前端菜单直接调用成员管理接口。
      */
     @Test
@@ -1011,6 +1095,17 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.status").value("failed"))
                 .andExpect(jsonPath("$.data.paymentCallbacks[0].callbackStatus").value("failed"))
                 .andExpect(jsonPath("$.data.paymentCallbacks[0].handledResult").value("state_changed"));
+
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertNull(auditLog.getTenantId());
+        Assertions.assertEquals(2L, auditLog.getActorUserId());
+        Assertions.assertEquals("order.detail_viewed", auditLog.getAction());
+        Assertions.assertEquals("平台查看订单 SO-FAIL-703 详情", auditLog.getDetail());
+        Assertions.assertFalse(auditLog.getDetail().contains("wx-fail-703"));
+        Assertions.assertFalse(auditLog.getDetail().contains("余额不足"));
     }
 
     /**

@@ -1,6 +1,7 @@
 package com.aicode.saas.api;
 
 import com.aicode.saas.common.ApiResponse;
+import com.aicode.saas.security.SecurityUsers;
 import com.aicode.saas.security.TenantContext;
 import com.aicode.saas.service.RbacPermissionService;
 import com.aicode.saas.service.SaasConsoleQueryService;
@@ -27,14 +28,17 @@ import java.util.Map;
 public class TenantConsoleController {
     private final SaasConsoleQueryService queryService;
     private final RbacPermissionService rbacPermissionService;
+    private final SecurityUsers securityUsers;
 
     /**
      * 注入查询服务，用于返回租户后台首批页面数据。
      */
     public TenantConsoleController(SaasConsoleQueryService queryService,
-                                   RbacPermissionService rbacPermissionService) {
+                                   RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers) {
         this.queryService = queryService;
         this.rbacPermissionService = rbacPermissionService;
+        this.securityUsers = securityUsers;
     }
 
     /**
@@ -62,6 +66,19 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> currentPermissions(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(rbacPermissionService.currentPermissions("tenant", context.getRoleCode()));
+    }
+
+    /**
+     * 租户登录用户自助修改密码，用户编号来自登录态，响应不返回密码、摘要或 Token。
+     */
+    @PatchMapping("/account/password")
+    public ApiResponse<Map<String, Object>> changePassword(Authentication authentication,
+                                                           @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        securityUsers.changeTenantPassword(context.getUserId(), body.get("oldPassword"), body.get("newPassword"));
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("changed", true);
+        return ApiResponse.success(data);
     }
 
     /**

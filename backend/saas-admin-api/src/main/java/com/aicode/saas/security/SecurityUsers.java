@@ -130,6 +130,31 @@ public class SecurityUsers {
     }
 
     /**
+     * 租户用户自助修改自己的密码，旧密码必须匹配当前摘要，新密码只以 BCrypt 摘要形式落库。
+     */
+    public void changeTenantPassword(Long userId, Object oldPasswordValue, Object newPasswordValue) {
+        String oldPassword = normalizePassword(oldPasswordValue, "旧密码不能为空");
+        String newPassword = normalizePassword(newPasswordValue, "新密码不能为空");
+        if (newPassword.length() < 6) {
+            throw new IllegalArgumentException("密码长度不能少于 6 位");
+        }
+        UserAccountMapper userAccountMapper = userAccountMapperProvider.getIfAvailable();
+        if (userAccountMapper == null) {
+            throw new IllegalArgumentException("用户账号不存在");
+        }
+        UserAccount account = userAccountMapper.selectById(userId);
+        if (account == null) {
+            throw new IllegalArgumentException("用户账号不存在");
+        }
+        if (!passwordEncoder.matches(oldPassword, account.getPasswordHash())) {
+            throw new IllegalArgumentException("旧密码不正确");
+        }
+        // 只写入新密码摘要，不记录明文密码、摘要或 Token，避免敏感凭证进入响应和日志。
+        account.resetPasswordHash(passwordEncoder.encode(newPassword));
+        userAccountMapper.updateById(account);
+    }
+
+    /**
      * 优先从 sys_user 和 tenant_member 表解析登录身份，逐步替代演示内存账号。
      */
     private SecurityUserRecord loginWithPersistedUser(String email, String password, String ip, String userAgent) {
@@ -364,6 +389,20 @@ public class SecurityUsers {
             return value;
         }
         return value.substring(0, maxLength);
+    }
+
+    /**
+     * 规范化改密输入，只做空值和空白校验，不把原始密码写入异常或日志。
+     */
+    private String normalizePassword(Object value, String emptyMessage) {
+        if (value == null) {
+            throw new IllegalArgumentException(emptyMessage);
+        }
+        String password = String.valueOf(value);
+        if (password.trim().isEmpty()) {
+            throw new IllegalArgumentException(emptyMessage);
+        }
+        return password;
     }
 
     /**

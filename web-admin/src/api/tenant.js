@@ -119,6 +119,11 @@ export function updateTenantCustomer(customerId, data) {
   return request.patch(`/api/tenant/crm/customers/${customerId}`, data)
 }
 
+// 删除当前租户客户，后端按登录态租户和客户编号限定删除范围。
+export function deleteTenantCustomer(customerId) {
+  return request.delete(`/api/tenant/crm/customers/${customerId}`)
+}
+
 // 导出当前租户客户列表，后端会校验当前套餐是否开通导出权益。
 export function exportTenantCustomers() {
   return request.get('/api/tenant/crm/customers/export')

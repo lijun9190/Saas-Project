@@ -2647,6 +2647,16 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 查询平台订单详情并写入查看审计，审计详情只记录操作者和订单号，避免支付流水、失败原因等敏感排障字段进入审计摘要。
+     */
+    public Map<String, Object> platformOrderDetail(Long actorUserId, String orderNo) {
+        Map<String, Object> detail = platformOrderDetail(orderNo);
+        String normalizedOrderNo = String.valueOf(detail.get("orderNo"));
+        writePlatformAuditLog(actorUserId, "order.detail_viewed", "平台查看订单 " + normalizedOrderNo + " 详情");
+        return detail;
+    }
+
+    /**
      * 查询异常订单人工处理时间线，复用平台审计日志避免在订单表中堆叠非结构化历史。
      */
     private List<Map<String, Object>> orderHandlingTimeline(String orderNo) {

@@ -22,8 +22,10 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -472,6 +474,86 @@ class SecurityUsersTest {
         assertEquals(1L, record.getTenantId());
         assertEquals("tenant", record.getUserType());
         assertEquals("owner", record.getRoleCode());
+    }
+
+    /**
+     * 验证租户用户可在旧密码校验通过后自助修改密码，落库内容只保存 BCrypt 摘要。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldChangeTenantPasswordWhenOldPasswordMatches() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        UserAccount account = new UserAccount(10L, "真实用户", "real-user@example.com", passwordEncoder.encode("old-pass-123"));
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(userAccountMapper.selectById(10L)).thenReturn(account);
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, emptyProvider(), emptyProvider());
+
+        securityUsers.changeTenantPassword(10L, "old-pass-123", "new-pass-123");
+
+        assertTrue(passwordEncoder.matches("new-pass-123", account.getPasswordHash()));
+        verify(userAccountMapper).updateById(account);
+    }
+
+    /**
+     * 验证旧密码错误时拒绝修改，避免攻击者持有登录态后绕过原密码校验。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectTenantPasswordChangeWhenOldPasswordWrong() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        UserAccount account = new UserAccount(10L, "真实用户", "real-user@example.com", passwordEncoder.encode("old-pass-123"));
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(userAccountMapper.selectById(10L)).thenReturn(account);
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, emptyProvider(), emptyProvider());
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> securityUsers.changeTenantPassword(10L, "wrong-pass", "new-pass-123"));
+
+        assertEquals("旧密码不正确", exception.getMessage());
+        verify(userAccountMapper, never()).updateById(any(UserAccount.class));
+    }
+
+    /**
+     * 验证新密码过短时拒绝修改，并且不会触碰现有密码摘要。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectTenantPasswordChangeWhenNewPasswordTooShort() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, emptyProvider(), emptyProvider());
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> securityUsers.changeTenantPassword(10L, "old-pass-123", "123"));
+
+        assertEquals("密码长度不能少于 6 位", exception.getMessage());
+        verify(userAccountMapper, never()).updateById(any(UserAccount.class));
+    }
+
+    /**
+     * 验证账号不存在时返回清晰中文错误，避免把 Mapper 或数据库细节暴露给前端。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectTenantPasswordChangeWhenAccountMissing() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(userAccountMapper.selectById(10L)).thenReturn(null);
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, emptyProvider(), emptyProvider());
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> securityUsers.changeTenantPassword(10L, "old-pass-123", "new-pass-123"));
+
+        assertEquals("用户账号不存在", exception.getMessage());
+        verify(userAccountMapper, never()).updateById(any(UserAccount.class));
     }
 
     @SuppressWarnings("unchecked")

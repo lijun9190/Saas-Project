@@ -143,6 +143,7 @@ public class RbacPermissionService {
         if (permissionCode.isEmpty()) {
             throw new IllegalArgumentException("权限编码不能为空");
         }
+        ensurePermissionCodeFormat(permissionCode);
         if (permissionName.isEmpty()) {
             throw new IllegalArgumentException("权限名称不能为空");
         }
@@ -351,12 +352,16 @@ public class RbacPermissionService {
         if (permissions.contains("crm.customer.manage") || permissions.contains("crm.manage")) {
             crmButtons.add("crm.customer.create");
             crmButtons.add("crm.customer.update");
+            crmButtons.add("crm.customer.delete");
+            crmButtons.add("crm.contact.manage");
+            crmButtons.add("crm.contact.import");
         }
         if (permissions.contains("crm.assignment.manage") || permissions.contains("crm.manage")) {
             crmButtons.add("crm.lead.assign");
         }
         if (permissions.contains("customer.export")) {
             crmButtons.add("crm.customer.export");
+            crmButtons.add("crm.contact.export");
         }
         if (!crmButtons.isEmpty()) {
             buttonPermissions.put("crm", crmButtons);
@@ -660,6 +665,15 @@ public class RbacPermissionService {
     private void ensurePermissionStatus(String status) {
         if (!"active".equals(status) && !"inactive".equals(status)) {
             throw new IllegalArgumentException("权限状态只能是 active 或 inactive");
+        }
+    }
+
+    /**
+     * 校验新增权限编码格式，权限编码是前后端契约，新增时必须使用小写点分段格式。
+     */
+    private void ensurePermissionCodeFormat(String permissionCode) {
+        if (!permissionCode.matches("[a-z][a-z0-9]*(\\.[a-z][a-z0-9]*)+")) {
+            throw new IllegalArgumentException("权限编码格式不合法");
         }
     }
 

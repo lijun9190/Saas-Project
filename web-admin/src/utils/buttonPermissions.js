@@ -7,7 +7,11 @@ const BUTTON_PERMISSION_FALLBACKS = {
   'crm.lead.assign': ['crm.assignment.manage', 'crm.manage'],
   'crm.customer.create': ['crm.customer.manage', 'crm.manage'],
   'crm.customer.update': ['crm.customer.manage', 'crm.manage'],
-  'crm.customer.export': ['customer.export']
+  'crm.customer.delete': ['crm.customer.manage', 'crm.manage'],
+  'crm.customer.export': ['customer.export'],
+  'crm.contact.manage': ['crm.customer.manage', 'crm.manage'],
+  'crm.contact.import': ['crm.customer.manage', 'crm.manage'],
+  'crm.contact.export': ['customer.export']
 }
 
 // 根据按钮编码推断服务端按钮权限分组，保持和 /api/tenant/permissions/me 返回结构一致。
@@ -46,7 +50,7 @@ function canUseButton(buttonPermissions, buttonCode, permissions) {
   if (Array.isArray(groupButtons)) {
     return groupButtons.indexOf(buttonCode) >= 0
   }
-  return isCoveredByFallbackPermission(buttonCode, permissions)
+  return false
 }
 
 module.exports = {

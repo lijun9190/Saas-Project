@@ -213,8 +213,9 @@ public class PlatformConsoleController {
      * 查询平台订单详情，展示支付回调轨迹和人工处理信息。
      */
     @GetMapping("/orders/{orderNo}")
-    public ApiResponse<Map<String, Object>> orderDetail(@PathVariable String orderNo) {
-        return ApiResponse.success(queryService.platformOrderDetail(orderNo));
+    public ApiResponse<Map<String, Object>> orderDetail(Authentication authentication,
+                                                       @PathVariable String orderNo) {
+        return ApiResponse.success(queryService.platformOrderDetail(CurrentUser.userId(authentication), orderNo));
     }
 
     /**
