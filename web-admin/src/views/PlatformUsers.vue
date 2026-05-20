@@ -163,6 +163,28 @@
         <span class="history-user-name">{{ historyTargetName }}</span>
         <span class="history-user-email">{{ historyTargetEmail }}</span>
       </div>
+      <div class="history-toolbar">
+        <el-select v-model="historyFilters.action" clearable placeholder="动作筛选" size="small" class="history-action-filter">
+          <el-option label="创建账号" value="user.created" />
+          <el-option label="重置密码" value="user.password_reset" />
+          <el-option label="调整角色" value="user.role_changed" />
+          <el-option label="启停用" value="user.status_changed" />
+          <el-option label="批量启停用" value="user.status_changed_batch" />
+        </el-select>
+        <el-date-picker
+          v-model="historyFilters.timeRange"
+          type="datetimerange"
+          size="small"
+          start-placeholder="开始时间"
+          end-placeholder="结束时间"
+          value-format="yyyy-MM-dd HH:mm:ss"
+          range-separator="至"
+          class="history-time-filter"
+        />
+        <el-button size="small" type="primary" :loading="historyLoading" @click="loadOperationHistory">查询</el-button>
+        <el-button size="small" :disabled="historyLoading || historyExportLoading" @click="resetOperationHistoryFilters">重置</el-button>
+        <el-button size="small" :loading="historyExportLoading" :disabled="historyLoading" @click="exportOperationHistory">导出</el-button>
+      </div>
       <el-table
         v-loading="historyLoading"
         :data="historyRecords"
@@ -185,6 +207,7 @@
 <script>
 import {
   createPlatformUser,
+  exportPlatformUserOperationHistory,
   fetchPlatformUserOperationHistory,
   fetchPlatformUsers,
   resetPlatformUserPassword,
@@ -230,6 +253,14 @@ function createDefaultRoleForm() {
   }
 }
 
+// 生成操作历史筛选默认值，关闭或重置弹窗时避免沿用旧账号查询条件。
+function createDefaultHistoryFilters() {
+  return {
+    action: '',
+    timeRange: []
+  }
+}
+
 // 统一操作历史响应结构，兼容后端直接返回数组或分页记录字段。
 function normalizeHistoryRecords(payload) {
   if (Array.isArray(payload)) {
@@ -244,6 +275,17 @@ function normalizeHistoryRecords(payload) {
   return []
 }
 
+// 按后端返回的文件名和内容生成 CSV 下载，内容由服务端完成敏感字段脱敏。
+function downloadCsvFile(filename, content) {
+  const blob = new Blob([`\uFEFF${content || ''}`], { type: 'text/csv;charset=utf-8;' })
+  const url = window.URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename || 'platform-user-operation-history.csv'
+  link.click()
+  window.URL.revokeObjectURL(url)
+}
+
 export default {
   name: 'PlatformUsers',
   data() {
@@ -253,6 +295,7 @@ export default {
       resetLoading: false,
       roleLoading: false,
       historyLoading: false,
+      historyExportLoading: false,
       batchLoading: false,
       createDialogVisible: false,
       resetDialogVisible: false,
@@ -262,6 +305,7 @@ export default {
       selectedRows: [],
       historyTarget: null,
       historyRecords: [],
+      historyFilters: createDefaultHistoryFilters(),
       filters: createDefaultFilters(),
       createForm: createDefaultCreateForm(),
       resetForm: createDefaultResetForm(),
@@ -473,17 +517,48 @@ export default {
       }
       this.historyLoading = true
       try {
-        const response = await fetchPlatformUserOperationHistory(this.historyTarget.userId)
+        const response = await fetchPlatformUserOperationHistory(this.historyTarget.userId, this.buildHistoryParams())
         this.historyRecords = normalizeHistoryRecords(response.data.data)
       } finally {
         this.historyLoading = false
+      }
+    },
+    // 将操作历史筛选条件转换为后端约定参数，空值交给请求层忽略。
+    buildHistoryParams() {
+      const range = Array.isArray(this.historyFilters.timeRange) ? this.historyFilters.timeRange : []
+      return {
+        action: this.historyFilters.action || undefined,
+        startTime: range[0] || undefined,
+        endTime: range[1] || undefined
+      }
+    },
+    // 清空操作历史筛选条件并重新加载当前账号历史。
+    async resetOperationHistoryFilters() {
+      this.historyFilters = createDefaultHistoryFilters()
+      await this.loadOperationHistory()
+    },
+    // 按当前筛选条件导出平台账号操作历史，下载内容来自后端脱敏 CSV。
+    async exportOperationHistory() {
+      if (!this.historyTarget || !this.historyTarget.userId) {
+        return
+      }
+      this.historyExportLoading = true
+      try {
+        const response = await exportPlatformUserOperationHistory(this.historyTarget.userId, this.buildHistoryParams())
+        const exportResult = response.data.data || {}
+        downloadCsvFile(exportResult.filename, exportResult.content)
+        this.$message.success(`已导出 ${exportResult.count || 0} 条操作历史`)
+      } finally {
+        this.historyExportLoading = false
       }
     },
     // 关闭操作历史弹窗后清理目标用户和记录，避免下一次打开残留旧数据。
     resetOperationHistory() {
       this.historyTarget = null
       this.historyRecords = []
+      this.historyFilters = createDefaultHistoryFilters()
       this.historyLoading = false
+      this.historyExportLoading = false
     },
     // 保存当前表格勾选结果，用于批量启停用。
     handleSelectionChange(rows) {
@@ -556,5 +631,22 @@ export default {
 
 .history-user-email {
   font-size: 13px;
+}
+
+.history-toolbar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.history-action-filter {
+  width: 140px;
+}
+
+.history-time-filter {
+  width: 360px;
+  max-width: 100%;
 }
 </style>
