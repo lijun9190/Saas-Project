@@ -7,7 +7,7 @@
 
 当前阶段：准商业 SaaS 基础系统雏形
 
-整体完成度：约 78%
+整体完成度：约 79%
 
 总体判断：
 
@@ -118,7 +118,7 @@
 
 ## 3. 成员与权限
 
-当前进度：81%
+当前进度：82%
 
 已完成：
 
@@ -154,19 +154,20 @@
 - 已确认成员角色调整会写入 `member.role_changed` 审计日志，并保留对应安全测试覆盖。
 - 平台权限字典已支持编辑权限名称、权限分组和启停用状态，停用权限会退出新增授权集合但保留历史角色关系可见性，并写入 `rbac.permission_updated` 审计日志。
 - 角色授权保存会拒绝停用或不存在的权限编码，避免废弃权限继续扩散到新授权关系。
+- 平台权限字典已支持新增权限编码，新增权限会校验编码唯一性、名称、分组和状态，并写入 `rbac.permission_created` 平台审计日志。
 
 未完成：
 
 - 按钮权限已开始用于后端强制拦截，但仍需继续覆盖更多细粒度动作。
 - RBAC 授权关系已有基础页面、角色新增、角色启停用和权限字典维护接口，尚缺更细的数据权限配置。
-- 平台侧权限字典已有基础维护能力，尚未拆分为独立权限字典管理页面。
+- 平台侧权限字典已有新增、编辑和启停用能力，尚未拆分为独立权限字典管理页面。
 - 平台运营账号管理仍不完整。
 
 下一步：
 
 - 继续把前端按钮级控制接入客户、线索和成员页面的具体操作按钮。
 - 增加租户侧数据权限校验和更多按钮级后端拦截。
-- 继续完善平台侧权限字典独立页面、权限新增能力和数据权限模型。
+- 继续完善平台侧权限字典独立页面、权限编码格式约束和数据权限模型。
 
 ## 4. 多租户数据隔离
 
@@ -370,6 +371,7 @@
 - 租户客户联系人新增、编辑和删除成功后会写入 `contact.created`、`contact.updated`、`contact.deleted` 审计日志，便于追踪客户联系人维护动作。
 - 租户客户联系人导入和导出成功后会写入 `contact.imported`、`contact.exported` 审计日志，审计详情只记录客户编号和条数，不包含密码、Token 或证书等敏感信息。
 - 平台角色授权变更会写入 `rbac.role_permissions_updated` 审计日志，记录角色范围、角色编码和授权数量。
+- 平台权限新增会写入 `rbac.permission_created` 审计日志，审计详情只记录权限编码和状态，不包含密码、Token、证书或密钥。
 - 本轮登录审计写入失败已改为降级告警，避免审计系统故障影响用户登录。
 - 审计日志建表脚本已允许 `tenant_id` 和 `actor_user_id` 为空，匹配平台级审计和匿名登录失败审计的真实写入语义。
 
@@ -395,9 +397,9 @@
 - 用户已明确说明前后端由用户手动启动，后续默认不主动启动服务。
 - 本轮未启动后端和前端服务，未做真实 MySQL 联调。
 
-## 本轮迭代总结：主联系人唯一性与订单类型持久化
+## 本轮迭代总结：平台权限字典新增闭环
 
-当前整体完成度：约 78%
+当前整体完成度：约 79%
 
 1. 用户账号：76%
    - 本轮未调整用户账号、登录、登录日志和密码管理主流程。
@@ -407,18 +409,17 @@
    - 本轮未调整企业资料、多企业切换和停用申诉流程。
    - 下一步：停用企业续费/申诉入口、平台处置指引、多企业切换和状态原因历史记录。
 
-3. 成员与权限：81%
-   - 收尾平台权限字典维护：权限名称、权限分组和启停用状态可由平台侧更新，停用权限不再进入新增授权集合，历史角色关系仍可见并标记不可授权。
-   - 角色授权保存会拒绝停用或不存在的权限编码，权限字典更新会写入平台审计且不输出密码、Token、证书或密钥。
-   - 下一步：补齐平台权限字典独立页面、权限新增能力和数据权限模型。
+3. 成员与权限：82%
+   - 平台 RBAC 权限字典新增接口已补齐，权限编码、名称、分组和状态会在服务端校验，重复编码会返回中文业务错误。
+   - 平台角色权限页的权限字典弹窗已新增“新增权限”入口，新增成功后刷新服务端权限字典并可进入角色授权候选集合。
+   - 下一步：补齐平台权限字典独立页面、权限编码格式约束和数据权限模型。
 
 4. 多租户数据隔离：66%
-   - 联系人表新增仅主联系人参与唯一约束的生成列和唯一索引，在服务端租户边界之外增加数据库层主联系人一致性防护。
+   - 本轮未调整租户业务查询边界。
    - 下一步：覆盖剩余租户查询，增加真实数据库越权测试，评估 MyBatis-Plus 全局租户拦截。
 
 5. 核心 CRM 业务：82%
-   - `crm_contact` 新增 `primary_customer_id` 生成列和 `uk_tenant_primary_contact` 唯一索引，保证同一租户同一客户最多一个主联系人，同时允许多个非主联系人。
-   - 联系人新增、编辑和导入遇到数据库唯一约束冲突时返回稳定中文业务错误，不暴露 SQL、索引名或表名。
+   - 本轮未调整线索、客户、联系人和跟进记录主流程。
    - 下一步：补充真实 MySQL 迁移验证、存量多主联系人数据清理策略、更多真实数据库分页与租户隔离测试。
 
 6. 套餐权益：66%
@@ -426,22 +427,20 @@
    - 下一步：补充真实 MySQL 迁移验证，明确历史订阅 `expires_at` 回填策略。
 
 7. 订单订阅：72%
-   - `billing_order` 新增 `order_type`，普通套餐订单落库 `purchase`，续费订单落库 `renewal`，订单接口统一返回 `orderType`。
-   - 租户续费结果和平台订单列表/详情已展示新购/续费文案；支付成功、续期和幂等状态机未扩大变更。
+   - 本轮未调整订单、续费、支付回调和订阅状态机。
    - 下一步：补齐到期任务、升级降级、退款能力和历史订单 `order_type` 回填验证。
 
 8. 运营后台与审计日志：85%
-   - 平台概览统计抽取到 `PlatformMetricsQueryService`，新增最近 7 天收入趋势，按 paid 订单和 `paidAt` 优先、`createdAt` 兜底聚合。
-   - 平台概览页展示收入趋势基础表格并保留加载态；联系人导入导出、权限字典更新均补齐审计留痕，审计详情不输出密码、Token、证书或密钥。
+   - 新增权限字典项会写入 `rbac.permission_created` 平台审计日志，审计详情只记录权限编码和状态，不输出密码、Token、证书或密钥。
+   - 本轮未扩展平台概览统计维度。
    - 下一步：扩展渠道、套餐和更多时间维度统计，继续补齐平台操作审计服务或切面。
 
 验证情况：
 
-- 已按 TDD 由并行 worker 先观察失败：主联系人唯一约束缺失、联系人唯一冲突直接冒泡、订单类型字段和前端文案缺失均先失败。
-- 已补充并通过导入主联系人唯一冲突回归测试：`mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasApiSecurityTest#shouldReturnBusinessErrorWhenImportingDuplicatePrimaryContact" test`，1 个测试通过。
-- 已执行后端目标测试 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=DatabaseSchemaTest,SaasApiSecurityTest" test`，117 个测试通过。
-- 已执行完整后端测试 `mvn -f backend\pom.xml -pl saas-admin-api test`，237 个测试通过。
-- 已执行前端轻量测试 `node web-admin\tests\tenantBillingApi.test.js`、`node web-admin\tests\platformDashboard.test.js`、`node web-admin\tests\platformRbacPage.test.js`、`node web-admin\tests\tenantCustomerContacts.test.js`，全部通过。
+- 已按 TDD 先观察失败：后端目标测试因缺少 `createPermissionDefinition` 编译失败，前端轻量测试因缺少 `createPlatformRbacPermission` 失败。
+- 已执行后端目标测试 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=RbacPermissionServiceTest#shouldCreatePermissionDefinitionAndWriteAuditLogWithoutSensitiveDetail+shouldRejectDuplicatePermissionCodeWhenCreatingPermissionDefinition,SaasApiSecurityTest#shouldAllowPlatformUserToCreateRbacPermissionDefinition" test`，3 个测试通过。
+- 已执行完整后端测试 `mvn -f backend\pom.xml -pl saas-admin-api test`，240 个测试通过。
+- 已执行前端轻量测试 `node web-admin\tests\platformRbacPage.test.js`，5 个测试通过。
 - 已执行前端生产构建 `cd web-admin` 后 `npm run build`，构建通过；Vue CLI 仍提示 vendor 包体积超过建议阈值，未影响构建结果。
-- 本轮修改了建表脚本但未执行 `DROP DATABASE`、`DROP TABLE`、`TRUNCATE` 或任何真实数据库清空操作；未做真实 MySQL 联调，仍待用户提供真实数据库环境验证生成列、唯一索引和历史数据回填。
+- 本轮未执行 `DROP DATABASE`、`DROP TABLE`、`TRUNCATE` 或任何真实数据库清空操作；未做真实 MySQL 联调，仍待用户提供真实数据库环境验证权限新增落库和唯一约束行为。
 - 本轮按项目规则未启动或重启后端、前端服务。

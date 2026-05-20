@@ -60,6 +60,11 @@ export function fetchPlatformRbacPermissions() {
   return request.get('/api/platform/rbac/permissions')
 }
 
+// 新增平台 RBAC 权限字典项，后续角色授权可直接使用该权限编码。
+export function createPlatformRbacPermission(data) {
+  return request.post('/api/platform/rbac/permissions', data)
+}
+
 // 新增平台 RBAC 角色，后端会写入真实角色表并记录审计日志。
 export function createPlatformRbacRole(data) {
   return request.post('/api/platform/rbac/roles', data)

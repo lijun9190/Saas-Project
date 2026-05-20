@@ -108,6 +108,16 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 新增平台 RBAC 权限字典项，权限编码会成为后续菜单、按钮和接口校验的稳定契约。
+     */
+    @PostMapping("/rbac/permissions")
+    public ApiResponse<Map<String, Object>> createRbacPermission(Authentication authentication,
+                                                                 @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(rbacPermissionService.createPermissionDefinition(
+                CurrentUser.userId(authentication), body));
+    }
+
+    /**
      * 更新平台 RBAC 权限字典展示信息和状态，停用权限会退出新增授权集合但保留历史摘要可见性。
      */
     @PatchMapping("/rbac/permissions/{permissionCode}")

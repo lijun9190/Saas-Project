@@ -564,6 +564,32 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台账号可以新增 RBAC 权限字典项，后续角色授权可直接使用真实权限表。
+     */
+    @Test
+    void shouldAllowPlatformUserToCreateRbacPermissionDefinition() throws Exception {
+        String token = login("platform-admin@example.com");
+        when(permissionMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        doAnswer(invocation -> 1).when(permissionMapper).insert(any(Permission.class));
+
+        mockMvc.perform(post("/api/platform/rbac/permissions")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"permissionCode\":\"platform.report.view\",\"permissionName\":\"平台报表查看\",\"permissionDescription\":\"platform\",\"status\":\"active\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.permissionCode").value("platform.report.view"))
+                .andExpect(jsonPath("$.data.permissionName").value("平台报表查看"))
+                .andExpect(jsonPath("$.data.permissionGroup").value("platform"))
+                .andExpect(jsonPath("$.data.status").value("active"));
+
+        org.mockito.ArgumentCaptor<Permission> permissionCaptor = org.mockito.ArgumentCaptor.forClass(Permission.class);
+        verify(permissionMapper).insert(permissionCaptor.capture());
+        Assertions.assertEquals("platform.report.view", permissionCaptor.getValue().getPermissionCode());
+        verify(auditLogMapper, atLeastOnce()).insert(any(AuditLog.class));
+    }
+
+    /**
      * 验证平台账号可新增真实 RBAC 角色，角色默认启用并写入平台审计日志。
      */
     @Test

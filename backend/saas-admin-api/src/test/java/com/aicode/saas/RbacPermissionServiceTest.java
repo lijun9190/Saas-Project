@@ -307,6 +307,61 @@ class RbacPermissionServiceTest {
     }
 
     /**
+     * 验证平台可新增权限字典项，权限编码唯一、默认启用，并写入不含敏感信息的审计日志。
+     */
+    @Test
+    void shouldCreatePermissionDefinitionAndWriteAuditLogWithoutSensitiveDetail() {
+        PermissionMapper permissionMapper = mock(PermissionMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<PermissionMapper> permissionProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditProvider = mock(ObjectProvider.class);
+        when(permissionProvider.getIfAvailable()).thenReturn(permissionMapper);
+        when(auditProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(permissionMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        RbacPermissionService service = new RbacPermissionService(emptyProvider(), permissionProvider,
+                emptyProvider(), auditProvider);
+
+        Map<String, Object> result = service.createPermissionDefinition(8L,
+                mapOfNewPermission("platform.report.view", "平台报表查看", "platform", "active"));
+
+        ArgumentCaptor<Permission> permissionCaptor = forClass(Permission.class);
+        ArgumentCaptor<AuditLog> auditCaptor = forClass(AuditLog.class);
+        verify(permissionMapper).insert(permissionCaptor.capture());
+        verify(auditLogMapper).insert(auditCaptor.capture());
+        assertEquals("platform.report.view", permissionCaptor.getValue().getPermissionCode());
+        assertEquals("平台报表查看", permissionCaptor.getValue().getPermissionName());
+        assertEquals("platform", permissionCaptor.getValue().getPermissionGroup());
+        assertEquals("active", permissionCaptor.getValue().getStatus());
+        assertEquals("platform.report.view", result.get("permissionCode"));
+        assertEquals(Boolean.TRUE, result.get("assignable"));
+        assertEquals("rbac.permission_created", auditCaptor.getValue().getAction());
+        assertFalse(auditCaptor.getValue().getDetail().toLowerCase().contains("password"));
+        assertFalse(auditCaptor.getValue().getDetail().toLowerCase().contains("token"));
+        assertFalse(auditCaptor.getValue().getDetail().contains("密钥"));
+    }
+
+    /**
+     * 验证新增权限时拒绝重复编码，避免破坏权限字典的稳定业务键。
+     */
+    @Test
+    void shouldRejectDuplicatePermissionCodeWhenCreatingPermissionDefinition() {
+        PermissionMapper permissionMapper = mock(PermissionMapper.class);
+        ObjectProvider<PermissionMapper> permissionProvider = mock(ObjectProvider.class);
+        when(permissionProvider.getIfAvailable()).thenReturn(permissionMapper);
+        when(permissionMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Permission(31L, "platform.audit.view", "审计查看", "platform")
+        );
+        RbacPermissionService service = new RbacPermissionService(emptyProvider(), permissionProvider,
+                emptyProvider(), emptyProvider());
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> service.createPermissionDefinition(8L,
+                        mapOfNewPermission("platform.audit.view", "重复权限", "platform", "active")));
+
+        assertEquals("权限编码已存在", error.getMessage());
+    }
+
+    /**
      * 验证权限字典状态只能是 active/inactive，避免任意状态污染授权判断。
      */
     @Test
@@ -546,6 +601,16 @@ class RbacPermissionServiceTest {
         body.put("permissionName", permissionName);
         body.put("permissionDescription", permissionDescription);
         body.put("status", status);
+        return body;
+    }
+
+    /**
+     * 构造新增权限字典请求，权限分组用于角色授权页面分组展示。
+     */
+    private Map<String, Object> mapOfNewPermission(String permissionCode, String permissionName,
+                                                   String permissionGroup, String status) {
+        Map<String, Object> body = mapOfPermission(permissionName, permissionGroup, status);
+        body.put("permissionCode", permissionCode);
         return body;
     }
 

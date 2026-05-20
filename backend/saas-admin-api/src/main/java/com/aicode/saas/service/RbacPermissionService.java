@@ -131,6 +131,39 @@ public class RbacPermissionService {
     }
 
     /**
+     * 新增权限字典定义，权限编码作为前后端授权契约必须唯一且创建后立即可授权。
+     */
+    public Map<String, Object> createPermissionDefinition(Long actorUserId, Map<String, Object> body) {
+        PermissionMapper permissionMapper = requiredPermissionMapper();
+        String permissionCode = normalize(String.valueOf(body.getOrDefault("permissionCode", "")), "");
+        String permissionName = normalize(String.valueOf(body.getOrDefault("permissionName", "")), "");
+        String permissionGroup = normalize(String.valueOf(body.getOrDefault("permissionDescription",
+                body.getOrDefault("permissionGroup", ""))), "");
+        String status = normalize(String.valueOf(body.getOrDefault("status", "active")), "active");
+        if (permissionCode.isEmpty()) {
+            throw new IllegalArgumentException("权限编码不能为空");
+        }
+        if (permissionName.isEmpty()) {
+            throw new IllegalArgumentException("权限名称不能为空");
+        }
+        if (permissionGroup.isEmpty()) {
+            throw new IllegalArgumentException("权限描述不能为空");
+        }
+        ensurePermissionStatus(status);
+        Permission existing = permissionMapper.selectOne(new QueryWrapper<Permission>()
+                .eq("permission_code", permissionCode));
+        if (existing != null) {
+            throw new IllegalArgumentException("权限编码已存在");
+        }
+        Permission permission = new Permission(null, permissionCode, permissionName, permissionGroup);
+        permission.changeDefinition(permissionName, permissionGroup, status);
+        permissionMapper.insert(permission);
+        writePlatformAuditLog(actorUserId, "rbac.permission_created",
+                "创建权限 code=" + permissionCode + ", status=" + status);
+        return permissionRow(permission);
+    }
+
+    /**
      * 查询角色权限摘要，平台授权维护页可在变更前核对角色当前拥有的权限集合。
      */
     public List<Map<String, Object>> rolePermissionSummaries(String roleScope) {

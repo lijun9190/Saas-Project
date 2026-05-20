@@ -143,6 +143,11 @@
     </el-dialog>
 
     <el-dialog title="权限字典" :visible.sync="permissionDialogVisible" width="720px" @closed="resetPermissionForm">
+      <div class="dialog-actions">
+        <el-button type="primary" size="small" :disabled="savingPermission" @click="showCreatePermissionForm">
+          新增权限
+        </el-button>
+      </div>
       <el-table :data="permissionOptions" empty-text="暂无权限" max-height="360px">
         <el-table-column prop="permissionName" label="权限名称" min-width="140" />
         <el-table-column prop="permissionCode" label="权限编码" min-width="190" />
@@ -162,13 +167,20 @@
       </el-table>
 
       <el-form
-        v-if="permissionForm.permissionCode"
+        v-if="permissionFormMode === 'create' || permissionForm.permissionCode"
         ref="permissionFormRef"
         :model="permissionForm"
         :rules="permissionRules"
         label-width="90px"
         class="permission-form"
       >
+        <el-form-item label="权限编码" prop="permissionCode">
+          <el-input
+            v-model.trim="permissionForm.permissionCode"
+            :disabled="savingPermission || permissionFormMode === 'edit'"
+            placeholder="如 platform.report.view"
+          />
+        </el-form-item>
         <el-form-item label="权限名称" prop="permissionName">
           <el-input v-model.trim="permissionForm.permissionName" :disabled="savingPermission" />
         </el-form-item>
@@ -183,7 +195,9 @@
         </el-form-item>
         <el-form-item>
           <el-button :disabled="savingPermission" @click="resetPermissionForm">取消</el-button>
-          <el-button type="primary" :loading="savingPermission" @click="submitPermission">保存权限</el-button>
+          <el-button type="primary" :loading="savingPermission" @click="submitPermission">
+            {{ permissionFormMode === 'create' ? '新增权限' : '保存权限' }}
+          </el-button>
         </el-form-item>
       </el-form>
     </el-dialog>
@@ -192,6 +206,7 @@
 
 <script>
 import {
+  createPlatformRbacPermission,
   createPlatformRbacRole,
   fetchPlatformRbacPermissions,
   fetchPlatformRbacRoles,
@@ -217,6 +232,7 @@ export default {
       creatingRole: false,
       savingPermission: false,
       statusChangingKey: '',
+      permissionFormMode: 'edit',
       createRoleForm: {
         roleScope: 'platform',
         roleCode: '',
@@ -234,6 +250,7 @@ export default {
         roleName: [{ required: true, message: '请输入角色名称', trigger: 'blur' }]
       },
       permissionRules: {
+        permissionCode: [{ required: true, message: '请输入权限编码', trigger: 'blur' }],
         permissionName: [{ required: true, message: '请输入权限名称', trigger: 'blur' }],
         permissionDescription: [{ required: true, message: '请输入权限描述', trigger: 'blur' }],
         status: [{ required: true, message: '请选择权限状态', trigger: 'change' }]
@@ -415,6 +432,7 @@ export default {
     },
     // 打开权限字典编辑表单，权限描述复用后端现有权限分组字段。
     showPermissionDialog(permission) {
+      this.permissionFormMode = 'edit'
       this.permissionForm = {
         permissionCode: permission.permissionCode,
         permissionName: permission.permissionName,
@@ -422,8 +440,24 @@ export default {
         status: permission.status || 'active'
       }
     },
+    // 打开权限字典新增表单，新增权限默认启用并要求运营填写稳定权限编码。
+    showCreatePermissionForm() {
+      this.permissionFormMode = 'create'
+      this.permissionForm = {
+        permissionCode: '',
+        permissionName: '',
+        permissionDescription: '',
+        status: 'active'
+      }
+      this.$nextTick(() => {
+        if (this.$refs.permissionFormRef) {
+          this.$refs.permissionFormRef.clearValidate()
+        }
+      })
+    },
     // 清理权限编辑表单和校验状态，避免上一条权限的错误残留。
     resetPermissionForm() {
+      this.permissionFormMode = 'edit'
       this.permissionForm = {
         permissionCode: '',
         permissionName: '',
@@ -442,13 +476,18 @@ export default {
           return
         }
         this.savingPermission = true
+        const creatingPermission = this.permissionFormMode === 'create'
         try {
-          await updatePlatformRbacPermission(this.permissionForm.permissionCode, this.permissionForm)
+          if (creatingPermission) {
+            await createPlatformRbacPermission(this.permissionForm)
+          } else {
+            await updatePlatformRbacPermission(this.permissionForm.permissionCode, this.permissionForm)
+          }
           await this.loadRoles()
           this.resetPermissionForm()
-          this.$message.success('权限字典已更新')
+          this.$message.success(creatingPermission ? '权限已新增' : '权限字典已更新')
         } catch (error) {
-          this.$message.error('权限字典保存失败，请检查状态或稍后重试')
+          this.$message.error('权限字典保存失败，请检查编码、状态或稍后重试')
         } finally {
           this.savingPermission = false
         }
@@ -578,6 +617,12 @@ export default {
   margin-top: 18px;
   padding-top: 18px;
   border-top: 1px solid #e5e7eb;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 12px;
 }
 
 .editor-footer {
