@@ -46,7 +46,7 @@ test('平台用户操作历史弹窗展示目标用户和审计字段', () => {
   assert(source.includes('时间'))
   assert(source.includes('prop="actionLabel"'))
   assert(source.includes('prop="detail"'))
-  assert(source.includes('prop="actorName"'))
+  assert(source.includes('prop="actor"'))
   assert(source.includes('prop="createdAt"'))
   assert(source.includes('empty-text="暂无操作记录"'))
 })

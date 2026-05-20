@@ -172,7 +172,7 @@
       >
         <el-table-column prop="actionLabel" label="动作标签" width="140" />
         <el-table-column prop="detail" label="详情" min-width="240" show-overflow-tooltip />
-        <el-table-column prop="actorName" label="操作者" width="140" />
+        <el-table-column prop="actor" label="操作者" width="140" />
         <el-table-column prop="createdAt" label="时间" width="180" />
       </el-table>
       <span slot="footer">
