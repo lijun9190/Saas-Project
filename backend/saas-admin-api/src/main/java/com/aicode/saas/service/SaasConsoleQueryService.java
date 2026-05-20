@@ -2556,6 +2556,14 @@ public class SaasConsoleQueryService {
      * 查询平台账号操作历史，先校验目标账号真实存在且属于平台用户，再按审计日志聚合最近操作。
      */
     public List<Map<String, Object>> platformUserOperationHistory(Long userId) {
+        return platformUserOperationHistory(userId, null, null, null);
+    }
+
+    /**
+     * 查询平台账号操作历史，支持按动作和时间筛选，筛选前仍校验目标账号属于平台账号。
+     */
+    public List<Map<String, Object>> platformUserOperationHistory(Long userId, String action,
+                                                                  String startTime, String endTime) {
         UserAccountMapper userAccountMapper = requireUserAccountMapper();
         UserAccount account = userAccountMapper.selectById(userId);
         if (account == null) {
@@ -2564,15 +2572,28 @@ public class SaasConsoleQueryService {
         if (!"platform".equals(account.getUserType())) {
             throw new IllegalArgumentException("只能查看平台用户操作历史");
         }
+        String normalizedAction = normalizePlatformUserOperationAction(action);
+        LocalDateTime parsedStartTime = parsePlatformUserOperationHistoryTime(startTime, false);
+        LocalDateTime parsedEndTime = parsePlatformUserOperationHistoryTime(endTime, true);
         AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
         if (auditLogMapper == null) {
             return new ArrayList<>();
         }
         List<AuditLog> logs;
         try {
-            logs = auditLogMapper.selectList(new QueryWrapper<AuditLog>()
+            QueryWrapper<AuditLog> query = new QueryWrapper<AuditLog>()
                     .in("action", "user.created", "user.password_reset", "user.role_changed",
-                            "user.status_changed", "user.status_changed_batch")
+                            "user.status_changed", "user.status_changed_batch");
+            if (normalizedAction != null) {
+                query.eq("action", normalizedAction);
+            }
+            if (parsedStartTime != null) {
+                query.ge("created_at", parsedStartTime);
+            }
+            if (parsedEndTime != null) {
+                query.le("created_at", parsedEndTime);
+            }
+            logs = auditLogMapper.selectList(query
                     .orderByDesc("created_at")
                     .last("limit 200"));
         } catch (RuntimeException ex) {
@@ -2589,12 +2610,98 @@ public class SaasConsoleQueryService {
             if (!isPlatformUserOperationLogForTarget(log, userId)) {
                 continue;
             }
+            if (!isPlatformUserOperationLogInRange(log, normalizedAction, parsedStartTime, parsedEndTime)) {
+                continue;
+            }
             rows.add(platformUserOperationHistoryRow(log));
             if (rows.size() >= 50) {
                 break;
             }
         }
         return rows;
+    }
+
+    /**
+     * 导出平台账号操作历史，CSV 字段只包含脱敏详情和运营排查所需的基础信息。
+     */
+    public Map<String, Object> exportPlatformUserOperationHistory(Long userId, String action,
+                                                                  String startTime, String endTime) {
+        List<Map<String, Object>> rows = platformUserOperationHistory(userId, action, startTime, endTime);
+        return row(
+                "filename", "platform-user-" + userId + "-operation-history.csv",
+                "content", platformUserOperationHistoryExportCsv(rows),
+                "count", rows.size()
+        );
+    }
+
+    /**
+     * 校验平台账号操作历史动作参数，只允许账号运营相关审计动作进入该查询入口。
+     */
+    private String normalizePlatformUserOperationAction(String action) {
+        String normalizedAction = optionalString(action);
+        if (normalizedAction == null) {
+            return null;
+        }
+        if ("user.created".equals(normalizedAction)
+                || "user.password_reset".equals(normalizedAction)
+                || "user.role_changed".equals(normalizedAction)
+                || "user.status_changed".equals(normalizedAction)
+                || "user.status_changed_batch".equals(normalizedAction)) {
+            return normalizedAction;
+        }
+        throw new IllegalArgumentException("平台用户操作类型不正确");
+    }
+
+    /**
+     * 解析平台账号操作历史时间参数，沿用项目日期或日期时间字符串的解析方式。
+     */
+    private LocalDateTime parsePlatformUserOperationHistoryTime(String value, boolean endOfDay) {
+        String normalizedValue = optionalString(value);
+        if (normalizedValue == null) {
+            return null;
+        }
+        try {
+            if (normalizedValue.length() == 10) {
+                LocalDate date = LocalDate.parse(normalizedValue);
+                return endOfDay ? date.atTime(23, 59, 59) : date.atStartOfDay();
+            }
+            return LocalDateTime.parse(normalizedValue.replace(" ", "T"));
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException("平台用户操作历史时间格式不正确");
+        }
+    }
+
+    /**
+     * 在内存中再次应用筛选条件，保证单元测试和数据库方言差异下的结果边界一致。
+     */
+    private boolean isPlatformUserOperationLogInRange(AuditLog log, String action,
+                                                      LocalDateTime startTime, LocalDateTime endTime) {
+        if (log == null) {
+            return false;
+        }
+        if (action != null && !action.equals(log.getAction())) {
+            return false;
+        }
+        LocalDateTime createdAt = log.getCreatedAt();
+        if (startTime != null && (createdAt == null || createdAt.isBefore(startTime))) {
+            return false;
+        }
+        return endTime == null || (createdAt != null && !createdAt.isAfter(endTime));
+    }
+
+    /**
+     * 生成平台账号操作历史 CSV，详情字段来自统一脱敏后的展示行，避免导出绕过敏感信息保护。
+     */
+    private String platformUserOperationHistoryExportCsv(List<Map<String, Object>> rows) {
+        StringBuilder content = new StringBuilder("时间,动作,动作标签,详情,操作者\n");
+        for (Map<String, Object> row : rows) {
+            content.append(csvValue(row.get("createdAt"))).append(',')
+                    .append(csvValue(row.get("action"))).append(',')
+                    .append(csvValue(row.get("actionLabel"))).append(',')
+                    .append(csvValue(row.get("detail"))).append(',')
+                    .append(csvValue(row.get("actor"))).append('\n');
+        }
+        return content.toString();
     }
 
     /**

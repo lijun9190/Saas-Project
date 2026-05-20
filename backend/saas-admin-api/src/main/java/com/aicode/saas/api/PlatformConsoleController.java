@@ -96,8 +96,22 @@ public class PlatformConsoleController {
      * 查询平台账号操作历史，供运营在用户详情中追踪账号创建、改密、角色和状态变更。
      */
     @GetMapping("/users/{userId}/operation-history")
-    public ApiResponse<List<Map<String, Object>>> userOperationHistory(@PathVariable Long userId) {
-        return ApiResponse.success(queryService.platformUserOperationHistory(userId));
+    public ApiResponse<List<Map<String, Object>>> userOperationHistory(@PathVariable Long userId,
+                                                                       @RequestParam(required = false) String action,
+                                                                       @RequestParam(required = false) String startTime,
+                                                                       @RequestParam(required = false) String endTime) {
+        return ApiResponse.success(queryService.platformUserOperationHistory(userId, action, startTime, endTime));
+    }
+
+    /**
+     * 导出平台账号操作历史，沿用列表筛选条件并返回 CSV 文本给前端下载。
+     */
+    @GetMapping("/users/{userId}/operation-history/export")
+    public ApiResponse<Map<String, Object>> exportUserOperationHistory(@PathVariable Long userId,
+                                                                       @RequestParam(required = false) String action,
+                                                                       @RequestParam(required = false) String startTime,
+                                                                       @RequestParam(required = false) String endTime) {
+        return ApiResponse.success(queryService.exportPlatformUserOperationHistory(userId, action, startTime, endTime));
     }
 
     /**

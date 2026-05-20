@@ -49,6 +49,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
 
@@ -1223,6 +1224,92 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data[0].actor").value("平台管理员"))
                 .andExpect(jsonPath("$.data[0].passwordHash").doesNotExist())
                 .andExpect(jsonPath("$.data[1].action").value("user.status_changed_batch"));
+    }
+
+    /**
+     * 验证平台用户操作历史接口支持按动作和时间筛选。
+     */
+    @Test
+    void shouldFilterPlatformUserOperationHistory() throws Exception {
+        String token = login("platform-admin@example.com");
+        UserAccount platformAccount = new UserAccount(10L, "真实运营", "real-platform@example.com", "[REDACTED]");
+        platformAccount.changeIdentity("platform", "platform_operator");
+        AuditLog resetLog = new AuditLog(301L, null, 2L, "user.password_reset", "平台用户 10 密码已重置");
+        ReflectionTestUtils.setField(resetLog, "createdAt", LocalDateTime.of(2026, 5, 20, 10, 30));
+        AuditLog roleLog = new AuditLog(302L, null, 2L, "user.role_changed", "平台用户 10 角色由 a 更新为 b");
+        ReflectionTestUtils.setField(roleLog, "createdAt", LocalDateTime.of(2026, 5, 19, 10, 30));
+        when(userAccountMapper.selectById(10L)).thenReturn(platformAccount);
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(resetLog, roleLog));
+
+        mockMvc.perform(get("/api/platform/users/10/operation-history")
+                        .param("action", "user.password_reset")
+                        .param("startTime", "2026-05-20")
+                        .param("endTime", "2026-05-20")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].action").value("user.password_reset"));
+    }
+
+    /**
+     * 验证平台用户操作历史导出接口返回 CSV 内容和导出数量。
+     */
+    @Test
+    void shouldExportPlatformUserOperationHistory() throws Exception {
+        String token = login("platform-admin@example.com");
+        UserAccount platformAccount = new UserAccount(10L, "真实运营", "real-platform@example.com", "[REDACTED]");
+        platformAccount.changeIdentity("platform", "platform_operator");
+        AuditLog resetLog = new AuditLog(301L, null, 2L, "user.password_reset", "平台用户 10 密码已重置");
+        ReflectionTestUtils.setField(resetLog, "createdAt", LocalDateTime.of(2026, 5, 20, 10, 30));
+        when(userAccountMapper.selectById(10L)).thenReturn(platformAccount);
+        when(userAccountMapper.selectById(2L)).thenReturn(new UserAccount(2L, "平台管理员",
+                "platform-admin@example.com", "[REDACTED]"));
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(resetLog));
+
+        mockMvc.perform(get("/api/platform/users/10/operation-history/export")
+                        .param("action", "user.password_reset")
+                        .param("startTime", "2026-05-20")
+                        .param("endTime", "2026-05-20")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.filename").value("platform-user-10-operation-history.csv"))
+                .andExpect(jsonPath("$.data.count").value(1))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("时间,动作,动作标签,详情,操作者")))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("user.password_reset,重置密码,平台用户 10 密码已重置,平台管理员")));
+    }
+
+    /**
+     * 验证平台用户操作历史接口拒绝非法动作。
+     */
+    @Test
+    void shouldRejectInvalidPlatformUserOperationHistoryAction() throws Exception {
+        String token = login("platform-admin@example.com");
+        UserAccount platformAccount = new UserAccount(10L, "真实运营", "real-platform@example.com", "[REDACTED]");
+        platformAccount.changeIdentity("platform", "platform_operator");
+        when(userAccountMapper.selectById(10L)).thenReturn(platformAccount);
+
+        mockMvc.perform(get("/api/platform/users/10/operation-history")
+                        .param("action", "auth.login")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("平台用户操作类型不正确"));
+    }
+
+    /**
+     * 验证平台用户操作历史接口拒绝非法时间。
+     */
+    @Test
+    void shouldRejectInvalidPlatformUserOperationHistoryTime() throws Exception {
+        String token = login("platform-admin@example.com");
+        UserAccount platformAccount = new UserAccount(10L, "真实运营", "real-platform@example.com", "[REDACTED]");
+        platformAccount.changeIdentity("platform", "platform_operator");
+        when(userAccountMapper.selectById(10L)).thenReturn(platformAccount);
+
+        mockMvc.perform(get("/api/platform/users/10/operation-history")
+                        .param("startTime", "2026/05/20")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("平台用户操作历史时间格式不正确"));
     }
 
     /**
