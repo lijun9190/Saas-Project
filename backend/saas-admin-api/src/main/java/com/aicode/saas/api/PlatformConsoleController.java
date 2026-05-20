@@ -93,6 +93,14 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 查询平台账号操作历史，供运营在用户详情中追踪账号创建、改密、角色和状态变更。
+     */
+    @GetMapping("/users/{userId}/operation-history")
+    public ApiResponse<List<Map<String, Object>>> userOperationHistory(@PathVariable Long userId) {
+        return ApiResponse.success(queryService.platformUserOperationHistory(userId));
+    }
+
+    /**
      * 查询平台 RBAC 角色权限摘要，供运营在调整授权前核对当前权限集合。
      */
     @GetMapping("/rbac/roles")
