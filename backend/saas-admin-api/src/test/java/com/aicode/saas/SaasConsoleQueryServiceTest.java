@@ -1334,6 +1334,164 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台用户操作历史支持按动作筛选，只返回指定账号的目标操作。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldFilterPlatformUserOperationHistoryByAction() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        UserAccount platformAccount = new UserAccount(10L, "真实运营", "real-platform@example.com", "[REDACTED]");
+        platformAccount.changeIdentity("platform", "platform_operator");
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectById(10L)).thenReturn(platformAccount);
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new AuditLog(301L, null, 2L, "user.password_reset", "平台用户 10 密码已重置"),
+                new AuditLog(302L, null, 2L, "user.role_changed", "平台用户 10 角色由 platform_operator 更新为 platform_admin")
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                userAccountMapperProvider, auditLogMapperProvider, missingProvider(), missingProvider());
+
+        List<Map<String, Object>> history = service.platformUserOperationHistory(10L,
+                "user.role_changed", null, null);
+
+        assertEquals(1, history.size());
+        assertEquals("user.role_changed", history.get(0).get("action"));
+        assertEquals("调整角色", history.get(0).get("actionLabel"));
+    }
+
+    /**
+     * 验证平台用户操作历史支持按起止时间筛选，日期字符串会按当天范围处理。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldFilterPlatformUserOperationHistoryByTimeRange() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        UserAccount platformAccount = new UserAccount(10L, "真实运营", "real-platform@example.com", "[REDACTED]");
+        platformAccount.changeIdentity("platform", "platform_operator");
+        AuditLog insideLog = new AuditLog(301L, null, 2L, "user.password_reset", "平台用户 10 密码已重置");
+        ReflectionTestUtils.setField(insideLog, "createdAt", LocalDateTime.of(2026, 5, 20, 10, 30));
+        AuditLog beforeLog = new AuditLog(302L, null, 2L, "user.role_changed", "平台用户 10 角色由 a 更新为 b");
+        ReflectionTestUtils.setField(beforeLog, "createdAt", LocalDateTime.of(2026, 5, 19, 23, 59));
+        AuditLog afterLog = new AuditLog(303L, null, 2L, "user.status_changed", "平台用户 10 状态更新为 inactive");
+        ReflectionTestUtils.setField(afterLog, "createdAt", LocalDateTime.of(2026, 5, 21, 0, 0));
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectById(10L)).thenReturn(platformAccount);
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(insideLog, beforeLog, afterLog));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                userAccountMapperProvider, auditLogMapperProvider, missingProvider(), missingProvider());
+
+        List<Map<String, Object>> history = service.platformUserOperationHistory(10L,
+                null, "2026-05-20", "2026-05-20");
+
+        assertEquals(1, history.size());
+        assertEquals(301L, history.get(0).get("id"));
+    }
+
+    /**
+     * 验证平台用户操作历史导出复用筛选和脱敏后的详情，CSV 内容不泄露敏感摘要。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldExportPlatformUserOperationHistoryAsCsv() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        UserAccount platformAccount = new UserAccount(10L, "真实运营", "real-platform@example.com", "[REDACTED]");
+        platformAccount.changeIdentity("platform", "platform_operator");
+        AuditLog resetLog = new AuditLog(301L, null, 2L, "user.password_reset",
+                "平台用户 10 密码已重置，passwordHash=[REDACTED]");
+        ReflectionTestUtils.setField(resetLog, "createdAt", LocalDateTime.of(2026, 5, 20, 10, 30));
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectById(10L)).thenReturn(platformAccount);
+        when(userAccountMapper.selectById(2L)).thenReturn(new UserAccount(2L, "平台管理员",
+                "platform-admin@example.com", "[REDACTED]"));
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(resetLog));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                userAccountMapperProvider, auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> export = service.exportPlatformUserOperationHistory(10L,
+                "user.password_reset", "2026-05-20", "2026-05-20");
+
+        assertEquals("platform-user-10-operation-history.csv", export.get("filename"));
+        assertEquals(1, export.get("count"));
+        String content = String.valueOf(export.get("content"));
+        assertTrue(content.startsWith("时间,动作,动作标签,详情,操作者"));
+        assertTrue(content.contains("user.password_reset,重置密码,[敏感审计详情已脱敏],平台管理员"));
+        assertFalse(content.toLowerCase().contains("passwordhash"));
+        assertFalse(content.toLowerCase().contains("token"));
+    }
+
+    /**
+     * 验证平台用户操作历史拒绝未知动作参数，避免任意审计动作被用户历史接口枚举。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectInvalidPlatformUserOperationHistoryAction() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        UserAccount platformAccount = new UserAccount(10L, "真实运营", "real-platform@example.com", "[REDACTED]");
+        platformAccount.changeIdentity("platform", "platform_operator");
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectById(10L)).thenReturn(platformAccount);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                userAccountMapperProvider, auditLogMapperProvider, missingProvider(), missingProvider());
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.platformUserOperationHistory(10L, "auth.login", null, null));
+
+        assertEquals("平台用户操作类型不正确", exception.getMessage());
+        verify(auditLogMapper, never()).selectList(any(QueryWrapper.class));
+    }
+
+    /**
+     * 验证平台用户操作历史拒绝非法时间格式，并返回清晰中文错误。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectInvalidPlatformUserOperationHistoryTime() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        UserAccount platformAccount = new UserAccount(10L, "真实运营", "real-platform@example.com", "[REDACTED]");
+        platformAccount.changeIdentity("platform", "platform_operator");
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectById(10L)).thenReturn(platformAccount);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                userAccountMapperProvider, auditLogMapperProvider, missingProvider(), missingProvider());
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.platformUserOperationHistory(10L, null, "2026/05/20", null));
+
+        assertEquals("平台用户操作历史时间格式不正确", exception.getMessage());
+        verify(auditLogMapper, never()).selectList(any(QueryWrapper.class));
+    }
+
+    /**
      * 验证平台创建账号会拒绝重复邮箱，避免真实用户表出现重复可登录账号。
      */
     @Test
