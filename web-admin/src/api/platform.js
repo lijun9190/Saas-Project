@@ -51,8 +51,13 @@ export function updatePlatformUserRole(userId, data) {
 }
 
 // 查询平台账号操作历史，详情由后端返回脱敏后的审计摘要。
-export function fetchPlatformUserOperationHistory(userId) {
-  return request.get(`/api/platform/users/${userId}/operation-history`)
+export function fetchPlatformUserOperationHistory(userId, params = {}) {
+  return request.get(`/api/platform/users/${userId}/operation-history`, { params })
+}
+
+// 导出平台账号操作历史，后端返回脱敏 CSV 内容和文件名。
+export function exportPlatformUserOperationHistory(userId, params = {}) {
+  return request.get(`/api/platform/users/${userId}/operation-history/export`, { params })
 }
 
 // 批量更新平台用户状态。
