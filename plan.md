@@ -219,6 +219,7 @@
 - 租户找回密码和订阅过期降级已写入脱敏审计，审计详情不包含密码、Token、密钥、证书等敏感信息。
 - 审计详情和导出已按脱敏原则处理，不返回密码、Token、密钥、证书、支付流水或失败排障敏感信息。
 - 建表脚本已支持平台级审计和匿名登录失败审计的空租户/空操作者语义。
+- 已新增准商业内测检查清单，明确环境边界、权限隔离、CRM、订单订阅、运营后台、必跑验证和内测风险。
 
 未完成：
 
@@ -237,38 +238,38 @@
 - 后端常用验证命令：`mvn -f backend\pom.xml -pl saas-admin-api test`
 - 真实 MySQL 集成测试默认跳过；显式运行时需使用测试库连接，例如 `mvn -f backend\pom.xml -pl saas-admin-api -Dtest=RealMysqlTenantIsolationIntegrationTest -Dsaas.mysql.integration.enabled=true "-Dsaas.mysql.integration.url=jdbc:mysql://127.0.0.1:13306/saas_project_integration_test?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai" -Dsaas.mysql.integration.user=测试账号 -Dsaas.mysql.integration.password=*** test`
 - 前端常用验证命令：`cd web-admin` 后执行 `npm run build`
+- 准商业内测检查清单：`docs/internal-beta-checklist.md`
 - 每次功能迭代结束后，在必要测试或构建验证完成的前提下，执行中文 Git 提交。
 - 用户已明确说明前后端由用户手动启动，后续默认不主动启动服务。
 - 本轮未启动后端和前端服务；真实 MySQL 集成测试入口已补齐，默认跳过，需显式测试库连接参数运行。
 
-## 本轮迭代总结：补齐真实 MySQL 集成测试与跨租户越权验证
+## 本轮迭代总结：补充准商业内测检查清单
 
 当前整体完成度：约 95%
 
 本轮完成内容：
 
-- 用户账号：扩展真实 MySQL 注册事务测试，新增重复邮箱唯一键异常后的事务回滚验证，避免租户被部分提交；邮件验证码、一次性 Token 和强制 JWT 失效仍未完成。
-- 企业租户：真实 MySQL 测试覆盖注册时企业租户记录和 owner 成员关系可写入；多企业切换、停用申诉和续费恢复流程仍未完成。
-- 成员与权限：本轮未新增权限点；继续保留 `/api/platform/**` 和 `/api/tenant/**` 双后台角色边界，后续新增运营动作仍需补按钮级后端强拦截。
-- 多租户数据隔离：继续扩展 `RealMysqlTenantIsolationIntegrationTest`，显式启用后用真实 MySQL 验证 `tenantId=88` 不误读 `889` 客户、联系人必须同时满足租户和客户双边界，并新增订单按租户读取不串租户。
-- 核心 CRM：真实 MySQL 测试覆盖客户和联系人基础跨租户隔离；分页、导入导出、跟进记录和批量操作仍需扩展真实库测试。
-- 套餐权益：真实 MySQL 测试覆盖默认免费订阅绑定当前租户，并验证同一租户当前订阅唯一约束；套餐功能开关、到期降级和续费恢复仍需扩大真实库覆盖。
-- 订单订阅：本轮未改订单订阅生产逻辑；真实 MySQL 测试新增订单租户隔离读取和订阅唯一性验证，为后续支付回调、订阅到期和续费链路联调提供可复用测试库入口。
-- 运营后台与审计日志：本轮未改平台审计生产逻辑；真实 MySQL 测试避免输出数据库密码，测试库名必须包含 `test` 或 `integration`，且禁止直接连接默认业务库 `saas_project`。
+- 用户账号：本轮未改账号生产逻辑；内测清单明确停用用户、停用企业、平台账号和租户账号的验证边界。
+- 企业租户：本轮未改租户生产逻辑；内测清单明确测试库、测试租户和禁止连接生产数据库的环境边界。
+- 成员与权限：本轮未新增权限代码；内测清单固化 `/api/platform/**`、`/api/tenant/**` 和关键操作审计的人工核对项。
+- 多租户数据隔离：本轮未新增隔离代码；内测清单明确客户、联系人、订单、订阅、成员、导入导出必须按服务端租户上下文核对。
+- 核心 CRM：本轮未改 CRM 生产逻辑；内测清单补充客户、联系人、导入导出、空状态和错误提示核对项。
+- 套餐权益：本轮未改套餐权益生产逻辑；内测清单明确套餐权益、客户导出和当前订阅唯一性的核对项。
+- 订单订阅：本轮未改订单订阅生产逻辑；内测清单明确模拟支付、回调幂等、订阅提醒、到期降级和真实支付未完成风险。
+- 运营后台与审计日志：新增 `docs/internal-beta-checklist.md`，统一记录运营后台、审计、验证命令和内测风险边界。
 
 本轮验证情况：
 
-- 目标测试默认安全性验证：`mvn -f backend\pom.xml -pl saas-admin-api -Dtest=RealMysqlTenantIsolationIntegrationTest test`，通过，`Tests run: 1, Failures: 0, Errors: 0, Skipped: 1`，确认未显式启用时不会误连数据库；新增真实库场景默认保持跳过。
-- 后端完整验证：`mvn -f backend\pom.xml -pl saas-admin-api test`，通过，`Tests run: 323, Failures: 0, Errors: 0, Skipped: 1`。
-- 本机 MySQL 端口探测：`Test-NetConnection -ComputerName 127.0.0.1 -Port 13306` 显示端口可达；实际带测试库参数运行时，当前环境命令执行被沙箱阻断，未继续直接操作数据库。
-- 服务状态：本轮未启动后端和前端服务，未跑前端构建；真实 MySQL 测试代码已完成，实际联调需使用 `saas_project_integration_test` 等测试库显式运行。
+- 文档检查：新增 `docs/internal-beta-checklist.md` 并在 `plan.md` 中登记。
+- 本轮仅修改文档，未改后端、前端或测试代码，因此未运行后端测试、前端构建和真实 MySQL 联调。
+- 服务状态：本轮未启动后端和前端服务，符合用户已说明的手动启动规则。
 
 未完成事项：
 
-- 真实 MySQL 测试仍需在固定测试库或 CI 环境常态化运行，并继续覆盖成员、导入导出、更多异常回滚、支付回调幂等和平台跨租户读取；真实自动到期定时任务、续费后权益恢复、升级降级、退款、真实支付验签、提醒渠道拆分、cohort 续费转化、全局租户隔离和数据权限仍未完成。
+- 真实 MySQL 测试仍需在固定测试库或 CI 环境常态化运行；真实自动到期定时任务、续费后权益恢复、升级降级、退款、真实支付验签、提醒渠道拆分、cohort 续费转化、全局租户隔离和数据权限仍未完成。
 
 下一步优先事项：
 
-- 先在本地或 CI 准备 `saas_project_integration_test` 测试库，显式运行真实 MySQL 集成测试并纳入内测前检查清单。
-- 继续扩展真实 MySQL 集成测试，覆盖成员隔离、导入导出隔离、支付回调幂等、更多注册异常回滚和平台跨租户读取审计。
+- 按 `docs/internal-beta-checklist.md` 逐项执行一次内测前人工核对。
+- 继续扩展真实 MySQL 集成测试，覆盖成员隔离、导入导出隔离、支付回调幂等和平台跨租户读取审计。
 - 将订阅到期降级服务挂接到真实定时任务，并补运行窗口、失败告警和重复执行观测。
