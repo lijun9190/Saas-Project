@@ -16,7 +16,13 @@
           @keyup.enter.native="searchCustomers"
         />
         <el-button type="primary" icon="el-icon-search" @click="searchCustomers">搜索</el-button>
-        <el-button type="primary" plain icon="el-icon-plus" @click="openCreateDialog">新增客户</el-button>
+        <el-button
+          v-if="canUseTenantButton('crm.customer.create')"
+          type="primary"
+          plain
+          icon="el-icon-plus"
+          @click="openCreateDialog"
+        >新增客户</el-button>
         <el-button v-if="canUseTenantButton('crm.customer.export')" :loading="exporting" @click="exportCustomers">导出客户</el-button>
       </div>
     </div>
@@ -27,7 +33,12 @@
       <el-table-column label="操作" width="180">
         <template slot-scope="scope">
           <el-button type="text" size="small" @click="showCustomerDetail(scope.row)">详情</el-button>
-          <el-button type="text" size="small" @click="openEditDialog(scope.row)">编辑</el-button>
+          <el-button
+            v-if="canUseTenantButton('crm.customer.update')"
+            type="text"
+            size="small"
+            @click="openEditDialog(scope.row)"
+          >编辑</el-button>
         </template>
       </el-table-column>
     </el-table>

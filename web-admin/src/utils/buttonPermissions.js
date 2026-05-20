@@ -2,7 +2,11 @@ const BUTTON_PERMISSION_FALLBACKS = {
   'member.invite': ['member.manage'],
   'member.status': ['member.manage'],
   'member.role': ['member.manage'],
+  'crm.lead.create': ['crm.lead.manage', 'crm.manage'],
+  'crm.lead.convert': ['crm.lead.manage', 'crm.manage'],
   'crm.lead.assign': ['crm.assignment.manage', 'crm.manage'],
+  'crm.customer.create': ['crm.customer.manage', 'crm.manage'],
+  'crm.customer.update': ['crm.customer.manage', 'crm.manage'],
   'crm.customer.export': ['customer.export']
 }
 

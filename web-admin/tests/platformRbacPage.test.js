@@ -44,6 +44,21 @@ test('平台角色权限维护页面接入平台路由和侧边栏入口', () =>
   assert(appSource.includes("path: '/platform/rbac/roles', label: '角色权限'"))
 })
 
+test('平台权限字典维护拆分为独立平台页面和路由入口', () => {
+  const routerSource = readProjectFile('src/router/index.js')
+  const roleSource = readProjectFile('src/views/PlatformRolePermissions.vue')
+  const permissionSource = readProjectFile('src/views/PlatformPermissions.vue')
+  const appSource = readProjectFile('src/App.vue')
+
+  assert(routerSource.includes("import PlatformPermissions from '../views/PlatformPermissions.vue'"))
+  assert(routerSource.includes("path: '/platform/rbac/permissions'"))
+  assert(routerSource.includes('component: PlatformPermissions'))
+  assert(appSource.includes("path: '/platform/rbac/permissions', label: '权限字典'"))
+  assert(roleSource.includes("this.$router.push('/platform/rbac/permissions')"))
+  assert(roleSource.includes('权限字典'))
+  assert(permissionSource.includes("name: 'PlatformPermissions'"))
+})
+
 test('平台角色权限维护页面提供加载、勾选和保存能力', () => {
   const source = readProjectFile('src/views/PlatformRolePermissions.vue')
 
@@ -57,24 +72,40 @@ test('平台角色权限维护页面提供加载、勾选和保存能力', () =>
   assert(!source.includes('DEFAULT_PERMISSION_OPTIONS'))
 })
 
-test('平台角色权限维护页面展示权限状态并提供字典编辑入口', () => {
+test('平台角色权限维护页面展示权限状态并跳转独立字典入口', () => {
   const source = readProjectFile('src/views/PlatformRolePermissions.vue')
 
-  assert(source.includes('createPlatformRbacPermission'))
-  assert(source.includes('updatePlatformRbacPermission'))
-  assert(source.includes('showCreatePermissionForm'))
-  assert(source.includes('showPermissionDialog'))
-  assert(source.includes('permissionDialogVisible'))
-  assert(source.includes('permissionForm'))
-  assert(source.includes('submitPermission'))
-  assert(source.includes('permissionFormMode'))
   assert(source.includes('permissionCode'))
   assert(source.includes('permission.status'))
   assert(source.includes('permission.assignable'))
   assert(source.includes('历史未知/停用'))
-  assert(source.includes('新增权限'))
-  assert(source.includes('权限名称'))
-  assert(source.includes('权限描述'))
+  assert(source.includes('goPermissionDictionary'))
+  assert(source.includes("this.$router.push('/platform/rbac/permissions')"))
+  assert(!source.includes('createPlatformRbacPermission'))
+  assert(!source.includes('updatePlatformRbacPermission'))
+  assert(!source.includes('submitPermission'))
+})
+
+test('平台权限字典页面提供列表、空状态、错误提示、表单校验和启停用维护', () => {
+  const source = readProjectFile('src/views/PlatformPermissions.vue')
+
+  assert(source.includes('fetchPlatformRbacPermissions'))
+  assert(source.includes('createPlatformRbacPermission'))
+  assert(source.includes('updatePlatformRbacPermission'))
+  assert(source.includes('v-loading="loading"'))
+  assert(source.includes('empty-text="暂无权限"'))
+  assert(source.includes('loadError'))
+  assert(source.includes('permissionRules'))
+  assert(source.includes('请输入权限编码'))
+  assert(source.includes('请输入权限名称'))
+  assert(source.includes('请选择权限分组'))
+  assert(source.includes('permissionGroup'))
+  assert(source.includes('permission.permissionCode'))
+  assert(source.includes('permission.permissionName'))
+  assert(source.includes('permission.permissionGroup'))
+  assert(source.includes('permission.status === \'active\''))
+  assert(source.includes('submitPermission'))
+  assert(source.includes('changePermissionStatus'))
 })
 
 test('平台角色权限维护页面支持新增角色和启停用状态维护', () => {

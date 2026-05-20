@@ -80,11 +80,23 @@ class RbacPermissionServiceTest {
         assertNotNull(memberButtons);
         assertEquals(Arrays.asList("member.invite", "member.status", "member.role"), ownerButtons.get("member"));
         assertTrue(ownerButtons.get("crm").contains("crm.lead.assign"));
+        assertTrue(ownerButtons.get("crm").contains("crm.lead.create"));
+        assertTrue(ownerButtons.get("crm").contains("crm.lead.convert"));
+        assertTrue(ownerButtons.get("crm").contains("crm.customer.create"));
+        assertTrue(ownerButtons.get("crm").contains("crm.customer.update"));
         assertTrue(ownerButtons.get("crm").contains("crm.customer.export"));
         assertEquals(Arrays.asList("member.invite", "member.status", "member.role"), adminButtons.get("member"));
         assertTrue(adminButtons.get("crm").contains("crm.lead.assign"));
+        assertTrue(adminButtons.get("crm").contains("crm.lead.create"));
+        assertTrue(adminButtons.get("crm").contains("crm.lead.convert"));
+        assertTrue(adminButtons.get("crm").contains("crm.customer.create"));
+        assertTrue(adminButtons.get("crm").contains("crm.customer.update"));
         assertTrue(adminButtons.get("crm").contains("crm.customer.export"));
         assertFalse(memberButtons.containsKey("member"));
+        assertTrue(memberButtons.get("crm").contains("crm.lead.create"));
+        assertTrue(memberButtons.get("crm").contains("crm.lead.convert"));
+        assertTrue(memberButtons.get("crm").contains("crm.customer.create"));
+        assertTrue(memberButtons.get("crm").contains("crm.customer.update"));
         assertFalse(memberButtons.getOrDefault("crm", Collections.emptyList()).contains("crm.lead.assign"));
         assertFalse(memberButtons.getOrDefault("crm", Collections.emptyList()).contains("crm.customer.export"));
     }

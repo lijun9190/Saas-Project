@@ -700,6 +700,15 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.customerUsage").value(32))
                 .andExpect(jsonPath("$.data.leadCount").value(11))
                 .andExpect(jsonPath("$.data.recentOrders[0].orderNo").value("SO-REAL-701"));
+
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertNull(auditLog.getTenantId());
+        Assertions.assertEquals(2L, auditLog.getActorUserId());
+        Assertions.assertEquals("tenant.detail_viewed", auditLog.getAction());
+        Assertions.assertEquals("平台查看租户 88 详情", auditLog.getDetail());
     }
 
     /**

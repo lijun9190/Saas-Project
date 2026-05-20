@@ -56,8 +56,9 @@ public class PlatformConsoleController {
      * 查询平台租户详情，供运营查看单个企业订阅、使用量和近期订单。
      */
     @GetMapping("/tenants/{tenantId}")
-    public ApiResponse<Map<String, Object>> tenantDetail(@PathVariable Long tenantId) {
-        return ApiResponse.success(queryService.platformTenantDetail(tenantId));
+    public ApiResponse<Map<String, Object>> tenantDetail(Authentication authentication,
+                                                         @PathVariable Long tenantId) {
+        return ApiResponse.success(queryService.platformTenantDetail(CurrentUser.userId(authentication), tenantId));
     }
 
     /**

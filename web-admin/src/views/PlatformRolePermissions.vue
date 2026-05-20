@@ -11,7 +11,7 @@
           <el-option label="租户角色" value="tenant" />
         </el-select>
         <el-button type="primary" :disabled="loading || saving" @click="showCreateRoleDialog">新增角色</el-button>
-        <el-button :disabled="loading || saving" @click="permissionDialogVisible = true">权限字典</el-button>
+        <el-button :disabled="loading || saving" @click="goPermissionDictionary">权限字典</el-button>
         <el-button type="primary" :loading="loading" :disabled="saving" @click="loadRoles">刷新</el-button>
       </div>
     </div>
@@ -142,75 +142,14 @@
       </div>
     </el-dialog>
 
-    <el-dialog title="权限字典" :visible.sync="permissionDialogVisible" width="720px" @closed="resetPermissionForm">
-      <div class="dialog-actions">
-        <el-button type="primary" size="small" :disabled="savingPermission" @click="showCreatePermissionForm">
-          新增权限
-        </el-button>
-      </div>
-      <el-table :data="permissionOptions" empty-text="暂无权限" max-height="360px">
-        <el-table-column prop="permissionName" label="权限名称" min-width="140" />
-        <el-table-column prop="permissionCode" label="权限编码" min-width="190" />
-        <el-table-column prop="permissionDescription" label="权限描述" min-width="140" />
-        <el-table-column label="状态" width="90">
-          <template slot-scope="{ row: permission }">
-            <el-tag :type="permission.status === 'active' ? 'success' : 'info'" size="small">
-              {{ permission.status === 'active' ? '启用' : '停用' }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="80">
-          <template slot-scope="{ row: permission }">
-            <el-button type="text" size="mini" @click="showPermissionDialog(permission)">编辑</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <el-form
-        v-if="permissionFormMode === 'create' || permissionForm.permissionCode"
-        ref="permissionFormRef"
-        :model="permissionForm"
-        :rules="permissionRules"
-        label-width="90px"
-        class="permission-form"
-      >
-        <el-form-item label="权限编码" prop="permissionCode">
-          <el-input
-            v-model.trim="permissionForm.permissionCode"
-            :disabled="savingPermission || permissionFormMode === 'edit'"
-            placeholder="如 platform.report.view"
-          />
-        </el-form-item>
-        <el-form-item label="权限名称" prop="permissionName">
-          <el-input v-model.trim="permissionForm.permissionName" :disabled="savingPermission" />
-        </el-form-item>
-        <el-form-item label="权限描述" prop="permissionDescription">
-          <el-input v-model.trim="permissionForm.permissionDescription" :disabled="savingPermission" />
-        </el-form-item>
-        <el-form-item label="状态" prop="status">
-          <el-radio-group v-model="permissionForm.status" :disabled="savingPermission">
-            <el-radio-button label="active">启用</el-radio-button>
-            <el-radio-button label="inactive">停用</el-radio-button>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item>
-          <el-button :disabled="savingPermission" @click="resetPermissionForm">取消</el-button>
-          <el-button type="primary" :loading="savingPermission" @click="submitPermission">
-            {{ permissionFormMode === 'create' ? '新增权限' : '保存权限' }}
-          </el-button>
-        </el-form-item>
-      </el-form>
-    </el-dialog>
   </section>
 </template>
 
 <script>
 import {
-  createPlatformRbacPermission,
   createPlatformRbacRole,
   fetchPlatformRbacPermissions,
   fetchPlatformRbacRoles,
-  updatePlatformRbacPermission,
   updatePlatformRbacRoleStatus,
   updatePlatformRolePermissions
 } from '../api/platform'
@@ -228,32 +167,17 @@ export default {
       saving: false,
       loadError: '',
       createDialogVisible: false,
-      permissionDialogVisible: false,
       creatingRole: false,
-      savingPermission: false,
       statusChangingKey: '',
-      permissionFormMode: 'edit',
       createRoleForm: {
         roleScope: 'platform',
         roleCode: '',
         roleName: ''
       },
-      permissionForm: {
-        permissionCode: '',
-        permissionName: '',
-        permissionDescription: '',
-        status: 'active'
-      },
       createRoleRules: {
         roleScope: [{ required: true, message: '请选择角色范围', trigger: 'change' }],
         roleCode: [{ required: true, message: '请输入角色编码', trigger: 'blur' }],
         roleName: [{ required: true, message: '请输入角色名称', trigger: 'blur' }]
-      },
-      permissionRules: {
-        permissionCode: [{ required: true, message: '请输入权限编码', trigger: 'blur' }],
-        permissionName: [{ required: true, message: '请输入权限名称', trigger: 'blur' }],
-        permissionDescription: [{ required: true, message: '请输入权限描述', trigger: 'blur' }],
-        status: [{ required: true, message: '请选择权限状态', trigger: 'change' }]
       }
     }
   },
@@ -374,6 +298,10 @@ export default {
       }
       this.createDialogVisible = true
     },
+    // 跳转到独立权限字典页面，角色授权页只保留授权相关主流程。
+    goPermissionDictionary() {
+      this.$router.push('/platform/rbac/permissions')
+    },
     // 关闭弹窗后清理表单校验状态，避免上次错误影响下一次创建。
     resetCreateRoleForm() {
       if (this.$refs.createRoleFormRef) {
@@ -429,69 +357,6 @@ export default {
       } finally {
         this.statusChangingKey = ''
       }
-    },
-    // 打开权限字典编辑表单，权限描述复用后端现有权限分组字段。
-    showPermissionDialog(permission) {
-      this.permissionFormMode = 'edit'
-      this.permissionForm = {
-        permissionCode: permission.permissionCode,
-        permissionName: permission.permissionName,
-        permissionDescription: permission.permissionDescription || permission.permissionGroup || '',
-        status: permission.status || 'active'
-      }
-    },
-    // 打开权限字典新增表单，新增权限默认启用并要求运营填写稳定权限编码。
-    showCreatePermissionForm() {
-      this.permissionFormMode = 'create'
-      this.permissionForm = {
-        permissionCode: '',
-        permissionName: '',
-        permissionDescription: '',
-        status: 'active'
-      }
-      this.$nextTick(() => {
-        if (this.$refs.permissionFormRef) {
-          this.$refs.permissionFormRef.clearValidate()
-        }
-      })
-    },
-    // 清理权限编辑表单和校验状态，避免上一条权限的错误残留。
-    resetPermissionForm() {
-      this.permissionFormMode = 'edit'
-      this.permissionForm = {
-        permissionCode: '',
-        permissionName: '',
-        permissionDescription: '',
-        status: 'active'
-      }
-      this.savingPermission = false
-      if (this.$refs.permissionFormRef) {
-        this.$refs.permissionFormRef.clearValidate()
-      }
-    },
-    // 保存权限字典变更后重新加载角色摘要，确保停用权限立即退出可勾选全集。
-    submitPermission() {
-      this.$refs.permissionFormRef.validate(async valid => {
-        if (!valid) {
-          return
-        }
-        this.savingPermission = true
-        const creatingPermission = this.permissionFormMode === 'create'
-        try {
-          if (creatingPermission) {
-            await createPlatformRbacPermission(this.permissionForm)
-          } else {
-            await updatePlatformRbacPermission(this.permissionForm.permissionCode, this.permissionForm)
-          }
-          await this.loadRoles()
-          this.resetPermissionForm()
-          this.$message.success(creatingPermission ? '权限已新增' : '权限字典已更新')
-        } catch (error) {
-          this.$message.error('权限字典保存失败，请检查编码、状态或稍后重试')
-        } finally {
-          this.savingPermission = false
-        }
-      })
     },
     // 保存当前角色授权集合，提交后以后端返回结果刷新当前角色权限。
     async saveRolePermissions() {
@@ -611,18 +476,6 @@ export default {
 
 .historical-tag {
   margin: 0 8px 8px 0;
-}
-
-.permission-form {
-  margin-top: 18px;
-  padding-top: 18px;
-  border-top: 1px solid #e5e7eb;
-}
-
-.dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: 12px;
 }
 
 .editor-footer {

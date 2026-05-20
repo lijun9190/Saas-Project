@@ -57,7 +57,7 @@
         </el-select>
         <el-button type="primary" icon="el-icon-search" @click="searchLeads">搜索</el-button>
         <el-button v-if="canUseTenantButton('crm.customer.export')" :loading="exporting" @click="exportLeads">导出线索</el-button>
-        <el-button type="primary">新增线索</el-button>
+        <el-button v-if="canUseTenantButton('crm.lead.create')" type="primary">新增线索</el-button>
       </div>
     </div>
     <el-table :data="leads" stripe v-loading="loading">
@@ -69,7 +69,7 @@
         <template slot-scope="scope">
           <el-button type="text" @click="openFollowDialog(scope.row)">跟进</el-button>
           <el-button v-if="canUseTenantButton('crm.lead.assign')" type="text">分配</el-button>
-          <el-button type="text">转客户</el-button>
+          <el-button v-if="canUseTenantButton('crm.lead.convert')" type="text">转客户</el-button>
         </template>
       </el-table-column>
     </el-table>

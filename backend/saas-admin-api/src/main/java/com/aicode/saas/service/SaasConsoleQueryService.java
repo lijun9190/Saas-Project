@@ -2169,6 +2169,22 @@ public class SaasConsoleQueryService {
      * 查询平台租户详情，聚合企业资料、订阅权益、使用量和近期订单，支撑平台运营单租户排查。
      */
     public Map<String, Object> platformTenantDetail(Long tenantId) {
+        return platformTenantDetailRow(tenantId);
+    }
+
+    /**
+     * 查询平台租户详情并写入查看审计，跨租户读取需要保留平台操作者和目标租户编号。
+     */
+    public Map<String, Object> platformTenantDetail(Long actorUserId, Long tenantId) {
+        Map<String, Object> detail = platformTenantDetailRow(tenantId);
+        writePlatformAuditLog(actorUserId, "tenant.detail_viewed", "平台查看租户 " + tenantId + " 详情");
+        return detail;
+    }
+
+    /**
+     * 聚合平台租户详情数据，供详情查询和审计包装方法复用。
+     */
+    private Map<String, Object> platformTenantDetailRow(Long tenantId) {
         TenantMapper tenantMapper = requireTenantMapper();
         Tenant tenant = tenantMapper.selectById(tenantId);
         if (tenant == null) {

@@ -344,6 +344,14 @@ public class RbacPermissionService {
             buttonPermissions.put("member", Arrays.asList("member.invite", "member.status", "member.role"));
         }
         List<String> crmButtons = new ArrayList<>();
+        if (permissions.contains("crm.lead.manage") || permissions.contains("crm.manage")) {
+            crmButtons.add("crm.lead.create");
+            crmButtons.add("crm.lead.convert");
+        }
+        if (permissions.contains("crm.customer.manage") || permissions.contains("crm.manage")) {
+            crmButtons.add("crm.customer.create");
+            crmButtons.add("crm.customer.update");
+        }
         if (permissions.contains("crm.assignment.manage") || permissions.contains("crm.manage")) {
             crmButtons.add("crm.lead.assign");
         }
