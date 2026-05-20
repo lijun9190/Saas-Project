@@ -428,9 +428,17 @@ public class SaasConsoleQueryService {
      * 查询租户线索列表，可在当前租户范围内按线索名称或来源做关键字搜索。
      */
     public List<Map<String, Object>> tenantLeads(Long tenantId, String keyword) {
+        return tenantLeads(tenantId, keyword, null, null);
+    }
+
+    /**
+     * 查询租户线索列表，普通成员只能读取本人负责线索，owner/admin 保留当前租户全量视图。
+     */
+    public List<Map<String, Object>> tenantLeads(Long tenantId, String keyword, Long currentUserId, String roleCode) {
         LeadMapper leadMapper = leadMapperProvider.getIfAvailable();
         if (leadMapper != null) {
-            QueryWrapper<Lead> query = tenantLeadQuery(tenantId, keyword).orderByDesc("created_at");
+            QueryWrapper<Lead> query = tenantLeadQuery(tenantId, keyword,
+                    effectiveCrmOwnerScope(currentUserId, roleCode, null)).orderByDesc("created_at");
             List<Lead> persistedLeads = leadMapper.selectList(query);
             if (persistedLeads != null && !persistedLeads.isEmpty()) {
                 List<Map<String, Object>> rows = new ArrayList<>();
@@ -451,10 +459,20 @@ public class SaasConsoleQueryService {
      */
     public Map<String, Object> tenantLeadsPage(Long tenantId, String keyword, String status, String source,
                                                Long ownerUserId, long page, long pageSize) {
+        return tenantLeadsPage(tenantId, keyword, status, source, ownerUserId, page, pageSize, null, null);
+    }
+
+    /**
+     * 分页查询当前租户线索，普通成员忽略前端 ownerUserId 并强制使用当前用户作为负责人范围。
+     */
+    public Map<String, Object> tenantLeadsPage(Long tenantId, String keyword, String status, String source,
+                                               Long ownerUserId, long page, long pageSize,
+                                               Long currentUserId, String roleCode) {
         LeadMapper leadMapper = requireLeadMapper();
         long normalizedPage = normalizePageNumber(page);
         long normalizedPageSize = normalizePageSize(pageSize);
-        QueryWrapper<Lead> query = tenantLeadQuery(tenantId, keyword, status, source, ownerUserId).orderByDesc("created_at");
+        QueryWrapper<Lead> query = tenantLeadQuery(tenantId, keyword, status, source,
+                effectiveCrmOwnerScope(currentUserId, roleCode, ownerUserId)).orderByDesc("created_at");
         Page<Lead> pageResult = leadMapper.selectPage(new Page<Lead>(normalizedPage, normalizedPageSize), query);
         List<Map<String, Object>> records = new ArrayList<>();
         for (Lead lead : pageResult.getRecords()) {
@@ -472,9 +490,17 @@ public class SaasConsoleQueryService {
      * 导出当前租户线索列表，导出前复用套餐导出权益，查询条件只使用服务端登录态租户编号。
      */
     public Map<String, Object> exportTenantLeads(Long tenantId, Long actorUserId) {
+        return exportTenantLeads(tenantId, actorUserId, null);
+    }
+
+    /**
+     * 导出当前租户线索，非 owner/admin 的导出角色也只能导出本人负责线索。
+     */
+    public Map<String, Object> exportTenantLeads(Long tenantId, Long actorUserId, String roleCode) {
         ensureExportFeatureEnabled(tenantId);
         LeadMapper leadMapper = requireLeadMapper();
-        List<Lead> leads = leadMapper.selectList(tenantScope(tenantId).leadQuery()
+        List<Lead> leads = leadMapper.selectList(tenantLeadQuery(tenantId, null,
+                effectiveCrmOwnerScope(actorUserId, roleCode, null))
                 .orderByDesc("created_at"));
         String content = leadExportCsv(leads);
         writeTenantAuditLog(tenantId, actorUserId, "lead.exported",
@@ -561,8 +587,16 @@ public class SaasConsoleQueryService {
      * 查询当前租户线索跟进记录，先校验线索归属，再按租户和线索联合读取记录。
      */
     public List<Map<String, Object>> tenantLeadFollowRecords(Long tenantId, Long leadId) {
+        return tenantLeadFollowRecords(tenantId, leadId, null, null);
+    }
+
+    /**
+     * 查询当前租户线索跟进记录，普通成员只能读取本人负责线索下的跟进历史。
+     */
+    public List<Map<String, Object>> tenantLeadFollowRecords(Long tenantId, Long leadId,
+                                                             Long currentUserId, String roleCode) {
         LeadMapper leadMapper = requireLeadMapper();
-        loadTenantLeadForUpdate(leadMapper, tenantId, leadId);
+        loadTenantLeadForRead(leadMapper, tenantId, leadId, currentUserId, roleCode);
         List<LeadFollowRecord> records = requireLeadFollowRecordMapper().selectList(tenantScope(tenantId)
                 .leadFollowRecordQuery(leadId)
                 .orderByDesc("followed_at"));
@@ -681,9 +715,17 @@ public class SaasConsoleQueryService {
      * 查询租户客户列表，可在当前租户范围内按客户名称或联系人做关键字搜索。
      */
     public List<Map<String, Object>> tenantCustomers(Long tenantId, String keyword) {
+        return tenantCustomers(tenantId, keyword, null, null);
+    }
+
+    /**
+     * 查询租户客户列表，普通成员只能读取本人负责客户，owner/admin 保留当前租户全量视图。
+     */
+    public List<Map<String, Object>> tenantCustomers(Long tenantId, String keyword, Long currentUserId, String roleCode) {
         CustomerMapper customerMapper = customerMapperProvider.getIfAvailable();
         if (customerMapper != null) {
-            QueryWrapper<Customer> query = tenantCustomerQuery(tenantId, keyword).orderByDesc("created_at");
+            QueryWrapper<Customer> query = tenantCustomerQuery(tenantId, keyword,
+                    effectiveCrmOwnerScope(currentUserId, roleCode, null)).orderByDesc("created_at");
             List<Customer> persistedCustomers = customerMapper.selectList(query);
             if (persistedCustomers != null && !persistedCustomers.isEmpty()) {
                 List<Map<String, Object>> rows = new ArrayList<>();
@@ -702,10 +744,19 @@ public class SaasConsoleQueryService {
      * 分页查询当前租户客户列表，分页查询仍必须携带 tenant_id 条件，避免翻页时扩大数据范围。
      */
     public Map<String, Object> tenantCustomersPage(Long tenantId, String keyword, long page, long pageSize) {
+        return tenantCustomersPage(tenantId, keyword, page, pageSize, null, null);
+    }
+
+    /**
+     * 分页查询当前租户客户，普通成员只能看到本人负责客户，避免通过分页接口扫到同租户他人客户。
+     */
+    public Map<String, Object> tenantCustomersPage(Long tenantId, String keyword, long page, long pageSize,
+                                                   Long currentUserId, String roleCode) {
         CustomerMapper customerMapper = requireCustomerMapper();
         long normalizedPage = normalizePageNumber(page);
         long normalizedPageSize = normalizePageSize(pageSize);
-        QueryWrapper<Customer> query = tenantCustomerQuery(tenantId, keyword).orderByDesc("created_at");
+        QueryWrapper<Customer> query = tenantCustomerQuery(tenantId, keyword,
+                effectiveCrmOwnerScope(currentUserId, roleCode, null)).orderByDesc("created_at");
         Page<Customer> pageResult = customerMapper.selectPage(new Page<Customer>(normalizedPage, normalizedPageSize), query);
         List<Map<String, Object>> records = new ArrayList<>();
         for (Customer customer : pageResult.getRecords()) {
@@ -723,9 +774,17 @@ public class SaasConsoleQueryService {
      * 导出当前租户客户列表，先校验套餐导出权益，再按租户边界生成 CSV 内容并写入审计。
      */
     public Map<String, Object> exportTenantCustomers(Long tenantId, Long actorUserId) {
+        return exportTenantCustomers(tenantId, actorUserId, null);
+    }
+
+    /**
+     * 导出当前租户客户，非 owner/admin 的导出角色也只能导出本人负责客户。
+     */
+    public Map<String, Object> exportTenantCustomers(Long tenantId, Long actorUserId, String roleCode) {
         ensureExportFeatureEnabled(tenantId);
         CustomerMapper customerMapper = requireCustomerMapper();
-        List<Customer> customers = customerMapper.selectList(tenantScope(tenantId).customerQuery()
+        List<Customer> customers = customerMapper.selectList(tenantCustomerQuery(tenantId, null,
+                effectiveCrmOwnerScope(actorUserId, roleCode, null))
                 .orderByDesc("created_at"));
         String content = customerExportCsv(customers);
         writeTenantAuditLog(tenantId, actorUserId, "customer.exported",
@@ -768,8 +827,15 @@ public class SaasConsoleQueryService {
      * 查询当前租户客户详情，按租户编号和客户编号联合过滤以防止跨企业读取客户资料。
      */
     public Map<String, Object> tenantCustomerDetail(Long tenantId, Long customerId) {
+        return tenantCustomerDetail(tenantId, customerId, null, null);
+    }
+
+    /**
+     * 查询当前租户客户详情，普通成员只能读取本人负责客户，owner/admin 可读取租户内全部客户。
+     */
+    public Map<String, Object> tenantCustomerDetail(Long tenantId, Long customerId, Long currentUserId, String roleCode) {
         CustomerMapper customerMapper = requireCustomerMapper();
-        Customer customer = loadTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
+        Customer customer = loadTenantCustomerForRead(customerMapper, tenantId, customerId, currentUserId, roleCode);
         return customerRow(customer);
     }
 
@@ -777,8 +843,16 @@ public class SaasConsoleQueryService {
      * 查询当前租户客户下的联系人列表，先校验客户归属再读取联系人，避免跨租户串读。
      */
     public List<Map<String, Object>> tenantCustomerContacts(Long tenantId, Long customerId) {
+        return tenantCustomerContacts(tenantId, customerId, null, null);
+    }
+
+    /**
+     * 查询当前租户客户联系人，普通成员必须先通过客户负责人范围校验。
+     */
+    public List<Map<String, Object>> tenantCustomerContacts(Long tenantId, Long customerId,
+                                                            Long currentUserId, String roleCode) {
         CustomerMapper customerMapper = requireCustomerMapper();
-        loadTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
+        loadTenantCustomerForRead(customerMapper, tenantId, customerId, currentUserId, roleCode);
         List<Contact> contacts = requireContactMapper().selectList(tenantScope(tenantId)
                 .contactQuery(customerId)
                 .orderByDesc("is_primary")
@@ -794,8 +868,16 @@ public class SaasConsoleQueryService {
      * 导出当前租户指定客户的联系人 CSV，导出前复用客户归属校验，避免按客户编号跨租户读取联系人。
      */
     public Map<String, Object> exportTenantCustomerContacts(Long tenantId, Long actorUserId, Long customerId) {
+        return exportTenantCustomerContacts(tenantId, actorUserId, customerId, null);
+    }
+
+    /**
+     * 导出客户联系人，非 owner/admin 的导出角色只能导出本人负责客户下的联系人。
+     */
+    public Map<String, Object> exportTenantCustomerContacts(Long tenantId, Long actorUserId,
+                                                            Long customerId, String roleCode) {
         CustomerMapper customerMapper = requireCustomerMapper();
-        loadTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
+        loadTenantCustomerForRead(customerMapper, tenantId, customerId, actorUserId, roleCode);
         List<Contact> contacts = requireContactMapper().selectList(tenantScope(tenantId)
                 .contactQuery(customerId)
                 .orderByDesc("is_primary")
@@ -1363,6 +1445,13 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 构造线索列表查询条件，并按调用方传入的负责人范围追加最小数据权限过滤。
+     */
+    private QueryWrapper<Lead> tenantLeadQuery(Long tenantId, String keyword, Long ownerUserId) {
+        return tenantLeadQuery(tenantId, keyword, null, null, ownerUserId);
+    }
+
+    /**
      * 构造线索查询条件，状态筛选只能在当前租户边界内追加，避免筛选参数扩大数据范围。
      */
     private QueryWrapper<Lead> tenantLeadQuery(Long tenantId, String keyword, String status) {
@@ -1406,11 +1495,21 @@ public class SaasConsoleQueryService {
      * 构造客户查询条件，列表、分页等入口共用同一套租户隔离和关键字搜索语义。
      */
     private QueryWrapper<Customer> tenantCustomerQuery(Long tenantId, String keyword) {
+        return tenantCustomerQuery(tenantId, keyword, null);
+    }
+
+    /**
+     * 构造客户查询条件，普通成员读取路径会传入 ownerUserId 以限制到本人负责客户。
+     */
+    private QueryWrapper<Customer> tenantCustomerQuery(Long tenantId, String keyword, Long ownerUserId) {
         QueryWrapper<Customer> query = tenantScope(tenantId).customerQuery();
         String normalizedKeyword = keyword == null ? "" : keyword.trim();
         if (!normalizedKeyword.isEmpty()) {
             // 搜索条件必须附着在当前租户条件之后，避免关键字查询扩大到其他企业客户。
             query.and(wrapper -> wrapper.like("name", normalizedKeyword).or().like("contact_name", normalizedKeyword));
+        }
+        if (ownerUserId != null) {
+            query.eq("owner_user_id", ownerUserId);
         }
         return query;
     }
@@ -1462,6 +1561,24 @@ public class SaasConsoleQueryService {
         if (lead == null) {
             throw new IllegalArgumentException("线索不存在或不属于当前企业");
         }
+        return lead;
+    }
+
+    /**
+     * 按最小 CRM 数据权限读取线索，普通成员必须同时命中本人负责人条件，owner/admin 可读租户内全部线索。
+     */
+    private Lead loadTenantLeadForRead(LeadMapper leadMapper, Long tenantId, Long leadId,
+                                       Long currentUserId, String roleCode) {
+        Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, null);
+        QueryWrapper<Lead> query = tenantScope(tenantId).leadQuery().eq("id", leadId);
+        if (ownerScope != null) {
+            query.eq("owner_user_id", ownerScope);
+        }
+        Lead lead = leadMapper.selectOne(query);
+        if (lead == null) {
+            throw new IllegalArgumentException("线索不存在或不属于当前企业");
+        }
+        ensureCrmOwnerReadable(lead.getOwnerUserId(), currentUserId, roleCode);
         return lead;
     }
 
@@ -1565,6 +1682,53 @@ public class SaasConsoleQueryService {
             throw new IllegalArgumentException("客户不存在或不属于当前企业");
         }
         return customer;
+    }
+
+    /**
+     * 按最小 CRM 数据权限读取客户，普通成员必须同时命中本人负责人条件，owner/admin 可读租户内全部客户。
+     */
+    private Customer loadTenantCustomerForRead(CustomerMapper customerMapper, Long tenantId, Long customerId,
+                                               Long currentUserId, String roleCode) {
+        Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, null);
+        QueryWrapper<Customer> query = tenantScope(tenantId).customerQuery().eq("id", customerId);
+        if (ownerScope != null) {
+            query.eq("owner_user_id", ownerScope);
+        }
+        Customer customer = customerMapper.selectOne(query);
+        if (customer == null) {
+            throw new IllegalArgumentException("客户不存在或不属于当前企业");
+        }
+        ensureCrmOwnerReadable(customer.getOwnerUserId(), currentUserId, roleCode);
+        return customer;
+    }
+
+    /**
+     * 计算 CRM 读取负责人范围：owner/admin 可使用请求筛选，其他租户角色只能使用当前登录用户编号。
+     */
+    private Long effectiveCrmOwnerScope(Long currentUserId, String roleCode, Long requestedOwnerUserId) {
+        if (canReadAllCrm(roleCode)) {
+            return requestedOwnerUserId;
+        }
+        return currentUserId;
+    }
+
+    /**
+     * 判断当前租户角色是否拥有 CRM 全量读取范围，现阶段仅开放给 owner 和 admin。
+     */
+    private boolean canReadAllCrm(String roleCode) {
+        return roleCode == null || "owner".equals(roleCode) || "admin".equals(roleCode);
+    }
+
+    /**
+     * 对已加载实体再做负责人校验，避免异常 Mapper 或测试桩返回了不符合查询条件的数据。
+     */
+    private void ensureCrmOwnerReadable(Long ownerUserId, Long currentUserId, String roleCode) {
+        if (canReadAllCrm(roleCode)) {
+            return;
+        }
+        if (currentUserId == null || ownerUserId == null || !currentUserId.equals(ownerUserId)) {
+            throw new IllegalStateException("无权读取该 CRM 数据");
+        }
     }
 
     /**

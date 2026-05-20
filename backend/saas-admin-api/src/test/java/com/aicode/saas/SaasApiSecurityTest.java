@@ -815,7 +815,7 @@ class SaasApiSecurityTest {
     void shouldAllowContactExportButtonPermissionToExportContacts() throws Exception {
         String token = tenantToken("contact_exporter");
         stubTenantRolePermissions("contact_exporter", "contact.export");
-        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "客户", 1L, null, "李总"));
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "客户", 10L, null, "李总"));
         when(contactMapper.selectList(any())).thenReturn(Arrays.asList(
                 new Contact(3012L, 1L, 901L, "李总", "采购", null, null, true)
         ));
@@ -2421,6 +2421,77 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证租户管理员分页查询线索时可以按指定负责人筛选，不会被强制缩小为当前操作者本人。
+     */
+    @Test
+    void shouldAllowTenantAdminToFilterLeadsByRequestedOwner() throws Exception {
+        String token = tenantToken("admin");
+        Page<Lead> pageResult = new Page<>(1, 10);
+        pageResult.setTotal(1);
+        pageResult.setRecords(Arrays.asList(new Lead(302L, 1L, "销售B线索", "展会", 20L)));
+        when(leadMapper.selectPage(any(Page.class), argThat(wrapper -> {
+            QueryWrapper<Lead> queryWrapper = (QueryWrapper<Lead>) wrapper;
+            String sqlSegment = queryWrapper.getSqlSegment();
+            return sqlSegment.contains("tenant_id")
+                    && sqlSegment.contains("owner_user_id")
+                    && queryWrapper.getParamNameValuePairs().containsValue(20L)
+                    && !queryWrapper.getParamNameValuePairs().containsValue(10L);
+        }))).thenReturn(pageResult);
+
+        mockMvc.perform(get("/api/tenant/crm/leads/page")
+                        .param("ownerUserId", "20")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.records[0].ownerUserId").value(20));
+    }
+
+    /**
+     * 验证普通成员分页查询线索时只能读取本人负责的数据，伪造 ownerUserId 不能扩大数据范围。
+     */
+    @Test
+    void shouldRestrictTenantMemberLeadPageToCurrentUserAndIgnoreForgedOwner() throws Exception {
+        String token = tenantToken("member");
+        Page<Lead> pageResult = new Page<>(1, 10);
+        pageResult.setTotal(1);
+        pageResult.setRecords(Arrays.asList(new Lead(301L, 1L, "本人线索", "官网表单", 10L)));
+        when(leadMapper.selectPage(any(Page.class), argThat(wrapper -> {
+            QueryWrapper<Lead> queryWrapper = (QueryWrapper<Lead>) wrapper;
+            String sqlSegment = queryWrapper.getSqlSegment();
+            return sqlSegment.contains("tenant_id")
+                    && sqlSegment.contains("owner_user_id")
+                    && queryWrapper.getParamNameValuePairs().containsValue(10L)
+                    && !queryWrapper.getParamNameValuePairs().containsValue(20L);
+        }))).thenReturn(pageResult);
+
+        mockMvc.perform(get("/api/tenant/crm/leads/page")
+                        .param("ownerUserId", "20")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.records[0].ownerUserId").value(10));
+    }
+
+    /**
+     * 验证普通成员不能读取其他负责人线索的跟进记录，即使线索仍属于当前租户。
+     */
+    @Test
+    void shouldRejectTenantMemberFromReadingOtherOwnerLeadFollowRecords() throws Exception {
+        String token = tenantToken("member");
+        when(leadMapper.selectOne(any())).thenReturn(new Lead(301L, 1L, "他人线索", "官网表单", 20L));
+        when(leadFollowRecordMapper.selectList(any())).thenReturn(Arrays.asList(
+                new LeadFollowRecord(701L, 1L, 301L, 20L, "phone", "他人跟进")
+        ));
+
+        mockMvc.perform(get("/api/tenant/crm/leads/301/follow-records")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("无权读取该 CRM 数据"));
+
+        verify(leadFollowRecordMapper, never()).selectList(any());
+    }
+
+    /**
      * 验证线索状态筛选只接受系统已知状态，避免任意状态值污染查询语义。
      */
     @Test
@@ -2955,6 +3026,52 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证租户所有者分页查询客户时仍可读取当前租户全部客户，不会被强制追加本人负责人条件。
+     */
+    @Test
+    void shouldAllowTenantOwnerToReadAllCustomersWithoutOwnerScope() throws Exception {
+        String token = tenantToken("owner");
+        Page<Customer> pageResult = new Page<>(1, 10);
+        pageResult.setTotal(1);
+        pageResult.setRecords(Arrays.asList(new Customer(902L, 1L, "他人客户", 20L, null, "李总")));
+        when(customerMapper.selectPage(any(Page.class), argThat(wrapper -> {
+            QueryWrapper<Customer> queryWrapper = (QueryWrapper<Customer>) wrapper;
+            String sqlSegment = queryWrapper.getSqlSegment();
+            return sqlSegment.contains("tenant_id") && !sqlSegment.contains("owner_user_id");
+        }))).thenReturn(pageResult);
+
+        mockMvc.perform(get("/api/tenant/crm/customers/page")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.records[0].ownerUserId").value(20));
+    }
+
+    /**
+     * 验证普通成员分页查询客户时只能读取本人负责的数据。
+     */
+    @Test
+    void shouldRestrictTenantMemberCustomerPageToCurrentUser() throws Exception {
+        String token = tenantToken("member");
+        Page<Customer> pageResult = new Page<>(1, 10);
+        pageResult.setTotal(1);
+        pageResult.setRecords(Arrays.asList(new Customer(901L, 1L, "本人客户", 10L, null, "陈总")));
+        when(customerMapper.selectPage(any(Page.class), argThat(wrapper -> {
+            QueryWrapper<Customer> queryWrapper = (QueryWrapper<Customer>) wrapper;
+            String sqlSegment = queryWrapper.getSqlSegment();
+            return sqlSegment.contains("tenant_id")
+                    && sqlSegment.contains("owner_user_id")
+                    && queryWrapper.getParamNameValuePairs().containsValue(10L);
+        }))).thenReturn(pageResult);
+
+        mockMvc.perform(get("/api/tenant/crm/customers/page")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.records[0].ownerUserId").value(10));
+    }
+
+    /**
      * 验证租户客户详情按当前登录租户读取，前端伪造 tenantId 不能切换查询范围。
      */
     @Test
@@ -2973,6 +3090,42 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.ownerUserId").value(1))
                 .andExpect(jsonPath("$.data.sourceLeadId").value(301))
                 .andExpect(jsonPath("$.data.contactName").value("陈总"));
+    }
+
+    /**
+     * 验证普通成员可以读取本人负责的客户详情，服务层必须把负责人范围合入查询条件。
+     */
+    @Test
+    void shouldAllowTenantMemberToReadOwnCustomerDetail() throws Exception {
+        String token = tenantToken("member");
+        when(customerMapper.selectOne(argThat(wrapper -> {
+            QueryWrapper<Customer> queryWrapper = (QueryWrapper<Customer>) wrapper;
+            String sqlSegment = queryWrapper.getSqlSegment();
+            return sqlSegment.contains("tenant_id")
+                    && sqlSegment.contains("id")
+                    && sqlSegment.contains("owner_user_id")
+                    && queryWrapper.getParamNameValuePairs().containsValue(10L);
+        }))).thenReturn(new Customer(901L, 1L, "本人客户", 10L, null, "陈总"));
+
+        mockMvc.perform(get("/api/tenant/crm/customers/901")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.ownerUserId").value(10));
+    }
+
+    /**
+     * 验证普通成员不能读取其他负责人客户详情，即使客户仍属于当前租户。
+     */
+    @Test
+    void shouldRejectTenantMemberFromReadingOtherOwnerCustomerDetail() throws Exception {
+        String token = tenantToken("member");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(902L, 1L, "他人客户", 20L, null, "李总"));
+
+        mockMvc.perform(get("/api/tenant/crm/customers/902")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("无权读取该 CRM 数据"));
     }
 
     /**
@@ -3002,6 +3155,25 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data[0].phone").value("13800000000"))
                 .andExpect(jsonPath("$.data[0].email").value("chen@example.com"))
                 .andExpect(jsonPath("$.data[0].primary").value(true));
+    }
+
+    /**
+     * 验证普通成员不能读取其他负责人客户下的联系人列表。
+     */
+    @Test
+    void shouldRejectTenantMemberFromReadingOtherOwnerCustomerContacts() throws Exception {
+        String token = tenantToken("member");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(902L, 1L, "他人客户", 20L, null, "李总"));
+        when(contactMapper.selectList(any())).thenReturn(Arrays.asList(
+                new Contact(3011L, 1L, 902L, "李总", "CEO", null, null, true)
+        ));
+
+        mockMvc.perform(get("/api/tenant/crm/customers/902/contacts")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("无权读取该 CRM 数据"));
+
+        verify(contactMapper, never()).selectList(any());
     }
 
     /**
@@ -3207,6 +3379,27 @@ class SaasApiSecurityTest {
         Assertions.assertEquals(1L, auditLog.getActorUserId());
         Assertions.assertEquals("contact.exported", auditLog.getAction());
         Assertions.assertEquals("客户 901 导出联系人 1 条", auditLog.getDetail());
+    }
+
+    /**
+     * 验证拥有联系人导出权限的普通业务角色也不能导出其他负责人客户的联系人。
+     */
+    @Test
+    void shouldRejectNonPrivilegedRoleFromExportingOtherOwnerCustomerContacts() throws Exception {
+        String token = tenantToken("contact_exporter");
+        stubTenantRolePermissions("contact_exporter", "contact.export");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(902L, 1L, "他人客户", 20L, null, "李总"));
+        when(contactMapper.selectList(any())).thenReturn(Arrays.asList(
+                new Contact(3011L, 1L, 902L, "李总", "CEO", null, null, true)
+        ));
+
+        mockMvc.perform(get("/api/tenant/crm/customers/902/contacts/export")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("无权读取该 CRM 数据"));
+
+        verify(contactMapper, never()).selectList(any());
+        verify(auditLogMapper, never()).insert(any(AuditLog.class));
     }
 
     /**
