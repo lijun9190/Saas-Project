@@ -84,6 +84,16 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 批量记录订阅到期提醒动作，多个目标租户共用同一提醒渠道和备注，并逐租户写入审计。
+     */
+    @PostMapping("/subscription-expiries/reminders/batch")
+    public ApiResponse<Map<String, Object>> recordSubscriptionExpiryBatchReminder(Authentication authentication,
+                                                                                 @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.recordSubscriptionExpiryBatchReminder(
+                CurrentUser.userId(authentication), body));
+    }
+
+    /**
      * 查询平台租户详情，供运营查看单个企业订阅、使用量和近期订单。
      */
     @GetMapping("/tenants/{tenantId}")

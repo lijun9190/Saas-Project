@@ -473,23 +473,31 @@
    - 本轮未改 CRM 线索/客户/联系人主流程。
    - 下一步：继续推进真实 MySQL 场景覆盖与分页隔离测试。
 
-6. 套餐权益：67%
-   - 本轮未改套餐权益校验、套餐编辑和到期降级能力。
+6. 套餐权益：70%
+   - 平台新增“订阅到期运营队列”能力：到期状态筛选、套餐筛选、租户关键字筛选。
+   - 新增到期列表 CSV 导出，字段脱敏且不含敏感数据。
+   - 平台订阅到期运营队列已支持多选租户批量记录同一提醒渠道和备注，后端逐租户写入平台审计。
    - 下一步：补齐到期任务、自动降级和历史数据回填策略。
 
-7. 订单订阅：73%
-   - 本轮未改订单支付、续费和订阅状态流转。
+7. 订单订阅：75%
+   - 新增到期提醒记录能力，支持单租户和批量记录提醒渠道、备注并写入审计日志。
    - 下一步：继续推进续费转化闭环与退款/升级降级能力。
 
-8. 运营后台与审计日志：95%
+8. 运营后台与审计日志：97%
+   - 新增平台页面“订阅到期”及菜单入口，形成列表筛选、导出、单租户提醒和批量提醒闭环。
+   - 后端新增 `/api/platform/subscription-expiries/reminders/batch` 批量提醒接口，并继续保持 `/api/platform/**` 平台权限边界。
+   - 提醒动作写入 `subscription.expiry_reminded` 审计事件，单租户和批量提醒均不返回或记录密码、Token、密钥等敏感字段。
    - 平台登录日志查询在当前窗口内汇总 IP、脱敏账号和设备指纹失败次数，风险原因新增同设备指纹失败和同脱敏账号失败。
    - 最近 24 小时和 7 天观察窗口继续参与风险判断，并补充设备指纹失败频率统计。
-   - 下一步：继续补充地理位置、设备指纹策略优化、平台账号安全策略和更多跨租户操作审计覆盖。
+   - 下一步：扩展提醒效果回收、运营统计联动、自动降级任务、地理位置和更细设备指纹策略。
 
 验证情况：
 
+- 已按 TDD 先新增批量提醒后端测试和前端 Node 测试并确认 RED：前端缺少批量 API，后端缺少批量服务方法。
 - 已按 TDD 先执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldSummarizeAccountAndDeviceFailureCountsInCurrentWindow" test`，新增测试因 `accountFailureCount` 为 `null` 失败，确认 RED。
-- 实现后已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldSummarizeAccountAndDeviceFailureCountsInCurrentWindow" test`，1 个测试通过。
+- 实现登录日志统计后已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldSummarizeAccountAndDeviceFailureCountsInCurrentWindow" test`，1 个测试通过。
 - 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest" test`，96 个测试通过，0 失败。
-- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest,SaasApiSecurityTest" test`，229 个测试通过，0 失败。
-- 本轮未启动后端和前端服务，未跑前端构建，未做真实 MySQL 联调；本轮只修改后端登录日志查询服务和对应单元测试。
+- 已执行 `node web-admin\tests\platformSubscriptionExpiries.test.js`，5 个测试通过。
+- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest,SaasApiSecurityTest" test`，230 个测试通过，0 失败。
+- 首次执行 `cd web-admin` 后 `npm run build` 因本地未安装前端依赖缺少 `vue-cli-service` 失败；执行 `npm install` 后再次运行构建通过，仅保留 webpack 产物体积警告。
+- 本轮未启动前后端服务，未做真实 MySQL 联调。

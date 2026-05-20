@@ -2300,6 +2300,32 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 批量记录平台订阅到期提醒，每个目标租户都先校验存在再写独立审计，避免一个汇总日志掩盖具体处置对象。
+     */
+    public Map<String, Object> recordSubscriptionExpiryBatchReminder(Long actorUserId, Map<String, Object> body) {
+        List<Long> tenantIds = normalizeSubscriptionReminderTenantIds(body.get("tenantIds"));
+        String remindChannel = normalizeSubscriptionReminderChannel(body.get("remindChannel"));
+        String note = stringValue(body.get("note"), "提醒备注不能为空");
+        List<Long> recordedTenantIds = new ArrayList<>();
+        for (Long tenantId : tenantIds) {
+            Tenant tenant = requireTenantForPlatformAction(tenantId);
+            // 批量提醒仍逐租户审计，便于后续按企业追踪续费运营动作。
+            writePlatformAuditLog(actorUserId, "subscription.expiry_reminded",
+                    "订阅到期批量提醒 tenantId=" + tenant.getId()
+                            + "，tenantName=" + tenant.getName()
+                            + "，channel=" + remindChannel
+                            + "，note=" + note);
+            recordedTenantIds.add(tenant.getId());
+        }
+        return row(
+                "tenantIds", recordedTenantIds,
+                "count", recordedTenantIds.size(),
+                "remindChannel", remindChannel,
+                "note", note
+        );
+    }
+
+    /**
      * 将订阅记录转换为平台到期运营字段，只包含租户、套餐和到期状态等安全排查信息。
      */
     private Map<String, Object> platformSubscriptionExpiryRow(Subscription subscription) {
@@ -2398,6 +2424,26 @@ public class SaasConsoleQueryService {
             return channel;
         }
         throw new IllegalArgumentException("提醒方式无效");
+    }
+
+    /**
+     * 规范化批量提醒租户编号，过滤重复编号并拒绝空列表，避免平台误提交空处置记录。
+     */
+    private List<Long> normalizeSubscriptionReminderTenantIds(Object value) {
+        if (!(value instanceof List)) {
+            throw new IllegalArgumentException("提醒租户不能为空");
+        }
+        List<Long> tenantIds = new ArrayList<>();
+        for (Object item : (List<?>) value) {
+            Long tenantId = longValue(item, "提醒租户不能为空");
+            if (!tenantIds.contains(tenantId)) {
+                tenantIds.add(tenantId);
+            }
+        }
+        if (tenantIds.isEmpty()) {
+            throw new IllegalArgumentException("提醒租户不能为空");
+        }
+        return tenantIds;
     }
 
     /**

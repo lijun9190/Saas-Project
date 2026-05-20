@@ -25,6 +25,11 @@ export function recordPlatformSubscriptionExpiryReminder(tenantId, data) {
   return request.post(`/api/platform/subscription-expiries/${tenantId}/reminders`, data)
 }
 
+// 批量记录平台订阅到期提醒动作，多个租户共用同一渠道和备注。
+export function recordPlatformSubscriptionExpiryBatchReminder(data) {
+  return request.post('/api/platform/subscription-expiries/reminders/batch', data)
+}
+
 // 查询单个租户详情，供平台运营查看订阅、使用量和近期订单。
 export function fetchPlatformTenantDetail(tenantId) {
   return request.get(`/api/platform/tenants/${tenantId}`)
