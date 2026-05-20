@@ -76,6 +76,44 @@
         </el-table>
 
         <h3 class="detail-title">状态变更历史</h3>
+        <div class="status-history-toolbar">
+          <el-select
+            v-model="statusHistoryFilters.status"
+            clearable
+            placeholder="状态筛选"
+            size="small"
+            class="status-history-status-filter"
+          >
+            <el-option label="启用中" value="active" />
+            <el-option label="已停用" value="inactive" />
+          </el-select>
+          <el-date-picker
+            v-model="statusHistoryFilters.timeRange"
+            type="datetimerange"
+            size="small"
+            start-placeholder="开始时间"
+            end-placeholder="结束时间"
+            value-format="yyyy-MM-dd HH:mm:ss"
+            range-separator="至"
+            class="status-history-time-filter"
+          />
+          <el-button size="small" type="primary" :loading="statusHistoryLoading" @click="queryTenantStatusHistory">查询</el-button>
+          <el-button
+            size="small"
+            :disabled="statusHistoryLoading || statusHistoryExportLoading"
+            @click="resetTenantStatusHistoryFilters"
+          >
+            重置
+          </el-button>
+          <el-button
+            size="small"
+            :loading="statusHistoryExportLoading"
+            :disabled="statusHistoryLoading"
+            @click="exportTenantStatusHistory"
+          >
+            导出
+          </el-button>
+        </div>
         <el-table
           :data="tenantStatusHistory"
           size="small"
@@ -134,6 +172,7 @@
 <script>
 import {
   createPlatformTenant,
+  exportPlatformTenantStatusHistory,
   fetchPlatformTenantDetail,
   fetchPlatformTenantStatusHistory,
   fetchPlatformPlans,
@@ -141,6 +180,39 @@ import {
   manualAdjustTenantSubscription,
   updatePlatformTenantStatus
 } from '../api/platform'
+
+// 生成租户状态历史筛选默认值，关闭或切换租户时避免沿用上一租户筛选条件。
+function createDefaultStatusHistoryFilters() {
+  return {
+    status: '',
+    timeRange: []
+  }
+}
+
+// 统一状态历史响应结构，兼容后端直接返回数组或分页记录字段。
+function normalizeStatusHistoryRecords(payload) {
+  if (Array.isArray(payload)) {
+    return payload
+  }
+  if (payload && Array.isArray(payload.records)) {
+    return payload.records
+  }
+  if (payload && Array.isArray(payload.list)) {
+    return payload.list
+  }
+  return []
+}
+
+// 按后端返回的文件名和内容生成 CSV 下载，内容由服务端完成敏感字段脱敏。
+function downloadCsvFile(filename, content) {
+  const blob = new Blob([`\uFEFF${content || ''}`], { type: 'text/csv;charset=utf-8;' })
+  const url = window.URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename || 'platform-tenant-status-history.csv'
+  link.click()
+  window.URL.revokeObjectURL(url)
+}
 
 export default {
   name: 'PlatformTenants',
@@ -156,7 +228,9 @@ export default {
       tenantDetail: null,
       currentDetailTenantId: null,
       statusHistoryLoading: false,
+      statusHistoryExportLoading: false,
       tenantStatusHistory: [],
+      statusHistoryFilters: createDefaultStatusHistoryFilters(),
       manualDialogVisible: false,
       manualForm: {
         tenantId: null,
@@ -242,7 +316,6 @@ export default {
       this.currentDetailTenantId = tenantId
       this.detailDialogVisible = true
       this.detailLoading = true
-      this.statusHistoryLoading = true
       try {
         const [detailResponse] = await Promise.all([
           fetchPlatformTenantDetail(row.tenantId),
@@ -254,15 +327,57 @@ export default {
       } finally {
         if (this.currentDetailTenantId === tenantId) {
           this.detailLoading = false
-          this.statusHistoryLoading = false
         }
       }
     },
     // 加载租户状态变更历史，只展示后端返回的脱敏审计字段，避免暴露敏感信息。
     async loadTenantStatusHistory(tenantId) {
-      const response = await fetchPlatformTenantStatusHistory(tenantId)
-      if (this.currentDetailTenantId === tenantId) {
-        this.tenantStatusHistory = response.data.data || []
+      this.statusHistoryLoading = true
+      try {
+        const response = await fetchPlatformTenantStatusHistory(tenantId, this.buildStatusHistoryParams())
+        if (this.currentDetailTenantId === tenantId) {
+          this.tenantStatusHistory = normalizeStatusHistoryRecords(response.data.data)
+        }
+      } finally {
+        if (this.currentDetailTenantId === tenantId) {
+          this.statusHistoryLoading = false
+        }
+      }
+    },
+    // 将状态历史筛选条件转换为后端约定参数，空值交给请求层忽略。
+    buildStatusHistoryParams() {
+      const range = Array.isArray(this.statusHistoryFilters.timeRange) ? this.statusHistoryFilters.timeRange : []
+      return {
+        status: this.statusHistoryFilters.status || undefined,
+        startTime: range[0] || undefined,
+        endTime: range[1] || undefined
+      }
+    },
+    // 按当前筛选条件刷新当前租户的状态变更历史。
+    async queryTenantStatusHistory() {
+      if (!this.currentDetailTenantId) {
+        return
+      }
+      await this.loadTenantStatusHistory(this.currentDetailTenantId)
+    },
+    // 清空状态历史筛选条件并重新加载当前租户历史。
+    async resetTenantStatusHistoryFilters() {
+      this.statusHistoryFilters = createDefaultStatusHistoryFilters()
+      await this.queryTenantStatusHistory()
+    },
+    // 按当前筛选条件导出租户状态历史，下载内容来自后端脱敏 CSV。
+    async exportTenantStatusHistory() {
+      if (!this.currentDetailTenantId) {
+        return
+      }
+      this.statusHistoryExportLoading = true
+      try {
+        const response = await exportPlatformTenantStatusHistory(this.currentDetailTenantId, this.buildStatusHistoryParams())
+        const exportResult = response.data.data || {}
+        downloadCsvFile(exportResult.filename, exportResult.content)
+        this.$message.success(`已导出 ${exportResult.count || 0} 条状态变更历史`)
+      } finally {
+        this.statusHistoryExportLoading = false
       }
     },
     // 清理租户详情弹窗状态，避免重新打开时短暂展示上一租户的状态历史。
@@ -270,8 +385,10 @@ export default {
       this.tenantDetail = null
       this.currentDetailTenantId = null
       this.tenantStatusHistory = []
+      this.statusHistoryFilters = createDefaultStatusHistoryFilters()
       this.detailLoading = false
       this.statusHistoryLoading = false
+      this.statusHistoryExportLoading = false
     },
     // 打开手动调整弹窗，操作必须记录原因以便后续审计追踪。
     openManualSubscription(row) {
@@ -316,5 +433,20 @@ export default {
 .detail-title {
   margin: 18px 0 10px;
   font-size: 15px;
+}
+
+.status-history-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.status-history-status-filter {
+  width: 130px;
+}
+
+.status-history-time-filter {
+  width: 330px;
 }
 </style>

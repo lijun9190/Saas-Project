@@ -16,8 +16,13 @@ export function fetchPlatformTenantDetail(tenantId) {
 }
 
 // 查询租户状态变更历史，后端仅返回动作、原因、操作者和时间等审计展示字段。
-export function fetchPlatformTenantStatusHistory(tenantId) {
-  return request.get(`/api/platform/tenants/${tenantId}/status-history`)
+export function fetchPlatformTenantStatusHistory(tenantId, params = {}) {
+  return request.get(`/api/platform/tenants/${tenantId}/status-history`, { params })
+}
+
+// 导出租户状态变更历史，CSV 内容由后端生成并完成敏感字段脱敏。
+export function exportPlatformTenantStatusHistory(tenantId, params = {}) {
+  return request.get(`/api/platform/tenants/${tenantId}/status-history/export`, { params })
 }
 
 // 创建平台演示租户。
