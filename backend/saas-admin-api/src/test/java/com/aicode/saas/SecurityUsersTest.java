@@ -20,12 +20,14 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -168,6 +170,45 @@ class SecurityUsersTest {
         assertNull(loginLog.getFailureReason());
         assertEquals("10.0.0.8", loginLog.getIpAddress());
         assertEquals("Mozilla/5.0", loginLog.getUserAgent());
+    }
+
+    /**
+     * 验证登录日志会写入基于 IP 和 UA 的不可逆短设备指纹，便于平台识别同一访问来源且不暴露原文。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteIrreversibleDeviceFingerprintIntoLoginLog() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        LoginLogMapper loginLogMapper = mock(LoginLogMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> memberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<LoginLogMapper> loginLogMapperProvider = mock(ObjectProvider.class);
+        UserAccount account = new UserAccount(10L, "真实用户", "real-user@example.com", passwordEncoder.encode("12345678"));
+        TenantMember member = new TenantMember(20L, 99L, 10L, "admin");
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(memberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(loginLogMapperProvider.getIfAvailable()).thenReturn(loginLogMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(member);
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, memberMapperProvider,
+                emptyProvider(), emptyProvider(), loginLogMapperProvider);
+
+        securityUsers.login("real-user@example.com", "12345678", " 10.0.0.8 ",
+                "Mozilla/5.0\r\nChrome/120");
+        securityUsers.login("real-user@example.com", "12345678", "10.0.0.8",
+                "Mozilla/5.0 Chrome/120");
+
+        ArgumentCaptor<LoginLog> loginLogCaptor = ArgumentCaptor.forClass(LoginLog.class);
+        verify(loginLogMapper, times(2)).insert(loginLogCaptor.capture());
+        LoginLog firstLog = loginLogCaptor.getAllValues().get(0);
+        LoginLog secondLog = loginLogCaptor.getAllValues().get(1);
+        assertEquals(secondLog.getDeviceFingerprint(), firstLog.getDeviceFingerprint());
+        assertEquals(16, firstLog.getDeviceFingerprint().length());
+        assertTrue(firstLog.getDeviceFingerprint().matches("[a-f0-9]{16}"));
+        assertNotEquals("10.0.0.8", firstLog.getDeviceFingerprint());
+        assertNotEquals("Mozilla/5.0 Chrome/120", firstLog.getDeviceFingerprint());
     }
 
     /**

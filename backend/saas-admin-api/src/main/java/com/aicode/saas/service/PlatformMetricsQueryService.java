@@ -62,6 +62,9 @@ public class PlatformMetricsQueryService {
                 "pendingOrderCount", countOrdersByStatus(orderRows, "pending"),
                 "failedOrderCount", countOrdersByStatus(orderRows, "failed"),
                 "paidAmountCent", sumPaidAmountCent(orderRows),
+                "paymentSuccessRate", ratePercent(countOrdersByStatus(orderRows, "paid"), orderRows.size()),
+                "failedOrderRate", ratePercent(countOrdersByStatus(orderRows, "failed"), orderRows.size()),
+                "averagePaidOrderAmountCent", averagePaidOrderAmountCent(orderRows),
                 "customerUsage", sumCustomerUsage(tenantRows),
                 "leadCount", leadCount,
                 "revenueByChannel", revenueByDimension(orderRows, "channel"),
@@ -259,6 +262,27 @@ public class PlatformMetricsQueryService {
                 .filter(order -> "paid".equals(order.get("status")))
                 .mapToLong(order -> safeLong(order.get("amountCent")))
                 .sum();
+    }
+
+    /**
+     * 计算订单状态占比，按整数百分比返回，避免平台概览因小数格式在前后端之间产生展示歧义。
+     */
+    private long ratePercent(long numerator, long denominator) {
+        if (denominator <= 0) {
+            return 0L;
+        }
+        return Math.round(numerator * 100.0 / denominator);
+    }
+
+    /**
+     * 计算已支付订单平均客单价，只统计真实收入订单，避免待支付和失败订单拉低商业口径。
+     */
+    private long averagePaidOrderAmountCent(List<Map<String, Object>> orders) {
+        long paidOrderCount = countOrdersByStatus(orders, "paid");
+        if (paidOrderCount <= 0) {
+            return 0L;
+        }
+        return Math.round(sumPaidAmountCent(orders) * 1.0 / paidOrderCount);
     }
 
     /**

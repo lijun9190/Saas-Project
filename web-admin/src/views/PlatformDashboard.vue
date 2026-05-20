@@ -13,6 +13,9 @@
       <div class="metric"><span>待处理订单</span><strong>{{ overview.pendingOrderCount }}</strong></div>
       <div class="metric"><span>异常订单</span><strong>{{ overview.failedOrderCount }}</strong></div>
       <div class="metric"><span>已支付金额（分）</span><strong>{{ overview.paidAmountCent }}</strong></div>
+      <div class="metric"><span>支付成功率</span><strong>{{ overview.paymentSuccessRate }}%</strong></div>
+      <div class="metric"><span>异常订单率</span><strong>{{ overview.failedOrderRate }}%</strong></div>
+      <div class="metric"><span>平均客单价（分）</span><strong>{{ overview.averagePaidOrderAmountCent }}</strong></div>
       <div class="metric"><span>客户使用量</span><strong>{{ overview.customerUsage }}</strong></div>
       <div class="metric"><span>线索总数</span><strong>{{ overview.leadCount }}</strong></div>
     </div>
@@ -64,6 +67,9 @@ export default {
         pendingOrderCount: 0,
         failedOrderCount: 0,
         paidAmountCent: 0,
+        paymentSuccessRate: 0,
+        failedOrderRate: 0,
+        averagePaidOrderAmountCent: 0,
         customerUsage: 0,
         leadCount: 0,
         revenueTrend: [],

@@ -326,7 +326,20 @@ public class RbacPermissionService {
      * 兼容已经初始化为粗粒度 CRM 权限的旧数据库，避免权限拆分后直接阻断既有角色。
      */
     private boolean isCoveredByLegacyCrmPermission(String permissionCode, List<String> permissions) {
-        return permissionCode != null && permissionCode.startsWith("crm.") && permissions.contains("crm.manage");
+        if (permissionCode == null || !permissions.contains("crm.manage")) {
+            return false;
+        }
+        return permissionCode.startsWith("crm.") || isNewCrmButtonPermission(permissionCode);
+    }
+
+    /**
+     * 识别从前端按钮权限拆出来的新 CRM 动作权限，旧库只有 crm.manage 时仍允许 owner/admin 保持既有能力。
+     */
+    private boolean isNewCrmButtonPermission(String permissionCode) {
+        return "customer.delete".equals(permissionCode)
+                || "contact.manage".equals(permissionCode)
+                || "contact.import".equals(permissionCode)
+                || "contact.export".equals(permissionCode);
     }
 
     /**

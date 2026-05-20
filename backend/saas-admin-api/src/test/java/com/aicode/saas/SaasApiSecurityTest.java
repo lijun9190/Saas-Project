@@ -418,6 +418,183 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证只有客户编辑权限的角色不能绕过按钮权限直接删除客户，删除动作必须具备客户删除权限。
+     */
+    @Test
+    void shouldRejectCustomerDeletionWithoutCustomerDeleteButtonPermission() throws Exception {
+        String token = tenantToken("customer_editor");
+        stubTenantRolePermissions("customer_editor", "crm.customer.manage");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "待删客户", 1L, null, "李总"));
+
+        mockMvc.perform(delete("/api/tenant/crm/customers/901")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+
+        verify(customerMapper, never()).delete(any());
+    }
+
+    /**
+     * 验证只有客户编辑权限的角色不能直接新增、编辑或删除联系人，联系人维护必须具备联系人维护按钮权限。
+     */
+    @Test
+    void shouldRejectContactMutationWithoutContactManageButtonPermission() throws Exception {
+        String token = tenantToken("customer_editor");
+        stubTenantRolePermissions("customer_editor", "crm.customer.manage");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "客户", 1L, null, "李总"));
+        when(contactMapper.selectOne(any())).thenReturn(new Contact(3012L, 1L, 901L, "旧联系人", "采购", null, null, false));
+
+        mockMvc.perform(post("/api/tenant/crm/customers/901/contacts")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"name\":\"新联系人\",\"title\":\"采购\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+
+        mockMvc.perform(patch("/api/tenant/crm/customers/901/contacts/3012")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"name\":\"更新联系人\",\"title\":\"采购负责人\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+
+        mockMvc.perform(delete("/api/tenant/crm/customers/901/contacts/3012")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+
+        verify(contactMapper, never()).insert(any(Contact.class));
+        verify(contactMapper, never()).updateById(any(Contact.class));
+        verify(contactMapper, never()).delete(any());
+    }
+
+    /**
+     * 验证只有客户编辑权限的角色不能直接导入联系人，联系人导入必须具备联系人导入按钮权限。
+     */
+    @Test
+    void shouldRejectContactImportWithoutContactImportButtonPermission() throws Exception {
+        String token = tenantToken("customer_editor");
+        stubTenantRolePermissions("customer_editor", "crm.customer.manage");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "客户", 1L, null, "李总"));
+
+        mockMvc.perform(post("/api/tenant/crm/customers/901/contacts/import")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"content\":\"name,title\\n王总,采购\\n\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+
+        verify(contactMapper, never()).insert(any(Contact.class));
+    }
+
+    /**
+     * 验证只有客户导出权限的角色不能直接导出联系人，联系人导出必须具备联系人导出按钮权限。
+     */
+    @Test
+    void shouldRejectContactExportWithoutContactExportButtonPermission() throws Exception {
+        String token = tenantToken("customer_exporter");
+        stubTenantRolePermissions("customer_exporter", "customer.export");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "客户", 1L, null, "李总"));
+        when(contactMapper.selectList(any())).thenReturn(Arrays.asList(
+                new Contact(3012L, 1L, 901L, "李总", "采购", null, null, true)
+        ));
+
+        mockMvc.perform(get("/api/tenant/crm/customers/901/contacts/export")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+
+        verify(contactMapper, never()).selectList(any());
+    }
+
+    /**
+     * 验证拥有客户删除按钮权限的角色可以删除客户，并继续沿用客户删除审计语义。
+     */
+    @Test
+    void shouldAllowCustomerDeleteButtonPermissionToDeleteCustomer() throws Exception {
+        String token = tenantToken("customer_deleter");
+        stubTenantRolePermissions("customer_deleter", "customer.delete");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "待删客户", 1L, null, "李总"));
+        when(customerMapper.delete(any())).thenReturn(1);
+
+        mockMvc.perform(delete("/api/tenant/crm/customers/901")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.deleted").value(true));
+
+        verify(customerMapper).deleteById(901L);
+    }
+
+    /**
+     * 验证拥有联系人维护按钮权限的角色可以新增联系人，维护权限不再依赖客户编辑权限。
+     */
+    @Test
+    void shouldAllowContactManageButtonPermissionToCreateContact() throws Exception {
+        String token = tenantToken("contact_operator");
+        stubTenantRolePermissions("contact_operator", "contact.manage");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "客户", 1L, null, "李总"));
+        doAnswer(invocation -> {
+            Contact contact = invocation.getArgument(0);
+            ReflectionTestUtils.setField(contact, "id", 3013L);
+            return 1;
+        }).when(contactMapper).insert(any(Contact.class));
+
+        mockMvc.perform(post("/api/tenant/crm/customers/901/contacts")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"name\":\"新联系人\",\"title\":\"采购\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.id").value(3013))
+                .andExpect(jsonPath("$.data.name").value("新联系人"));
+
+        verify(contactMapper).insert(any(Contact.class));
+    }
+
+    /**
+     * 验证拥有联系人导入按钮权限的角色可以导入联系人，导入动作不再依赖客户编辑权限。
+     */
+    @Test
+    void shouldAllowContactImportButtonPermissionToImportContacts() throws Exception {
+        String token = tenantToken("contact_importer");
+        stubTenantRolePermissions("contact_importer", "contact.import");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "客户", 1L, null, "李总"));
+        doAnswer(invocation -> 1).when(contactMapper).insert(any(Contact.class));
+
+        mockMvc.perform(post("/api/tenant/crm/customers/901/contacts/import")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"content\":\"name,title\\n王总,采购\\n\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.count").value(1));
+
+        verify(contactMapper).insert(any(Contact.class));
+    }
+
+    /**
+     * 验证拥有联系人导出按钮权限的角色可以导出联系人，导出动作使用独立按钮权限判断。
+     */
+    @Test
+    void shouldAllowContactExportButtonPermissionToExportContacts() throws Exception {
+        String token = tenantToken("contact_exporter");
+        stubTenantRolePermissions("contact_exporter", "contact.export");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "客户", 1L, null, "李总"));
+        when(contactMapper.selectList(any())).thenReturn(Arrays.asList(
+                new Contact(3012L, 1L, 901L, "李总", "采购", null, null, true)
+        ));
+
+        mockMvc.perform(get("/api/tenant/crm/customers/901/contacts/export")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.count").value(1));
+
+        verify(contactMapper).selectList(any());
+    }
+
+    /**
      * 验证无 CRM 权限的租户角色不能绕过前端菜单直接新增线索。
      */
     @Test
@@ -977,8 +1154,10 @@ class SaasApiSecurityTest {
         when(tenantMapper.selectById(99L)).thenReturn(new Tenant(99L, "真实企业"));
         when(userAccountMapper.selectById(10L)).thenReturn(new UserAccount(10L, "真实用户",
                 "real-user@example.com", "[REDACTED]"));
-        when(loginLogMapper.selectList(any())).thenReturn(Arrays.asList(new LoginLog(99L, 10L,
-                "r***@example.com", "tenant", "success", null, "10.0.0.8", "Mozilla/5.0")));
+        LoginLog loginLog = new LoginLog(99L, 10L,
+                "r***@example.com", "tenant", "success", null, "10.0.0.8", "Mozilla/5.0");
+        ReflectionTestUtils.setField(loginLog, "deviceFingerprint", "a1b2c3d4e5f60708");
+        when(loginLogMapper.selectList(any())).thenReturn(Arrays.asList(loginLog));
 
         mockMvc.perform(get("/api/platform/login-logs")
                         .param("loginResult", "success")
@@ -992,7 +1171,8 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data[0].loginResult").value("success"))
                 .andExpect(jsonPath("$.data[0].riskLevel").value("low"))
                 .andExpect(jsonPath("$.data[0].riskLabel").value("正常"))
-                .andExpect(jsonPath("$.data[0].ipAddress").value("10.0.0.8"));
+                .andExpect(jsonPath("$.data[0].ipAddress").value("10.0.0.8"))
+                .andExpect(jsonPath("$.data[0].deviceFingerprint").value("a1b2c3d4e5f60708"));
     }
 
     /**
@@ -1001,8 +1181,10 @@ class SaasApiSecurityTest {
     @Test
     void shouldExportPlatformLoginLogsForPlatformUser() throws Exception {
         String token = login("platform-admin@example.com");
-        when(loginLogMapper.selectList(any())).thenReturn(Arrays.asList(new LoginLog(99L, 10L,
-                "r***@example.com", "tenant", "failed", "账号或密码错误", "10.0.0.8", "Mozilla/5.0")));
+        LoginLog loginLog = new LoginLog(99L, 10L,
+                "r***@example.com", "tenant", "failed", "账号或密码错误", "10.0.0.8", "Mozilla/5.0");
+        ReflectionTestUtils.setField(loginLog, "deviceFingerprint", "a1b2c3d4e5f60708");
+        when(loginLogMapper.selectList(any())).thenReturn(Arrays.asList(loginLog));
 
         mockMvc.perform(get("/api/platform/login-logs/export")
                         .param("loginResult", "failed")
@@ -1013,6 +1195,7 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.filename").value("platform-login-logs.csv"))
                 .andExpect(jsonPath("$.data.count").value(1))
                 .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("r***@example.com")))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("a1b2c3d4e5f60708")))
                 .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("token"))));
     }
 

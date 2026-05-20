@@ -88,6 +88,9 @@ class DatabaseSchemaTest {
         assertTrue(Pattern.compile("user_agent\\s+VARCHAR\\(255\\)\\s+NULL\\s+COMMENT\\s+'请求UA'", Pattern.CASE_INSENSITIVE)
                 .matcher(loginLogDefinition)
                 .find());
+        assertTrue(Pattern.compile("device_fingerprint\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'设备指纹'", Pattern.CASE_INSENSITIVE)
+                .matcher(loginLogDefinition)
+                .find());
     }
 
     /**

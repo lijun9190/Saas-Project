@@ -1493,6 +1493,7 @@ class SaasConsoleQueryServiceTest {
         LoginLogMapper loginLogMapper = mock(LoginLogMapper.class);
         LoginLog loginLog = new LoginLog(99L, 10L, "r***@example.com", "tenant",
                 "failed", "账号或密码错误", "10.0.0.9", "Mozilla/5.0");
+        ReflectionTestUtils.setField(loginLog, "deviceFingerprint", "a1b2c3d4e5f60708");
         ReflectionTestUtils.setField(loginLog, "createdAt", LocalDateTime.of(2026, 5, 18, 10, 30));
         when(loginLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(loginLog));
         SecurityUsers securityUsers = mock(SecurityUsers.class);
@@ -1507,11 +1508,35 @@ class SaasConsoleQueryServiceTest {
         assertEquals("platform-login-logs.csv", exportResult.get("filename"));
         assertEquals(1, exportResult.get("count"));
         String content = String.valueOf(exportResult.get("content"));
-        assertTrue(content.startsWith("时间,企业,用户,登录账号,用户类型,结果,风险,失败次数,风险原因,失败原因,IP,UA"));
+        assertTrue(content.startsWith("时间,企业,用户,登录账号,用户类型,结果,风险,失败次数,风险原因,失败原因,IP,UA,设备指纹"));
         assertTrue(content.contains("r***@example.com"));
+        assertTrue(content.contains("a1b2c3d4e5f60708"));
         assertTrue(content.contains("中风险"));
         assertFalse(content.toLowerCase().contains("token"));
         assertFalse(content.contains("[REDACTED]"));
+    }
+
+    /**
+     * 验证平台登录日志列表返回短设备指纹，运营可关联同一设备来源但不会拿到原始摘要输入。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldReturnDeviceFingerprintInPlatformLoginLogs() {
+        LoginLogMapper loginLogMapper = mock(LoginLogMapper.class);
+        LoginLog loginLog = new LoginLog(99L, 10L, "r***@example.com", "tenant",
+                "success", null, "10.0.0.9", "Mozilla/5.0");
+        ReflectionTestUtils.setField(loginLog, "deviceFingerprint", "a1b2c3d4e5f60708");
+        when(loginLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(loginLog));
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "loginLogMapper", loginLogMapper);
+
+        List<Map<String, Object>> logs = service.loginLogs("success", "tenant", null, null);
+
+        assertEquals(1, logs.size());
+        assertEquals("a1b2c3d4e5f60708", logs.get(0).get("deviceFingerprint"));
     }
 
     /**
@@ -1691,6 +1716,9 @@ class SaasConsoleQueryServiceTest {
         assertEquals(2L, overview.get("paidOrderCount"));
         assertEquals(1L, overview.get("failedOrderCount"));
         assertEquals(39800L, overview.get("paidAmountCent"));
+        assertEquals(67L, overview.get("paymentSuccessRate"));
+        assertEquals(33L, overview.get("failedOrderRate"));
+        assertEquals(19900L, overview.get("averagePaidOrderAmountCent"));
         assertEquals(20L, overview.get("customerUsage"));
         assertEquals(21L, overview.get("leadCount"));
         List<Map<String, Object>> revenueByChannel = (List<Map<String, Object>>) overview.get("revenueByChannel");
@@ -1749,6 +1777,9 @@ class SaasConsoleQueryServiceTest {
         assertEquals("wechat", revenueByChannel.get(0).get("channel"));
         assertEquals(39800L, revenueByChannel.get(0).get("amountCent"));
         assertEquals(2L, revenueByChannel.get(0).get("paidOrderCount"));
+        assertEquals(67L, overview.get("paymentSuccessRate"));
+        assertEquals(0L, overview.get("failedOrderRate"));
+        assertEquals(19900L, overview.get("averagePaidOrderAmountCent"));
         List<Map<String, Object>> revenueByPlan = (List<Map<String, Object>>) overview.get("revenueByPlan");
         assertNotNull(revenueByPlan);
         assertEquals(2, revenueByPlan.size());

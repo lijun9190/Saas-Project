@@ -20,6 +20,7 @@ public class LoginLog {
     private String failureReason;
     private String ipAddress;
     private String userAgent;
+    private String deviceFingerprint;
     private LocalDateTime createdAt;
 
     /**
@@ -33,6 +34,15 @@ public class LoginLog {
      */
     public LoginLog(Long tenantId, Long actorUserId, String loginAccount, String userType,
                     String loginResult, String failureReason, String ipAddress, String userAgent) {
+        this(tenantId, actorUserId, loginAccount, userType, loginResult, failureReason, ipAddress, userAgent, null);
+    }
+
+    /**
+     * 创建登录日志并保存设备短指纹，指纹由服务端不可逆摘要生成，不保存原始组合明文。
+     */
+    public LoginLog(Long tenantId, Long actorUserId, String loginAccount, String userType,
+                    String loginResult, String failureReason, String ipAddress, String userAgent,
+                    String deviceFingerprint) {
         this.tenantId = tenantId;
         this.actorUserId = actorUserId;
         this.loginAccount = loginAccount;
@@ -41,6 +51,7 @@ public class LoginLog {
         this.failureReason = failureReason;
         this.ipAddress = ipAddress;
         this.userAgent = userAgent;
+        this.deviceFingerprint = deviceFingerprint;
         this.createdAt = LocalDateTime.now();
     }
 
@@ -53,5 +64,6 @@ public class LoginLog {
     public String getFailureReason() { return failureReason; }
     public String getIpAddress() { return ipAddress; }
     public String getUserAgent() { return userAgent; }
+    public String getDeviceFingerprint() { return deviceFingerprint; }
     public LocalDateTime getCreatedAt() { return createdAt; }
 }

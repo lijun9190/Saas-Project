@@ -38,3 +38,14 @@ test('平台概览页面引用渠道和套餐收入统计字段', () => {
   assert(source.includes('planCode'))
   assert(source.includes('paidOrderCount'))
 })
+
+test('平台概览页面展示支付成功率、异常订单率和平均客单价', () => {
+  const source = readProjectFile('src/views/PlatformDashboard.vue')
+
+  assert(source.includes('paymentSuccessRate'))
+  assert(source.includes('failedOrderRate'))
+  assert(source.includes('averagePaidOrderAmountCent'))
+  assert(source.includes('支付成功率'))
+  assert(source.includes('异常订单率'))
+  assert(source.includes('平均客单价'))
+})

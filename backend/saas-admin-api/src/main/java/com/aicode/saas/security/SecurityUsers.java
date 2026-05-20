@@ -19,6 +19,9 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import javax.annotation.PostConstruct;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -312,12 +315,38 @@ public class SecurityUsers {
             return;
         }
         try {
+            String normalizedIp = normalizeAuditText(ip);
+            String normalizedUserAgent = limitLengthNullable(normalizeAuditText(userAgent), 255);
             loginLogMapper.insert(new LoginLog(tenantId, userId, maskEmail(email), normalizeUserType(userType),
-                    loginResult, failureReason, normalizeAuditText(ip), limitLengthNullable(normalizeAuditText(userAgent), 255)));
+                    loginResult, failureReason, normalizedIp, normalizedUserAgent,
+                    deviceFingerprint(normalizedIp, normalizedUserAgent)));
         } catch (RuntimeException ex) {
             // 登录日志是安全追踪增强能力，写入失败不能阻断用户登录或覆盖原认证错误。
             log.warn("登录日志写入失败，已保留原登录流程: userId={}, tenantId={}, result={}, errorType={}, message={}",
                     userId, tenantId, loginResult, ex.getClass().getSimpleName(), ex.getMessage());
+        }
+    }
+
+    /**
+     * 根据规范化后的 IP 和 UA 生成不可逆短设备指纹，平台只展示摘要标识，不保存原始组合明文。
+     */
+    private String deviceFingerprint(String normalizedIp, String normalizedUserAgent) {
+        if (normalizedIp == null && normalizedUserAgent == null) {
+            return null;
+        }
+        String source = (normalizedIp == null ? "" : normalizedIp) + "|" +
+                (normalizedUserAgent == null ? "" : normalizedUserAgent);
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(source.getBytes(StandardCharsets.UTF_8));
+            StringBuilder builder = new StringBuilder();
+            for (int i = 0; i < 8; i++) {
+                builder.append(String.format("%02x", hash[i] & 0xff));
+            }
+            return builder.toString();
+        } catch (NoSuchAlgorithmException ex) {
+            // JDK 必须提供 SHA-256；若运行环境异常，直接暴露配置问题而不是降级写入可逆信息。
+            throw new IllegalStateException("设备指纹算法不可用", ex);
         }
     }
 
@@ -362,7 +391,7 @@ public class SecurityUsers {
         if (value == null) {
             return null;
         }
-        String normalized = value.trim().replace('\r', ' ').replace('\n', ' ');
+        String normalized = value.trim().replace('\r', ' ').replace('\n', ' ').replaceAll("\\s+", " ");
         return normalized.isEmpty() ? null : normalized;
     }
 

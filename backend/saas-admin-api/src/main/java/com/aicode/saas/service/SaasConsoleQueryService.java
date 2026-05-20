@@ -2892,15 +2892,15 @@ public class SaasConsoleQueryService {
         rows.add(row("tenantName", "星河科技", "actor", "租户管理员", "loginAccount", "t***@example.com",
                 "userType", "tenant", "loginResult", "success", "failureReason", null,
                 "riskLevel", "low", "riskLabel", "正常", "riskReason", null, "ipFailureCount", 0,
-                "ipAddress", "127.0.0.1", "userAgent", "Demo Browser"));
+                "ipAddress", "127.0.0.1", "userAgent", "Demo Browser", "deviceFingerprint", "0000000000000001"));
         rows.add(row("tenantName", "平台", "actor", "平台管理员", "loginAccount", "p***@example.com",
                 "userType", "platform", "loginResult", "success", "failureReason", null,
                 "riskLevel", "low", "riskLabel", "正常", "riskReason", null, "ipFailureCount", 0,
-                "ipAddress", "127.0.0.1", "userAgent", "Demo Browser"));
+                "ipAddress", "127.0.0.1", "userAgent", "Demo Browser", "deviceFingerprint", "0000000000000002"));
         rows.add(row("tenantName", "平台", "actor", "-", "loginAccount", "w***@example.com",
                 "userType", "unknown", "loginResult", "failed", "failureReason", "账号或密码错误",
                 "riskLevel", "high", "riskLabel", "高风险", "riskReason", "未知账号登录失败", "ipFailureCount", 1,
-                "ipAddress", "127.0.0.1", "userAgent", "Demo Browser"));
+                "ipAddress", "127.0.0.1", "userAgent", "Demo Browser", "deviceFingerprint", "0000000000000003"));
         return rows.stream()
                 .filter(row -> loginResult == null || loginResult.equals(row.get("loginResult")))
                 .filter(row -> userType == null || userType.equals(row.get("userType")))
@@ -2911,7 +2911,7 @@ public class SaasConsoleQueryService {
      * 生成平台登录日志 CSV，刻意不包含密码、Token、证书等敏感字段。
      */
     private String loginLogExportCsv(List<Map<String, Object>> rows) {
-        StringBuilder content = new StringBuilder("时间,企业,用户,登录账号,用户类型,结果,风险,失败次数,风险原因,失败原因,IP,UA\n");
+        StringBuilder content = new StringBuilder("时间,企业,用户,登录账号,用户类型,结果,风险,失败次数,风险原因,失败原因,IP,UA,设备指纹\n");
         for (Map<String, Object> row : rows) {
             content.append(csvValue(row.get("createdAt"))).append(',')
                     .append(csvValue(row.get("tenantName"))).append(',')
@@ -2924,7 +2924,8 @@ public class SaasConsoleQueryService {
                     .append(csvValue(row.get("riskReason"))).append(',')
                     .append(csvValue(row.get("failureReason"))).append(',')
                     .append(csvValue(row.get("ipAddress"))).append(',')
-                    .append(csvValue(row.get("userAgent"))).append('\n');
+                    .append(csvValue(row.get("userAgent"))).append(',')
+                    .append(csvValue(row.get("deviceFingerprint"))).append('\n');
         }
         return content.toString();
     }
@@ -2958,6 +2959,7 @@ public class SaasConsoleQueryService {
                 "ipFailureCount", Math.max(Math.max(ipFailureCount, recent24HourIpFailureCount), sevenDayIpFailureCount),
                 "ipAddress", loginLog.getIpAddress(),
                 "userAgent", loginLog.getUserAgent(),
+                "deviceFingerprint", loginLog.getDeviceFingerprint(),
                 "createdAt", loginLog.getCreatedAt()
         );
     }

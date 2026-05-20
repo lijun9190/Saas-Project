@@ -349,7 +349,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> exportCustomerContacts(Authentication authentication,
                                                                    @PathVariable Long customerId) {
         TenantContext context = tenantContext(authentication);
-        requireTenantPermission(context, "customer.export");
+        requireTenantPermission(context, "contact.export");
         return ApiResponse.success(queryService.exportTenantCustomerContacts(context.getTenantId(),
                 context.getUserId(), customerId));
     }
@@ -362,7 +362,7 @@ public class TenantConsoleController {
                                                                    @PathVariable Long customerId,
                                                                    @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
-        requireTenantPermission(context, "crm.customer.manage");
+        requireTenantPermission(context, "contact.import");
         return ApiResponse.success(queryService.importTenantCustomerContacts(context.getTenantId(),
                 context.getUserId(), customerId, body));
     }
@@ -375,7 +375,7 @@ public class TenantConsoleController {
                                                                   @PathVariable Long customerId,
                                                                   @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
-        requireTenantPermission(context, "crm.customer.manage");
+        requireTenantPermission(context, "contact.manage");
         return ApiResponse.success(queryService.createTenantCustomerContact(context.getTenantId(),
                 context.getUserId(), customerId, body));
     }
@@ -389,7 +389,7 @@ public class TenantConsoleController {
                                                                   @PathVariable Long contactId,
                                                                   @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
-        requireTenantPermission(context, "crm.customer.manage");
+        requireTenantPermission(context, "contact.manage");
         return ApiResponse.success(queryService.updateTenantCustomerContact(context.getTenantId(),
                 context.getUserId(), customerId, contactId, body));
     }
@@ -402,7 +402,7 @@ public class TenantConsoleController {
                                                                   @PathVariable Long customerId,
                                                                   @PathVariable Long contactId) {
         TenantContext context = tenantContext(authentication);
-        requireTenantPermission(context, "crm.customer.manage");
+        requireTenantPermission(context, "contact.manage");
         return ApiResponse.success(queryService.deleteTenantCustomerContact(context.getTenantId(),
                 context.getUserId(), customerId, contactId));
     }
@@ -438,7 +438,7 @@ public class TenantConsoleController {
     @DeleteMapping("/crm/customers/{customerId}")
     public ApiResponse<Map<String, Object>> deleteCustomer(Authentication authentication, @PathVariable Long customerId) {
         TenantContext context = tenantContext(authentication);
-        requireTenantPermission(context, "crm.customer.manage");
+        requireTenantPermission(context, "customer.delete");
         return ApiResponse.success(queryService.deleteTenantCustomer(context.getTenantId(),
                 context.getUserId(), customerId));
     }
