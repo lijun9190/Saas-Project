@@ -43,6 +43,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -2015,7 +2016,9 @@ public class SaasConsoleQueryService {
                 "planCode", subscription.getPlanCode(),
                 "status", subscription.getStatus(),
                 "source", subscription.getSource(),
-                "expiresAt", subscription.getExpiresAt()
+                "expiresAt", subscription.getExpiresAt(),
+                "expiryStatus", subscriptionExpiryStatus(subscription),
+                "remainingDays", subscriptionRemainingDays(subscription)
         );
     }
 
@@ -2219,7 +2222,8 @@ public class SaasConsoleQueryService {
     private Map<String, Object> platformTenantSubscriptionRow(Subscription subscription, Plan plan) {
         if (subscription == null) {
             return row("subscriptionId", null, "planCode", "free", "planName", "免费版",
-                    "status", "inactive", "source", "none");
+                    "status", "inactive", "source", "none", "expiresAt", null,
+                    "expiryStatus", "unknown", "remainingDays", null);
         }
         return row(
                 "subscriptionId", subscription.getId(),
@@ -2228,8 +2232,38 @@ public class SaasConsoleQueryService {
                 "planName", plan == null ? "套餐-" + subscription.getPlanCode() : plan.getName(),
                 "status", subscription.getStatus(),
                 "source", subscription.getSource(),
-                "expiresAt", subscription.getExpiresAt()
+                "expiresAt", subscription.getExpiresAt(),
+                "expiryStatus", subscriptionExpiryStatus(subscription),
+                "remainingDays", subscriptionRemainingDays(subscription)
         );
+    }
+
+    /**
+     * 计算订阅到期运营状态，平台只需要状态枚举和剩余天数，不暴露支付流水或其他敏感排障字段。
+     */
+    private String subscriptionExpiryStatus(Subscription subscription) {
+        Long remainingDays = subscriptionRemainingDays(subscription);
+        if (remainingDays == null) {
+            return "unknown";
+        }
+        if (remainingDays == 0L && subscription.getExpiresAt().toLocalDate().isBefore(LocalDate.now())) {
+            return "expired";
+        }
+        if (remainingDays <= 7L) {
+            return "expiringSoon";
+        }
+        return "active";
+    }
+
+    /**
+     * 按日期粒度计算订阅剩余天数，已过期统一归零，避免前端展示负数造成运营误判。
+     */
+    private Long subscriptionRemainingDays(Subscription subscription) {
+        if (subscription == null || subscription.getExpiresAt() == null) {
+            return null;
+        }
+        long days = ChronoUnit.DAYS.between(LocalDate.now(), subscription.getExpiresAt().toLocalDate());
+        return Math.max(0L, days);
     }
 
     /**

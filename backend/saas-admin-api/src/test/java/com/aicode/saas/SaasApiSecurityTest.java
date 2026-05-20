@@ -49,6 +49,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
@@ -940,8 +941,10 @@ class SaasApiSecurityTest {
     @Test
     void shouldAllowPlatformUserToViewTenantDetail() throws Exception {
         String token = login("platform-admin@example.com");
+        Subscription subscription = new Subscription(601L, 88L, "basic", "payment");
+        ReflectionTestUtils.setField(subscription, "expiresAt", LocalDate.now().plusDays(5).atStartOfDay());
         when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "真实企业"));
-        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 88L, "basic", "payment"));
+        when(subscriptionMapper.selectOne(any())).thenReturn(subscription);
         when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
         when(tenantMemberMapper.selectCount(any())).thenReturn(5L);
         when(customerMapper.selectCount(any())).thenReturn(32L);
@@ -958,6 +961,8 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.name").value("真实企业"))
                 .andExpect(jsonPath("$.data.subscription.planCode").value("basic"))
                 .andExpect(jsonPath("$.data.subscription.planName").value("基础版"))
+                .andExpect(jsonPath("$.data.subscription.expiryStatus").value("expiringSoon"))
+                .andExpect(jsonPath("$.data.subscription.remainingDays").value(5))
                 .andExpect(jsonPath("$.data.memberCount").value(5))
                 .andExpect(jsonPath("$.data.customerUsage").value(32))
                 .andExpect(jsonPath("$.data.leadCount").value(11))
