@@ -56,7 +56,7 @@
           />
         </el-select>
         <el-button type="primary" icon="el-icon-search" @click="searchLeads">搜索</el-button>
-        <el-button :loading="exporting" @click="exportLeads">导出线索</el-button>
+        <el-button v-if="canUseTenantButton('crm.customer.export')" :loading="exporting" @click="exportLeads">导出线索</el-button>
         <el-button type="primary">新增线索</el-button>
       </div>
     </div>
@@ -68,7 +68,7 @@
       <el-table-column label="操作" width="200">
         <template slot-scope="scope">
           <el-button type="text" @click="openFollowDialog(scope.row)">跟进</el-button>
-          <el-button type="text">分配</el-button>
+          <el-button v-if="canUseTenantButton('crm.lead.assign')" type="text">分配</el-button>
           <el-button type="text">转客户</el-button>
         </template>
       </el-table-column>
@@ -138,6 +138,7 @@ import {
   fetchTenantLeadsPage,
   fetchTenantMembers
 } from '../api/tenant'
+import buttonPermissionHelper from '../utils/buttonPermissions'
 
 export default {
   name: 'TenantLeads',
@@ -175,6 +176,14 @@ export default {
     await Promise.all([this.loadOwners(), this.loadLeads()])
   },
   methods: {
+    // 按服务端按钮权限摘要控制线索页操作入口，摘要未加载时保留入口以避免首屏闪烁。
+    canUseTenantButton(buttonCode) {
+      return buttonPermissionHelper.canUseButton(
+        this.$store.state.tenantButtonPermissions,
+        buttonCode,
+        this.$store.state.tenantPermissions
+      )
+    },
     // 加载当前租户成员作为负责人筛选项，失败时保留空列表避免阻塞线索分页。
     async loadOwners() {
       try {

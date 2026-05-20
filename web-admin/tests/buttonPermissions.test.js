@@ -1,4 +1,6 @@
 const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
 const { canUseButton } = require('../src/utils/buttonPermissions')
 
 function test(name, fn) {
@@ -36,4 +38,14 @@ test('缺少 buttonPermissions 字段时按既有权限编码兼容推导', () =
   assert.strictEqual(canUseButton(undefined, 'crm.customer.export', ['customer.export']), true)
   assert.strictEqual(canUseButton(undefined, 'crm.lead.assign', ['crm.manage']), true)
   assert.strictEqual(canUseButton(undefined, 'crm.customer.export', ['crm.customer.manage']), false)
+})
+
+test('线索页使用按钮权限 helper 控制导出和分配入口', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/views/TenantLeads.vue'), 'utf8')
+
+  assert.ok(source.includes("import buttonPermissionHelper from '../utils/buttonPermissions'"))
+  assert.ok(source.includes('canUseTenantButton(buttonCode)'))
+  assert.ok(source.includes("canUseTenantButton('crm.customer.export')"))
+  assert.ok(source.includes("canUseTenantButton('crm.lead.assign')"))
+  assert.ok(source.includes('buttonPermissionHelper.canUseButton'))
 })

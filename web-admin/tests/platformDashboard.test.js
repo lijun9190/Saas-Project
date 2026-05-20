@@ -26,3 +26,15 @@ test('平台概览页面展示最近 7 天收入趋势并保留加载态', () =>
   assert(source.includes('amountCent'))
   assert(source.includes('paidOrderCount'))
 })
+
+test('平台概览页面引用渠道和套餐收入统计字段', () => {
+  const source = readProjectFile('src/views/PlatformDashboard.vue')
+
+  assert(source.includes('revenueByChannel'))
+  assert(source.includes('revenueByPlan'))
+  assert(source.includes('渠道收入分布'))
+  assert(source.includes('套餐收入分布'))
+  assert(source.includes('channel'))
+  assert(source.includes('planCode'))
+  assert(source.includes('paidOrderCount'))
+})

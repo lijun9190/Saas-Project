@@ -23,6 +23,7 @@ import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.Tenant;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.security.SecurityUsers;
+import com.aicode.saas.service.PlatformMetricsQueryService;
 import com.aicode.saas.service.PlanEntitlementService;
 import com.aicode.saas.service.SaasConsoleQueryService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -1692,6 +1693,24 @@ class SaasConsoleQueryServiceTest {
         assertEquals(39800L, overview.get("paidAmountCent"));
         assertEquals(20L, overview.get("customerUsage"));
         assertEquals(21L, overview.get("leadCount"));
+        List<Map<String, Object>> revenueByChannel = (List<Map<String, Object>>) overview.get("revenueByChannel");
+        assertNotNull(revenueByChannel);
+        assertEquals(2, revenueByChannel.size());
+        assertEquals("wechat", revenueByChannel.get(0).get("channel"));
+        assertEquals(9900L, revenueByChannel.get(0).get("amountCent"));
+        assertEquals(1L, revenueByChannel.get(0).get("paidOrderCount"));
+        assertEquals("alipay", revenueByChannel.get(1).get("channel"));
+        assertEquals(29900L, revenueByChannel.get(1).get("amountCent"));
+        assertEquals(1L, revenueByChannel.get(1).get("paidOrderCount"));
+        List<Map<String, Object>> revenueByPlan = (List<Map<String, Object>>) overview.get("revenueByPlan");
+        assertNotNull(revenueByPlan);
+        assertEquals(2, revenueByPlan.size());
+        assertEquals("basic", revenueByPlan.get(0).get("planCode"));
+        assertEquals(9900L, revenueByPlan.get(0).get("amountCent"));
+        assertEquals(1L, revenueByPlan.get(0).get("paidOrderCount"));
+        assertEquals("professional", revenueByPlan.get(1).get("planCode"));
+        assertEquals(29900L, revenueByPlan.get(1).get("amountCent"));
+        assertEquals(1L, revenueByPlan.get(1).get("paidOrderCount"));
         List<Map<String, Object>> revenueTrend = (List<Map<String, Object>>) overview.get("revenueTrend");
         assertNotNull(revenueTrend);
         assertEquals(7, revenueTrend.size());
@@ -1706,6 +1725,39 @@ class SaasConsoleQueryServiceTest {
         assertFalse(yesterday.containsKey("providerTradeNo"));
         assertFalse(yesterday.containsKey("password"));
         assertFalse(yesterday.containsKey("token"));
+    }
+
+    /**
+     * 验证平台概览兜底订单同样按渠道和套餐聚合，只统计已支付订单并返回非敏感汇总字段。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldAggregateFallbackOrdersByChannelAndPlan() {
+        PlatformMetricsQueryService metricsQueryService = new PlatformMetricsQueryService(
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        List<Map<String, Object>> fallbackOrders = Arrays.asList(
+                map("status", "paid", "channel", "wechat", "planCode", "basic", "amountCent", 9900),
+                map("status", "paid", "channel", "wechat", "planCode", "professional", "amountCent", 29900),
+                map("status", "pending", "channel", "alipay", "planCode", "professional", "amountCent", 29900)
+        );
+
+        Map<String, Object> overview = metricsQueryService.platformOverview(Arrays.asList(), fallbackOrders, 0L);
+
+        List<Map<String, Object>> revenueByChannel = (List<Map<String, Object>>) overview.get("revenueByChannel");
+        assertNotNull(revenueByChannel);
+        assertEquals(1, revenueByChannel.size());
+        assertEquals("wechat", revenueByChannel.get(0).get("channel"));
+        assertEquals(39800L, revenueByChannel.get(0).get("amountCent"));
+        assertEquals(2L, revenueByChannel.get(0).get("paidOrderCount"));
+        List<Map<String, Object>> revenueByPlan = (List<Map<String, Object>>) overview.get("revenueByPlan");
+        assertNotNull(revenueByPlan);
+        assertEquals(2, revenueByPlan.size());
+        assertEquals("basic", revenueByPlan.get(0).get("planCode"));
+        assertEquals(9900L, revenueByPlan.get(0).get("amountCent"));
+        assertEquals(1L, revenueByPlan.get(0).get("paidOrderCount"));
+        assertEquals("professional", revenueByPlan.get(1).get("planCode"));
+        assertEquals(29900L, revenueByPlan.get(1).get("amountCent"));
+        assertEquals(1L, revenueByPlan.get(1).get("paidOrderCount"));
     }
 
     /**

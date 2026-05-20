@@ -64,6 +64,8 @@ public class PlatformMetricsQueryService {
                 "paidAmountCent", sumPaidAmountCent(orderRows),
                 "customerUsage", sumCustomerUsage(tenantRows),
                 "leadCount", leadCount,
+                "revenueByChannel", revenueByDimension(orderRows, "channel"),
+                "revenueByPlan", revenueByDimension(orderRows, "planCode"),
                 "revenueTrend", revenueTrend(orderRows)
         );
     }
@@ -126,6 +128,8 @@ public class PlatformMetricsQueryService {
         for (Order order : orders) {
             rows.add(row(
                     "status", order.getStatus(),
+                    "channel", order.getChannel(),
+                    "planCode", order.getPlanCode(),
                     "amountCent", order.getAmountCent(),
                     "paidAt", order.getPaidAt(),
                     "createdAt", order.getCreatedAt()
@@ -187,6 +191,31 @@ public class PlatformMetricsQueryService {
             ));
         }
         return trend;
+    }
+
+    /**
+     * 按渠道或套餐聚合已支付订单收入，只输出金额和订单数，避免把支付流水等敏感排障字段带到概览接口。
+     */
+    private List<Map<String, Object>> revenueByDimension(List<Map<String, Object>> orders, String dimensionKey) {
+        Map<String, TrendBucket> buckets = new LinkedHashMap<>();
+        for (Map<String, Object> order : orders) {
+            if (!"paid".equals(order.get("status"))) {
+                continue;
+            }
+            String dimensionValue = safeText(order.get(dimensionKey), "unknown");
+            TrendBucket bucket = buckets.computeIfAbsent(dimensionValue, key -> new TrendBucket());
+            bucket.amountCent += safeLong(order.get("amountCent"));
+            bucket.paidOrderCount += 1;
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Map.Entry<String, TrendBucket> entry : buckets.entrySet()) {
+            rows.add(row(
+                    dimensionKey, entry.getKey(),
+                    "amountCent", entry.getValue().amountCent,
+                    "paidOrderCount", entry.getValue().paidOrderCount
+            ));
+        }
+        return rows;
     }
 
     /**
@@ -272,6 +301,17 @@ public class PlatformMetricsQueryService {
         } catch (NumberFormatException ex) {
             return 0L;
         }
+    }
+
+    /**
+     * 读取统计维度文本，空值归入 unknown，避免空渠道或空套餐拆散运营报表。
+     */
+    private String safeText(Object value, String fallback) {
+        if (value == null) {
+            return fallback;
+        }
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() ? fallback : text;
     }
 
     /**

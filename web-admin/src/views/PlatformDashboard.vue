@@ -26,6 +26,26 @@
         <el-table-column prop="paidOrderCount" label="付费订单数" min-width="120" />
       </el-table>
     </div>
+    <div class="section-panel">
+      <div class="section-head">
+        <h2>渠道收入分布</h2>
+      </div>
+      <el-table :data="overview.revenueByChannel" size="small" border empty-text="暂无渠道收入数据">
+        <el-table-column prop="channel" label="渠道" min-width="120" />
+        <el-table-column prop="amountCent" label="已支付金额（分）" min-width="150" />
+        <el-table-column prop="paidOrderCount" label="付费订单数" min-width="120" />
+      </el-table>
+    </div>
+    <div class="section-panel">
+      <div class="section-head">
+        <h2>套餐收入分布</h2>
+      </div>
+      <el-table :data="overview.revenueByPlan" size="small" border empty-text="暂无套餐收入数据">
+        <el-table-column prop="planCode" label="套餐编码" min-width="140" />
+        <el-table-column prop="amountCent" label="已支付金额（分）" min-width="150" />
+        <el-table-column prop="paidOrderCount" label="付费订单数" min-width="120" />
+      </el-table>
+    </div>
   </section>
 </template>
 
@@ -46,7 +66,9 @@ export default {
         paidAmountCent: 0,
         customerUsage: 0,
         leadCount: 0,
-        revenueTrend: []
+        revenueTrend: [],
+        revenueByChannel: [],
+        revenueByPlan: []
       }
     }
   },
@@ -62,7 +84,9 @@ export default {
         this.overview = {
           ...this.overview,
           ...response.data.data,
-          revenueTrend: response.data.data.revenueTrend || []
+          revenueTrend: response.data.data.revenueTrend || [],
+          revenueByChannel: response.data.data.revenueByChannel || [],
+          revenueByPlan: response.data.data.revenueByPlan || []
         }
       } finally {
         this.loading = false
