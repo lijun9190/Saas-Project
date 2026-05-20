@@ -71,6 +71,17 @@ public class AuthController {
     }
 
     /**
+     * 租户用户找回密码接口，本轮不生成找回 Token，只校验邮箱归属后重置为新的 BCrypt 摘要。
+     */
+    @PostMapping("/password/forgot")
+    public ApiResponse<Map<String, Object>> forgotPassword(@RequestBody Map<String, Object> body,
+                                                           HttpServletRequest request) {
+        return ApiResponse.success(securityUsers.recoverTenantPassword(
+                body.get("email"), body.get("newPassword"),
+                request.getRemoteAddr(), request.getHeader("User-Agent")));
+    }
+
+    /**
      * 退出登录接口，记录服务端审计后由前端清理本地会话；当前 JWT 不做服务端黑名单。
      */
     @PostMapping("/logout")

@@ -158,6 +158,46 @@ public class SecurityUsers {
     }
 
     /**
+     * 租户用户找回密码，按邮箱定位真实账号并校验租户成员、账号状态和企业状态后写入新密码摘要。
+     */
+    public Map<String, Object> recoverTenantPassword(Object emailValue, Object newPasswordValue,
+                                                     String ip, String userAgent) {
+        String email = normalizeEmail(emailValue);
+        String newPassword = normalizePassword(newPasswordValue, "新密码不能为空");
+        if (newPassword.length() < 6) {
+            throw new IllegalArgumentException("密码长度不能少于 6 位");
+        }
+        UserAccountMapper userAccountMapper = userAccountMapperProvider.getIfAvailable();
+        if (userAccountMapper == null) {
+            throw new IllegalArgumentException("用户账号不存在");
+        }
+        UserAccount account = userAccountMapper.selectOne(new QueryWrapper<UserAccount>().eq("email", email));
+        if (account == null) {
+            throw new IllegalArgumentException("用户账号不存在");
+        }
+        if ("platform".equals(account.getUserType())) {
+            throw new IllegalArgumentException("平台账号不允许通过租户找回密码重置");
+        }
+        if (!"active".equals(account.getStatus())) {
+            throw new IllegalArgumentException("账号已停用，请联系管理员");
+        }
+        TenantMember member = loadActiveTenantMember(account.getId());
+        if (member == null) {
+            throw new IllegalArgumentException("账号未加入任何可用企业");
+        }
+        ensureTenantActive(member.getTenantId(), email, ip, userAgent);
+        // 找回密码只写入 BCrypt 摘要，响应、审计和告警都不能包含明文密码或摘要。
+        account.resetPasswordHash(passwordEncoder.encode(newPassword));
+        userAccountMapper.updateById(account);
+        writeTenantPasswordRecoveredAudit(member.getTenantId(), account.getId(), email, ip, userAgent);
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("reset", true);
+        data.put("email", maskEmail(email));
+        return data;
+    }
+
+    /**
      * 记录服务端退出登录事件；本轮不维护 JWT 黑名单，只写入可审计的退出行为。
      */
     public void logout(LoginUser loginUser, String ip, String userAgent) {
@@ -312,6 +352,24 @@ public class SecurityUsers {
         } catch (RuntimeException ex) {
             // 退出审计异常不应阻塞前端清理本地会话，告警中不包含任何认证凭证。
             log.warn("租户退出审计写入失败，已允许客户端继续清理会话: tenantId={}, userId={}, errorType={}, message={}",
+                    tenantId, userId, ex.getClass().getSimpleName(), ex.getMessage());
+        }
+    }
+
+    /**
+     * 记录租户找回密码成功事件，审计只保留脱敏邮箱和请求来源，不写入任何凭证材料。
+     */
+    private void writeTenantPasswordRecoveredAudit(Long tenantId, Long userId, String email, String ip, String userAgent) {
+        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
+        if (auditLogMapper == null) {
+            return;
+        }
+        try {
+            auditLogMapper.insert(new AuditLog(null, tenantId, userId, "auth.password_recovered",
+                    "租户用户找回密码成功，账号=" + maskEmail(email) + requestSourceDetail(ip, userAgent)));
+        } catch (RuntimeException ex) {
+            // 找回密码审计异常不能导致用户反复提交新密码，告警中不包含明文密码、密码摘要或 Token。
+            log.warn("租户找回密码审计写入失败，已保留密码重置结果: tenantId={}, userId={}, errorType={}, message={}",
                     tenantId, userId, ex.getClass().getSimpleName(), ex.getMessage());
         }
     }
@@ -482,6 +540,23 @@ public class SecurityUsers {
     private String normalizeUserType(String userType) {
         String normalized = normalizeAuditText(userType);
         return normalized == null ? "unknown" : normalized;
+    }
+
+    /**
+     * 规范化找回密码邮箱，后续数据库查询只使用清理后的邮箱文本。
+     */
+    private String normalizeEmail(Object value) {
+        if (value == null) {
+            throw new IllegalArgumentException("邮箱不能为空");
+        }
+        String email = String.valueOf(value).trim();
+        if (email.isEmpty()) {
+            throw new IllegalArgumentException("邮箱不能为空");
+        }
+        if (!email.contains("@")) {
+            throw new IllegalArgumentException("邮箱格式不正确");
+        }
+        return email;
     }
 
     /**

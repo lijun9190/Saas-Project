@@ -448,6 +448,125 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证租户用户可通过公开找回密码接口重置密码，响应和审计都不包含明文密码或密码摘要。
+     */
+    @Test
+    void shouldRecoverTenantPasswordWithoutReturningSensitiveCredential() throws Exception {
+        BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccount account = new UserAccount(30L, "租户成员", "recover-user@example.com",
+                passwordEncoder.encode("old-pass-123"));
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantMember(40L, 300L, 30L, "admin"));
+        when(tenantMapper.selectById(300L)).thenReturn(new Tenant(300L, "恢复密码企业"));
+
+        mockMvc.perform(post("/api/auth/password/forgot")
+                        .contentType("application/json")
+                        .content("{\"email\":\"recover-user@example.com\",\"newPassword\":\"new-pass-123\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.reset").value(true))
+                .andExpect(jsonPath("$.data.email").value("r***@example.com"))
+                .andExpect(jsonPath("$.data.password").doesNotExist())
+                .andExpect(jsonPath("$.data.passwordHash").doesNotExist())
+                .andExpect(jsonPath("$.data.token").doesNotExist());
+
+        Assertions.assertTrue(passwordEncoder.matches("new-pass-123", account.getPasswordHash()));
+        verify(userAccountMapper).updateById(account);
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        Assertions.assertEquals(300L, auditLog.getTenantId());
+        Assertions.assertEquals(30L, auditLog.getActorUserId());
+        Assertions.assertEquals("auth.password_recovered", auditLog.getAction());
+        Assertions.assertFalse(auditLog.getDetail().contains("new-pass-123"));
+        Assertions.assertFalse(auditLog.getDetail().toLowerCase().contains("passwordhash"));
+        Assertions.assertFalse(auditLog.getDetail().toLowerCase().contains("token"));
+    }
+
+    /**
+     * 验证平台账号不能通过租户找回密码接口重置，避免绕过平台账号安全策略。
+     */
+    @Test
+    void shouldRejectPlatformUserPasswordRecovery() throws Exception {
+        UserAccount account = new UserAccount(2L, "平台管理员", "platform-admin@example.com",
+                new BCryptPasswordEncoder().encode("old-pass-123"));
+        account.changeIdentity("platform", "platform_admin");
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+
+        mockMvc.perform(post("/api/auth/password/forgot")
+                        .contentType("application/json")
+                        .content("{\"email\":\"platform-admin@example.com\",\"newPassword\":\"new-pass-123\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("平台账号不允许通过租户找回密码重置"));
+
+        verify(userAccountMapper, never()).updateById(any(UserAccount.class));
+        verify(auditLogMapper, never()).insert(any(AuditLog.class));
+    }
+
+    /**
+     * 验证不存在账号找回密码时返回清晰业务错误，不暴露数据库查询细节。
+     */
+    @Test
+    void shouldRejectPasswordRecoveryWhenAccountMissing() throws Exception {
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+
+        mockMvc.perform(post("/api/auth/password/forgot")
+                        .contentType("application/json")
+                        .content("{\"email\":\"missing-user@example.com\",\"newPassword\":\"new-pass-123\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("用户账号不存在"));
+
+        verify(userAccountMapper, never()).updateById(any(UserAccount.class));
+        verify(auditLogMapper, never()).insert(any(AuditLog.class));
+    }
+
+    /**
+     * 验证停用账号不能通过找回密码恢复可登录状态，必须先由管理员处理账号状态。
+     */
+    @Test
+    void shouldRejectPasswordRecoveryWhenAccountDisabled() throws Exception {
+        UserAccount account = new UserAccount(32L, "停用成员", "disabled-user@example.com",
+                new BCryptPasswordEncoder().encode("old-pass-123"));
+        account.changeStatus("inactive");
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+
+        mockMvc.perform(post("/api/auth/password/forgot")
+                        .contentType("application/json")
+                        .content("{\"email\":\"disabled-user@example.com\",\"newPassword\":\"new-pass-123\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("账号已停用，请联系管理员"));
+
+        verify(userAccountMapper, never()).updateById(any(UserAccount.class));
+        verify(auditLogMapper, never()).insert(any(AuditLog.class));
+    }
+
+    /**
+     * 验证停用租户下的账号不能自助找回密码，避免恢复后绕过企业停用策略。
+     */
+    @Test
+    void shouldRejectPasswordRecoveryWhenTenantDisabled() throws Exception {
+        UserAccount account = new UserAccount(31L, "停用企业成员", "disabled-tenant-user@example.com",
+                new BCryptPasswordEncoder().encode("old-pass-123"));
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantMember(41L, 301L, 31L, "admin"));
+        Tenant tenant = new Tenant(301L, "停用企业");
+        tenant.changeStatus("disabled");
+        when(tenantMapper.selectById(301L)).thenReturn(tenant);
+
+        mockMvc.perform(post("/api/auth/password/forgot")
+                        .contentType("application/json")
+                        .content("{\"email\":\"disabled-tenant-user@example.com\",\"newPassword\":\"new-pass-123\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("企业已停用，请联系平台运营"));
+
+        verify(userAccountMapper, never()).updateById(any(UserAccount.class));
+    }
+
+    /**
      * 验证普通成员不能绕过前端菜单直接调用成员管理接口。
      */
     @Test
