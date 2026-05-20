@@ -16,29 +16,40 @@ function test(name, fn) {
   }
 }
 
-test('平台租户 API 提供状态变更历史查询方法', () => {
+test('平台租户 API 提供状态变更历史查询和导出方法并透传筛选参数', () => {
   const source = readProjectFile('src/api/platform.js')
 
-  assert(source.includes('export function fetchPlatformTenantStatusHistory(tenantId)'))
-  assert(source.includes('request.get(`/api/platform/tenants/${tenantId}/status-history`)'))
+  assert(source.includes('export function fetchPlatformTenantStatusHistory(tenantId, params = {})'))
+  assert(source.includes('request.get(`/api/platform/tenants/${tenantId}/status-history`, { params })'))
+  assert(source.includes('export function exportPlatformTenantStatusHistory(tenantId, params = {})'))
+  assert(source.includes('request.get(`/api/platform/tenants/${tenantId}/status-history/export`, { params })'))
 })
 
-test('平台租户详情弹窗引用状态历史接口并与详情一起加载', () => {
+test('平台租户详情弹窗引用状态历史接口和导出接口并与详情一起加载', () => {
   const source = readProjectFile('src/views/PlatformTenants.vue')
 
   assert(source.includes('fetchPlatformTenantStatusHistory'))
+  assert(source.includes('exportPlatformTenantStatusHistory'))
   assert(source.includes('statusHistoryLoading'))
+  assert(source.includes('statusHistoryExportLoading'))
   assert(source.includes('tenantStatusHistory'))
+  assert(source.includes('statusHistoryFilters'))
   assert(source.includes('loadTenantStatusHistory'))
   assert(source.includes('Promise.all(['))
   assert(source.includes('fetchPlatformTenantDetail(row.tenantId)'))
-  assert(source.includes('fetchPlatformTenantStatusHistory(tenantId)'))
+  assert(source.includes('fetchPlatformTenantStatusHistory(tenantId, this.buildStatusHistoryParams())'))
 })
 
-test('平台租户详情弹窗展示状态变更历史表格核心字段和空状态', () => {
+test('平台租户详情弹窗展示状态变更历史筛选控件、表格核心字段和空状态', () => {
   const source = readProjectFile('src/views/PlatformTenants.vue')
 
   assert(source.includes('状态变更历史'))
+  assert(source.includes('placeholder="状态筛选"'))
+  assert(source.includes('type="datetimerange"'))
+  assert(source.includes('value-format="yyyy-MM-dd HH:mm:ss"'))
+  assert(source.includes('查询'))
+  assert(source.includes('重置'))
+  assert(source.includes('导出'))
   assert(source.includes('empty-text="暂无状态变更记录"'))
   assert(source.includes('prop="createdAt"'))
   assert(source.includes('prop="actionLabel"'))
@@ -60,5 +71,24 @@ test('平台租户详情关闭或重新打开时清理上一租户状态历史',
   assert(source.includes('resetTenantDetail'))
   assert(source.includes('this.tenantDetail = null'))
   assert(source.includes('this.tenantStatusHistory = []'))
+  assert(source.includes('this.statusHistoryFilters = createDefaultStatusHistoryFilters()'))
+  assert(source.includes('this.statusHistoryExportLoading = false'))
   assert(source.includes('this.statusHistoryLoading = false'))
+})
+
+test('平台租户状态历史按状态和时间范围传参并使用后端内容导出 CSV', () => {
+  const source = readProjectFile('src/views/PlatformTenants.vue')
+
+  assert(source.includes('buildStatusHistoryParams'))
+  assert(source.includes('status: this.statusHistoryFilters.status || undefined'))
+  assert(source.includes('startTime: range[0] || undefined'))
+  assert(source.includes('endTime: range[1] || undefined'))
+  assert(source.includes('queryTenantStatusHistory'))
+  assert(source.includes('resetTenantStatusHistoryFilters'))
+  assert(source.includes('exportTenantStatusHistory'))
+  assert(source.includes('exportPlatformTenantStatusHistory(this.currentDetailTenantId, this.buildStatusHistoryParams())'))
+  assert(source.includes('downloadCsvFile(exportResult.filename, exportResult.content)'))
+  assert(source.includes('window.URL.createObjectURL'))
+  assert(source.includes('link.download = filename ||'))
+  assert(source.includes('已导出'))
 })
