@@ -19,6 +19,8 @@
       <div class="metric"><span>支付成功率</span><strong>{{ overview.paymentSuccessRate }}%</strong></div>
       <div class="metric"><span>异常订单率</span><strong>{{ overview.failedOrderRate }}%</strong></div>
       <div class="metric"><span>平均客单价（分）</span><strong>{{ overview.averagePaidOrderAmountCent }}</strong></div>
+      <div class="metric"><span>最近 7 天付费租户</span><strong>{{ overview.recent7PaidTenantCount }}</strong></div>
+      <div class="metric"><span>最近 7 天付费租户占比</span><strong>{{ overview.recent7PaidTenantRate }}%</strong></div>
       <div class="metric"><span>客户使用量</span><strong>{{ overview.customerUsage }}</strong></div>
       <div class="metric"><span>线索总数</span><strong>{{ overview.leadCount }}</strong></div>
     </div>
@@ -76,6 +78,8 @@ export default {
         paymentSuccessRate: 0,
         failedOrderRate: 0,
         averagePaidOrderAmountCent: 0,
+        recent7PaidTenantCount: 0,
+        recent7PaidTenantRate: 0,
         customerUsage: 0,
         leadCount: 0,
         revenueTrend: [],

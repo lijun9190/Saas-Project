@@ -2608,6 +2608,8 @@ class SaasConsoleQueryServiceTest {
         assertEquals(67L, overview.get("paymentSuccessRate"));
         assertEquals(33L, overview.get("failedOrderRate"));
         assertEquals(19900L, overview.get("averagePaidOrderAmountCent"));
+        assertEquals(2L, overview.get("recent7PaidTenantCount"));
+        assertEquals(100L, overview.get("recent7PaidTenantRate"));
         assertEquals(20L, overview.get("customerUsage"));
         assertEquals(21L, overview.get("leadCount"));
         List<Map<String, Object>> revenueByChannel = (List<Map<String, Object>>) overview.get("revenueByChannel");
@@ -2653,12 +2655,16 @@ class SaasConsoleQueryServiceTest {
         PlatformMetricsQueryService metricsQueryService = new PlatformMetricsQueryService(
                 missingProvider(), missingProvider(), missingProvider(), missingProvider());
         List<Map<String, Object>> fallbackOrders = Arrays.asList(
-                map("status", "paid", "channel", "wechat", "planCode", "basic", "amountCent", 9900),
-                map("status", "paid", "channel", "wechat", "planCode", "professional", "amountCent", 29900),
-                map("status", "pending", "channel", "alipay", "planCode", "professional", "amountCent", 29900)
+                map("tenantId", 88L, "status", "paid", "channel", "wechat", "planCode", "basic",
+                        "amountCent", 9900, "paidAt", LocalDateTime.now().minusDays(1)),
+                map("tenantId", 88L, "status", "paid", "channel", "wechat", "planCode", "professional",
+                        "amountCent", 29900, "paidAt", LocalDateTime.now().minusDays(2)),
+                map("tenantId", 89L, "status", "pending", "channel", "alipay", "planCode", "professional",
+                        "amountCent", 29900, "createdAt", LocalDateTime.now().minusDays(1))
         );
 
-        Map<String, Object> overview = metricsQueryService.platformOverview(Arrays.asList(), fallbackOrders, 0L);
+        Map<String, Object> overview = metricsQueryService.platformOverview(
+                Arrays.asList(map("tenantId", 88L), map("tenantId", 89L)), fallbackOrders, 0L);
 
         List<Map<String, Object>> revenueByChannel = (List<Map<String, Object>>) overview.get("revenueByChannel");
         assertNotNull(revenueByChannel);
@@ -2669,6 +2675,8 @@ class SaasConsoleQueryServiceTest {
         assertEquals(67L, overview.get("paymentSuccessRate"));
         assertEquals(0L, overview.get("failedOrderRate"));
         assertEquals(19900L, overview.get("averagePaidOrderAmountCent"));
+        assertEquals(1L, overview.get("recent7PaidTenantCount"));
+        assertEquals(50L, overview.get("recent7PaidTenantRate"));
         List<Map<String, Object>> revenueByPlan = (List<Map<String, Object>>) overview.get("revenueByPlan");
         assertNotNull(revenueByPlan);
         assertEquals(2, revenueByPlan.size());
