@@ -18,6 +18,15 @@
           <el-option label="平台账号" value="platform" />
           <el-option label="未知账号" value="unknown" />
         </el-select>
+        <el-input
+          v-model.trim="filters.keyword"
+          clearable
+          placeholder="IP / 脱敏账号 / 设备指纹"
+          size="small"
+          class="keyword-input"
+          @clear="loadLogs"
+          @keyup.enter.native="loadLogs"
+        />
         <el-date-picker
           v-model="loginTimeRange"
           type="datetimerange"
@@ -67,6 +76,9 @@
         <el-table-column prop="ipAddress" label="IP" min-width="120">
           <template slot-scope="{ row }">{{ row.ipAddress || '-' }}</template>
         </el-table-column>
+        <el-table-column prop="deviceFingerprint" label="设备指纹" min-width="150">
+          <template slot-scope="{ row }">{{ row.deviceFingerprint || '-' }}</template>
+        </el-table-column>
         <el-table-column prop="userAgent" label="UA" min-width="220" show-overflow-tooltip>
           <template slot-scope="{ row }">{{ row.userAgent || '-' }}</template>
         </el-table-column>
@@ -78,6 +90,16 @@
 <script>
 import { exportPlatformLoginLogs, fetchPlatformLoginLogs } from '../api/platform'
 
+function createDefaultFilters() {
+  return {
+    loginResult: '',
+    userType: '',
+    keyword: '',
+    startTime: '',
+    endTime: ''
+  }
+}
+
 export default {
   name: 'PlatformLoginLogs',
   data() {
@@ -85,12 +107,7 @@ export default {
       loading: false,
       exporting: false,
       logs: [],
-      filters: {
-        loginResult: '',
-        userType: '',
-        startTime: '',
-        endTime: ''
-      },
+      filters: createDefaultFilters(),
       loginTimeRange: []
     }
   },
@@ -102,8 +119,7 @@ export default {
     async loadLogs() {
       this.loading = true
       try {
-        this.syncTimeRange()
-        const response = await fetchPlatformLoginLogs(this.filters)
+        const response = await fetchPlatformLoginLogs(this.buildLoginLogParams())
         this.logs = response.data.data
       } finally {
         this.loading = false
@@ -111,14 +127,20 @@ export default {
     },
     // 清空筛选条件后重新加载最近登录记录。
     async resetFilters() {
-      this.filters = {
-        loginResult: '',
-        userType: '',
-        startTime: '',
-        endTime: ''
-      }
+      this.filters = createDefaultFilters()
       this.loginTimeRange = []
       await this.loadLogs()
+    },
+    // 构建登录日志查询参数，空筛选不传给后端，避免把空字符串写入 SQL 条件。
+    buildLoginLogParams() {
+      this.syncTimeRange()
+      return {
+        loginResult: this.filters.loginResult || undefined,
+        userType: this.filters.userType || undefined,
+        keyword: this.filters.keyword || undefined,
+        startTime: this.filters.startTime || undefined,
+        endTime: this.filters.endTime || undefined
+      }
     },
     // 将 Element UI 日期范围拆成后端可下推的起止时间参数。
     syncTimeRange() {
@@ -130,8 +152,7 @@ export default {
     async exportLogs() {
       this.exporting = true
       try {
-        this.syncTimeRange()
-        const response = await exportPlatformLoginLogs(this.filters)
+        const response = await exportPlatformLoginLogs(this.buildLoginLogParams())
         const data = response.data.data
         const blob = new Blob([`\uFEFF${data.content}`], { type: 'text/csv;charset=utf-8;' })
         const url = window.URL.createObjectURL(blob)
@@ -184,5 +205,9 @@ export default {
 .toolbar .el-date-editor {
   width: 360px;
   max-width: 100%;
+}
+
+.keyword-input {
+  width: 240px;
 }
 </style>

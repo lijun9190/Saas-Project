@@ -7,7 +7,7 @@
 
 当前阶段：准商业 SaaS 基础系统雏形
 
-整体完成度：约 87%
+整体完成度：约 88%
 
 总体判断：
 
@@ -47,7 +47,7 @@
 
 ## 1. 用户账号
 
-当前进度：79%
+当前进度：80%
 
 已完成：
 
@@ -67,6 +67,7 @@
 - 平台登录日志已新增最近 7 天失败频率观察窗口，当前筛选窗口之外同 IP 或同脱敏账号持续失败达到阈值时会提升为高风险，并区分 24 小时高频失败与 7 天持续失败原因。
 - 平台登录日志已支持按当前筛选条件导出 CSV，导出字段只包含脱敏账号、风险和来源等安全审计信息。
 - 登录成功和失败日志已写入基于规范化 IP 与 UA 的不可逆设备指纹，平台登录日志列表和导出仅展示短摘要标识，不记录密码、Token 或密钥。
+- 平台登录日志已支持按 IP、脱敏账号和设备指纹短摘要做安全关键字筛选，便于运营按访问来源和账号线索排查异常登录。
 - 建表脚本已允许匿名登录失败审计不绑定操作者用户，避免未知账号失败登录在真实 MySQL 下无法留痕。
 - 平台后台已支持启用和停用真实用户账号，并通过 `sys_user.status` 控制真实用户登录。
 - 禁用状态真实用户登录会被拒绝，并写入失败登录审计。
@@ -348,7 +349,7 @@
 
 ## 8. 运营后台与审计日志
 
-当前进度：94%
+当前进度：95%
 
 已完成：
 
@@ -365,6 +366,7 @@
 - 登录日志列表已新增最近 24 小时失败频率统计，当前筛选窗口外的同 IP 或同脱敏账号失败频率也会提升风险等级。
 - 登录日志列表已新增最近 7 天失败频率统计，可识别筛选窗口之外同 IP 或同脱敏账号持续失败，并在风险原因中明确区分 24 小时高频失败和 7 天持续失败。
 - 登录日志已支持按登录结果、用户类型和时间范围筛选后导出 CSV，导出内容不包含密码、Token 或证书等敏感字段。
+- 登录日志列表和导出已支持安全关键字筛选，后端仅匹配 IP、脱敏账号和设备指纹短摘要，不引入密码、Token 或密钥字段。
 - 平台用户启停用会真实更新 `sys_user.status` 并写入 `user.status_changed` 审计日志。
 - 平台用户批量启停用会写入 `user.status_changed_batch` 审计日志。
 - 平台创建真实账号会写入 `user.created` 审计日志，记录新账号邮箱和平台角色。
@@ -432,16 +434,17 @@
 - 用户已明确说明前后端由用户手动启动，后续默认不主动启动服务。
 - 本轮未启动后端和前端服务，未做真实 MySQL 联调。
 
-## 本轮迭代总结：平台租户状态历史筛选导出并行推进
+## 本轮迭代总结：平台登录日志安全关键字筛选
 
-当前整体完成度：约 87%
+当前整体完成度：约 88%
 
-1. 用户账号：79%
-   - 本轮未调整登录、注册、自助改密和登录日志逻辑。
+1. 用户账号：80%
+   - 平台登录日志列表和导出已新增安全关键字筛选，可按 IP、脱敏账号和设备指纹短摘要定位登录记录。
+   - 后端筛选只下推到 `ip_address`、`login_account` 和 `device_fingerprint`，返回与导出内容不包含密码、Token、密钥或密码摘要。
    - 下一步：租户用户找回密码、登录日志地理位置、设备指纹策略优化和注册链路真实数据库集成测试。
 
 2. 企业租户：65%
-   - 平台租户详情的状态变更历史已支持状态筛选、时间范围筛选和 CSV 导出，可追踪并留存企业启用、停用和恢复原因。
+   - 本轮未调整企业资料、企业状态、租户详情和状态历史逻辑。
    - 下一步：停用企业续费/申诉入口、平台处置指引、多企业切换和更完整企业档案字段。
 
 3. 成员与权限：90%
@@ -449,7 +452,7 @@
    - 下一步：继续把按钮级强拦截扩展到后续新增 CRM 协作动作，并补齐数据权限模型、平台账号详情页联动和更细账号安全策略。
 
 4. 多租户数据隔离：68%
-   - 平台租户状态历史筛选和导出会先校验目标租户存在，并按审计详情前缀限定目标企业，避免误展示或导出其他租户状态记录。
+   - 本轮调整的是平台级登录日志查询，不涉及租户后台业务数据写入；平台接口仍由 `/api/platform/**` 权限边界保护。
    - 下一步：覆盖剩余租户查询，增加真实数据库越权测试，评估 MyBatis-Plus 全局租户拦截，并继续补齐跨租户读取审计。
 
 5. 核心 CRM 业务：85%
@@ -464,20 +467,17 @@
    - 本轮未调整订单创建、支付模拟、续费、订阅到期和订单状态机。
    - 下一步：补齐到期任务、升级降级、退款能力和历史订单 `order_type` 回填验证。
 
-8. 运营后台与审计日志：94%
-   - 平台租户状态变更历史列表接口已支持 `status`、`startTime`、`endTime` 筛选，并新增导出接口返回后端脱敏 CSV。
-   - 平台租户详情弹窗已新增状态筛选、时间范围、查询、重置和导出入口，关闭或切换租户时会清理筛选和导出状态。
+8. 运营后台与审计日志：95%
+   - 平台登录日志接口、导出接口和前端页面已新增 `keyword` 筛选，统一匹配 IP、脱敏账号和设备指纹短摘要。
+   - 登录日志页面已新增安全关键字输入框和设备指纹展示列，查询、重置和导出都会复用同一组筛选参数。
    - 下一步：扩展更多时间维度、转化率和留存统计，继续补齐平台操作审计服务或切面，并增加平台账号详情页联动和更多跨租户读取审计。
 
 验证情况：
 
-- 已按多 agent 并行执行：Worker A 负责后端租户状态历史筛选、导出接口、服务层和安全测试；Worker B 负责前端租户详情状态历史筛选、导出入口、API 方法和轻量测试；主线程负责合并、验证、`plan.md` 更新和最终中文提交。
-- 已按 TDD 先观察失败：后端新增筛选和导出测试先因新方法签名和导出方法缺失编译失败；前端新增轻量测试先因缺少 params 透传、导出 API 和筛选控件失败。
-- Worker A 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest,SaasApiSecurityTest" test`，216 个测试通过。
-- Worker B 已执行 `node web-admin\tests\platformTenantStatusHistory.test.js`，5 个测试通过；已补跑 `node web-admin\tests\platformUsersOperationHistory.test.js`，5 个测试通过；在独立 worktree 执行 `npm run build` 因依赖未安装缺少 `vue-cli-service` 未通过。
-- 主线程已重新执行后端定向测试 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest,SaasApiSecurityTest" test`，216 个测试通过。
-- 主线程已执行完整后端测试 `mvn -f backend\pom.xml -pl saas-admin-api test`，288 个测试通过，0 失败。
-- 主线程已执行前端轻量测试 `node web-admin\tests\platformTenantStatusHistory.test.js`，5 个测试通过；`node web-admin\tests\platformUsersOperationHistory.test.js`，5 个测试通过。
-- 主线程已执行前端生产构建 `npm run build`，构建通过；Vue CLI 仍提示 vendor 包体积超过建议阈值，未影响构建结果。
-- 本轮未执行 `DROP DATABASE`、`DROP TABLE`、`TRUNCATE` 或任何真实数据库清空操作；未做真实 MySQL 联调，仍待用户提供真实数据库环境验证租户状态历史筛选、导出、审计详情前缀匹配和查询性能表现。
+- 已按 TDD 先观察失败：后端新增 `keyword` 筛选测试先因 `loginLogs` 缺少第五个参数编译失败；前端新增轻量测试先因页面缺少 `keyword` 筛选控件失败。
+- 已执行后端单测 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldFilterLoginLogsBySafeKeywordWithoutSensitiveFields" test`，1 个测试通过。
+- 已执行后端相关测试 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest,SaasApiSecurityTest" test`，217 个测试通过，0 失败。
+- 已执行前端轻量测试 `node web-admin\tests\platformLoginLogsFilter.test.js`，3 个测试通过。
+- 首次执行 `npm run build` 因 `web-admin/node_modules` 缺失、找不到 `vue-cli-service` 失败；随后执行 `npm install` 安装依赖后重新执行 `npm run build`，生产构建通过，Vue CLI 仍提示 vendor 包体积超过建议阈值，未影响构建结果。
+- 本轮未执行 `DROP DATABASE`、`DROP TABLE`、`TRUNCATE` 或任何真实数据库清空操作；未做真实 MySQL 联调，仍待用户提供真实数据库环境验证登录日志关键字筛选查询性能和历史数据兼容性。
 - 本轮按项目规则未启动或重启后端、前端服务。
