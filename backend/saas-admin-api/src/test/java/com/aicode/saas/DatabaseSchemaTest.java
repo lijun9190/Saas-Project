@@ -91,6 +91,9 @@ class DatabaseSchemaTest {
         assertTrue(Pattern.compile("device_fingerprint\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'设备指纹'", Pattern.CASE_INSENSITIVE)
                 .matcher(loginLogDefinition)
                 .find());
+        assertTrue(Pattern.compile("login_region\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'登录地区'", Pattern.CASE_INSENSITIVE)
+                .matcher(loginLogDefinition)
+                .find());
     }
 
     /**

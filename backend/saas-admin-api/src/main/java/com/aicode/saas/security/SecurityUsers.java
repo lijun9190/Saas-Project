@@ -369,12 +369,43 @@ public class SecurityUsers {
             String normalizedUserAgent = limitLengthNullable(normalizeAuditText(userAgent), 255);
             loginLogMapper.insert(new LoginLog(tenantId, userId, maskEmail(email), normalizeUserType(userType),
                     loginResult, failureReason, normalizedIp, normalizedUserAgent,
-                    deviceFingerprint(normalizedIp, normalizedUserAgent)));
+                    deviceFingerprint(normalizedIp, normalizedUserAgent), coarseLoginRegion(normalizedIp)));
         } catch (RuntimeException ex) {
             // 登录日志是安全追踪增强能力，写入失败不能阻断用户登录或覆盖原认证错误。
             log.warn("登录日志写入失败，已保留原登录流程: userId={}, tenantId={}, result={}, errorType={}, message={}",
                     userId, tenantId, loginResult, ex.getClass().getSimpleName(), ex.getMessage());
         }
+    }
+
+    /**
+     * 按 IP 生成非精确登录地区，只区分本机、内网、公网和未知，避免引入精确定位隐私。
+     */
+    private String coarseLoginRegion(String normalizedIp) {
+        if (normalizedIp == null) {
+            return "未知地区";
+        }
+        if ("127.0.0.1".equals(normalizedIp) || "::1".equals(normalizedIp) || "0:0:0:0:0:0:0:1".equals(normalizedIp)) {
+            return "本机地址";
+        }
+        if (normalizedIp.startsWith("10.") || normalizedIp.startsWith("192.168.")
+                || normalizedIp.startsWith("fc") || normalizedIp.startsWith("fd")
+                || normalizedIp.startsWith("fe80:")) {
+            return "内网地址";
+        }
+        if (normalizedIp.startsWith("172.")) {
+            String[] segments = normalizedIp.split("\\.");
+            if (segments.length > 1) {
+                try {
+                    int secondSegment = Integer.parseInt(segments[1]);
+                    if (secondSegment >= 16 && secondSegment <= 31) {
+                        return "内网地址";
+                    }
+                } catch (NumberFormatException ignored) {
+                    // 非标准 IPv4 文本不做精确解析，继续按公网地址兜底。
+                }
+            }
+        }
+        return "公网地址";
     }
 
     /**

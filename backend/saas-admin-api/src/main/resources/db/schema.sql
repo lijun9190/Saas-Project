@@ -190,6 +190,7 @@ CREATE TABLE auth_login_log (
   ip_address VARCHAR(64) NULL COMMENT '请求IP',
   user_agent VARCHAR(255) NULL COMMENT '请求UA',
   device_fingerprint VARCHAR(32) NULL COMMENT '设备指纹',
+  login_region VARCHAR(32) NULL COMMENT '登录地区',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   INDEX idx_login_result_time (login_result, created_at),
   INDEX idx_login_tenant_time (tenant_id, created_at),

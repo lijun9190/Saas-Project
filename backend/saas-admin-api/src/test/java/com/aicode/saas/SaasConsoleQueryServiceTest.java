@@ -2260,6 +2260,7 @@ class SaasConsoleQueryServiceTest {
         assertEquals("success", first.get("loginResult"));
         assertEquals("low", first.get("riskLevel"));
         assertEquals("正常", first.get("riskLabel"));
+        assertEquals("内网地址", first.get("loginRegion"));
         assertEquals("10.0.0.8", first.get("ipAddress"));
         assertEquals("Mozilla/5.0", first.get("userAgent"));
     }
@@ -2487,8 +2488,9 @@ class SaasConsoleQueryServiceTest {
         assertEquals("platform-login-logs.csv", exportResult.get("filename"));
         assertEquals(1, exportResult.get("count"));
         String content = String.valueOf(exportResult.get("content"));
-        assertTrue(content.startsWith("时间,企业,用户,登录账号,用户类型,结果,风险,失败次数,风险原因,失败原因,IP,UA,设备指纹"));
+        assertTrue(content.startsWith("时间,企业,用户,登录账号,用户类型,结果,风险,失败次数,风险原因,失败原因,登录地区,IP,UA,设备指纹"));
         assertTrue(content.contains("r***@example.com"));
+        assertTrue(content.contains("内网地址"));
         assertTrue(content.contains("a1b2c3d4e5f60708"));
         assertTrue(content.contains("中风险"));
         assertFalse(content.toLowerCase().contains("token"));
@@ -2557,7 +2559,7 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
-     * 验证平台登录日志关键字筛选会下推到 IP、脱敏账号和设备指纹字段，并且返回内容不包含敏感字段。
+     * 验证平台登录日志关键字筛选会下推到 IP、脱敏账号、设备指纹和登录地区字段，并且返回内容不包含敏感字段。
      */
     @Test
     @SuppressWarnings({"unchecked", "rawtypes"})
@@ -2591,8 +2593,31 @@ class SaasConsoleQueryServiceTest {
         assertTrue(sqlSegment.contains("ip_address"));
         assertTrue(sqlSegment.contains("login_account"));
         assertTrue(sqlSegment.contains("device_fingerprint"));
+        assertTrue(sqlSegment.contains("login_region"));
         assertTrue(firstQuery.getParamNameValuePairs().values().stream()
                 .anyMatch(value -> String.valueOf(value).contains("10.0.0.9")));
+    }
+
+    /**
+     * 验证平台登录日志列表在历史数据缺少登录地区时返回兜底值，避免前端展示空白审计字段。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldFallbackUnknownRegionWhenLoginRegionMissing() {
+        LoginLogMapper loginLogMapper = mock(LoginLogMapper.class);
+        LoginLog loginLog = new LoginLog(99L, 10L, "r***@example.com", "tenant",
+                "success", null, null, "Mozilla/5.0");
+        when(loginLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(loginLog));
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "loginLogMapper", loginLogMapper);
+
+        List<Map<String, Object>> logs = service.loginLogs("success", "tenant", null, null);
+
+        assertEquals(1, logs.size());
+        assertEquals("未知地区", logs.get(0).get("loginRegion"));
     }
 
     /**
