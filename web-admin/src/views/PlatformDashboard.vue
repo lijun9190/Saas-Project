@@ -21,6 +21,10 @@
       <div class="metric"><span>平均客单价（分）</span><strong>{{ overview.averagePaidOrderAmountCent }}</strong></div>
       <div class="metric"><span>最近 7 天付费租户</span><strong>{{ overview.recent7PaidTenantCount }}</strong></div>
       <div class="metric"><span>最近 7 天付费租户占比</span><strong>{{ overview.recent7PaidTenantRate }}%</strong></div>
+      <div class="metric"><span>最近 7 天续费订单</span><strong>{{ overview.recent7RenewalOrderCount }}</strong></div>
+      <div class="metric"><span>最近 7 天续费收入（分）</span><strong>{{ overview.recent7RenewalAmountCent }}</strong></div>
+      <div class="metric"><span>最近 7 天续费租户</span><strong>{{ overview.recent7RenewalTenantCount }}</strong></div>
+      <div class="metric"><span>最近 7 天续费订单占比</span><strong>{{ overview.recent7RenewalOrderRate }}%</strong></div>
       <div class="metric"><span>客户使用量</span><strong>{{ overview.customerUsage }}</strong></div>
       <div class="metric"><span>线索总数</span><strong>{{ overview.leadCount }}</strong></div>
     </div>
@@ -80,6 +84,10 @@ export default {
         averagePaidOrderAmountCent: 0,
         recent7PaidTenantCount: 0,
         recent7PaidTenantRate: 0,
+        recent7RenewalOrderCount: 0,
+        recent7RenewalAmountCent: 0,
+        recent7RenewalTenantCount: 0,
+        recent7RenewalOrderRate: 0,
         customerUsage: 0,
         leadCount: 0,
         revenueTrend: [],

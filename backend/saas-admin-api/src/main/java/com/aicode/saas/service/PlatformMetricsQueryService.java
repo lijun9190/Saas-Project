@@ -58,6 +58,7 @@ public class PlatformMetricsQueryService {
                 ? fallbackOrders : orderMetricRows(orders);
         long leadCount = countAllLeads(fallbackLeadCount);
         long recent7PaidTenantCount = recent7PaidTenantCount(orderRows);
+        Map<String, Object> renewalMetrics = recent7RenewalMetrics(orderRows);
         return row(
                 "tenantCount", tenantRows.size(),
                 "activeTenantCount", countTenantsByStatus(tenantRows, "active"),
@@ -73,6 +74,10 @@ public class PlatformMetricsQueryService {
                 "averagePaidOrderAmountCent", averagePaidOrderAmountCent(orderRows),
                 "recent7PaidTenantCount", recent7PaidTenantCount,
                 "recent7PaidTenantRate", ratePercent(recent7PaidTenantCount, tenantRows.size()),
+                "recent7RenewalOrderCount", renewalMetrics.get("orderCount"),
+                "recent7RenewalAmountCent", renewalMetrics.get("amountCent"),
+                "recent7RenewalTenantCount", renewalMetrics.get("tenantCount"),
+                "recent7RenewalOrderRate", renewalMetrics.get("orderRate"),
                 "customerUsage", sumCustomerUsage(tenantRows),
                 "leadCount", leadCount,
                 "revenueByChannel", revenueByDimension(orderRows, "channel"),
@@ -140,6 +145,7 @@ public class PlatformMetricsQueryService {
             rows.add(row(
                     "tenantId", order.getTenantId(),
                     "status", order.getStatus(),
+                    "orderType", order.getOrderType(),
                     "channel", order.getChannel(),
                     "planCode", order.getPlanCode(),
                     "amountCent", order.getAmountCent(),
@@ -313,6 +319,43 @@ public class PlatformMetricsQueryService {
             tenantIds.add(tenantId);
         }
         return tenantIds.size();
+    }
+
+    /**
+     * 统计最近 7 天续费转化指标，只纳入 paid 且 orderType=renewal 的真实收入订单，时间按 paidAt 优先、createdAt 兜底。
+     */
+    private Map<String, Object> recent7RenewalMetrics(List<Map<String, Object>> orders) {
+        LocalDate today = LocalDate.now();
+        LocalDate startDate = today.minusDays(6);
+        long recentPaidOrderCount = 0L;
+        long renewalOrderCount = 0L;
+        long renewalAmountCent = 0L;
+        Set<Long> renewalTenantIds = new HashSet<>();
+        for (Map<String, Object> order : orders) {
+            if (!"paid".equals(order.get("status"))) {
+                continue;
+            }
+            LocalDate orderDate = orderDate(order);
+            if (orderDate == null || orderDate.isBefore(startDate) || orderDate.isAfter(today)) {
+                continue;
+            }
+            recentPaidOrderCount += 1;
+            if (!"renewal".equals(order.get("orderType"))) {
+                continue;
+            }
+            renewalOrderCount += 1;
+            renewalAmountCent += safeLong(order.get("amountCent"));
+            Long tenantId = safeNullableLong(order.get("tenantId"));
+            if (tenantId != null) {
+                renewalTenantIds.add(tenantId);
+            }
+        }
+        return row(
+                "orderCount", renewalOrderCount,
+                "amountCent", renewalAmountCent,
+                "tenantCount", (long) renewalTenantIds.size(),
+                "orderRate", ratePercent(renewalOrderCount, recentPaidOrderCount)
+        );
     }
 
     /**
