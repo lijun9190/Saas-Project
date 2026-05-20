@@ -2246,7 +2246,7 @@ public class SaasConsoleQueryService {
         if (remainingDays == null) {
             return "unknown";
         }
-        if (remainingDays == 0L && subscription.getExpiresAt().toLocalDate().isBefore(LocalDate.now())) {
+        if (subscription.getExpiresAt().isBefore(LocalDateTime.now())) {
             return "expired";
         }
         if (remainingDays <= 7L) {

@@ -1077,6 +1077,22 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证当天稍早已过期的订阅也会标记为 expired，避免运营在到期当天误判为即将到期。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldMarkTenantSubscriptionExpiryAsExpiredWhenExpiresEarlierToday() {
+        SaasConsoleQueryService service = platformTenantDetailServiceWithSubscription(
+                subscriptionWithExpiresAt(LocalDateTime.now().minusMinutes(10)));
+
+        Map<String, Object> detail = service.platformTenantDetail(88L);
+
+        Map<String, Object> subscription = (Map<String, Object>) detail.get("subscription");
+        assertEquals("expired", subscription.get("expiryStatus"));
+        assertEquals(0L, subscription.get("remainingDays"));
+    }
+
+    /**
      * 验证平台租户详情对无到期时间的历史订阅返回 unknown，提示运营该记录仍需迁移或人工核对。
      */
     @Test

@@ -498,13 +498,17 @@
 - 已执行后端单测 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldFilterLoginLogsBySafeKeywordWithoutSensitiveFields" test`，1 个测试通过。
 - 已执行后端相关测试 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest,SaasApiSecurityTest" test`，217 个测试通过，0 失败。
 - 已执行前端轻量测试 `node web-admin\tests\platformLoginLogsFilter.test.js`，3 个测试通过。
-- 已按 TDD 先补后端服务测试并观察失败：新增 4 个订阅到期边界用例先因 `expiryStatus` 缺失失败，随后实现派生字段后转绿。
+- 已按 TDD 先补后端服务测试并观察失败：新增订阅到期边界用例先因 `expiryStatus` 缺失失败；主线程继续补充“当天稍早已过期”用例，先观察到 `expiringSoon` 误判，再修复为 `expired`。
 - 已补平台租户详情接口测试，确认 `/api/platform/tenants/{tenantId}` 响应包含 `expiryStatus` 和 `remainingDays`。
 - 已补前端轻量测试并观察失败：平台租户详情页面先因缺少“订阅到期状态”展示失败，随后补充展示后转绿。
 - 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest,SaasApiSecurityTest" test`，220 个测试通过。
 - 已执行 `node web-admin\tests\platformTenantStatusHistory.test.js`，6 个测试通过。
 - 已执行 `npm install` 安装前端锁文件依赖，`node_modules` 未进入 Git 变更。
 - 已执行 `npm run build`，前端生产构建通过；Vue CLI 仍提示 vendor 包体积超过建议阈值，未影响构建结果。
-- 本轮合并后仍需由主线程重新执行完整后端测试、前端轻量测试和前端构建，最终验证结果以主线程为准。
+- 主线程已重新执行完整后端测试 `mvn -f backend\pom.xml -pl saas-admin-api test`，294 个测试通过，0 失败。
+- 主线程已重新执行前端轻量测试 `node web-admin\tests\platformDashboard.test.js`，4 个测试通过。
+- 主线程已重新执行前端轻量测试 `node web-admin\tests\platformLoginLogsFilter.test.js`，3 个测试通过。
+- 主线程已重新执行前端轻量测试 `node web-admin\tests\platformTenantStatusHistory.test.js`，6 个测试通过。
+- 主线程已重新执行前端生产构建 `npm run build`，构建通过；Vue CLI 仍提示 vendor 包体积超过建议阈值，未影响构建结果。
 - 本轮未执行 `DROP DATABASE`、`DROP TABLE`、`TRUNCATE` 或任何真实数据库清空操作；未启动或重启后端、前端服务。
 - 本轮未做真实 MySQL 联调，仍待用户提供真实数据库环境验证平台概览租户状态占比统计、登录日志关键字筛选查询性能、历史空 `expires_at` 数据和订阅到期展示。
