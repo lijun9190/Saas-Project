@@ -87,8 +87,22 @@ public class PlatformConsoleController {
      * 查询平台租户状态变更历史，数据来自平台审计日志并沿用平台后台访问控制。
      */
     @GetMapping("/tenants/{tenantId}/status-history")
-    public ApiResponse<List<Map<String, Object>>> tenantStatusHistory(@PathVariable Long tenantId) {
-        return ApiResponse.success(queryService.platformTenantStatusHistory(tenantId));
+    public ApiResponse<List<Map<String, Object>>> tenantStatusHistory(@PathVariable Long tenantId,
+                                                                      @RequestParam(required = false) String status,
+                                                                      @RequestParam(required = false) String startTime,
+                                                                      @RequestParam(required = false) String endTime) {
+        return ApiResponse.success(queryService.platformTenantStatusHistory(tenantId, status, startTime, endTime));
+    }
+
+    /**
+     * 导出平台租户状态变更历史，复用列表筛选参数并返回 CSV 文本给前端下载。
+     */
+    @GetMapping("/tenants/{tenantId}/status-history/export")
+    public ApiResponse<Map<String, Object>> exportTenantStatusHistory(@PathVariable Long tenantId,
+                                                                      @RequestParam(required = false) String status,
+                                                                      @RequestParam(required = false) String startTime,
+                                                                      @RequestParam(required = false) String endTime) {
+        return ApiResponse.success(queryService.exportPlatformTenantStatusHistory(tenantId, status, startTime, endTime));
     }
 
     /**

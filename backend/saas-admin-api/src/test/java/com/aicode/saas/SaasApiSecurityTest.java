@@ -1052,6 +1052,34 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台租户状态历史导出接口返回 CSV 内容、文件名和导出数量，并沿用同样筛选参数。
+     */
+    @Test
+    void shouldExportPlatformTenantStatusHistory() throws Exception {
+        String token = login("platform-admin@example.com");
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "真实企业"));
+        AuditLog log = new AuditLog(301L, null, 2L, "tenant.status_changed",
+                "平台租户 88 状态更新为 inactive，原因=欠费停用");
+        ReflectionTestUtils.setField(log, "createdAt", LocalDateTime.of(2026, 5, 20, 10, 0));
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(log));
+        when(userAccountMapper.selectById(2L)).thenReturn(new UserAccount(2L, "平台管理员",
+                "platform-admin@example.com", "[REDACTED]"));
+
+        mockMvc.perform(get("/api/platform/tenants/88/status-history/export")
+                        .param("status", "inactive")
+                        .param("startTime", "2026-05-20T00:00:00")
+                        .param("endTime", "2026-05-20T23:59:59")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.filename").value("platform-tenant-88-status-history.csv"))
+                .andExpect(jsonPath("$.data.count").value(1))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("时间,动作,详情,操作者")))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("tenant.status_changed")))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("平台租户 88 状态更新为 inactive，原因=欠费停用")))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("平台管理员")));
+    }
+
+    /**
      * 验证平台账号可创建真实平台用户，并写入平台用户创建审计日志。
      */
     @Test
