@@ -330,6 +330,19 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台账号不能进入租户后台接口，避免平台 Token 绕过租户角色边界触发租户上下文异常。
+     */
+    @Test
+    void shouldRejectPlatformUserFromTenantApi() throws Exception {
+        String token = jwtTokenService.createToken(new LoginUser(2L, null,
+                "platform-admin@example.com", "platform", "platform_admin"));
+
+        mockMvc.perform(get("/api/tenant/current")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+    }
+
+    /**
      * 验证登录后当前租户摘要查询真实表异常时回落演示数据，避免数据库连接失败导致 500。
      */
     @Test
