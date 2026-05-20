@@ -7,7 +7,7 @@
 
 当前阶段：准商业 SaaS 基础系统雏形
 
-整体完成度：约 89%
+整体完成度：约 90%
 
 总体判断：
 
@@ -279,7 +279,7 @@
 
 ## 6. 套餐权益
 
-当前进度：67%
+当前进度：70%
 
 已完成：
 
@@ -312,7 +312,7 @@
 
 ## 7. 订单订阅
 
-当前进度：73%
+当前进度：75%
 
 已完成：
 
@@ -357,7 +357,7 @@
 
 ## 8. 运营后台与审计日志
 
-当前进度：96%
+当前进度：97%
 
 已完成：
 
@@ -430,14 +430,14 @@
 - 登录日志尚未支持地理位置，设备指纹仍是基础摘要策略，异常统计还需继续扩展更多策略维度。
 - 平台运营账号管理已具备操作历史聚合、按动作/时间筛选和导出能力，仍缺少详情页联动和更细账号安全策略。
 - 平台租户状态历史已具备筛选和导出能力，但尚未做真实 MySQL 场景下的审计详情前缀查询性能与历史数据兼容验证。
-- 平台订阅到期状态已在详情页可见，但尚未形成到期租户列表筛选、批量提醒和运营处置队列。
+- 平台订阅到期状态已形成列表筛选、导出、单租户提醒和批量提醒基础运营队列，仍缺少提醒效果回收和自动降级任务。
 
 下一步：
 
 - 增加平台操作审计服务或切面，继续覆盖跨租户读取、订单处置和 RBAC 变更。
 - 补充登录日志地理位置、设备指纹策略优化和更细化的异常统计能力。
 - 继续扩展独立运营统计查询服务，补齐留存、续费转化等更多时间维度统计、平台账号详情页联动和更多跨租户操作审计覆盖。
-- 增加订阅到期租户筛选、提醒记录和运营处置入口，把详情可见性升级为可运营队列。
+- 扩展订阅到期批量提醒效果回收、运营统计联动和自动降级任务。
 
 ## 验证与服务状态
 
@@ -450,7 +450,7 @@
 
 ## 本轮迭代总结：多 agent 并行推进运营安全与订阅运营
 
-当前整体完成度：约 89%
+当前整体完成度：约 90%
 
 1. 用户账号：81%
    - 本轮增强平台登录日志异常统计，列表行新增同脱敏账号失败次数和同设备指纹失败次数。
@@ -507,6 +507,8 @@
 - 已按 TDD 先执行 `node web-admin\tests\platformDashboard.test.js` 和 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldAggregatePlatformOverviewRevenueAndUsageFromMappers+shouldAggregateFallbackOrdersByChannelAndPlan" test` 确认 RED。
 - 已执行 `node web-admin\tests\platformDashboard.test.js`，5 个测试通过。
 - 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldAggregatePlatformOverviewRevenueAndUsageFromMappers+shouldAggregateFallbackOrdersByChannelAndPlan" test`，2 个测试通过。
-- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest,SaasApiSecurityTest" test`，230 个测试通过，0 失败。
-- 各 agent worktree 首次执行前端构建时因未安装依赖缺少 `vue-cli-service` 失败；执行 `npm install` 后重跑 `npm run build` 成功，构建仅保留 webpack 产物体积警告。
+- 主线程合并后已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest,SaasApiSecurityTest" test`，231 个测试通过，0 失败。
+- 主线程合并后已执行 `node web-admin\tests\platformDashboard.test.js`，5 个测试通过。
+- 主线程合并后已执行 `node web-admin\tests\platformSubscriptionExpiries.test.js`，5 个测试通过。
+- 主线程合并后已执行 `npm run build`，构建通过，仍有 webpack 产物体积警告。
 - 本轮未启动前后端服务，未做真实 MySQL 联调。
