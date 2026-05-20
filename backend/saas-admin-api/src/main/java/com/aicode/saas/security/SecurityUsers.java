@@ -158,6 +158,20 @@ public class SecurityUsers {
     }
 
     /**
+     * 记录服务端退出登录事件；本轮不维护 JWT 黑名单，只写入可审计的退出行为。
+     */
+    public void logout(LoginUser loginUser, String ip, String userAgent) {
+        if (loginUser == null) {
+            return;
+        }
+        if ("platform".equals(loginUser.getUserType())) {
+            writePlatformLogoutAudit(loginUser.getUserId(), ip, userAgent);
+            return;
+        }
+        writeTenantLogoutAudit(loginUser.getTenantId(), loginUser.getUserId(), ip, userAgent);
+    }
+
+    /**
      * 优先从 sys_user 和 tenant_member 表解析登录身份，逐步替代演示内存账号。
      */
     private SecurityUserRecord loginWithPersistedUser(String email, String password, String ip, String userAgent) {
@@ -280,6 +294,42 @@ public class SecurityUsers {
         } catch (RuntimeException ex) {
             // 平台审计能力异常时不能阻断运营登录，告警中不包含密码、Token 或其他敏感凭证。
             log.warn("平台登录审计写入失败，已降级为仅登录成功返回: userId={}, errorType={}, message={}",
+                    userId, ex.getClass().getSimpleName(), ex.getMessage());
+        }
+    }
+
+    /**
+     * 记录租户用户退出登录事件，详情只保留来源元数据，不写入凭证内容。
+     */
+    private void writeTenantLogoutAudit(Long tenantId, Long userId, String ip, String userAgent) {
+        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
+        if (auditLogMapper == null) {
+            return;
+        }
+        try {
+            auditLogMapper.insert(new AuditLog(null, tenantId, userId, "auth.logout",
+                    "用户退出登录" + requestSourceDetail(ip, userAgent)));
+        } catch (RuntimeException ex) {
+            // 退出审计异常不应阻塞前端清理本地会话，告警中不包含任何认证凭证。
+            log.warn("租户退出审计写入失败，已允许客户端继续清理会话: tenantId={}, userId={}, errorType={}, message={}",
+                    tenantId, userId, ex.getClass().getSimpleName(), ex.getMessage());
+        }
+    }
+
+    /**
+     * 记录平台账号退出登录事件，平台后台没有租户边界但必须保留操作者审计。
+     */
+    private void writePlatformLogoutAudit(Long userId, String ip, String userAgent) {
+        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
+        if (auditLogMapper == null) {
+            return;
+        }
+        try {
+            auditLogMapper.insert(new AuditLog(null, null, userId, "auth.platform_logout",
+                    "平台账号退出登录" + requestSourceDetail(ip, userAgent)));
+        } catch (RuntimeException ex) {
+            // 平台退出审计异常只降级告警，避免审计系统故障导致用户无法退出前端会话。
+            log.warn("平台退出审计写入失败，已允许客户端继续清理会话: userId={}, errorType={}, message={}",
                     userId, ex.getClass().getSimpleName(), ex.getMessage());
         }
     }
