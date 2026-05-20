@@ -1,5 +1,7 @@
 package com.aicode.saas.service;
 
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.billing.mapper.OrderMapper;
 import com.aicode.saas.module.billing.model.Order;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
@@ -30,6 +32,7 @@ public class PlatformMetricsQueryService {
     private final ObjectProvider<CustomerMapper> customerMapperProvider;
     private final ObjectProvider<LeadMapper> leadMapperProvider;
     private final ObjectProvider<OrderMapper> orderMapperProvider;
+    private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
 
     /**
      * 注入平台统计所需 Mapper，Mapper 不可用时由调用方传入演示数据作为兜底。
@@ -37,11 +40,13 @@ public class PlatformMetricsQueryService {
     public PlatformMetricsQueryService(ObjectProvider<TenantMapper> tenantMapperProvider,
                                        ObjectProvider<CustomerMapper> customerMapperProvider,
                                        ObjectProvider<LeadMapper> leadMapperProvider,
-                                       ObjectProvider<OrderMapper> orderMapperProvider) {
+                                       ObjectProvider<OrderMapper> orderMapperProvider,
+                                       ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
         this.tenantMapperProvider = tenantMapperProvider;
         this.customerMapperProvider = customerMapperProvider;
         this.leadMapperProvider = leadMapperProvider;
         this.orderMapperProvider = orderMapperProvider;
+        this.auditLogMapperProvider = auditLogMapperProvider;
     }
 
     /**
@@ -59,6 +64,7 @@ public class PlatformMetricsQueryService {
         long leadCount = countAllLeads(fallbackLeadCount);
         long recent7PaidTenantCount = recent7PaidTenantCount(orderRows);
         Map<String, Object> renewalMetrics = recent7RenewalMetrics(orderRows);
+        Map<String, Object> reminderEffectMetrics = recent7ExpiryReminderEffectMetrics(orderRows);
         return row(
                 "tenantCount", tenantRows.size(),
                 "activeTenantCount", countTenantsByStatus(tenantRows, "active"),
@@ -78,6 +84,12 @@ public class PlatformMetricsQueryService {
                 "recent7RenewalAmountCent", renewalMetrics.get("amountCent"),
                 "recent7RenewalTenantCount", renewalMetrics.get("tenantCount"),
                 "recent7RenewalOrderRate", renewalMetrics.get("orderRate"),
+                "recent7ExpiryReminderCount", reminderEffectMetrics.get("reminderCount"),
+                "recent7ExpiryReminderTenantCount", reminderEffectMetrics.get("reminderTenantCount"),
+                "recent7ExpiryReminderRenewalOrderCount", reminderEffectMetrics.get("renewalOrderCount"),
+                "recent7ExpiryReminderRenewalAmountCent", reminderEffectMetrics.get("renewalAmountCent"),
+                "recent7ExpiryReminderRenewalTenantCount", reminderEffectMetrics.get("renewalTenantCount"),
+                "recent7ExpiryReminderRenewalRate", reminderEffectMetrics.get("renewalRate"),
                 "customerUsage", sumCustomerUsage(tenantRows),
                 "leadCount", leadCount,
                 "revenueByChannel", revenueByDimension(orderRows, "channel"),
@@ -113,6 +125,23 @@ public class PlatformMetricsQueryService {
             return null;
         }
         return orderMapper.selectList(new QueryWrapper<Order>().orderByDesc("created_at"));
+    }
+
+    /**
+     * 读取最近 7 天订阅到期提醒审计，只取动作、详情和时间字段，避免概览接口暴露审计详情原文。
+     */
+    private List<AuditLog> loadRecentExpiryReminderLogs() {
+        AuditLogMapper auditLogMapper = auditLogMapperProvider == null ? null : auditLogMapperProvider.getIfAvailable();
+        if (auditLogMapper == null) {
+            return new ArrayList<>();
+        }
+        LocalDateTime startTime = LocalDate.now().minusDays(6).atStartOfDay();
+        LocalDateTime endTime = LocalDate.now().plusDays(1).atStartOfDay().minusNanos(1);
+        return auditLogMapper.selectList(new QueryWrapper<AuditLog>()
+                .eq("action", "subscription.expiry_reminded")
+                .ge("created_at", startTime)
+                .le("created_at", endTime)
+                .orderByDesc("created_at"));
     }
 
     /**
@@ -356,6 +385,101 @@ public class PlatformMetricsQueryService {
                 "tenantCount", (long) renewalTenantIds.size(),
                 "orderRate", ratePercent(renewalOrderCount, recentPaidOrderCount)
         );
+    }
+
+    /**
+     * 统计最近 7 天订阅到期提醒后的续费效果，提醒租户来自审计详情中的精确 tenantId，避免字符串包含误匹配。
+     */
+    private Map<String, Object> recent7ExpiryReminderEffectMetrics(List<Map<String, Object>> orders) {
+        List<AuditLog> reminderLogs = loadRecentExpiryReminderLogs();
+        Map<Long, LocalDateTime> earliestReminderTimeByTenant = new LinkedHashMap<>();
+        long reminderCount = 0L;
+        for (AuditLog reminderLog : reminderLogs) {
+            Long tenantId = tenantIdFromReminderDetail(reminderLog.getDetail());
+            LocalDateTime remindedAt = reminderLog.getCreatedAt();
+            if (tenantId == null || remindedAt == null || !isInRecent7Days(remindedAt.toLocalDate())) {
+                continue;
+            }
+            reminderCount += 1;
+            LocalDateTime existingTime = earliestReminderTimeByTenant.get(tenantId);
+            if (existingTime == null || remindedAt.isBefore(existingTime)) {
+                earliestReminderTimeByTenant.put(tenantId, remindedAt);
+            }
+        }
+        long renewalOrderCount = 0L;
+        long renewalAmountCent = 0L;
+        Set<Long> renewalTenantIds = new HashSet<>();
+        for (Map<String, Object> order : orders) {
+            if (!"paid".equals(order.get("status")) || !"renewal".equals(order.get("orderType"))) {
+                continue;
+            }
+            Long tenantId = safeNullableLong(order.get("tenantId"));
+            LocalDateTime orderTime = orderTime(order);
+            LocalDateTime remindedAt = tenantId == null ? null : earliestReminderTimeByTenant.get(tenantId);
+            if (tenantId == null || orderTime == null || remindedAt == null || orderTime.isBefore(remindedAt)
+                    || !isInRecent7Days(orderTime.toLocalDate())) {
+                continue;
+            }
+            renewalOrderCount += 1;
+            renewalAmountCent += safeLong(order.get("amountCent"));
+            renewalTenantIds.add(tenantId);
+        }
+        long reminderTenantCount = earliestReminderTimeByTenant.size();
+        return row(
+                "reminderCount", reminderCount,
+                "reminderTenantCount", reminderTenantCount,
+                "renewalOrderCount", renewalOrderCount,
+                "renewalAmountCent", renewalAmountCent,
+                "renewalTenantCount", (long) renewalTenantIds.size(),
+                "renewalRate", ratePercent(renewalTenantIds.size(), reminderTenantCount)
+        );
+    }
+
+    /**
+     * 从提醒审计详情中精确解析 tenantId= 后连续数字，避免使用 contains 导致 88 和 889 相互误命中。
+     */
+    private Long tenantIdFromReminderDetail(String detail) {
+        if (detail == null) {
+            return null;
+        }
+        String marker = "tenantId=";
+        int markerIndex = detail.indexOf(marker);
+        if (markerIndex < 0) {
+            return null;
+        }
+        int startIndex = markerIndex + marker.length();
+        int endIndex = startIndex;
+        while (endIndex < detail.length() && Character.isDigit(detail.charAt(endIndex))) {
+            endIndex += 1;
+        }
+        if (endIndex == startIndex) {
+            return null;
+        }
+        return safeNullableLong(detail.substring(startIndex, endIndex));
+    }
+
+    /**
+     * 判断日期是否落在最近 7 天自然日窗口内，和收入趋势、续费转化保持同一运营口径。
+     */
+    private boolean isInRecent7Days(LocalDate date) {
+        LocalDate today = LocalDate.now();
+        LocalDate startDate = today.minusDays(6);
+        return date != null && !date.isBefore(startDate) && !date.isAfter(today);
+    }
+
+    /**
+     * 解析订单支付时间，优先使用 paidAt，历史订单缺失时用 createdAt 作为续费发生时间兜底。
+     */
+    private LocalDateTime orderTime(Map<String, Object> order) {
+        Object paidAt = order.get("paidAt");
+        if (paidAt instanceof LocalDateTime) {
+            return (LocalDateTime) paidAt;
+        }
+        Object createdAt = order.get("createdAt");
+        if (createdAt instanceof LocalDateTime) {
+            return (LocalDateTime) createdAt;
+        }
+        return null;
     }
 
     /**

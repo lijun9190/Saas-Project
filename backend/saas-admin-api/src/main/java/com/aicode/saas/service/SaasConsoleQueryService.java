@@ -2851,7 +2851,7 @@ public class SaasConsoleQueryService {
         if (metricsQueryService == null) {
             // 单元测试直接 new 控制台服务时没有 Spring 注入，这里按同一组 Mapper 构造统计服务保持测试路径一致。
             metricsQueryService = new PlatformMetricsQueryService(tenantMapperProvider, customerMapperProvider,
-                    leadMapperProvider, orderMapperProvider);
+                    leadMapperProvider, orderMapperProvider, auditLogMapperProvider);
         }
         // 统计服务负责真实 Mapper 单次查询；这里仅提供演示兜底，避免重复查询消耗测试桩或放大数据库开销。
         List<Map<String, Object>> fallbackTenants = new ArrayList<>(demoTenants);

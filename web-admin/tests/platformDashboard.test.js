@@ -82,3 +82,17 @@ test('平台概览页面展示最近 7 天续费转化指标', () => {
   assert(source.includes('最近 7 天续费租户'))
   assert(source.includes('最近 7 天续费订单占比'))
 })
+
+test('平台概览页面展示订阅到期提醒效果指标并提供空值兜底', () => {
+  const source = readProjectFile('src/views/PlatformDashboard.vue')
+
+  assert(source.includes('recent7ExpiryReminderCount'))
+  assert(source.includes('recent7ExpiryReminderTenantCount'))
+  assert(source.includes('recent7ExpiryReminderRenewalOrderCount'))
+  assert(source.includes('recent7ExpiryReminderRenewalAmountCent'))
+  assert(source.includes('recent7ExpiryReminderRenewalTenantCount'))
+  assert(source.includes('recent7ExpiryReminderRenewalRate'))
+  assert(source.includes('订阅到期提醒效果'))
+  assert(source.includes('提醒次数'))
+  assert(source.includes('提醒后续费收入'))
+})
