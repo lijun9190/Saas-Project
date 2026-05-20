@@ -3511,12 +3511,12 @@ public class SaasConsoleQueryService {
             }
             List<LoginLog> persistedLogs = loginLogMapper.selectList(query);
             if (persistedLogs != null && !persistedLogs.isEmpty()) {
-                Map<String, Integer> ipFailureCounts = loginIpFailureCounts(persistedLogs);
+                LoginFailureFrequency currentFailureFrequency = LoginFailureFrequency.from(persistedLogs);
                 LoginFailureFrequency recent24HourFailureFrequency = recentLoginFailureFrequency(normalizedEndTime, 24);
                 LoginFailureFrequency sevenDayFailureFrequency = recentLoginFailureFrequency(normalizedEndTime, 24 * 7);
                 List<Map<String, Object>> rows = new ArrayList<>();
                 for (LoginLog loginLog : persistedLogs) {
-                    rows.add(loginLogRow(loginLog, ipFailureCounts.getOrDefault(loginLog.getIpAddress(), 0),
+                    rows.add(loginLogRow(loginLog, currentFailureFrequency,
                             recent24HourFailureFrequency, sevenDayFailureFrequency));
                 }
                 return rows;
@@ -3645,13 +3645,18 @@ public class SaasConsoleQueryService {
     /**
      * 将登录日志转换为平台展示字段，并补齐企业和用户名称方便运营排查。
      */
-    private Map<String, Object> loginLogRow(LoginLog loginLog, int ipFailureCount,
+    private Map<String, Object> loginLogRow(LoginLog loginLog, LoginFailureFrequency currentFailureFrequency,
                                             LoginFailureFrequency recent24HourFailureFrequency,
                                             LoginFailureFrequency sevenDayFailureFrequency) {
+        int ipFailureCount = currentFailureFrequency.ipFailureCount(loginLog.getIpAddress());
+        int accountFailureCount = currentFailureFrequency.accountFailureCount(loginLog.getLoginAccount());
+        int deviceFailureCount = currentFailureFrequency.deviceFailureCount(loginLog.getDeviceFingerprint());
         int recent24HourIpFailureCount = recent24HourFailureFrequency.ipFailureCount(loginLog.getIpAddress());
         int recent24HourAccountFailureCount = recent24HourFailureFrequency.accountFailureCount(loginLog.getLoginAccount());
+        int recent24HourDeviceFailureCount = recent24HourFailureFrequency.deviceFailureCount(loginLog.getDeviceFingerprint());
         int sevenDayIpFailureCount = sevenDayFailureFrequency.ipFailureCount(loginLog.getIpAddress());
         int sevenDayAccountFailureCount = sevenDayFailureFrequency.accountFailureCount(loginLog.getLoginAccount());
+        int sevenDayDeviceFailureCount = sevenDayFailureFrequency.deviceFailureCount(loginLog.getDeviceFingerprint());
         return row(
                 "id", loginLog.getId(),
                 "tenantId", loginLog.getTenantId(),
@@ -3663,31 +3668,25 @@ public class SaasConsoleQueryService {
                 "loginResult", loginLog.getLoginResult(),
                 "failureReason", loginLog.getFailureReason(),
                 "riskLevel", loginRiskLevel(loginLog, ipFailureCount, recent24HourIpFailureCount,
-                        recent24HourAccountFailureCount, sevenDayIpFailureCount, sevenDayAccountFailureCount),
+                        accountFailureCount, recent24HourAccountFailureCount, sevenDayAccountFailureCount,
+                        deviceFailureCount, recent24HourDeviceFailureCount, sevenDayDeviceFailureCount,
+                        sevenDayIpFailureCount),
                 "riskLabel", loginRiskLabel(loginLog, ipFailureCount, recent24HourIpFailureCount,
-                        recent24HourAccountFailureCount, sevenDayIpFailureCount, sevenDayAccountFailureCount),
+                        accountFailureCount, recent24HourAccountFailureCount, sevenDayAccountFailureCount,
+                        deviceFailureCount, recent24HourDeviceFailureCount, sevenDayDeviceFailureCount,
+                        sevenDayIpFailureCount),
                 "riskReason", loginRiskReason(loginLog, ipFailureCount, recent24HourIpFailureCount,
-                        recent24HourAccountFailureCount, sevenDayIpFailureCount, sevenDayAccountFailureCount),
+                        accountFailureCount, recent24HourAccountFailureCount, sevenDayAccountFailureCount,
+                        deviceFailureCount, recent24HourDeviceFailureCount, sevenDayDeviceFailureCount,
+                        sevenDayIpFailureCount),
                 "ipFailureCount", Math.max(Math.max(ipFailureCount, recent24HourIpFailureCount), sevenDayIpFailureCount),
+                "accountFailureCount", Math.max(Math.max(accountFailureCount, recent24HourAccountFailureCount), sevenDayAccountFailureCount),
+                "deviceFailureCount", Math.max(Math.max(deviceFailureCount, recent24HourDeviceFailureCount), sevenDayDeviceFailureCount),
                 "ipAddress", loginLog.getIpAddress(),
                 "userAgent", loginLog.getUserAgent(),
                 "deviceFingerprint", loginLog.getDeviceFingerprint(),
                 "createdAt", loginLog.getCreatedAt()
         );
-    }
-
-    /**
-     * 统计当前查询窗口内同一 IP 的失败次数，作为轻量异常频率识别依据。
-     */
-    private Map<String, Integer> loginIpFailureCounts(List<LoginLog> loginLogs) {
-        Map<String, Integer> counts = new LinkedHashMap<>();
-        for (LoginLog loginLog : loginLogs) {
-            if (!"failed".equals(loginLog.getLoginResult()) || optionalString(loginLog.getIpAddress()) == null) {
-                continue;
-            }
-            counts.put(loginLog.getIpAddress(), counts.getOrDefault(loginLog.getIpAddress(), 0) + 1);
-        }
-        return counts;
     }
 
     /**
@@ -3710,14 +3709,20 @@ public class SaasConsoleQueryService {
      * 计算登录日志风险等级，先用登录结果和账号类型给运营后台提供可排序的排查优先级。
      */
     private String loginRiskLevel(LoginLog loginLog, int ipFailureCount, int recent24HourIpFailureCount,
-                                  int recent24HourAccountFailureCount, int sevenDayIpFailureCount,
-                                  int sevenDayAccountFailureCount) {
+                                  int accountFailureCount, int recent24HourAccountFailureCount,
+                                  int sevenDayAccountFailureCount, int deviceFailureCount,
+                                  int recent24HourDeviceFailureCount, int sevenDayDeviceFailureCount,
+                                  int sevenDayIpFailureCount) {
         if ("failed".equals(loginLog.getLoginResult())
                 && (ipFailureCount >= 3
+                || accountFailureCount >= 3
+                || deviceFailureCount >= 3
                 || recent24HourIpFailureCount >= 3
                 || recent24HourAccountFailureCount >= 3
+                || recent24HourDeviceFailureCount >= 3
                 || sevenDayIpFailureCount >= 3
-                || sevenDayAccountFailureCount >= 3)) {
+                || sevenDayAccountFailureCount >= 3
+                || sevenDayDeviceFailureCount >= 3)) {
             return "high";
         }
         if ("failed".equals(loginLog.getLoginResult()) && "unknown".equals(loginLog.getUserType())) {
@@ -3733,10 +3738,13 @@ public class SaasConsoleQueryService {
      * 将风险等级转换为平台运营可读标签，避免前端重复维护安全判断规则。
      */
     private String loginRiskLabel(LoginLog loginLog, int ipFailureCount, int recent24HourIpFailureCount,
-                                  int recent24HourAccountFailureCount, int sevenDayIpFailureCount,
-                                  int sevenDayAccountFailureCount) {
+                                  int accountFailureCount, int recent24HourAccountFailureCount,
+                                  int sevenDayAccountFailureCount, int deviceFailureCount,
+                                  int recent24HourDeviceFailureCount, int sevenDayDeviceFailureCount,
+                                  int sevenDayIpFailureCount) {
         String riskLevel = loginRiskLevel(loginLog, ipFailureCount, recent24HourIpFailureCount,
-                recent24HourAccountFailureCount, sevenDayIpFailureCount, sevenDayAccountFailureCount);
+                accountFailureCount, recent24HourAccountFailureCount, sevenDayAccountFailureCount,
+                deviceFailureCount, recent24HourDeviceFailureCount, sevenDayDeviceFailureCount, sevenDayIpFailureCount);
         if ("high".equals(riskLevel)) {
             return "高风险";
         }
@@ -3750,19 +3758,33 @@ public class SaasConsoleQueryService {
      * 返回风险判断原因，帮助平台运营快速理解高风险标签来自未知账号还是异常频率。
      */
     private String loginRiskReason(LoginLog loginLog, int ipFailureCount, int recent24HourIpFailureCount,
-                                   int recent24HourAccountFailureCount, int sevenDayIpFailureCount,
-                                   int sevenDayAccountFailureCount) {
+                                   int accountFailureCount, int recent24HourAccountFailureCount,
+                                   int sevenDayAccountFailureCount, int deviceFailureCount,
+                                   int recent24HourDeviceFailureCount, int sevenDayDeviceFailureCount,
+                                   int sevenDayIpFailureCount) {
         if ("failed".equals(loginLog.getLoginResult()) && ipFailureCount >= 3) {
             return "同一 IP 失败 " + ipFailureCount + " 次";
         }
+        if ("failed".equals(loginLog.getLoginResult()) && deviceFailureCount >= 3) {
+            return "同一设备指纹失败 " + deviceFailureCount + " 次";
+        }
+        if ("failed".equals(loginLog.getLoginResult()) && accountFailureCount >= 3) {
+            return "同一脱敏账号失败 " + accountFailureCount + " 次";
+        }
         if ("failed".equals(loginLog.getLoginResult()) && recent24HourIpFailureCount >= 3) {
             return "同一 IP 24 小时高频失败 " + recent24HourIpFailureCount + " 次";
+        }
+        if ("failed".equals(loginLog.getLoginResult()) && recent24HourDeviceFailureCount >= 3) {
+            return "同一设备指纹 24 小时高频失败 " + recent24HourDeviceFailureCount + " 次";
         }
         if ("failed".equals(loginLog.getLoginResult()) && recent24HourAccountFailureCount >= 3) {
             return "同一脱敏账号 24 小时高频失败 " + recent24HourAccountFailureCount + " 次";
         }
         if ("failed".equals(loginLog.getLoginResult()) && sevenDayIpFailureCount >= 3) {
             return "同一 IP 7 天持续失败 " + sevenDayIpFailureCount + " 次";
+        }
+        if ("failed".equals(loginLog.getLoginResult()) && sevenDayDeviceFailureCount >= 3) {
+            return "同一设备指纹 7 天持续失败 " + sevenDayDeviceFailureCount + " 次";
         }
         if ("failed".equals(loginLog.getLoginResult()) && sevenDayAccountFailureCount >= 3) {
             return "同一脱敏账号 7 天持续失败 " + sevenDayAccountFailureCount + " 次";
@@ -3777,28 +3799,32 @@ public class SaasConsoleQueryService {
     }
 
     /**
-     * 登录失败频率统计结果，分别保存最近观察窗口内同 IP 和同脱敏账号的失败次数。
+     * 登录失败频率统计结果，分别保存观察窗口内同 IP、同脱敏账号和同设备指纹的失败次数。
      */
     private static class LoginFailureFrequency {
         private final Map<String, Integer> ipFailureCounts;
         private final Map<String, Integer> accountFailureCounts;
+        private final Map<String, Integer> deviceFailureCounts;
 
         /**
-         * 保存最近观察窗口内的失败次数索引，后续按当前行的 IP 和脱敏账号读取。
+         * 保存观察窗口内的失败次数索引，后续按当前行的 IP、脱敏账号和设备指纹读取。
          */
-        private LoginFailureFrequency(Map<String, Integer> ipFailureCounts, Map<String, Integer> accountFailureCounts) {
+        private LoginFailureFrequency(Map<String, Integer> ipFailureCounts, Map<String, Integer> accountFailureCounts,
+                                      Map<String, Integer> deviceFailureCounts) {
             this.ipFailureCounts = ipFailureCounts;
             this.accountFailureCounts = accountFailureCounts;
+            this.deviceFailureCounts = deviceFailureCounts;
         }
 
         /**
-         * 根据登录日志构建失败频率统计，只使用脱敏账号字段，避免引入原始账号隐私风险。
+         * 根据登录日志构建失败频率统计，只使用脱敏账号和不可逆设备短指纹，避免引入原始账号隐私风险。
          */
         private static LoginFailureFrequency from(List<LoginLog> loginLogs) {
             Map<String, Integer> ipCounts = new LinkedHashMap<>();
             Map<String, Integer> accountCounts = new LinkedHashMap<>();
+            Map<String, Integer> deviceCounts = new LinkedHashMap<>();
             if (loginLogs == null) {
-                return new LoginFailureFrequency(ipCounts, accountCounts);
+                return new LoginFailureFrequency(ipCounts, accountCounts, deviceCounts);
             }
             for (LoginLog loginLog : loginLogs) {
                 if (!"failed".equals(loginLog.getLoginResult())) {
@@ -3812,8 +3838,12 @@ public class SaasConsoleQueryService {
                 if (loginAccount != null) {
                     accountCounts.put(loginAccount, accountCounts.getOrDefault(loginAccount, 0) + 1);
                 }
+                String deviceFingerprint = normalizedKey(loginLog.getDeviceFingerprint());
+                if (deviceFingerprint != null) {
+                    deviceCounts.put(deviceFingerprint, deviceCounts.getOrDefault(deviceFingerprint, 0) + 1);
+                }
             }
-            return new LoginFailureFrequency(ipCounts, accountCounts);
+            return new LoginFailureFrequency(ipCounts, accountCounts, deviceCounts);
         }
 
         /**
@@ -3838,6 +3868,13 @@ public class SaasConsoleQueryService {
          */
         private int accountFailureCount(String loginAccount) {
             return accountFailureCounts.getOrDefault(normalizedKey(loginAccount), 0);
+        }
+
+        /**
+         * 返回指定设备指纹在观察窗口内的失败次数。
+         */
+        private int deviceFailureCount(String deviceFingerprint) {
+            return deviceFailureCounts.getOrDefault(normalizedKey(deviceFingerprint), 0);
         }
     }
 

@@ -2218,6 +2218,38 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台登录日志会按脱敏账号和设备指纹汇总当前窗口失败次数，便于运营识别同账号或同设备连续失败。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSummarizeAccountAndDeviceFailureCountsInCurrentWindow() {
+        LoginLogMapper loginLogMapper = mock(LoginLogMapper.class);
+        List<LoginLog> loginLogs = Arrays.asList(
+                new LoginLog(99L, 10L, "r***@example.com", "tenant", "failed",
+                        "账号或密码错误", "10.0.0.9", "Mozilla/5.0", "device-risk-0001"),
+                new LoginLog(99L, 10L, "r***@example.com", "tenant", "failed",
+                        "账号或密码错误", "10.0.0.10", "Mozilla/5.0", "device-risk-0001"),
+                new LoginLog(88L, 11L, "s***@example.com", "tenant", "failed",
+                        "账号或密码错误", "10.0.0.11", "Mozilla/5.0", "device-risk-0001")
+        );
+        when(loginLogMapper.selectList(any(QueryWrapper.class))).thenReturn(loginLogs, Arrays.asList(), Arrays.asList());
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "loginLogMapper", loginLogMapper);
+
+        List<Map<String, Object>> logs = service.loginLogs("failed", "tenant",
+                "2026-05-18 10:00:00", "2026-05-18 11:00:00");
+
+        assertEquals(3, logs.size());
+        assertEquals(2, logs.get(0).get("accountFailureCount"));
+        assertEquals(3, logs.get(0).get("deviceFailureCount"));
+        assertEquals("high", logs.get(0).get("riskLevel"));
+        assertEquals("同一设备指纹失败 3 次", logs.get(0).get("riskReason"));
+    }
+
+    /**
      * 验证平台登录日志在当前筛选窗口很窄时，仍会按最近固定观察窗口统计同 IP 失败频率。
      */
     @Test
