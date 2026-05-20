@@ -45,6 +45,11 @@ export function resetPlatformUserPassword(userId, data) {
   return request.patch(`/api/platform/users/${userId}/password`, data)
 }
 
+// 调整平台用户角色，后端负责校验平台角色范围并写入审计日志。
+export function updatePlatformUserRole(userId, data) {
+  return request.patch(`/api/platform/users/${userId}/role`, data)
+}
+
 // 批量更新平台用户状态。
 export function updatePlatformUsersStatus(data) {
   return request.patch('/api/platform/users/status', data)

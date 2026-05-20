@@ -65,6 +65,13 @@ public class UserAccount {
     }
 
     /**
+     * 变更用户角色，供平台后台维护运营账号角色时使用。
+     */
+    public void changeRole(String roleCode) {
+        this.roleCode = roleCode;
+    }
+
+    /**
      * 重置用户密码摘要，只接收已加密后的 BCrypt 结果，避免模型层接触明文密码。
      */
     public void resetPasswordHash(String passwordHash) {

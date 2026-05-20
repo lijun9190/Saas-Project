@@ -192,6 +192,16 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 平台变更运营账号角色，只允许在平台角色集合内调整。
+     */
+    @PatchMapping("/users/{userId}/role")
+    public ApiResponse<Map<String, Object>> updateUserRole(Authentication authentication,
+                                                           @PathVariable Long userId,
+                                                           @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.updatePlatformUserRole(CurrentUser.userId(authentication), userId, body));
+    }
+
+    /**
      * 批量启用或停用平台用户账号，平台运营可一次处理多个账号状态。
      */
     @PatchMapping("/users/status")

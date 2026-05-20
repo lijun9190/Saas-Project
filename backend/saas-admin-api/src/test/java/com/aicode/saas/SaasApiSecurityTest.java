@@ -1122,6 +1122,80 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台账号可变更平台用户角色，接口结果和审计日志都不暴露密码摘要。
+     */
+    @Test
+    void shouldUpdatePlatformUserRoleAndWriteAuditLog() throws Exception {
+        String token = login("platform-admin@example.com");
+        UserAccount account = new UserAccount(10L, "真实运营", "real-platform@example.com", "[REDACTED]");
+        account.changeIdentity("platform", "platform_operator");
+        when(userAccountMapper.selectById(10L)).thenReturn(account);
+
+        mockMvc.perform(patch("/api/platform/users/10/role")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"roleCode\":\"platform_admin\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.userId").value(10))
+                .andExpect(jsonPath("$.data.email").value("real-platform@example.com"))
+                .andExpect(jsonPath("$.data.userType").value("platform"))
+                .andExpect(jsonPath("$.data.roleCode").value("platform_admin"))
+                .andExpect(jsonPath("$.data.passwordHash").doesNotExist());
+
+        verify(userAccountMapper).updateById(account);
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertNull(auditLog.getTenantId());
+        Assertions.assertEquals(2L, auditLog.getActorUserId());
+        Assertions.assertEquals("user.role_changed", auditLog.getAction());
+        Assertions.assertEquals("平台用户 10 角色由 platform_operator 更新为 platform_admin", auditLog.getDetail());
+        Assertions.assertFalse(auditLog.getDetail().toLowerCase().contains("password"));
+        Assertions.assertFalse(auditLog.getDetail().toLowerCase().contains("token"));
+        Assertions.assertFalse(auditLog.getDetail().contains(account.getPasswordHash()));
+    }
+
+    /**
+     * 验证平台用户角色接口拒绝租户角色，避免平台账号被写入 tenant/member/admin/owner 等角色。
+     */
+    @Test
+    void shouldRejectTenantRoleWhenUpdatingPlatformUserRole() throws Exception {
+        String token = login("platform-admin@example.com");
+
+        mockMvc.perform(patch("/api/platform/users/10/role")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"roleCode\":\"owner\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("平台角色无效"));
+
+        verify(userAccountMapper, never()).updateById(any(UserAccount.class));
+    }
+
+    /**
+     * 验证平台用户角色接口拒绝修改租户用户，避免跨后台身份边界被破坏。
+     */
+    @Test
+    void shouldRejectTenantUserWhenUpdatingPlatformUserRole() throws Exception {
+        String token = login("platform-admin@example.com");
+        UserAccount tenantAccount = new UserAccount(10L, "租户用户", "tenant-user@example.com", "[REDACTED]");
+        when(userAccountMapper.selectById(10L)).thenReturn(tenantAccount);
+
+        mockMvc.perform(patch("/api/platform/users/10/role")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"roleCode\":\"platform_admin\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("只能修改平台用户角色"));
+
+        verify(userAccountMapper, never()).updateById(any(UserAccount.class));
+    }
+
+    /**
      * 验证平台用户列表支持按状态和关键字过滤，便于运营快速定位目标账号。
      */
     @Test

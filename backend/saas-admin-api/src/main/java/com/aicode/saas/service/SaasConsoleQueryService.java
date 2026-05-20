@@ -2456,6 +2456,27 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 平台变更运营账号角色，只允许真实平台账号在平台角色白名单内切换。
+     */
+    public Map<String, Object> updatePlatformUserRole(Long actorUserId, Long userId, Map<String, Object> body) {
+        String roleCode = normalizeRequiredPlatformRole(body.get("roleCode"));
+        UserAccountMapper userAccountMapper = requireUserAccountMapper();
+        UserAccount account = userAccountMapper.selectById(userId);
+        if (account == null) {
+            throw new IllegalArgumentException("用户账号不存在");
+        }
+        if (!"platform".equals(account.getUserType())) {
+            throw new IllegalArgumentException("只能修改平台用户角色");
+        }
+        String oldRoleCode = account.getRoleCode();
+        account.changeRole(roleCode);
+        userAccountMapper.updateById(account);
+        writePlatformAuditLog(actorUserId, "user.role_changed",
+                "平台用户 " + userId + " 角色由 " + oldRoleCode + " 更新为 " + roleCode);
+        return userAccountRow(account);
+    }
+
+    /**
      * 统一过滤平台用户列表，保证真实查询和演示兜底路径拥有一致的筛选与搜索语义。
      */
     private List<Map<String, Object>> filterPlatformUsers(List<Map<String, Object>> rows,
@@ -3260,6 +3281,17 @@ public class SaasConsoleQueryService {
             return roleCode;
         }
         throw new IllegalArgumentException("平台角色无效");
+    }
+
+    /**
+     * 规范化平台角色变更请求，角色变更必须显式提交目标角色，避免空请求产生默认降级。
+     */
+    private String normalizeRequiredPlatformRole(Object value) {
+        String roleCode = optionalString(value);
+        if (roleCode == null) {
+            throw new IllegalArgumentException("平台角色不能为空");
+        }
+        return normalizePlatformRole(roleCode);
     }
 
     /**

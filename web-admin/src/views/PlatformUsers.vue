@@ -55,9 +55,10 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="120" fixed="right">
+        <el-table-column label="操作" width="180" fixed="right">
           <template slot-scope="{ row }">
             <el-button type="text" size="mini" @click="openResetDialog(row)">重置密码</el-button>
+            <el-button type="text" size="mini" @click="openRoleDialog(row)">调整角色</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -125,6 +126,30 @@
         <el-button type="primary" :loading="resetLoading" @click="submitResetPassword">保存</el-button>
       </span>
     </el-dialog>
+
+    <el-dialog
+      title="调整角色"
+      :visible.sync="roleDialogVisible"
+      width="420px"
+      :close-on-click-modal="false"
+      @closed="resetRoleForm"
+    >
+      <el-form ref="roleForm" :model="roleForm" :rules="roleRules" label-width="96px">
+        <el-form-item label="用户">
+          <span>{{ roleTargetName }}</span>
+        </el-form-item>
+        <el-form-item label="角色" prop="roleCode">
+          <el-select v-model="roleForm.roleCode" placeholder="请选择角色" class="dialog-select">
+            <el-option label="平台运营" value="platform_operator" />
+            <el-option label="平台管理员" value="platform_admin" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <span slot="footer">
+        <el-button @click="roleDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="roleLoading" @click="submitRoleChange">保存</el-button>
+      </span>
+    </el-dialog>
   </section>
 </template>
 
@@ -133,6 +158,7 @@ import {
   createPlatformUser,
   fetchPlatformUsers,
   resetPlatformUserPassword,
+  updatePlatformUserRole,
   updatePlatformUsersStatus
 } from '../api/platform'
 
@@ -164,6 +190,16 @@ function createDefaultResetForm() {
   }
 }
 
+// 生成平台用户角色调整表单默认值，关闭弹窗后清理目标用户和角色选择。
+function createDefaultRoleForm() {
+  return {
+    userId: null,
+    name: '',
+    email: '',
+    roleCode: 'platform_operator'
+  }
+}
+
 export default {
   name: 'PlatformUsers',
   data() {
@@ -171,14 +207,17 @@ export default {
       loading: false,
       createLoading: false,
       resetLoading: false,
+      roleLoading: false,
       batchLoading: false,
       createDialogVisible: false,
       resetDialogVisible: false,
+      roleDialogVisible: false,
       users: [],
       selectedRows: [],
       filters: createDefaultFilters(),
       createForm: createDefaultCreateForm(),
       resetForm: createDefaultResetForm(),
+      roleForm: createDefaultRoleForm(),
       createRules: {
         name: [{ required: true, message: '请输入姓名', trigger: 'blur' }],
         email: [
@@ -196,6 +235,9 @@ export default {
           { required: true, message: '请输入新密码', trigger: 'blur' },
           { min: 6, message: '密码长度不能少于 6 位', trigger: 'blur' }
         ]
+      },
+      roleRules: {
+        roleCode: [{ required: true, message: '请选择角色', trigger: 'change' }]
       }
     }
   },
@@ -210,6 +252,13 @@ export default {
         return '-'
       }
       return `${this.resetForm.name}（${this.resetForm.email}）`
+    },
+    // 展示当前角色调整目标，避免运营误改其他平台账号。
+    roleTargetName() {
+      if (!this.roleForm.userId) {
+        return '-'
+      }
+      return `${this.roleForm.name}（${this.roleForm.email}）`
     }
   },
   async created() {
@@ -306,6 +355,47 @@ export default {
           await this.loadUsers()
         } finally {
           this.resetLoading = false
+        }
+      })
+    },
+    // 打开角色调整弹窗，使用当前行角色回填表单便于运营确认变更。
+    openRoleDialog(row) {
+      this.roleForm = {
+        userId: row.userId,
+        name: row.name,
+        email: row.email,
+        roleCode: row.roleCode || 'platform_operator'
+      }
+      this.roleDialogVisible = true
+      this.$nextTick(() => {
+        if (this.$refs.roleForm) {
+          this.$refs.roleForm.clearValidate()
+        }
+      })
+    },
+    // 关闭角色调整弹窗后清理目标用户信息，避免下一次打开沿用旧账号。
+    resetRoleForm() {
+      this.roleForm = createDefaultRoleForm()
+      if (this.$refs.roleForm) {
+        this.$refs.roleForm.resetFields()
+      }
+    },
+    // 提交平台用户角色调整，成功后刷新列表以展示服务端最新角色。
+    submitRoleChange() {
+      this.$refs.roleForm.validate(async valid => {
+        if (!valid) {
+          return
+        }
+        this.roleLoading = true
+        try {
+          await updatePlatformUserRole(this.roleForm.userId, {
+            roleCode: this.roleForm.roleCode
+          })
+          this.$message.success('已调整用户角色')
+          this.roleDialogVisible = false
+          await this.loadUsers()
+        } finally {
+          this.roleLoading = false
         }
       })
     },
