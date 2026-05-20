@@ -74,9 +74,10 @@
         <el-table-column prop="expiresAt" label="到期时间" min-width="170">
           <template slot-scope="{ row }">{{ row.expiresAt || '-' }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="120">
+        <el-table-column label="操作" width="170">
           <template slot-scope="{ row }">
             <el-button type="text" size="small" @click="openReminderDialog(row)">记录提醒</el-button>
+            <el-button type="text" size="small" @click="openReminderHistoryDialog(row)">提醒历史</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -127,12 +128,41 @@
         <el-button type="primary" :loading="batchReminderSubmitting" @click="submitBatchReminder">保存</el-button>
       </span>
     </el-dialog>
+
+    <el-dialog title="提醒历史" :visible.sync="reminderHistoryDialogVisible" width="760px" @closed="resetReminderHistoryDialog">
+      <div class="history-target">
+        {{ currentReminderHistoryTenant ? currentReminderHistoryTenant.tenantName : '-' }}
+      </div>
+      <el-table
+        v-loading="reminderHistoryLoading"
+        :data="reminderHistory"
+        stripe
+        empty-text="暂无提醒历史"
+      >
+        <el-table-column prop="createdAt" label="提醒时间" min-width="170">
+          <template slot-scope="{ row }">{{ row.createdAt || '-' }}</template>
+        </el-table-column>
+        <el-table-column prop="channel" label="渠道" width="110">
+          <template slot-scope="{ row }">{{ channelText(row.channel) }}</template>
+        </el-table-column>
+        <el-table-column prop="noteSummary" label="备注摘要" min-width="220">
+          <template slot-scope="{ row }">{{ row.noteSummary || '-' }}</template>
+        </el-table-column>
+        <el-table-column prop="actor" label="操作者" min-width="130">
+          <template slot-scope="{ row }">{{ row.actor || '-' }}</template>
+        </el-table-column>
+      </el-table>
+      <span slot="footer">
+        <el-button @click="reminderHistoryDialogVisible = false">关闭</el-button>
+      </span>
+    </el-dialog>
   </section>
 </template>
 
 <script>
 import {
   exportPlatformSubscriptionExpiries,
+  fetchPlatformSubscriptionExpiryReminderHistory,
   fetchPlatformSubscriptionExpiries,
   recordPlatformSubscriptionExpiryBatchReminder,
   recordPlatformSubscriptionExpiryReminder
@@ -161,14 +191,18 @@ export default {
       exporting: false,
       reminderDialogVisible: false,
       batchReminderDialogVisible: false,
+      reminderHistoryDialogVisible: false,
       reminderSubmitting: false,
       batchReminderSubmitting: false,
+      reminderHistoryLoading: false,
       filters: createDefaultFilters(),
       subscriptions: [],
       selectedSubscriptions: [],
       currentReminderTenant: null,
+      currentReminderHistoryTenant: null,
       reminderForm: createDefaultReminderForm(),
-      batchReminderForm: createDefaultReminderForm()
+      batchReminderForm: createDefaultReminderForm(),
+      reminderHistory: []
     }
   },
   async created() {
@@ -234,6 +268,25 @@ export default {
       this.batchReminderForm = createDefaultReminderForm()
       this.batchReminderDialogVisible = true
     },
+    async openReminderHistoryDialog(row) {
+      this.currentReminderHistoryTenant = row
+      this.reminderHistory = []
+      this.reminderHistoryDialogVisible = true
+      await this.loadReminderHistory()
+    },
+    // 加载单租户最近提醒历史，字段范围由平台后端统一脱敏控制。
+    async loadReminderHistory() {
+      if (!this.currentReminderHistoryTenant) {
+        return
+      }
+      this.reminderHistoryLoading = true
+      try {
+        const response = await fetchPlatformSubscriptionExpiryReminderHistory(this.currentReminderHistoryTenant.tenantId)
+        this.reminderHistory = response.data.data || []
+      } finally {
+        this.reminderHistoryLoading = false
+      }
+    },
     resetReminderDialog() {
       this.currentReminderTenant = null
       this.reminderForm = createDefaultReminderForm()
@@ -242,6 +295,11 @@ export default {
     resetBatchReminderDialog() {
       this.batchReminderForm = createDefaultReminderForm()
       this.batchReminderSubmitting = false
+    },
+    resetReminderHistoryDialog() {
+      this.currentReminderHistoryTenant = null
+      this.reminderHistory = []
+      this.reminderHistoryLoading = false
     },
     // 保存提醒记录只写平台审计，真实通知能力后续由独立任务接入。
     async submitReminder() {
@@ -308,6 +366,15 @@ export default {
     },
     tenantStatusText(status) {
       return status === 'active' ? '启用中' : status === 'inactive' ? '已停用' : '待核对'
+    },
+    channelText(channel) {
+      const labels = {
+        manual: '人工记录',
+        phone: '电话',
+        wechat: '微信',
+        email: '邮件'
+      }
+      return labels[channel] || '未知'
     }
   }
 }
@@ -332,5 +399,11 @@ export default {
 
 .keyword-input {
   width: 220px;
+}
+
+.history-target {
+  margin-bottom: 12px;
+  font-weight: 600;
+  color: #1f2937;
 }
 </style>

@@ -1068,6 +1068,37 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台订阅到期提醒历史接口仅允许平台账号访问，并且返回内容不包含敏感排障字段。
+     */
+    @Test
+    void shouldLoadSubscriptionExpiryReminderHistoryForPlatformUserOnly() throws Exception {
+        String platformToken = login("platform-admin@example.com");
+        String tenantToken = login("tenant-admin@example.com");
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "北辰咨询"));
+        AuditLog log = new AuditLog(501L, null, 2L, "subscription.expiry_reminded",
+                "订阅到期提醒 tenantId=88，tenantName=北辰咨询，channel=phone，note=已电话确认续费");
+        ReflectionTestUtils.setField(log, "createdAt", LocalDateTime.of(2026, 5, 20, 10, 0));
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(log));
+
+        mockMvc.perform(get("/api/platform/subscription-expiries/88/reminders")
+                        .header("Authorization", "Bearer " + tenantToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/platform/subscription-expiries/88/reminders")
+                        .header("Authorization", "Bearer " + platformToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[0].tenantId").value(88))
+                .andExpect(jsonPath("$.data[0].channel").value("phone"))
+                .andExpect(jsonPath("$.data[0].noteSummary").value("已电话确认续费"))
+                .andExpect(jsonPath("$.data[0].actorUserId").value(2))
+                .andExpect(jsonPath("$.data[0].password").doesNotExist())
+                .andExpect(jsonPath("$.data[0].token").doesNotExist())
+                .andExpect(jsonPath("$.data[0].secret").doesNotExist())
+                .andExpect(jsonPath("$.data[0].providerTradeNo").doesNotExist());
+    }
+
+    /**
      * 验证已停用租户即使持有旧 Token，也不能继续访问租户后台接口。
      */
     @Test

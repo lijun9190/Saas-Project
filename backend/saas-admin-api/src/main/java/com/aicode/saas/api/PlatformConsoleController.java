@@ -94,6 +94,14 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 查询指定租户最近订阅到期提醒历史，供平台运营判断是否已经联系客户。
+     */
+    @GetMapping("/subscription-expiries/{tenantId}/reminders")
+    public ApiResponse<List<Map<String, Object>>> subscriptionExpiryReminderHistory(@PathVariable Long tenantId) {
+        return ApiResponse.success(queryService.platformSubscriptionExpiryReminderHistory(tenantId));
+    }
+
+    /**
      * 查询平台租户详情，供运营查看单个企业订阅、使用量和近期订单。
      */
     @GetMapping("/tenants/{tenantId}")

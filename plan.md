@@ -312,7 +312,7 @@
 
 ## 7. 订单订阅
 
-当前进度：75%
+当前进度：76%
 
 已完成：
 
@@ -339,12 +339,13 @@
 - `billing_order` 已新增 `order_type` 字段，普通套餐订单写入 `purchase`，续费订单写入 `renewal`，历史空值按新购展示。
 - 租户续费结果和平台订单列表/详情已展示订单类型文案，平台运营可区分新购与续费订单。
 - 平台租户详情的当前订阅摘要已补齐到期状态、剩余天数和到期时间字段，运营可在单租户排查时判断订阅是否即将到期或已经到期。
+- 平台订阅到期工作台已新增单租户提醒历史查询，复用 `audit_log` 中的 `subscription.expiry_reminded` 审计记录，便于运营判断是否已经联系客户。
 
 未完成：
 
 - 未接入微信支付和支付宝。
 - 未实现订单过期、升级降级差价、退款和正式订阅到期任务。
-- 尚未实现订阅到期批量扫描、到期提醒和自动降级任务，当前仅完成平台详情可见性。
+- 尚未实现订阅到期批量扫描、真实外部通知和自动降级任务；当前已具备平台到期队列、提醒审计记录和单租户提醒历史查看。
 - 未实现真实第三方支付回调验签与渠道化回调处理。
 - 订单类型字段尚未做真实 MySQL 历史订单回填验证。
 
@@ -353,11 +354,11 @@
 - 推进真实第三方支付回调接入和渠道验签。
 - 补齐异常订单更完整支付渠道元数据和结构化处理结果。
 - 继续补齐到期任务、升级降级和退款能力，并验证历史订单 `order_type` 回填策略。
-- 基于平台可见的到期状态继续推进到期提醒、自动降级和续费运营闭环。
+- 基于平台可见的到期状态和提醒历史继续推进提醒效果回收、自动降级和续费运营闭环。
 
 ## 8. 运营后台与审计日志
 
-当前进度：97%
+当前进度：98%
 
 已完成：
 
@@ -402,6 +403,8 @@
 - 平台租户详情查看已写入 `tenant.detail_viewed` 平台审计日志，便于追踪运营账号跨租户读取行为。
 - 平台租户状态变更历史接口已支持按租户读取最近 20 条 `tenant.status_changed` 审计记录，详情页可展示时间、动作、原因和操作者。
 - 平台租户状态变更历史已支持按 `active`/`inactive` 和时间范围筛选，并可导出后端脱敏 CSV。
+- 平台订阅到期提醒历史接口已支持按租户读取最近 `subscription.expiry_reminded` 审计记录，使用 `tenantId=` 后接中文逗号的前缀和内存兜底过滤，避免 `tenantId=88` 误匹配 `889`。
+- 平台订阅到期页面已新增“提醒历史”入口和弹窗，展示提醒时间、渠道、备注摘要和操作者，不展示密码、Token、密钥或支付流水。
 - 平台概览已补齐活跃租户数、异常订单数、已支付金额、客户使用量和线索总数等运营统计字段。
 - 平台概览统计已抽取到独立 `PlatformMetricsQueryService`，并新增最近 7 天收入趋势 `revenueTrend`，按 paid 订单和 `paidAt` 优先、`createdAt` 兜底聚合。
 - 平台概览页面已展示最近 7 天收入趋势基础表格，并保留接口加载态。
@@ -430,14 +433,14 @@
 - 登录日志尚未支持地理位置，设备指纹仍是基础摘要策略，异常统计还需继续扩展更多策略维度。
 - 平台运营账号管理已具备操作历史聚合、按动作/时间筛选和导出能力，仍缺少详情页联动和更细账号安全策略。
 - 平台租户状态历史已具备筛选和导出能力，但尚未做真实 MySQL 场景下的审计详情前缀查询性能与历史数据兼容验证。
-- 平台订阅到期状态已形成列表筛选、导出、单租户提醒和批量提醒基础运营队列，仍缺少提醒效果回收和自动降级任务。
+- 平台订阅到期状态已形成列表筛选、导出、单租户提醒、批量提醒和提醒历史查看基础运营队列，仍缺少提醒效果统计联动和自动降级任务。
 
 下一步：
 
 - 增加平台操作审计服务或切面，继续覆盖跨租户读取、订单处置和 RBAC 变更。
 - 补充登录日志地理位置、设备指纹策略优化和更细化的异常统计能力。
 - 继续扩展独立运营统计查询服务，补齐留存、续费转化等更多时间维度统计、平台账号详情页联动和更多跨租户操作审计覆盖。
-- 扩展订阅到期批量提醒效果回收、运营统计联动和自动降级任务。
+- 扩展订阅到期提醒效果统计联动、自动降级任务和真实外部通知能力。
 
 ## 验证与服务状态
 
@@ -448,12 +451,11 @@
 - 用户已明确说明前后端由用户手动启动，后续默认不主动启动服务。
 - 本轮未启动后端和前端服务，未做真实 MySQL 联调。
 
-## 本轮迭代总结：多 agent 并行推进运营安全与订阅运营
+## 本轮迭代总结：订阅到期提醒历史查询
 
 当前整体完成度：约 90%
 
 1. 用户账号：81%
-   - 本轮增强平台登录日志异常统计，列表行新增同脱敏账号失败次数和同设备指纹失败次数。
    - 未改账号注册、登录认证、退出登录和找回密码主流程。
    - 下一步：补充找回密码、登录日志地理位置和更细设备指纹策略。
 
@@ -462,13 +464,13 @@
    - 下一步：停用企业续费/申诉流程与多企业切换设计。
 
 3. 成员与权限：90%
-   - 本轮未改成员与 RBAC 主流程，平台概览仍沿用既有 `/api/platform/**` 访问边界。
+   - 本轮新增订阅到期提醒历史平台接口，继续沿用 `/api/platform/**` 访问边界，普通租户账号访问会被拒绝。
    - 下一步：继续补齐按钮级后端强拦截和数据权限。
 
 4. 多租户数据隔离：68%
-   - 本轮新增统计只读取平台概览聚合数据和平台登录日志聚合，不新增租户侧跨租户查询入口。
-   - 最近 7 天付费租户按订单中的服务端租户编号去重，不信任前端传入租户上下文。
-   - 登录日志统计只使用已脱敏账号和不可逆设备短指纹，不读取原始账号、密码、Token 或密钥。
+   - 本轮提醒历史查询会先校验目标租户存在，再从 `audit_log` 过滤 `subscription.expiry_reminded`。
+   - 审计详情匹配使用 `tenantId=` 后接中文逗号的精确前缀，并在内存中兜底过滤，避免 `tenantId=88` 误匹配 `889`。
+   - 返回字段仅包含时间、渠道、备注摘要和操作者，不读取或返回密码、Token、密钥、支付流水。
    - 下一步：补更多跨租户读取审计和真实库越权测试。
 
 5. 核心 CRM 业务：85%
@@ -476,39 +478,30 @@
    - 下一步：继续推进真实 MySQL 场景覆盖与分页隔离测试。
 
 6. 套餐权益：70%
-   - 平台新增“订阅到期运营队列”能力：到期状态筛选、套餐筛选、租户关键字筛选。
-   - 新增到期列表 CSV 导出，字段脱敏且不含敏感数据。
-   - 平台订阅到期运营队列已支持多选租户批量记录同一提醒渠道和备注，后端逐租户写入平台审计。
+   - 本轮未改套餐权益校验、套餐编辑和套餐功能开关逻辑。
+   - 订阅到期工作台继续复用既有套餐和到期状态展示，不新增套餐权益字段。
    - 下一步：补齐到期任务、自动降级和历史数据回填策略。
 
-7. 订单订阅：75%
-   - 新增到期提醒记录能力，支持单租户和批量记录提醒渠道、备注并写入审计日志。
-   - 平台概览新增最近 7 天付费租户数和占比，基于 paid 订单、租户编号和订单时间聚合。
-   - 统计输出不包含支付流水、失败原因、密码、Token 或密钥。
+7. 订单订阅：76%
+   - 新增 `GET /api/platform/subscription-expiries/{tenantId}/reminders`，平台运营可查看指定租户最近订阅到期提醒历史。
+   - 查询复用 `audit_log` 中的 `subscription.expiry_reminded` 审计记录，不新增数据库表。
+   - 前端订阅到期工作台新增“提醒历史”入口和弹窗，便于判断是否已经联系客户。
    - 下一步：继续推进续费转化闭环与退款/升级降级能力，并补齐更细时间维度转化统计。
 
-8. 运营后台与审计日志：97%
-   - 新增平台页面“订阅到期”及菜单入口，形成列表筛选、导出、单租户提醒和批量提醒闭环。
-   - 后端新增 `/api/platform/subscription-expiries/reminders/batch` 批量提醒接口，并继续保持 `/api/platform/**` 平台权限边界。
-   - 提醒动作写入 `subscription.expiry_reminded` 审计事件，单租户和批量提醒均不返回或记录密码、Token、密钥等敏感字段。
-   - 平台登录日志查询在当前窗口内汇总 IP、脱敏账号和设备指纹失败次数，风险原因新增同设备指纹失败和同脱敏账号失败。
-   - 最近 24 小时和 7 天观察窗口继续参与风险判断，并补充设备指纹失败频率统计。
-   - `PlatformMetricsQueryService` 新增最近 7 天付费租户统计和占比，前端平台概览新增对应卡片展示。
-   - 后端测试覆盖真实 Mapper 数据和演示兜底数据两种口径，前端 Node 测试覆盖概览页面字段展示。
-   - 下一步：扩展提醒效果回收、运营统计联动、自动降级任务、地理位置、更细设备指纹策略和留存/续费转化统计。
+8. 运营后台与审计日志：98%
+   - 平台提醒历史响应只返回 `createdAt`、`channel`、`noteSummary`、`actorUserId`、`actor` 等脱敏运营字段。
+   - 后端测试覆盖平台用户可查、普通租户不可访问、tenantId 精确匹配和敏感字段不返回。
+   - 前端 Node 测试覆盖 API 集中定义、提醒历史入口、弹窗字段和敏感字段排除。
+   - 下一步：扩展提醒效果统计联动、自动降级任务、真实外部通知、地理位置和留存/续费转化统计。
 
 验证情况：
 
-- 已按 TDD 先新增批量提醒后端测试和前端 Node 测试并确认 RED：前端缺少批量 API，后端缺少批量服务方法。
-- 已按 TDD 先执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldSummarizeAccountAndDeviceFailureCountsInCurrentWindow" test`，新增测试因 `accountFailureCount` 为 `null` 失败，确认 RED。
-- 实现登录日志统计后已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldSummarizeAccountAndDeviceFailureCountsInCurrentWindow" test`，1 个测试通过。
-- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest" test`，96 个测试通过，0 失败。
-- 已执行 `node web-admin\tests\platformSubscriptionExpiries.test.js`，5 个测试通过。
-- 已按 TDD 先执行 `node web-admin\tests\platformDashboard.test.js` 和 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldAggregatePlatformOverviewRevenueAndUsageFromMappers+shouldAggregateFallbackOrdersByChannelAndPlan" test` 确认 RED。
-- 已执行 `node web-admin\tests\platformDashboard.test.js`，5 个测试通过。
-- 已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldAggregatePlatformOverviewRevenueAndUsageFromMappers+shouldAggregateFallbackOrdersByChannelAndPlan" test`，2 个测试通过。
-- 主线程合并后已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest,SaasApiSecurityTest" test`，231 个测试通过，0 失败。
-- 主线程合并后已执行 `node web-admin\tests\platformDashboard.test.js`，5 个测试通过。
-- 主线程合并后已执行 `node web-admin\tests\platformSubscriptionExpiries.test.js`，5 个测试通过。
-- 主线程合并后已执行 `npm run build`，构建通过，仍有 webpack 产物体积警告。
-- 本轮未启动前后端服务，未做真实 MySQL 联调。
+- RED：已先执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldLoadSubscriptionExpiryReminderHistoryWithExactTenantMatch" test`，因缺少 `platformSubscriptionExpiryReminderHistory` 方法编译失败。
+- RED：已先执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasApiSecurityTest#shouldLoadSubscriptionExpiryReminderHistoryForPlatformUserOnly" test`，同样因缺少服务方法编译失败。
+- RED：已先执行 `node web-admin\tests\platformSubscriptionExpiries.test.js`，因缺少 `fetchPlatformSubscriptionExpiryReminderHistory` API 断言失败。
+- GREEN：已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest#shouldLoadSubscriptionExpiryReminderHistoryWithExactTenantMatch" test`，1 个测试通过。
+- GREEN：已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasApiSecurityTest#shouldLoadSubscriptionExpiryReminderHistoryForPlatformUserOnly" test`，1 个测试通过。
+- GREEN：已执行 `mvn -f backend\pom.xml -pl saas-admin-api "-Dtest=SaasConsoleQueryServiceTest,SaasApiSecurityTest" test`，233 个测试通过，0 失败。
+- GREEN：已执行 `node web-admin\tests\platformSubscriptionExpiries.test.js`，6 个测试通过。
+- 已执行 `npm install` 补齐本 worktree 前端依赖后，再执行 `npm run build`，构建通过，仍有 webpack 产物体积警告。
+- 本轮未启动后端和前端服务，未做真实 MySQL 联调。
