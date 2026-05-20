@@ -29,6 +29,8 @@ test('平台 RBAC API 方法使用后端角色权限维护接口', () => {
   assert(source.includes("request.patch(`/api/platform/rbac/roles/${encodeURIComponent(roleCode)}/status`"))
   assert(source.includes('export function updatePlatformRolePermissions'))
   assert(source.includes("request.put(`/api/platform/rbac/roles/${encodeURIComponent(roleCode)}/permissions`"))
+  assert(source.includes('export function updatePlatformRbacPermission'))
+  assert(source.includes("request.patch(`/api/platform/rbac/permissions/${encodeURIComponent(permissionCode)}`"))
 })
 
 test('平台角色权限维护页面接入平台路由和侧边栏入口', () => {
@@ -51,6 +53,21 @@ test('平台角色权限维护页面提供加载、勾选和保存能力', () =>
   assert(source.includes('el-checkbox-group'))
   assert(source.includes('saveRolePermissions'))
   assert(!source.includes('DEFAULT_PERMISSION_OPTIONS'))
+})
+
+test('平台角色权限维护页面展示权限状态并提供字典编辑入口', () => {
+  const source = readProjectFile('src/views/PlatformRolePermissions.vue')
+
+  assert(source.includes('updatePlatformRbacPermission'))
+  assert(source.includes('showPermissionDialog'))
+  assert(source.includes('permissionDialogVisible'))
+  assert(source.includes('permissionForm'))
+  assert(source.includes('submitPermission'))
+  assert(source.includes('permission.status'))
+  assert(source.includes('permission.assignable'))
+  assert(source.includes('历史未知/停用'))
+  assert(source.includes('权限名称'))
+  assert(source.includes('权限描述'))
 })
 
 test('平台角色权限维护页面支持新增角色和启停用状态维护', () => {

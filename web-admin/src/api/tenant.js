@@ -70,6 +70,18 @@ export function fetchTenantCustomerContacts(customerId) {
   return request.get(`/api/tenant/crm/customers/${customerId}/contacts`)
 }
 
+// 导出当前租户内指定客户联系人，后端会先校验客户归属当前租户。
+export function exportTenantCustomerContacts(customerId) {
+  return request.get(`/api/tenant/crm/customers/${customerId}/contacts/export`)
+}
+
+// 导入当前租户内指定客户联系人 CSV，租户和客户范围由后端登录态与路径编号共同限定。
+export function importTenantCustomerContacts(customerId, content) {
+  return request.post(`/api/tenant/crm/customers/${customerId}/contacts/import`, {
+    content
+  })
+}
+
 // 新增当前租户内客户联系人，客户归属与租户边界由后端登录态校验。
 export function createTenantCustomerContact(customerId, data) {
   return request.post(`/api/tenant/crm/customers/${customerId}/contacts`, {

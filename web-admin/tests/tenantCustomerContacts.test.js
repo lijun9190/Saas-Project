@@ -52,8 +52,12 @@ test('租户客户联系人 API 调用后端客户联系人接口', () => {
   assert.strictEqual(typeof api.createTenantCustomerContact, 'function')
   assert.strictEqual(typeof api.updateTenantCustomerContact, 'function')
   assert.strictEqual(typeof api.deleteTenantCustomerContact, 'function')
+  assert.strictEqual(typeof api.exportTenantCustomerContacts, 'function')
+  assert.strictEqual(typeof api.importTenantCustomerContacts, 'function')
 
   api.fetchTenantCustomerContacts(42)
+  api.exportTenantCustomerContacts(42)
+  api.importTenantCustomerContacts(42, 'name,title,phone,email,primary\n张三,采购经理,13800000000,zhangsan@example.com,true')
   api.createTenantCustomerContact(42, {
     name: '张三',
     title: '采购经理',
@@ -74,6 +78,17 @@ test('租户客户联系人 API 调用后端客户联系人接口', () => {
     {
       method: 'get',
       url: '/api/tenant/crm/customers/42/contacts'
+    },
+    {
+      method: 'get',
+      url: '/api/tenant/crm/customers/42/contacts/export'
+    },
+    {
+      method: 'post',
+      url: '/api/tenant/crm/customers/42/contacts/import',
+      data: {
+        content: 'name,title,phone,email,primary\n张三,采购经理,13800000000,zhangsan@example.com,true'
+      }
     },
     {
       method: 'post',
@@ -111,12 +126,21 @@ test('客户详情弹窗提供联系人列表加载、新增、编辑和删除�
   assert(source.includes('createTenantCustomerContact'))
   assert(source.includes('updateTenantCustomerContact'))
   assert(source.includes('deleteTenantCustomerContact'))
+  assert(source.includes('exportTenantCustomerContacts'))
+  assert(source.includes('importTenantCustomerContacts'))
   assert(source.includes('v-loading="contactsLoading"'))
+  assert(source.includes(':loading="exportingContacts"'))
+  assert(source.includes(':loading="importingContacts"'))
+  assert(source.includes('contactImportError'))
+  assert(source.includes('contactCsvFileInput'))
   assert(source.includes('contactForm.name'))
   assert(source.includes('primaryContact'))
   assert(source.includes(':loading="savingContact"'))
   assert(source.includes(':loading="deletingContactId === scope.row.id"'))
   assert(source.includes('loadCustomerContacts'))
+  assert(source.includes('exportContacts'))
+  assert(source.includes('triggerContactCsvImport'))
+  assert(source.includes('importContactsCsv'))
   assert(source.includes('saveContact'))
   assert(source.includes('editContact'))
   assert(source.includes('deleteContact'))

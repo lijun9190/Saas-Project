@@ -2155,6 +2155,118 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证联系人导出先校验客户属于当前租户，再按登录态租户和客户编号读取联系人并写入审计。
+     */
+    @Test
+    void shouldExportCustomerContactsWithinCurrentTenantAndWriteAuditLog() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "真实客户", 1L, 301L, "陈总"));
+        when(contactMapper.selectList(argThat(wrapper -> {
+            String sqlSegment = ((QueryWrapper<Contact>) wrapper).getSqlSegment();
+            return sqlSegment.contains("tenant_id") && sqlSegment.contains("customer_id");
+        }))).thenReturn(Arrays.asList(
+                new Contact(3011L, 1L, 901L, "陈总", "CEO", "13800000000", "chen@example.com", true)
+        ));
+
+        mockMvc.perform(get("/api/tenant/crm/customers/901/contacts/export")
+                        .param("tenantId", "999")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.filename").value("customer-901-contacts.csv"))
+                .andExpect(jsonPath("$.data.count").value(1))
+                .andExpect(jsonPath("$.data.content", containsString("联系人ID,客户ID,姓名,职务,电话,邮箱,主要联系人")))
+                .andExpect(jsonPath("$.data.content", containsString("3011,901,陈总,CEO,13800000000,chen@example.com,true")));
+
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getAllValues().get(auditLogCaptor.getAllValues().size() - 1);
+        Assertions.assertEquals(1L, auditLog.getTenantId());
+        Assertions.assertEquals(1L, auditLog.getActorUserId());
+        Assertions.assertEquals("contact.exported", auditLog.getAction());
+        Assertions.assertEquals("客户 901 导出联系人 1 条", auditLog.getDetail());
+    }
+
+    /**
+     * 验证导出客户联系人前必须先通过当前租户客户归属校验，客户不属于当前租户时不读取联系人。
+     */
+    @Test
+    void shouldRejectExportingContactsForCustomerOutsideCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(customerMapper.selectOne(any())).thenReturn(null);
+
+        mockMvc.perform(get("/api/tenant/crm/customers/902/contacts/export")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+
+        verify(contactMapper, never()).selectList(any());
+    }
+
+    /**
+     * 验证联系人导入先校验客户属于当前租户，CSV 字段按当前登录态租户和路径客户编号落库并写入审计。
+     */
+    @Test
+    void shouldImportCustomerContactsWithinCurrentTenantAndClearOtherPrimaryContacts() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "真实客户", 1L, 301L, "陈总"));
+        doAnswer(invocation -> {
+            Contact contact = invocation.getArgument(0);
+            ReflectionTestUtils.setField(contact, "id", 3100L);
+            return 1;
+        }).when(contactMapper).insert(any(Contact.class));
+
+        mockMvc.perform(post("/api/tenant/crm/customers/901/contacts/import")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"customerId\":777,\"content\":\"name,title,phone,email,primary\\n张三,采购经理,13800000000,zhangsan@example.com,true\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.customerId").value(901))
+                .andExpect(jsonPath("$.data.count").value(1));
+
+        verify(contactMapper).update(org.mockito.ArgumentMatchers.isNull(), argThat(wrapper -> {
+            String sqlSegment = wrapper.getSqlSegment();
+            return sqlSegment.contains("tenant_id")
+                    && sqlSegment.contains("customer_id")
+                    && sqlSegment.contains("is_primary");
+        }));
+        org.mockito.ArgumentCaptor<Contact> contactCaptor = org.mockito.ArgumentCaptor.forClass(Contact.class);
+        verify(contactMapper).insert(contactCaptor.capture());
+        Contact insertedContact = contactCaptor.getValue();
+        Assertions.assertEquals(1L, insertedContact.getTenantId());
+        Assertions.assertEquals(901L, insertedContact.getCustomerId());
+        Assertions.assertEquals("张三", insertedContact.getName());
+        Assertions.assertEquals(Boolean.TRUE, insertedContact.getPrimaryContact());
+
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getAllValues().get(auditLogCaptor.getAllValues().size() - 1);
+        Assertions.assertEquals("contact.imported", auditLog.getAction());
+        Assertions.assertEquals("客户 901 导入联系人 1 条", auditLog.getDetail());
+    }
+
+    /**
+     * 验证联系人导入 CSV 行校验失败时返回中文行号错误，且不会写入任何联系人。
+     */
+    @Test
+    void shouldReturnChineseLineNumberErrorWhenImportingInvalidCustomerContactCsv() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "真实客户", 1L, 301L, "陈总"));
+
+        mockMvc.perform(post("/api/tenant/crm/customers/901/contacts/import")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"content\":\"name,title,phone,email,primary\\n,采购经理,13800000000,zhangsan@example.com,false\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("第 2 行联系人姓名不能为空"));
+
+        verify(contactMapper, never()).insert(any(Contact.class));
+    }
+
+    /**
      * 验证租户可直接新增客户，租户编号来自登录态且客户容量由服务端套餐权益校验。
      */
     @Test

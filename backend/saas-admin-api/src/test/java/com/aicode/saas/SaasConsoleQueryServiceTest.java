@@ -1666,6 +1666,11 @@ class SaasConsoleQueryServiceTest {
         paidProOrder.markPaid("ali-paid-702");
         Order failedOrder = new Order(703L, 88L, "SO-FAIL-703", "basic", "wechat", 9900);
         failedOrder.markFailed("wx-fail-703", "余额不足");
+        LocalDateTime todayNoon = LocalDateTime.now().withHour(12).withMinute(0).withSecond(0).withNano(0);
+        ReflectionTestUtils.setField(paidBasicOrder, "paidAt", todayNoon.minusDays(1));
+        ReflectionTestUtils.setField(paidProOrder, "paidAt", null);
+        ReflectionTestUtils.setField(paidProOrder, "createdAt", todayNoon.minusDays(2));
+        ReflectionTestUtils.setField(failedOrder, "createdAt", todayNoon.minusDays(1));
         when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
         when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
         when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
@@ -1687,6 +1692,20 @@ class SaasConsoleQueryServiceTest {
         assertEquals(39800L, overview.get("paidAmountCent"));
         assertEquals(20L, overview.get("customerUsage"));
         assertEquals(21L, overview.get("leadCount"));
+        List<Map<String, Object>> revenueTrend = (List<Map<String, Object>>) overview.get("revenueTrend");
+        assertNotNull(revenueTrend);
+        assertEquals(7, revenueTrend.size());
+        Map<String, Object> twoDaysAgo = revenueTrend.get(4);
+        Map<String, Object> yesterday = revenueTrend.get(5);
+        assertEquals(todayNoon.minusDays(2).toLocalDate().toString(), twoDaysAgo.get("date"));
+        assertEquals(29900L, twoDaysAgo.get("amountCent"));
+        assertEquals(1L, twoDaysAgo.get("paidOrderCount"));
+        assertEquals(todayNoon.minusDays(1).toLocalDate().toString(), yesterday.get("date"));
+        assertEquals(9900L, yesterday.get("amountCent"));
+        assertEquals(1L, yesterday.get("paidOrderCount"));
+        assertFalse(yesterday.containsKey("providerTradeNo"));
+        assertFalse(yesterday.containsKey("password"));
+        assertFalse(yesterday.containsKey("token"));
     }
 
     /**

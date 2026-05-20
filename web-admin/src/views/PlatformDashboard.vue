@@ -1,5 +1,5 @@
 <template>
-  <section>
+  <section v-loading="loading">
     <div class="page-head">
       <div>
         <p class="eyebrow">平台管理后台</p>
@@ -16,6 +16,16 @@
       <div class="metric"><span>客户使用量</span><strong>{{ overview.customerUsage }}</strong></div>
       <div class="metric"><span>线索总数</span><strong>{{ overview.leadCount }}</strong></div>
     </div>
+    <div class="section-panel">
+      <div class="section-head">
+        <h2>最近 7 天收入趋势</h2>
+      </div>
+      <el-table :data="overview.revenueTrend" size="small" border empty-text="暂无收入数据">
+        <el-table-column prop="date" label="日期" min-width="120" />
+        <el-table-column prop="amountCent" label="已支付金额（分）" min-width="150" />
+        <el-table-column prop="paidOrderCount" label="付费订单数" min-width="120" />
+      </el-table>
+    </div>
   </section>
 </template>
 
@@ -26,6 +36,7 @@ export default {
   name: 'PlatformDashboard',
   data() {
     return {
+      loading: false,
       overview: {
         tenantCount: 0,
         activeTenantCount: 0,
@@ -34,7 +45,8 @@ export default {
         failedOrderCount: 0,
         paidAmountCent: 0,
         customerUsage: 0,
-        leadCount: 0
+        leadCount: 0,
+        revenueTrend: []
       }
     }
   },
@@ -44,8 +56,17 @@ export default {
   methods: {
     // 加载平台概览统计，避免首页关键指标写死。
     async loadOverview() {
-      const response = await fetchPlatformOverview()
-      this.overview = response.data.data
+      this.loading = true
+      try {
+        const response = await fetchPlatformOverview()
+        this.overview = {
+          ...this.overview,
+          ...response.data.data,
+          revenueTrend: response.data.data.revenueTrend || []
+        }
+      } finally {
+        this.loading = false
+      }
     }
   }
 }

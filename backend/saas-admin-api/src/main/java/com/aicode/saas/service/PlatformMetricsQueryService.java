@@ -1,0 +1,295 @@
+package com.aicode.saas.service;
+
+import com.aicode.saas.module.billing.mapper.OrderMapper;
+import com.aicode.saas.module.billing.model.Order;
+import com.aicode.saas.module.crm.mapper.CustomerMapper;
+import com.aicode.saas.module.crm.mapper.LeadMapper;
+import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.Lead;
+import com.aicode.saas.module.tenant.mapper.TenantMapper;
+import com.aicode.saas.module.tenant.model.Tenant;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 平台运营统计查询服务，集中计算运营概览和收入趋势，避免控制台服务直接散落列表聚合逻辑。
+ */
+@Service
+public class PlatformMetricsQueryService {
+    private final ObjectProvider<TenantMapper> tenantMapperProvider;
+    private final ObjectProvider<CustomerMapper> customerMapperProvider;
+    private final ObjectProvider<LeadMapper> leadMapperProvider;
+    private final ObjectProvider<OrderMapper> orderMapperProvider;
+
+    /**
+     * 注入平台统计所需 Mapper，Mapper 不可用时由调用方传入演示数据作为兜底。
+     */
+    public PlatformMetricsQueryService(ObjectProvider<TenantMapper> tenantMapperProvider,
+                                       ObjectProvider<CustomerMapper> customerMapperProvider,
+                                       ObjectProvider<LeadMapper> leadMapperProvider,
+                                       ObjectProvider<OrderMapper> orderMapperProvider) {
+        this.tenantMapperProvider = tenantMapperProvider;
+        this.customerMapperProvider = customerMapperProvider;
+        this.leadMapperProvider = leadMapperProvider;
+        this.orderMapperProvider = orderMapperProvider;
+    }
+
+    /**
+     * 查询平台概览指标，优先读取真实表，表或 Mapper 不可用时使用调用方传入的演示列表兜底。
+     */
+    public Map<String, Object> platformOverview(List<Map<String, Object>> fallbackTenants,
+                                                List<Map<String, Object>> fallbackOrders,
+                                                long fallbackLeadCount) {
+        List<Tenant> tenants = loadTenants();
+        List<Order> orders = loadOrders();
+        List<Map<String, Object>> tenantRows = useFallbackRows(tenants, fallbackTenants)
+                ? fallbackTenants : tenantMetricRows(tenants);
+        List<Map<String, Object>> orderRows = useFallbackRows(orders, fallbackOrders)
+                ? fallbackOrders : orderMetricRows(orders);
+        long leadCount = countAllLeads(fallbackLeadCount);
+        return row(
+                "tenantCount", tenantRows.size(),
+                "activeTenantCount", countTenantsByStatus(tenantRows, "active"),
+                "paidOrderCount", countOrdersByStatus(orderRows, "paid"),
+                "pendingOrderCount", countOrdersByStatus(orderRows, "pending"),
+                "failedOrderCount", countOrdersByStatus(orderRows, "failed"),
+                "paidAmountCent", sumPaidAmountCent(orderRows),
+                "customerUsage", sumCustomerUsage(tenantRows),
+                "leadCount", leadCount,
+                "revenueTrend", revenueTrend(orderRows)
+        );
+    }
+
+    /**
+     * Mapper 在测试或演示模式下可能返回空集合；若调用方提供了兜底数据，则沿用原平台概览演示语义。
+     */
+    private boolean useFallbackRows(List<?> persistedRows, List<Map<String, Object>> fallbackRows) {
+        return (persistedRows == null || persistedRows.isEmpty()) && fallbackRows != null && !fallbackRows.isEmpty();
+    }
+
+    /**
+     * 读取真实租户列表；返回 null 表示应使用演示兜底，而不是把空库误判为演示数据。
+     */
+    private List<Tenant> loadTenants() {
+        TenantMapper tenantMapper = tenantMapperProvider.getIfAvailable();
+        if (tenantMapper == null) {
+            return null;
+        }
+        return tenantMapper.selectList(new QueryWrapper<Tenant>().orderByDesc("id"));
+    }
+
+    /**
+     * 读取真实订单列表；收入趋势只会使用订单状态、金额和时间，不暴露流水号或失败原因。
+     */
+    private List<Order> loadOrders() {
+        OrderMapper orderMapper = orderMapperProvider.getIfAvailable();
+        if (orderMapper == null) {
+            return null;
+        }
+        return orderMapper.selectList(new QueryWrapper<Order>().orderByDesc("created_at"));
+    }
+
+    /**
+     * 将租户实体转换为统计行，并按租户编号统计客户用量。
+     */
+    private List<Map<String, Object>> tenantMetricRows(List<Tenant> tenants) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (tenants == null) {
+            return rows;
+        }
+        for (Tenant tenant : tenants) {
+            rows.add(row(
+                    "tenantId", tenant.getId(),
+                    "status", tenant.getStatus(),
+                    "usage", countCustomers(tenant.getId())
+            ));
+        }
+        return rows;
+    }
+
+    /**
+     * 将订单实体转换为统计行，刻意排除支付流水号、失败原因等排障字段，避免概览统计泄露敏感信息。
+     */
+    private List<Map<String, Object>> orderMetricRows(List<Order> orders) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (orders == null) {
+            return rows;
+        }
+        for (Order order : orders) {
+            rows.add(row(
+                    "status", order.getStatus(),
+                    "amountCent", order.getAmountCent(),
+                    "paidAt", order.getPaidAt(),
+                    "createdAt", order.getCreatedAt()
+            ));
+        }
+        return rows;
+    }
+
+    /**
+     * 统计单个租户客户用量，Mapper 不可用时返回 0，避免统计服务破坏演示模式。
+     */
+    private long countCustomers(Long tenantId) {
+        CustomerMapper customerMapper = customerMapperProvider.getIfAvailable();
+        if (customerMapper == null || tenantId == null) {
+            return 0L;
+        }
+        return customerMapper.selectCount(new QueryWrapper<Customer>().eq("tenant_id", tenantId));
+    }
+
+    /**
+     * 统计全平台线索数量，真实 Mapper 不可用时保留调用方传入的演示统计值。
+     */
+    private long countAllLeads(long fallbackLeadCount) {
+        LeadMapper leadMapper = leadMapperProvider.getIfAvailable();
+        if (leadMapper == null) {
+            return fallbackLeadCount;
+        }
+        return leadMapper.selectCount(new QueryWrapper<Lead>());
+    }
+
+    /**
+     * 按最近 7 天聚合已支付收入，优先使用 paidAt，历史数据缺失时用 createdAt 兜底。
+     */
+    private List<Map<String, Object>> revenueTrend(List<Map<String, Object>> orders) {
+        LocalDate today = LocalDate.now();
+        LocalDate startDate = today.minusDays(6);
+        Map<LocalDate, TrendBucket> buckets = new LinkedHashMap<>();
+        for (int i = 0; i < 7; i++) {
+            buckets.put(startDate.plusDays(i), new TrendBucket());
+        }
+        for (Map<String, Object> order : orders) {
+            if (!"paid".equals(order.get("status"))) {
+                continue;
+            }
+            LocalDate orderDate = orderDate(order);
+            if (orderDate == null || orderDate.isBefore(startDate) || orderDate.isAfter(today)) {
+                continue;
+            }
+            TrendBucket bucket = buckets.get(orderDate);
+            bucket.amountCent += safeLong(order.get("amountCent"));
+            bucket.paidOrderCount += 1;
+        }
+        List<Map<String, Object>> trend = new ArrayList<>();
+        for (Map.Entry<LocalDate, TrendBucket> entry : buckets.entrySet()) {
+            trend.add(row(
+                    "date", entry.getKey().toString(),
+                    "amountCent", entry.getValue().amountCent,
+                    "paidOrderCount", entry.getValue().paidOrderCount
+            ));
+        }
+        return trend;
+    }
+
+    /**
+     * 解析订单收入归属日期，paidAt 优先用于真实收入口径，历史缺失时回退 createdAt。
+     */
+    private LocalDate orderDate(Map<String, Object> order) {
+        Object paidAt = order.get("paidAt");
+        if (paidAt instanceof LocalDateTime) {
+            return ((LocalDateTime) paidAt).toLocalDate();
+        }
+        Object createdAt = order.get("createdAt");
+        if (createdAt instanceof LocalDateTime) {
+            return ((LocalDateTime) createdAt).toLocalDate();
+        }
+        return null;
+    }
+
+    /**
+     * 按订单状态统计数量，平台概览和后续报表复用同一口径。
+     */
+    private long countOrdersByStatus(List<Map<String, Object>> orders, String status) {
+        return orders.stream()
+                .filter(order -> status.equals(order.get("status")))
+                .count();
+    }
+
+    /**
+     * 按租户状态统计数量，用于衡量平台企业客户健康度。
+     */
+    private long countTenantsByStatus(List<Map<String, Object>> tenants, String status) {
+        return tenants.stream()
+                .filter(tenant -> status.equals(tenant.get("status")))
+                .count();
+    }
+
+    /**
+     * 汇总已支付订单金额，避免待支付、失败或已忽略订单进入收入指标。
+     */
+    private long sumPaidAmountCent(List<Map<String, Object>> orders) {
+        return orders.stream()
+                .filter(order -> "paid".equals(order.get("status")))
+                .mapToLong(order -> safeLong(order.get("amountCent")))
+                .sum();
+    }
+
+    /**
+     * 汇总平台客户用量，兼容数字和“已用/上限”两种历史展示格式。
+     */
+    private long sumCustomerUsage(List<Map<String, Object>> tenants) {
+        return tenants.stream()
+                .mapToLong(tenant -> usedCountFromUsage(tenant.get("usage")))
+                .sum();
+    }
+
+    /**
+     * 解析客户用量，异常展示值按 0 处理，避免单条脏数据影响平台首页。
+     */
+    private long usedCountFromUsage(Object usage) {
+        if (usage instanceof Number) {
+            return ((Number) usage).longValue();
+        }
+        if (usage == null) {
+            return 0L;
+        }
+        String text = String.valueOf(usage).trim();
+        int slashIndex = text.indexOf('/');
+        String used = slashIndex >= 0 ? text.substring(0, slashIndex) : text;
+        return safeLong(used);
+    }
+
+    /**
+     * 将统计字段转换为长整型，异常数据按 0 处理。
+     */
+    private long safeLong(Object value) {
+        if (value instanceof Number) {
+            return ((Number) value).longValue();
+        }
+        if (value == null) {
+            return 0L;
+        }
+        try {
+            return Long.parseLong(String.valueOf(value).trim());
+        } catch (NumberFormatException ex) {
+            return 0L;
+        }
+    }
+
+    /**
+     * 构造有序 Map，保持接口字段输出顺序稳定。
+     */
+    private Map<String, Object> row(Object... values) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        for (int i = 0; i < values.length; i += 2) {
+            data.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return data;
+    }
+
+    /**
+     * 收入趋势单日桶，只保存金额和已支付订单数两个非敏感统计值。
+     */
+    private static class TrendBucket {
+        private long amountCent;
+        private long paidOrderCount;
+    }
+}

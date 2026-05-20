@@ -70,6 +70,11 @@ export function updatePlatformRbacRoleStatus(roleCode, data) {
   return request.patch(`/api/platform/rbac/roles/${encodeURIComponent(roleCode)}/status`, data)
 }
 
+// 更新平台 RBAC 权限字典展示信息和启停用状态。
+export function updatePlatformRbacPermission(permissionCode, data) {
+  return request.patch(`/api/platform/rbac/permissions/${encodeURIComponent(permissionCode)}`, data)
+}
+
 // 更新指定角色的权限集合，后端会校验角色、权限并写入审计日志。
 export function updatePlatformRolePermissions(roleCode, data) {
   return request.put(`/api/platform/rbac/roles/${encodeURIComponent(roleCode)}/permissions`, data)

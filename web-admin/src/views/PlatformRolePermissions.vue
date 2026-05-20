@@ -11,6 +11,7 @@
           <el-option label="租户角色" value="tenant" />
         </el-select>
         <el-button type="primary" :disabled="loading || saving" @click="showCreateRoleDialog">新增角色</el-button>
+        <el-button :disabled="loading || saving" @click="permissionDialogVisible = true">权限字典</el-button>
         <el-button type="primary" :loading="loading" :disabled="saving" @click="loadRoles">刷新</el-button>
       </div>
     </div>
@@ -75,7 +76,7 @@
 
         <div v-else v-loading="loading" class="permission-editor">
           <el-checkbox-group v-model="selectedPermissionCodes">
-            <div v-for="group in permissionGroups" :key="group.group" class="permission-group">
+            <div v-for="group in assignablePermissionGroups" :key="group.group" class="permission-group">
               <h3>{{ group.group }}</h3>
               <div class="permission-options">
                 <el-checkbox
@@ -86,10 +87,24 @@
                 >
                   <span class="permission-name">{{ permission.permissionName }}</span>
                   <small>{{ permission.permissionCode }}</small>
+                  <el-tag size="mini" type="success">启用</el-tag>
                 </el-checkbox>
               </div>
             </div>
           </el-checkbox-group>
+
+          <div v-if="historicalPermissions.length" class="historical-permissions">
+            <h3>历史未知/停用</h3>
+            <el-tag
+              v-for="permission in historicalPermissions"
+              :key="permission.permissionCode"
+              type="info"
+              effect="plain"
+              class="historical-tag"
+            >
+              {{ permission.permissionName }} / {{ permission.permissionCode }}
+            </el-tag>
+          </div>
 
           <div class="editor-footer">
             <span class="selection-summary">已选 {{ selectedPermissionCodes.length }} 项权限</span>
@@ -126,6 +141,52 @@
         <el-button type="primary" :loading="creatingRole" @click="submitCreateRole">保存</el-button>
       </div>
     </el-dialog>
+
+    <el-dialog title="权限字典" :visible.sync="permissionDialogVisible" width="720px" @closed="resetPermissionForm">
+      <el-table :data="permissionOptions" empty-text="暂无权限" max-height="360px">
+        <el-table-column prop="permissionName" label="权限名称" min-width="140" />
+        <el-table-column prop="permissionCode" label="权限编码" min-width="190" />
+        <el-table-column prop="permissionDescription" label="权限描述" min-width="140" />
+        <el-table-column label="状态" width="90">
+          <template slot-scope="{ row: permission }">
+            <el-tag :type="permission.status === 'active' ? 'success' : 'info'" size="small">
+              {{ permission.status === 'active' ? '启用' : '停用' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="80">
+          <template slot-scope="{ row: permission }">
+            <el-button type="text" size="mini" @click="showPermissionDialog(permission)">编辑</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <el-form
+        v-if="permissionForm.permissionCode"
+        ref="permissionFormRef"
+        :model="permissionForm"
+        :rules="permissionRules"
+        label-width="90px"
+        class="permission-form"
+      >
+        <el-form-item label="权限名称" prop="permissionName">
+          <el-input v-model.trim="permissionForm.permissionName" :disabled="savingPermission" />
+        </el-form-item>
+        <el-form-item label="权限描述" prop="permissionDescription">
+          <el-input v-model.trim="permissionForm.permissionDescription" :disabled="savingPermission" />
+        </el-form-item>
+        <el-form-item label="状态" prop="status">
+          <el-radio-group v-model="permissionForm.status" :disabled="savingPermission">
+            <el-radio-button label="active">启用</el-radio-button>
+            <el-radio-button label="inactive">停用</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item>
+          <el-button :disabled="savingPermission" @click="resetPermissionForm">取消</el-button>
+          <el-button type="primary" :loading="savingPermission" @click="submitPermission">保存权限</el-button>
+        </el-form-item>
+      </el-form>
+    </el-dialog>
   </section>
 </template>
 
@@ -134,6 +195,7 @@ import {
   createPlatformRbacRole,
   fetchPlatformRbacPermissions,
   fetchPlatformRbacRoles,
+  updatePlatformRbacPermission,
   updatePlatformRbacRoleStatus,
   updatePlatformRolePermissions
 } from '../api/platform'
@@ -151,17 +213,30 @@ export default {
       saving: false,
       loadError: '',
       createDialogVisible: false,
+      permissionDialogVisible: false,
       creatingRole: false,
+      savingPermission: false,
       statusChangingKey: '',
       createRoleForm: {
         roleScope: 'platform',
         roleCode: '',
         roleName: ''
       },
+      permissionForm: {
+        permissionCode: '',
+        permissionName: '',
+        permissionDescription: '',
+        status: 'active'
+      },
       createRoleRules: {
         roleScope: [{ required: true, message: '请选择角色范围', trigger: 'change' }],
         roleCode: [{ required: true, message: '请输入角色编码', trigger: 'blur' }],
         roleName: [{ required: true, message: '请输入角色名称', trigger: 'blur' }]
+      },
+      permissionRules: {
+        permissionName: [{ required: true, message: '请输入权限名称', trigger: 'blur' }],
+        permissionDescription: [{ required: true, message: '请输入权限描述', trigger: 'blur' }],
+        status: [{ required: true, message: '请选择权限状态', trigger: 'change' }]
       }
     }
   },
@@ -179,7 +254,11 @@ export default {
             byCode.set(permission.permissionCode, {
               permissionCode: permission.permissionCode,
               permissionName: permission.permissionName || permission.permissionCode,
-              permissionGroup: permission.permissionGroup || '其他权限'
+              permissionGroup: permission.permissionGroup || '其他权限',
+              permissionDescription: permission.permissionDescription || permission.permissionGroup || '其他权限',
+              status: permission.status || 'inactive',
+              assignable: permission.assignable === true,
+              historical: permission.historical === true
             })
           }
         })
@@ -187,8 +266,12 @@ export default {
           if (!byCode.has(permissionCode)) {
             byCode.set(permissionCode, {
               permissionCode,
-              permissionName: permissionCode,
-              permissionGroup: '其他权限'
+              permissionName: '历史未知/停用项',
+              permissionGroup: '历史权限',
+              permissionDescription: '历史权限',
+              status: 'inactive',
+              assignable: false,
+              historical: true
             })
           }
         })
@@ -209,6 +292,24 @@ export default {
         group,
         permissions
       }))
+    },
+    // 授权勾选全集仅包含启用权限，停用权限只能在历史区和字典中查看维护。
+    assignablePermissionGroups() {
+      return this.permissionGroups
+        .map(group => ({
+          group: group.group,
+          permissions: group.permissions.filter(permission => permission.assignable !== false && permission.status !== 'inactive')
+        }))
+        .filter(group => group.permissions.length > 0)
+    },
+    // 已存在角色关系中的停用或未知权限保留展示，避免运营误判为角色从未拥有该权限。
+    historicalPermissions() {
+      if (!this.selectedRole) {
+        return []
+      }
+      const selected = new Set(this.selectedRole.permissionCodes || [])
+      return this.allPermissions.filter(permission => selected.has(permission.permissionCode)
+        && (permission.assignable === false || permission.status === 'inactive' || permission.historical === true))
     }
   },
   async created() {
@@ -240,8 +341,11 @@ export default {
     // 选择角色时复制权限编码，避免勾选中的临时状态直接修改列表数据。
     selectRole(role) {
       this.selectedRole = role
+      const assignableCodes = new Set(this.permissionOptions
+        .filter(permission => permission.assignable !== false && permission.status !== 'inactive')
+        .map(permission => permission.permissionCode))
       this.selectedPermissionCodes = role && Array.isArray(role.permissionCodes)
-        ? role.permissionCodes.slice()
+        ? role.permissionCodes.filter(permissionCode => assignableCodes.has(permissionCode))
         : []
     },
     // 打开新增角色弹窗，默认沿用当前页面正在维护的角色范围。
@@ -308,6 +412,47 @@ export default {
       } finally {
         this.statusChangingKey = ''
       }
+    },
+    // 打开权限字典编辑表单，权限描述复用后端现有权限分组字段。
+    showPermissionDialog(permission) {
+      this.permissionForm = {
+        permissionCode: permission.permissionCode,
+        permissionName: permission.permissionName,
+        permissionDescription: permission.permissionDescription || permission.permissionGroup || '',
+        status: permission.status || 'active'
+      }
+    },
+    // 清理权限编辑表单和校验状态，避免上一条权限的错误残留。
+    resetPermissionForm() {
+      this.permissionForm = {
+        permissionCode: '',
+        permissionName: '',
+        permissionDescription: '',
+        status: 'active'
+      }
+      this.savingPermission = false
+      if (this.$refs.permissionFormRef) {
+        this.$refs.permissionFormRef.clearValidate()
+      }
+    },
+    // 保存权限字典变更后重新加载角色摘要，确保停用权限立即退出可勾选全集。
+    submitPermission() {
+      this.$refs.permissionFormRef.validate(async valid => {
+        if (!valid) {
+          return
+        }
+        this.savingPermission = true
+        try {
+          await updatePlatformRbacPermission(this.permissionForm.permissionCode, this.permissionForm)
+          await this.loadRoles()
+          this.resetPermissionForm()
+          this.$message.success('权限字典已更新')
+        } catch (error) {
+          this.$message.error('权限字典保存失败，请检查状态或稍后重试')
+        } finally {
+          this.savingPermission = false
+        }
+      })
     },
     // 保存当前角色授权集合，提交后以后端返回结果刷新当前角色权限。
     async saveRolePermissions() {
@@ -411,6 +556,28 @@ export default {
   margin-top: 2px;
   color: #6b7280;
   line-height: 16px;
+}
+
+.historical-permissions {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px dashed #d1d5db;
+}
+
+.historical-permissions h3 {
+  margin: 0 0 10px;
+  font-size: 14px;
+  color: #4b5563;
+}
+
+.historical-tag {
+  margin: 0 8px 8px 0;
+}
+
+.permission-form {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid #e5e7eb;
 }
 
 .editor-footer {

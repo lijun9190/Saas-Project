@@ -108,6 +108,17 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 更新平台 RBAC 权限字典展示信息和状态，停用权限会退出新增授权集合但保留历史摘要可见性。
+     */
+    @PatchMapping("/rbac/permissions/{permissionCode}")
+    public ApiResponse<Map<String, Object>> updateRbacPermission(Authentication authentication,
+                                                                 @PathVariable String permissionCode,
+                                                                 @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(rbacPermissionService.updatePermissionDefinition(
+                CurrentUser.userId(authentication), permissionCode, body));
+    }
+
+    /**
      * 新增平台 RBAC 角色，角色定义写入真实 sys_role 表并记录平台审计。
      */
     @PostMapping("/rbac/roles")

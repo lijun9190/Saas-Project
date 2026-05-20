@@ -326,6 +326,31 @@ public class TenantConsoleController {
     }
 
     /**
+     * 导出当前租户指定客户的联系人 CSV，客户归属和联系人范围都由登录态租户限定。
+     */
+    @GetMapping("/crm/customers/{customerId}/contacts/export")
+    public ApiResponse<Map<String, Object>> exportCustomerContacts(Authentication authentication,
+                                                                   @PathVariable Long customerId) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "customer.export");
+        return ApiResponse.success(queryService.exportTenantCustomerContacts(context.getTenantId(),
+                context.getUserId(), customerId));
+    }
+
+    /**
+     * 导入当前租户指定客户的联系人 CSV，导入前先校验客户属于当前登录租户。
+     */
+    @PostMapping("/crm/customers/{customerId}/contacts/import")
+    public ApiResponse<Map<String, Object>> importCustomerContacts(Authentication authentication,
+                                                                   @PathVariable Long customerId,
+                                                                   @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(queryService.importTenantCustomerContacts(context.getTenantId(),
+                context.getUserId(), customerId, body));
+    }
+
+    /**
      * 新增客户联系人，客户必须属于当前租户，前端传入的 tenantId 或 customerId 不参与归属判断。
      */
     @PostMapping("/crm/customers/{customerId}/contacts")

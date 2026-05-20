@@ -189,20 +189,27 @@ class RbacPermissionServiceTest {
         PermissionMapper permissionMapper = mock(PermissionMapper.class);
         ObjectProvider<PermissionMapper> permissionProvider = mock(ObjectProvider.class);
         when(permissionProvider.getIfAvailable()).thenReturn(permissionMapper);
+        Permission inactivePermission = new Permission(4L, "crm.assignment.manage", "线索分配", "crm");
+        inactivePermission.changeDefinition("线索分配", "crm", "inactive");
         when(permissionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
                 new Permission(2L, "crm.lead.manage", "线索管理", "crm"),
                 new Permission(1L, "billing.manage", "订阅账单管理", "billing"),
-                new Permission(3L, "crm.customer.manage", "客户管理", "crm")
+                new Permission(3L, "crm.customer.manage", "客户管理", "crm"),
+                inactivePermission
         ));
         RbacPermissionService service = new RbacPermissionService(emptyProvider(), permissionProvider,
                 emptyProvider(), emptyProvider());
 
         List<Map<String, Object>> permissions = service.permissionDictionary();
 
-        assertEquals(3, permissions.size());
+        assertEquals(4, permissions.size());
         assertEquals("billing.manage", permissions.get(0).get("permissionCode"));
-        assertEquals("crm.customer.manage", permissions.get(1).get("permissionCode"));
-        assertEquals("crm.lead.manage", permissions.get(2).get("permissionCode"));
+        assertEquals("active", permissions.get(0).get("status"));
+        assertEquals("crm.assignment.manage", permissions.get(1).get("permissionCode"));
+        assertEquals("inactive", permissions.get(1).get("status"));
+        assertEquals(Boolean.FALSE, permissions.get(1).get("assignable"));
+        assertEquals("crm.customer.manage", permissions.get(2).get("permissionCode"));
+        assertEquals("crm.lead.manage", permissions.get(3).get("permissionCode"));
         assertEquals("订阅账单管理", permissions.get(0).get("permissionName"));
         assertEquals("billing", permissions.get(0).get("permissionGroup"));
     }
@@ -262,6 +269,135 @@ class RbacPermissionServiceTest {
         verify(rolePermissionMapper).delete(any(QueryWrapper.class));
         verify(rolePermissionMapper, times(2)).insert(any(RolePermission.class));
         verify(auditLogMapper).insert(any(AuditLog.class));
+    }
+
+    /**
+     * 验证平台可维护权限名称、描述分组和启停用状态，状态只允许 active/inactive，并写入脱敏审计。
+     */
+    @Test
+    void shouldUpdatePermissionDefinitionStatusAndWriteAuditLogWithoutSensitiveDetail() {
+        PermissionMapper permissionMapper = mock(PermissionMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<PermissionMapper> permissionProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditProvider = mock(ObjectProvider.class);
+        when(permissionProvider.getIfAvailable()).thenReturn(permissionMapper);
+        when(auditProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(permissionMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Permission(31L, "platform.audit.view", "审计查看", "platform")
+        );
+        RbacPermissionService service = new RbacPermissionService(emptyProvider(), permissionProvider,
+                emptyProvider(), auditProvider);
+
+        Map<String, Object> result = service.updatePermissionDefinition(8L, "platform.audit.view",
+                mapOfPermission("审计日志查看", "平台审计", "inactive"));
+
+        ArgumentCaptor<Permission> permissionCaptor = forClass(Permission.class);
+        ArgumentCaptor<AuditLog> auditCaptor = forClass(AuditLog.class);
+        verify(permissionMapper).updateById(permissionCaptor.capture());
+        verify(auditLogMapper).insert(auditCaptor.capture());
+        assertEquals("审计日志查看", permissionCaptor.getValue().getPermissionName());
+        assertEquals("平台审计", permissionCaptor.getValue().getPermissionGroup());
+        assertEquals("inactive", permissionCaptor.getValue().getStatus());
+        assertEquals("inactive", result.get("status"));
+        assertEquals(Boolean.FALSE, result.get("assignable"));
+        assertEquals("rbac.permission_updated", auditCaptor.getValue().getAction());
+        assertFalse(auditCaptor.getValue().getDetail().toLowerCase().contains("password"));
+        assertFalse(auditCaptor.getValue().getDetail().toLowerCase().contains("token"));
+        assertFalse(auditCaptor.getValue().getDetail().contains("密钥"));
+    }
+
+    /**
+     * 验证权限字典状态只能是 active/inactive，避免任意状态污染授权判断。
+     */
+    @Test
+    void shouldRejectInvalidPermissionStatusWhenUpdatingPermissionDefinition() {
+        PermissionMapper permissionMapper = mock(PermissionMapper.class);
+        ObjectProvider<PermissionMapper> permissionProvider = mock(ObjectProvider.class);
+        when(permissionProvider.getIfAvailable()).thenReturn(permissionMapper);
+        when(permissionMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Permission(31L, "platform.audit.view", "审计查看", "platform")
+        );
+        RbacPermissionService service = new RbacPermissionService(emptyProvider(), permissionProvider,
+                emptyProvider(), emptyProvider());
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> service.updatePermissionDefinition(8L, "platform.audit.view",
+                        mapOfPermission("审计查看", "platform", "disabled")));
+
+        assertEquals("权限状态只能是 active 或 inactive", error.getMessage());
+    }
+
+    /**
+     * 验证停用权限不会作为可授权项出现，但历史角色关系仍会在摘要中展示为停用项，避免运营误判。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldShowInactiveHistoricalPermissionInRoleSummaryButMarkNotAssignable() {
+        RoleMapper roleMapper = mock(RoleMapper.class);
+        RolePermissionMapper rolePermissionMapper = mock(RolePermissionMapper.class);
+        PermissionMapper permissionMapper = mock(PermissionMapper.class);
+        ObjectProvider<RoleMapper> roleProvider = mock(ObjectProvider.class);
+        ObjectProvider<RolePermissionMapper> rolePermissionProvider = mock(ObjectProvider.class);
+        ObjectProvider<PermissionMapper> permissionProvider = mock(ObjectProvider.class);
+        Permission inactivePermission = new Permission(31L, "platform.audit.view", "审计查看", "platform");
+        inactivePermission.changeDefinition("审计查看", "platform", "inactive");
+        when(roleProvider.getIfAvailable()).thenReturn(roleMapper);
+        when(rolePermissionProvider.getIfAvailable()).thenReturn(rolePermissionMapper);
+        when(permissionProvider.getIfAvailable()).thenReturn(permissionMapper);
+        when(roleMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Role(10L, "platform_operator", "平台运营", "platform")
+        ));
+        when(rolePermissionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new RolePermission(20L, "platform_operator", "platform", "platform.audit.view"),
+                new RolePermission(21L, "platform_operator", "platform", "platform.tenant.manage")
+        ));
+        when(permissionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                inactivePermission,
+                new Permission(30L, "platform.tenant.manage", "租户管理", "platform")
+        ));
+        RbacPermissionService service = new RbacPermissionService(rolePermissionProvider, permissionProvider,
+                roleProvider, emptyProvider());
+
+        List<Map<String, Object>> dictionary = service.permissionDictionary();
+        List<Map<String, Object>> summaries = service.rolePermissionSummaries("platform");
+        List<Map<String, Object>> rolePermissions = (List<Map<String, Object>>) summaries.get(0).get("permissions");
+
+        assertTrue(dictionary.stream().noneMatch(permission ->
+                "platform.audit.view".equals(permission.get("permissionCode")) && Boolean.TRUE.equals(permission.get("assignable"))));
+        assertEquals(Arrays.asList("platform.audit.view", "platform.tenant.manage"),
+                summaries.get(0).get("permissionCodes"));
+        assertEquals("platform.audit.view", rolePermissions.get(0).get("permissionCode"));
+        assertEquals("inactive", rolePermissions.get(0).get("status"));
+        assertEquals(Boolean.FALSE, rolePermissions.get(0).get("assignable"));
+        assertEquals(Boolean.TRUE, rolePermissions.get(0).get("historical"));
+    }
+
+    /**
+     * 验证停用权限不能被新增保存进角色授权关系，后端返回中文错误。
+     */
+    @Test
+    void shouldRejectInactivePermissionWhenSavingRolePermissions() {
+        RoleMapper roleMapper = mock(RoleMapper.class);
+        PermissionMapper permissionMapper = mock(PermissionMapper.class);
+        RolePermissionMapper rolePermissionMapper = mock(RolePermissionMapper.class);
+        ObjectProvider<RoleMapper> roleProvider = mock(ObjectProvider.class);
+        ObjectProvider<PermissionMapper> permissionProvider = mock(ObjectProvider.class);
+        ObjectProvider<RolePermissionMapper> rolePermissionProvider = mock(ObjectProvider.class);
+        when(roleProvider.getIfAvailable()).thenReturn(roleMapper);
+        when(permissionProvider.getIfAvailable()).thenReturn(permissionMapper);
+        when(rolePermissionProvider.getIfAvailable()).thenReturn(rolePermissionMapper);
+        when(roleMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Role(10L, "platform_operator", "平台运营", "platform")
+        );
+        when(permissionMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        RbacPermissionService service = new RbacPermissionService(rolePermissionProvider, permissionProvider,
+                roleProvider, emptyProvider());
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> service.updateRolePermissions(2L, "platform", "platform_operator",
+                        Arrays.asList("platform.audit.view")));
+
+        assertEquals("权限编码不存在或已停用：platform.audit.view", error.getMessage());
     }
 
     /**
@@ -399,6 +535,17 @@ class RbacPermissionServiceTest {
         body.put("roleScope", roleScope);
         body.put("roleCode", roleCode);
         body.put("roleName", roleName);
+        return body;
+    }
+
+    /**
+     * 构造权限字典更新请求，描述字段复用现有权限分组列，不新增数据库结构。
+     */
+    private Map<String, Object> mapOfPermission(String permissionName, String permissionDescription, String status) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("permissionName", permissionName);
+        body.put("permissionDescription", permissionDescription);
+        body.put("status", status);
         return body;
     }
 

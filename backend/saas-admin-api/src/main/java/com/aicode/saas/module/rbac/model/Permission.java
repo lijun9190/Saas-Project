@@ -32,6 +32,15 @@ public class Permission {
         this.status = "active";
     }
 
+    /**
+     * 更新权限字典展示信息和状态，复用现有权限分组列承载运营侧描述，不新增表结构。
+     */
+    public void changeDefinition(String permissionName, String permissionGroup, String status) {
+        this.permissionName = permissionName;
+        this.permissionGroup = permissionGroup;
+        this.status = status;
+    }
+
     public Long getId() { return id; }
     public String getPermissionCode() { return permissionCode; }
     public String getPermissionName() { return permissionName; }

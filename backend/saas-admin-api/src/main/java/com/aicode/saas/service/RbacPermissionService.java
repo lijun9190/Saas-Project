@@ -85,8 +85,7 @@ public class RbacPermissionService {
         }
         List<Permission> permissions;
         try {
-            permissions = permissionMapper.selectList(new QueryWrapper<Permission>()
-                    .eq("status", "active"));
+            permissions = permissionMapper.selectList(new QueryWrapper<Permission>());
         } catch (RuntimeException ex) {
             // 演示环境可能尚未初始化 sys_permission，字典接口必须回落内置权限而不是阻断平台页面。
             return sortedPermissionRows(fallbackPermissionDefinitions.values());
@@ -95,6 +94,40 @@ public class RbacPermissionService {
             return sortedPermissionRows(fallbackPermissionDefinitions.values());
         }
         return sortedPermissionRows(permissions);
+    }
+
+    /**
+     * 更新权限字典的名称、描述分组和状态，平台运营可停用废弃权限但保留历史授权可见性。
+     */
+    public Map<String, Object> updatePermissionDefinition(Long actorUserId, String permissionCode,
+                                                          Map<String, Object> body) {
+        PermissionMapper permissionMapper = requiredPermissionMapper();
+        String normalizedCode = normalize(permissionCode, "");
+        if (normalizedCode.isEmpty()) {
+            throw new IllegalArgumentException("权限编码不能为空");
+        }
+        Permission permission = permissionMapper.selectOne(new QueryWrapper<Permission>()
+                .eq("permission_code", normalizedCode));
+        if (permission == null) {
+            throw new IllegalArgumentException("权限不存在");
+        }
+        String permissionName = normalize(String.valueOf(body.getOrDefault("permissionName",
+                permission.getPermissionName())), "");
+        String permissionDescription = normalize(String.valueOf(body.getOrDefault("permissionDescription",
+                body.getOrDefault("permissionGroup", permission.getPermissionGroup()))), "");
+        String status = normalize(String.valueOf(body.getOrDefault("status", permission.getStatus())), "active");
+        if (permissionName.isEmpty()) {
+            throw new IllegalArgumentException("权限名称不能为空");
+        }
+        if (permissionDescription.isEmpty()) {
+            throw new IllegalArgumentException("权限描述不能为空");
+        }
+        ensurePermissionStatus(status);
+        permission.changeDefinition(permissionName, permissionDescription, status);
+        permissionMapper.updateById(permission);
+        writePlatformAuditLog(actorUserId, "rbac.permission_updated",
+                "权限 " + normalizedCode + " 状态变更为 " + status);
+        return permissionRow(permission);
     }
 
     /**
@@ -355,6 +388,17 @@ public class RbacPermissionService {
     }
 
     /**
+     * 获取权限 Mapper，权限字典维护必须真实写入 sys_permission 表。
+     */
+    private PermissionMapper requiredPermissionMapper() {
+        PermissionMapper permissionMapper = permissionMapperProvider.getIfAvailable();
+        if (permissionMapper == null) {
+            throw new IllegalStateException("权限 Mapper 不可用，无法维护权限字典");
+        }
+        return permissionMapper;
+    }
+
+    /**
      * 规范化权限编码集合，去掉空值并按请求顺序去重，保证最终授权集合稳定可审计。
      */
     private List<String> normalizePermissionCodes(List<String> permissionCodes) {
@@ -412,14 +456,7 @@ public class RbacPermissionService {
         for (RolePermission relation : relations) {
             relationCodes.add(relation.getPermissionCode());
         }
-        Map<String, Permission> activePermissions = activePermissions(relationCodes);
-        List<String> result = new ArrayList<>();
-        for (String permissionCode : relationCodes) {
-            if (activePermissions.containsKey(permissionCode)) {
-                result.add(permissionCode);
-            }
-        }
-        return result;
+        return relationCodes;
     }
 
     /**
@@ -442,8 +479,7 @@ public class RbacPermissionService {
             return new ArrayList<>();
         }
         List<Permission> permissions = permissionMapper.selectList(new QueryWrapper<Permission>()
-                .in("permission_code", permissionCodes)
-                .eq("status", "active"));
+                .in("permission_code", permissionCodes));
         Map<String, Permission> byCode = new HashMap<>();
         if (permissions != null) {
             for (Permission permission : permissions) {
@@ -461,7 +497,13 @@ public class RbacPermissionService {
         for (String permissionCode : permissionCodes) {
             Permission permission = permissions.get(permissionCode);
             if (permission != null) {
-                rows.add(permissionRow(permission));
+                Map<String, Object> row = permissionRow(permission);
+                if (!Boolean.TRUE.equals(row.get("assignable"))) {
+                    row.put("historical", true);
+                }
+                rows.add(row);
+            } else {
+                rows.add(historicalPermissionRow(permissionCode));
             }
         }
         return rows;
@@ -495,6 +537,24 @@ public class RbacPermissionService {
         row.put("permissionCode", permission.getPermissionCode());
         row.put("permissionName", permission.getPermissionName());
         row.put("permissionGroup", permission.getPermissionGroup());
+        row.put("permissionDescription", permission.getPermissionGroup());
+        row.put("status", normalize(permission.getStatus(), "active"));
+        row.put("assignable", "active".equals(normalize(permission.getStatus(), "active")));
+        return row;
+    }
+
+    /**
+     * 将历史关系中已缺失的权限编码转换为可见行，帮助运营识别旧授权残留而不是误判为未授权。
+     */
+    private Map<String, Object> historicalPermissionRow(String permissionCode) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("permissionCode", permissionCode);
+        row.put("permissionName", "历史未知/停用项");
+        row.put("permissionGroup", "历史权限");
+        row.put("permissionDescription", "历史权限");
+        row.put("status", "inactive");
+        row.put("assignable", false);
+        row.put("historical", true);
         return row;
     }
 
@@ -550,6 +610,15 @@ public class RbacPermissionService {
     private void ensureRoleStatus(String status) {
         if (!"active".equals(status) && !"inactive".equals(status)) {
             throw new IllegalArgumentException("角色状态不合法");
+        }
+    }
+
+    /**
+     * 校验权限状态，只允许启用或停用，避免权限字典被任意状态污染。
+     */
+    private void ensurePermissionStatus(String status) {
+        if (!"active".equals(status) && !"inactive".equals(status)) {
+            throw new IllegalArgumentException("权限状态只能是 active 或 inactive");
         }
     }
 

@@ -75,6 +75,8 @@ public class SaasConsoleQueryService {
     private ContactMapper contactMapper;
     @Autowired(required = false)
     private LoginLogMapper loginLogMapper;
+    @Autowired(required = false)
+    private PlatformMetricsQueryService platformMetricsQueryService;
     private final AtomicLong tenantIdGenerator = new AtomicLong(2L);
     private final AtomicLong orderNoGenerator = new AtomicLong(1000L);
     private final List<Map<String, Object>> demoTenants = new ArrayList<>();
@@ -787,6 +789,58 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 导出当前租户指定客户的联系人 CSV，导出前复用客户归属校验，避免按客户编号跨租户读取联系人。
+     */
+    public Map<String, Object> exportTenantCustomerContacts(Long tenantId, Long actorUserId, Long customerId) {
+        CustomerMapper customerMapper = requireCustomerMapper();
+        loadTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
+        List<Contact> contacts = requireContactMapper().selectList(tenantScope(tenantId)
+                .contactQuery(customerId)
+                .orderByDesc("is_primary")
+                .orderByDesc("created_at"));
+        writeTenantAuditLog(tenantId, actorUserId, "contact.exported",
+                "客户 " + customerId + " 导出联系人 " + contacts.size() + " 条");
+        return row(
+                "filename", "customer-" + customerId + "-contacts.csv",
+                "content", contactExportCsv(contacts),
+                "count", contacts.size()
+        );
+    }
+
+    /**
+     * 导入当前租户指定客户联系人 CSV，先完整校验行数据，再按服务端登录态租户和路径客户编号写入。
+     */
+    @Transactional
+    public Map<String, Object> importTenantCustomerContacts(Long tenantId, Long actorUserId,
+                                                            Long customerId, Map<String, Object> body) {
+        CustomerMapper customerMapper = requireCustomerMapper();
+        loadTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
+        String content = stringValue(body.get("content"), "导入 CSV 内容不能为空");
+        List<Contact> contacts = parseContactImportCsv(tenantId, customerId, content);
+        if (contacts.isEmpty()) {
+            throw new IllegalArgumentException("导入 CSV 至少需要一条联系人数据");
+        }
+        ContactMapper contactMapper = requireContactMapper();
+        try {
+            for (Contact contact : contacts) {
+                // 主联系人导入必须维持同一客户只有一个主联系人，避免 CSV 批量导入破坏业务展示口径。
+                clearOtherPrimaryContactsWhenNeeded(contactMapper, tenantId, customerId, contact.getPrimaryContact());
+                contactMapper.insert(contact);
+            }
+        } catch (RuntimeException ex) {
+            // 导入异常只返回业务可理解的通用提示，避免 SQL、驱动堆栈或表结构细节暴露给前端。
+            throw new IllegalStateException("联系人导入失败，请稍后重试");
+        }
+        writeTenantAuditLog(tenantId, actorUserId, "contact.imported",
+                "客户 " + customerId + " 导入联系人 " + contacts.size() + " 条");
+        return row(
+                "tenantId", tenantId,
+                "customerId", customerId,
+                "count", contacts.size()
+        );
+    }
+
+    /**
      * 新增当前租户客户联系人，客户归属必须在当前租户内校验通过，前端 tenantId 和 customerId 不参与归属判断。
      */
     @Transactional
@@ -997,6 +1051,23 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 生成联系人导出 CSV，仅包含 CRM 联系人基础资料，不输出账号、Token、证书等敏感信息。
+     */
+    private String contactExportCsv(List<Contact> contacts) {
+        StringBuilder content = new StringBuilder("联系人ID,客户ID,姓名,职务,电话,邮箱,主要联系人\n");
+        for (Contact contact : contacts) {
+            content.append(csvValue(contact.getId())).append(',')
+                    .append(csvValue(contact.getCustomerId())).append(',')
+                    .append(csvValue(contact.getName())).append(',')
+                    .append(csvValue(contact.getTitle())).append(',')
+                    .append(csvValue(contact.getPhone())).append(',')
+                    .append(csvValue(contact.getEmail())).append(',')
+                    .append(csvValue(Boolean.TRUE.equals(contact.getPrimaryContact()))).append('\n');
+        }
+        return content.toString();
+    }
+
+    /**
      * 解析线索导入 CSV，支持英文或中文表头，并把租户和负责人强制绑定为服务端登录态。
      */
     private List<Lead> parseLeadImportCsv(Long tenantId, Long actorUserId, String content) {
@@ -1044,6 +1115,32 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 解析客户联系人导入 CSV，支持英文或中文表头，租户和客户编号一律来自服务端可信上下文。
+     */
+    private List<Contact> parseContactImportCsv(Long tenantId, Long customerId, String content) {
+        List<String> lines = csvLines(content);
+        if (lines.isEmpty()) {
+            throw new IllegalArgumentException("导入 CSV 至少需要表头");
+        }
+        Map<String, Integer> headerIndexes = contactImportHeaderIndexes(csvColumns(lines.get(0), 1));
+        List<Contact> contacts = new ArrayList<>();
+        for (int i = 1; i < lines.size(); i++) {
+            int lineNumber = i + 1;
+            List<String> columns = csvColumns(lines.get(i), lineNumber);
+            if (isBlankCsvRow(columns)) {
+                continue;
+            }
+            String name = requiredCsvColumn(columns, headerIndexes.get("name"), lineNumber, "联系人姓名不能为空");
+            String title = optionalCsvColumn(columns, headerIndexes.get("title"));
+            String phone = optionalCsvColumn(columns, headerIndexes.get("phone"));
+            String email = optionalCsvColumn(columns, headerIndexes.get("email"));
+            Boolean primaryContact = optionalCsvBooleanColumn(columns, headerIndexes.get("primary"), lineNumber);
+            contacts.add(new Contact(null, tenantId, customerId, name, title, phone, email, primaryContact));
+        }
+        return contacts;
+    }
+
+    /**
      * 读取线索导入表头位置，缺少必填列时提前返回清晰错误。
      */
     private Map<String, Integer> leadImportHeaderIndexes(List<String> headers) {
@@ -1062,6 +1159,36 @@ public class SaasConsoleQueryService {
         }
         if (!indexes.containsKey("source")) {
             throw new IllegalArgumentException("导入 CSV 缺少线索来源列");
+        }
+        return indexes;
+    }
+
+    /**
+     * 读取联系人导入表头位置，除姓名必填外，其余字段按可选字段处理，便于客户先导入最小资料。
+     */
+    private Map<String, Integer> contactImportHeaderIndexes(List<String> headers) {
+        Map<String, Integer> indexes = new LinkedHashMap<>();
+        for (int i = 0; i < headers.size(); i++) {
+            String header = optionalString(headers.get(i));
+            if ("name".equalsIgnoreCase(header) || "姓名".equals(header) || "联系人姓名".equals(header)) {
+                indexes.put("name", i);
+            }
+            if ("title".equalsIgnoreCase(header) || "职务".equals(header)) {
+                indexes.put("title", i);
+            }
+            if ("phone".equalsIgnoreCase(header) || "电话".equals(header) || "手机号".equals(header)) {
+                indexes.put("phone", i);
+            }
+            if ("email".equalsIgnoreCase(header) || "邮箱".equals(header)) {
+                indexes.put("email", i);
+            }
+            if ("primary".equalsIgnoreCase(header) || "isPrimary".equalsIgnoreCase(header)
+                    || "主要联系人".equals(header)) {
+                indexes.put("primary", i);
+            }
+        }
+        if (!indexes.containsKey("name")) {
+            throw new IllegalArgumentException("导入 CSV 缺少联系人姓名列");
         }
         return indexes;
     }
@@ -1178,6 +1305,33 @@ public class SaasConsoleQueryService {
             throw new IllegalArgumentException("第 " + lineNumber + " 行" + message);
         }
         return value;
+    }
+
+    /**
+     * 读取 CSV 可选字段，缺列或空白都按 null 处理，避免导入模板列不足时抛出下标异常。
+     */
+    private String optionalCsvColumn(List<String> columns, Integer index) {
+        if (index == null || index >= columns.size()) {
+            return null;
+        }
+        return optionalString(columns.get(index));
+    }
+
+    /**
+     * 读取 CSV 可选布尔字段，主要联系人只接受 true/false 或中文是否，错误时返回具体行号。
+     */
+    private Boolean optionalCsvBooleanColumn(List<String> columns, Integer index, int lineNumber) {
+        String value = optionalCsvColumn(columns, index);
+        if (value == null) {
+            return false;
+        }
+        if ("true".equalsIgnoreCase(value) || "是".equals(value) || "1".equals(value)) {
+            return true;
+        }
+        if ("false".equalsIgnoreCase(value) || "否".equals(value) || "0".equals(value)) {
+            return false;
+        }
+        throw new IllegalArgumentException("第 " + lineNumber + " 行主要联系人必须是 true 或 false");
     }
 
     /**
@@ -2100,49 +2254,17 @@ public class SaasConsoleQueryService {
      * 查询平台运营概览，聚合租户状态、订单收入和业务使用量，支撑运营首页判断商业健康度。
      */
     public Map<String, Object> platformOverview() {
-        List<Map<String, Object>> tenants = platformTenants();
-        List<Map<String, Object>> orders = platformOrders();
-        long paidOrderCount = countOrdersByStatus(orders, "paid");
-        long pendingOrderCount = countOrdersByStatus(orders, "pending");
-        long failedOrderCount = countOrdersByStatus(orders, "failed");
-        return row(
-                "tenantCount", tenants.size(),
-                "activeTenantCount", countTenantsByStatus(tenants, "active"),
-                "paidOrderCount", paidOrderCount,
-                "pendingOrderCount", pendingOrderCount,
-                "failedOrderCount", failedOrderCount,
-                "paidAmountCent", sumPaidAmountCent(orders),
-                "customerUsage", sumCustomerUsage(tenants),
-                "leadCount", countAllLeads()
-        );
-    }
-
-    /**
-     * 按订单状态统计数量，避免平台概览和后续运营报表重复手写状态过滤。
-     */
-    private long countOrdersByStatus(List<Map<String, Object>> orders, String status) {
-        return orders.stream()
-                .filter(order -> status.equals(order.get("status")))
-                .count();
-    }
-
-    /**
-     * 按租户状态统计数量，活跃企业数用于和总租户数一起衡量运营健康度。
-     */
-    private long countTenantsByStatus(List<Map<String, Object>> tenants, String status) {
-        return tenants.stream()
-                .filter(tenant -> status.equals(tenant.get("status")))
-                .count();
-    }
-
-    /**
-     * 汇总已支付订单金额，概览收入只统计 paid 主状态，避免把待支付或失败订单计入收入。
-     */
-    private long sumPaidAmountCent(List<Map<String, Object>> orders) {
-        return orders.stream()
-                .filter(order -> "paid".equals(order.get("status")))
-                .mapToLong(order -> safeLong(order.get("amountCent")))
-                .sum();
+        PlatformMetricsQueryService metricsQueryService = platformMetricsQueryService;
+        if (metricsQueryService == null) {
+            // 单元测试直接 new 控制台服务时没有 Spring 注入，这里按同一组 Mapper 构造统计服务保持测试路径一致。
+            metricsQueryService = new PlatformMetricsQueryService(tenantMapperProvider, customerMapperProvider,
+                    leadMapperProvider, orderMapperProvider);
+        }
+        // 统计服务负责真实 Mapper 单次查询；这里仅提供演示兜底，避免重复查询消耗测试桩或放大数据库开销。
+        List<Map<String, Object>> fallbackTenants = new ArrayList<>(demoTenants);
+        List<Map<String, Object>> fallbackOrders = demoPlatformOrders(null, null);
+        long fallbackLeadCount = 0L;
+        return metricsQueryService.platformOverview(fallbackTenants, fallbackOrders, fallbackLeadCount);
     }
 
     /**
@@ -2388,12 +2510,19 @@ public class SaasConsoleQueryService {
                 return filterPlatformOrders(rows, normalizedStatus, normalizedHandlingStatus);
             }
         }
+        return demoPlatformOrders(normalizedStatus, normalizedHandlingStatus);
+    }
+
+    /**
+     * 返回平台订单演示兜底数据，供订单列表和概览统计在无真实订单表时保持一致口径。
+     */
+    private List<Map<String, Object>> demoPlatformOrders(String status, String handlingStatus) {
         List<Map<String, Object>> rows = new ArrayList<>();
         rows.add(row("orderNo", "SO-DEMO-001", "tenantName", "星河科技", "planName", "基础版",
                 "status", "pending", "handlingStatus", "pending", "handlingNote", null));
         rows.add(row("orderNo", "SO-DEMO-002", "tenantName", "北辰咨询", "planName", "专业版",
                 "status", "paid", "handlingStatus", "pending", "handlingNote", null));
-        return filterPlatformOrders(rows, normalizedStatus, normalizedHandlingStatus);
+        return filterPlatformOrders(rows, status, handlingStatus);
     }
 
     /**
@@ -2435,7 +2564,9 @@ public class SaasConsoleQueryService {
                 "handlingNote", order.getHandlingNote(),
                 "handledBy", order.getHandledBy(),
                 "handledByName", nullableActorName(order.getHandledBy()),
-                "handledAt", order.getHandledAt()
+                "handledAt", order.getHandledAt(),
+                "createdAt", order.getCreatedAt(),
+                "paidAt", order.getPaidAt()
         );
     }
 

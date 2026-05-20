@@ -71,7 +71,26 @@
       <div class="contact-panel">
         <div class="panel-title">
           <span>联系人维护</span>
+          <div class="panel-actions">
+            <input
+              ref="contactCsvFileInput"
+              class="hidden-file-input"
+              type="file"
+              accept=".csv,text/csv"
+              @change="importContactsCsv"
+            />
+            <el-button size="mini" :loading="importingContacts" @click="triggerContactCsvImport">导入 CSV</el-button>
+            <el-button size="mini" :loading="exportingContacts" @click="exportContacts">导出 CSV</el-button>
+          </div>
         </div>
+        <el-alert
+          v-if="contactImportError"
+          class="contact-import-error"
+          type="error"
+          :title="contactImportError"
+          show-icon
+          :closable="false"
+        />
         <el-table :data="customerContacts" size="small" border v-loading="contactsLoading" empty-text="暂无联系人">
           <el-table-column prop="name" label="姓名" min-width="110" />
           <el-table-column prop="title" label="职务" min-width="120" />
@@ -145,10 +164,12 @@ import {
   createTenantCustomerContact,
   createTenantCustomer,
   deleteTenantCustomerContact,
+  exportTenantCustomerContacts,
   exportTenantCustomers,
   fetchTenantCustomerContacts,
   fetchTenantCustomerDetail,
   fetchTenantCustomersPage,
+  importTenantCustomerContacts,
   updateTenantCustomerContact,
   updateTenantCustomer
 } from '../api/tenant'
@@ -174,11 +195,14 @@ export default {
       savingCustomer: false,
       contactsLoading: false,
       savingContact: false,
+      importingContacts: false,
+      exportingContacts: false,
       deletingContactId: null,
       editingCustomerId: null,
       editingContactId: null,
       customerDetail: null,
       customerContacts: [],
+      contactImportError: '',
       customerForm: {
         name: '',
         contactName: '',
@@ -337,6 +361,78 @@ export default {
         this.contactsLoading = false
       }
     },
+    // 导出当前客户联系人 CSV，客户归属和联系人范围由后端按登录态租户校验。
+    async exportContacts() {
+      if (!this.customerDetail || !this.customerDetail.id) {
+        this.$message.error('请先选择客户')
+        return
+      }
+      this.exportingContacts = true
+      try {
+        const response = await exportTenantCustomerContacts(this.customerDetail.id)
+        const data = response.data.data
+        const blob = new Blob([`\uFEFF${data.content}`], { type: 'text/csv;charset=utf-8;' })
+        const url = window.URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = data.filename
+        link.click()
+        window.URL.revokeObjectURL(url)
+        this.$message.success(`已导出 ${data.count} 条联系人`)
+      } catch (error) {
+        this.$message.error('联系人导出失败')
+      } finally {
+        this.exportingContacts = false
+      }
+    },
+    // 打开隐藏文件选择框，导入动作仍通过后端校验客户归属和 CSV 行内容。
+    triggerContactCsvImport() {
+      if (!this.customerDetail || !this.customerDetail.id) {
+        this.$message.error('请先选择客户')
+        return
+      }
+      this.contactImportError = ''
+      if (this.$refs.contactCsvFileInput) {
+        this.$refs.contactCsvFileInput.value = ''
+        this.$refs.contactCsvFileInput.click()
+      }
+    },
+    // 读取 CSV 文件内容并提交导入，失败时优先展示后端返回的中文行号错误。
+    async importContactsCsv(event) {
+      const file = event.target.files && event.target.files[0]
+      if (!file || !this.customerDetail || !this.customerDetail.id) {
+        return
+      }
+      this.importingContacts = true
+      this.contactImportError = ''
+      try {
+        const content = await this.readTextFile(file)
+        const response = await importTenantCustomerContacts(this.customerDetail.id, content)
+        const data = response.data.data
+        this.$message.success(`已导入 ${data.count} 条联系人`)
+        await this.loadCustomerContacts()
+      } catch (error) {
+        const message = error.response && error.response.data && error.response.data.message
+          ? error.response.data.message
+          : '联系人导入失败'
+        this.contactImportError = message
+        this.$message.error(message)
+      } finally {
+        this.importingContacts = false
+        if (event.target) {
+          event.target.value = ''
+        }
+      }
+    },
+    // 使用浏览器 FileReader 读取用户选择的 CSV 文本，避免引入额外依赖。
+    readTextFile(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = event => resolve(event.target.result)
+        reader.onerror = () => reject(new Error('CSV 文件读取失败'))
+        reader.readAsText(file, 'UTF-8')
+      })
+    },
     // 重置联系人表单，避免切换客户详情时沿用上一位客户的联系人输入。
     resetContactForm() {
       this.editingContactId = null
@@ -478,6 +574,20 @@ export default {
   margin-bottom: 10px;
   font-weight: 600;
   color: #1f2d3d;
+}
+
+.panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hidden-file-input {
+  display: none;
+}
+
+.contact-import-error {
+  margin-bottom: 10px;
 }
 
 .contact-form {
