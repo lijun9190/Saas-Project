@@ -40,7 +40,7 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
                 .sessionManagement().sessionCreationPolicy(SessionCreationPolicy.STATELESS)
                 .and()
                 .authorizeRequests()
-                .antMatchers("/api/auth/login", "/api/auth/register").permitAll()
+                .antMatchers("/api/auth/login", "/api/auth/register", "/api/auth/password/forgot").permitAll()
                 .antMatchers("/api/auth/logout", "/api/auth/me").authenticated()
                 .antMatchers("/api/platform/**").hasRole("PLATFORM")
                 .anyRequest().authenticated()
