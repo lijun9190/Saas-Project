@@ -35,6 +35,28 @@ export function fetchTenantLeadsPage(params = {}) {
   return request.get('/api/tenant/crm/leads/page', { params })
 }
 
+// 新增当前租户线索，租户和负责人由后端登录态决定，前端只提交线索业务字段。
+export function createTenantLead(data) {
+  return request.post('/api/tenant/crm/leads', {
+    name: data.name,
+    source: data.source
+  })
+}
+
+// 分配当前租户线索负责人，后端会校验负责人必须属于当前租户且处于可用状态。
+export function assignTenantLead(leadId, data) {
+  return request.post(`/api/tenant/crm/leads/${leadId}/assign`, {
+    ownerUserId: data.ownerUserId
+  })
+}
+
+// 将当前租户线索转为客户，客户名称继承线索名称，前端只补充联系人信息。
+export function convertTenantLead(leadId, data) {
+  return request.post(`/api/tenant/crm/leads/${leadId}/convert`, {
+    contactName: data.contactName || null
+  })
+}
+
 // 导出当前租户线索列表，后端会校验当前套餐是否开通导出权益。
 export function exportTenantLeads() {
   return request.get('/api/tenant/crm/leads/export')
@@ -134,6 +156,11 @@ export function createTenantOpportunity(data) {
   return request.post('/api/tenant/crm/opportunities', data)
 }
 
+// 编辑当前租户销售商机，租户、客户和负责人归属由后端按原商机记录控制。
+export function updateTenantOpportunity(opportunityId, data) {
+  return request.patch(`/api/tenant/crm/opportunities/${opportunityId}`, data)
+}
+
 // 推进当前租户销售商机阶段，用于销售漏斗、赢单和输单闭环。
 export function updateTenantOpportunityStage(opportunityId, data) {
   return request.patch(`/api/tenant/crm/opportunities/${opportunityId}/stage`, data)
@@ -142,6 +169,36 @@ export function updateTenantOpportunityStage(opportunityId, data) {
 // 查询销售工作台摘要，基础版返回漏斗和待办，专业版额外返回团队分析。
 export function fetchTenantSalesWorkbench() {
   return request.get('/api/tenant/crm/sales-workbench')
+}
+
+// 查询当前租户跟进任务列表，支持 today/overdue/completed 等范围筛选。
+export function fetchTenantFollowTasks(params = {}) {
+  return request.get('/api/tenant/crm/follow-tasks', { params })
+}
+
+// 创建当前租户跟进任务，负责人和租户边界由后端登录态与权限校验。
+export function createTenantFollowTask(data) {
+  return request.post('/api/tenant/crm/follow-tasks', data)
+}
+
+// 完成当前租户跟进任务，任务归属和可操作范围由后端校验。
+export function completeTenantFollowTask(taskId, data = {}) {
+  return request.patch(`/api/tenant/crm/follow-tasks/${taskId}/complete`, data)
+}
+
+// 延期当前租户跟进任务，新的截止时间由后端在租户权限范围内落库。
+export function postponeTenantFollowTask(taskId, data) {
+  return request.patch(`/api/tenant/crm/follow-tasks/${taskId}/postpone`, data)
+}
+
+// 关闭当前租户跟进任务，避免无效待办继续进入今日和逾期统计。
+export function closeTenantFollowTask(taskId, data = {}) {
+  return request.patch(`/api/tenant/crm/follow-tasks/${taskId}/close`, data)
+}
+
+// 重开当前租户跟进任务，重开后重新进入待办队列。
+export function reopenTenantFollowTask(taskId, data = {}) {
+  return request.patch(`/api/tenant/crm/follow-tasks/${taskId}/reopen`, data)
 }
 
 // 导出当前租户客户列表，后端会校验当前套餐是否开通导出权益。

@@ -2,6 +2,7 @@ package com.aicode.saas.service;
 
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Contact;
+import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
 import com.aicode.saas.module.crm.model.Opportunity;
@@ -70,6 +71,13 @@ public class TenantScopedQueryFactory {
      */
     public QueryWrapper<Opportunity> opportunityQuery() {
         return new QueryWrapper<Opportunity>().eq("tenant_id", tenantId);
+    }
+
+    /**
+     * 创建跟进任务查询条件，默认绑定当前租户，今日待办和完成动作都必须从该边界继续追加条件。
+     */
+    public QueryWrapper<FollowTask> followTaskQuery() {
+        return new QueryWrapper<FollowTask>().eq("tenant_id", tenantId);
     }
 
     /**

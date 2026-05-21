@@ -14,11 +14,13 @@ import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
+import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Contact;
+import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
 import com.aicode.saas.module.crm.model.Opportunity;
@@ -124,6 +126,9 @@ class SaasApiSecurityTest {
 
     @MockBean
     private OpportunityMapper opportunityMapper;
+
+    @MockBean
+    private FollowTaskMapper followTaskMapper;
 
     @MockBean
     private TenantMapper tenantMapper;
@@ -2479,6 +2484,70 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证线索池增强筛选仍服从租户和负责人边界，并返回最近跟进与逾期风险字段。
+     */
+    @Test
+    void shouldFilterLeadPoolByViewFollowAndCreatedRangeWithLastFollowSummary() throws Exception {
+        String token = tenantToken("admin");
+        Page<Lead> pageResult = new Page<>(1, 10);
+        Lead lead = new Lead(303L, 1L, "逾期未跟进线索", "官网表单", null);
+        pageResult.setTotal(1);
+        pageResult.setRecords(Arrays.asList(lead));
+        when(leadMapper.selectPage(any(Page.class), argThat(wrapper -> {
+            QueryWrapper<Lead> queryWrapper = (QueryWrapper<Lead>) wrapper;
+            String sqlSegment = queryWrapper.getSqlSegment();
+            return sqlSegment.contains("tenant_id")
+                    && sqlSegment.contains("owner_user_id IS NULL")
+                    && sqlSegment.contains("created_at")
+                    && sqlSegment.contains("crm_lead_follow_record");
+        }))).thenReturn(pageResult);
+        LeadFollowRecord oldRecord = new LeadFollowRecord(801L, 1L, 303L, 10L, "phone", "上周沟通");
+        ReflectionTestUtils.setField(oldRecord, "followedAt", LocalDateTime.now().minusDays(5));
+        when(leadFollowRecordMapper.selectList(any())).thenReturn(Arrays.asList(oldRecord));
+
+        mockMvc.perform(get("/api/tenant/crm/leads/page")
+                        .param("viewScope", "unassigned")
+                        .param("followScope", "overdue")
+                        .param("createdStart", "2026-05-01")
+                        .param("createdEnd", "2026-05-21")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.records[0].id").value(303))
+                .andExpect(jsonPath("$.data.records[0].unassigned").value(true))
+                .andExpect(jsonPath("$.data.records[0].lastFollowAt").exists())
+                .andExpect(jsonPath("$.data.records[0].unfollowedDays").value(5))
+                .andExpect(jsonPath("$.data.records[0].overdue").value(true));
+    }
+
+    /**
+     * 验证普通销售伪造团队视图和负责人筛选时仍只能读取本人负责线索。
+     */
+    @Test
+    void shouldRestrictMemberLeadPoolTeamViewToCurrentOwner() throws Exception {
+        String token = tenantToken("member");
+        Page<Lead> pageResult = new Page<>(1, 10);
+        pageResult.setTotal(1);
+        pageResult.setRecords(Arrays.asList(new Lead(304L, 1L, "本人团队视图线索", "活动", 10L)));
+        when(leadMapper.selectPage(any(Page.class), argThat(wrapper -> {
+            QueryWrapper<Lead> queryWrapper = (QueryWrapper<Lead>) wrapper;
+            String sqlSegment = queryWrapper.getSqlSegment();
+            return sqlSegment.contains("tenant_id")
+                    && sqlSegment.contains("owner_user_id")
+                    && queryWrapper.getParamNameValuePairs().containsValue(10L)
+                    && !queryWrapper.getParamNameValuePairs().containsValue(20L);
+        }))).thenReturn(pageResult);
+
+        mockMvc.perform(get("/api/tenant/crm/leads/page")
+                        .param("viewScope", "team")
+                        .param("ownerUserId", "20")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.records[0].ownerUserId").value(10));
+    }
+
+    /**
      * 验证普通成员不能读取其他负责人线索的跟进记录，即使线索仍属于当前租户。
      */
     @Test
@@ -2651,6 +2720,13 @@ class SaasApiSecurityTest {
         Customer insertedCustomer = customerCaptor.getValue();
         Assertions.assertEquals(1L, insertedCustomer.getTenantId());
         Assertions.assertEquals("陈总", insertedCustomer.getContactName());
+        org.mockito.ArgumentCaptor<Contact> contactCaptor = org.mockito.ArgumentCaptor.forClass(Contact.class);
+        verify(contactMapper).insert(contactCaptor.capture());
+        Contact insertedContact = contactCaptor.getValue();
+        Assertions.assertEquals(1L, insertedContact.getTenantId());
+        Assertions.assertEquals(901L, insertedContact.getCustomerId());
+        Assertions.assertEquals("陈总", insertedContact.getName());
+        Assertions.assertTrue(insertedContact.getPrimaryContact());
         verify(leadMapper).updateById(any(Lead.class));
         Assertions.assertEquals("converted", lead.getStatus());
         Assertions.assertEquals(901L, lead.getConvertedCustomerId());
@@ -3696,6 +3772,242 @@ class SaasApiSecurityTest {
         Assertions.assertEquals(1L, auditLog.getActorUserId());
         Assertions.assertEquals("customer.updated", auditLog.getAction());
         Assertions.assertEquals("客户 901 更新为名称=新客户，联系人=王总，负责人=20", auditLog.getDetail());
+    }
+
+    /**
+     * 验证租户新增跟进任务时租户来自登录态，负责人必须属于当前企业。
+     */
+    @Test
+    void shouldCreateFollowTaskWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(tenantMemberMapper.selectOne(any())).thenReturn(new TenantMember(702L, 1L, 20L, "member"));
+        when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售B", "sales-b@example.com", "[REDACTED]"));
+        doAnswer(invocation -> {
+            FollowTask task = invocation.getArgument(0);
+            ReflectionTestUtils.setField(task, "id", 801L);
+            return 1;
+        }).when(followTaskMapper).insert(any(FollowTask.class));
+
+        mockMvc.perform(post("/api/tenant/crm/follow-tasks")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"ownerUserId\":20,\"sourceType\":\"manual\",\"sourceId\":999,\"title\":\"联系采购负责人\",\"content\":\"确认预算\",\"dueAt\":\"2026-05-22T09:30:00\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.id").value(801))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.ownerUserId").value(20))
+                .andExpect(jsonPath("$.data.sourceType").value("manual"))
+                .andExpect(jsonPath("$.data.title").value("联系采购负责人"))
+                .andExpect(jsonPath("$.data.status").value("pending"));
+
+        org.mockito.ArgumentCaptor<FollowTask> taskCaptor = org.mockito.ArgumentCaptor.forClass(FollowTask.class);
+        verify(followTaskMapper).insert(taskCaptor.capture());
+        FollowTask insertedTask = taskCaptor.getValue();
+        Assertions.assertEquals(1L, insertedTask.getTenantId());
+        Assertions.assertEquals(20L, insertedTask.getOwnerUserId());
+        Assertions.assertEquals("manual", insertedTask.getSourceType());
+        Assertions.assertNull(insertedTask.getSourceId());
+    }
+
+    /**
+     * 验证普通销售查询跟进任务时只能读取本人任务，前端伪造负责人筛选不会扩大范围。
+     */
+    @Test
+    void shouldRestrictMemberFollowTasksToCurrentUserAndIgnoreForgedOwner() throws Exception {
+        String token = tenantToken("member");
+        FollowTask task = new FollowTask(801L, 1L, 10L, "manual", null,
+                "今日联系客户", "确认需求", LocalDateTime.now().plusHours(2));
+        when(followTaskMapper.selectList(any())).thenReturn(Arrays.asList(task));
+
+        mockMvc.perform(get("/api/tenant/crm/follow-tasks")
+                        .header("Authorization", "Bearer " + token)
+                        .param("scope", "today")
+                        .param("ownerUserId", "20"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[0].id").value(801))
+                .andExpect(jsonPath("$.data[0].ownerUserId").value(10))
+                .andExpect(jsonPath("$.data[0].overdue").value(false));
+
+        org.mockito.ArgumentCaptor<QueryWrapper> queryCaptor = org.mockito.ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(followTaskMapper).selectList(queryCaptor.capture());
+        QueryWrapper<FollowTask> queryWrapper = queryCaptor.getValue();
+        Assertions.assertTrue(queryWrapper.getSqlSegment().contains("tenant_id"));
+        Assertions.assertTrue(queryWrapper.getSqlSegment().contains("owner_user_id"));
+    }
+
+    /**
+     * 验证完成跟进任务只能在当前租户和当前数据权限范围内更新，并写入审计日志。
+     */
+    @Test
+    void shouldCompleteFollowTaskWithinCurrentTenantAndWriteAuditLog() throws Exception {
+        String token = tenantToken("member");
+        FollowTask task = new FollowTask(801L, 1L, 10L, "manual", null,
+                "今日联系客户", "确认需求", LocalDateTime.now().minusHours(1));
+        when(followTaskMapper.selectOne(any())).thenReturn(task);
+        doAnswer(invocation -> 1).when(followTaskMapper).updateById(any(FollowTask.class));
+
+        mockMvc.perform(patch("/api/tenant/crm/follow-tasks/801/complete")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"status\":\"pending\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.id").value(801))
+                .andExpect(jsonPath("$.data.status").value("completed"))
+                .andExpect(jsonPath("$.data.completedAt").exists());
+
+        verify(followTaskMapper).updateById(any(FollowTask.class));
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        AuditLog auditLog = logs.get(logs.size() - 1);
+        Assertions.assertEquals(1L, auditLog.getTenantId());
+        Assertions.assertEquals(10L, auditLog.getActorUserId());
+        Assertions.assertEquals("follow_task.completed", auditLog.getAction());
+    }
+
+    /**
+     * 验证租户跟进任务延期时只更新当前租户权限范围内的任务，并记录审计。
+     */
+    @Test
+    void shouldPostponeFollowTaskWithinCurrentTenantAndWriteAuditLog() throws Exception {
+        String token = tenantToken("member");
+        FollowTask task = new FollowTask(801L, 1L, 10L, "manual", null,
+                "今日联系客户", "确认需求", LocalDateTime.now().minusHours(1));
+        when(followTaskMapper.selectOne(any())).thenReturn(task);
+        doAnswer(invocation -> 1).when(followTaskMapper).updateById(any(FollowTask.class));
+
+        mockMvc.perform(patch("/api/tenant/crm/follow-tasks/801/postpone")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"dueAt\":\"2026-05-23T10:00:00\",\"tenantId\":999}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.id").value(801))
+                .andExpect(jsonPath("$.data.status").value("pending"))
+                .andExpect(jsonPath("$.data.overdue").value(false));
+
+        org.mockito.ArgumentCaptor<FollowTask> taskCaptor = org.mockito.ArgumentCaptor.forClass(FollowTask.class);
+        verify(followTaskMapper).updateById(taskCaptor.capture());
+        Assertions.assertEquals(LocalDateTime.parse("2026-05-23T10:00:00"), taskCaptor.getValue().getDueAt());
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        Assertions.assertEquals("follow_task.postponed", logs.get(logs.size() - 1).getAction());
+    }
+
+    /**
+     * 验证租户跟进任务可关闭后重开，状态流转不接受前端伪造租户。
+     */
+    @Test
+    void shouldCloseAndReopenFollowTaskWithinCurrentTenant() throws Exception {
+        String token = tenantToken("member");
+        FollowTask task = new FollowTask(801L, 1L, 10L, "manual", null,
+                "今日联系客户", "确认需求", LocalDateTime.now().plusHours(2));
+        when(followTaskMapper.selectOne(any())).thenReturn(task);
+        doAnswer(invocation -> 1).when(followTaskMapper).updateById(any(FollowTask.class));
+
+        mockMvc.perform(patch("/api/tenant/crm/follow-tasks/801/close")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.status").value("closed"));
+
+        mockMvc.perform(patch("/api/tenant/crm/follow-tasks/801/reopen")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.status").value("pending"))
+                .andExpect(jsonPath("$.data.completedAt").doesNotExist());
+
+        verify(followTaskMapper, atLeast(2)).updateById(any(FollowTask.class));
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeast(2)).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        Assertions.assertEquals("follow_task.closed", logs.get(logs.size() - 2).getAction());
+        Assertions.assertEquals("follow_task.reopened", logs.get(logs.size() - 1).getAction());
+    }
+
+    /**
+     * 验证商机高级筛选会绑定当前租户、负责人权限、金额区间和预计成交日期范围。
+     */
+    @Test
+    void shouldFilterOpportunitiesByAdvancedCriteriaAndIgnoreForgedOwnerForMember() throws Exception {
+        String token = tenantToken("member");
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 1L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        Opportunity opportunity = new Opportunity(901L, 1L, 701L, "年度采购", 10L,
+                1200000, "proposal", LocalDate.parse("2026-06-20"), LocalDateTime.parse("2026-05-23T10:00:00"));
+        when(opportunityMapper.selectList(any())).thenReturn(Arrays.asList(opportunity));
+
+        mockMvc.perform(get("/api/tenant/crm/opportunities")
+                        .header("Authorization", "Bearer " + token)
+                        .param("stage", "proposal")
+                        .param("status", "open")
+                        .param("ownerUserId", "20")
+                        .param("minAmountCent", "1000000")
+                        .param("maxAmountCent", "2000000")
+                        .param("expectedCloseStart", "2026-06-01")
+                        .param("expectedCloseEnd", "2026-06-30"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[0].id").value(901))
+                .andExpect(jsonPath("$.data[0].ownerUserId").value(10));
+
+        org.mockito.ArgumentCaptor<QueryWrapper> queryCaptor = org.mockito.ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(opportunityMapper).selectList(queryCaptor.capture());
+        String sqlSegment = queryCaptor.getValue().getSqlSegment();
+        Assertions.assertTrue(sqlSegment.contains("tenant_id"));
+        Assertions.assertTrue(sqlSegment.contains("owner_user_id"));
+        Assertions.assertTrue(sqlSegment.contains("amount_cent"));
+        Assertions.assertTrue(sqlSegment.contains("expected_close_date"));
+    }
+
+    /**
+     * 验证编辑商机只能修改当前租户权限范围内的基础销售字段，并写入租户审计。
+     */
+    @Test
+    void shouldUpdateOpportunityBasicInfoWithinCurrentTenantAndWriteAuditLog() throws Exception {
+        String token = tenantToken("member");
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 1L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        Opportunity opportunity = new Opportunity(901L, 1L, 701L, "旧商机", 10L,
+                800000, "qualified", LocalDate.parse("2026-06-10"), LocalDateTime.parse("2026-05-22T09:00:00"));
+        when(opportunityMapper.selectOne(any())).thenReturn(opportunity);
+        doAnswer(invocation -> 1).when(opportunityMapper).updateById(any(Opportunity.class));
+
+        mockMvc.perform(patch("/api/tenant/crm/opportunities/901")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"customerId\":999,\"ownerUserId\":20,\"name\":\"年度采购二期\",\"amountCent\":1500000,\"stage\":\"proposal\",\"expectedCloseDate\":\"2026-06-30\",\"nextFollowAt\":\"2026-05-24T15:00:00\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.id").value(901))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.customerId").value(701))
+                .andExpect(jsonPath("$.data.ownerUserId").value(10))
+                .andExpect(jsonPath("$.data.name").value("年度采购二期"))
+                .andExpect(jsonPath("$.data.amountCent").value(1500000))
+                .andExpect(jsonPath("$.data.stage").value("proposal"))
+                .andExpect(jsonPath("$.data.status").value("open"));
+
+        org.mockito.ArgumentCaptor<Opportunity> opportunityCaptor = org.mockito.ArgumentCaptor.forClass(Opportunity.class);
+        verify(opportunityMapper).updateById(opportunityCaptor.capture());
+        Opportunity updatedOpportunity = opportunityCaptor.getValue();
+        Assertions.assertEquals(1L, updatedOpportunity.getTenantId());
+        Assertions.assertEquals(701L, updatedOpportunity.getCustomerId());
+        Assertions.assertEquals(10L, updatedOpportunity.getOwnerUserId());
+        Assertions.assertEquals("年度采购二期", updatedOpportunity.getName());
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        List<AuditLog> logs = auditLogCaptor.getAllValues();
+        Assertions.assertEquals("opportunity.updated", logs.get(logs.size() - 1).getAction());
     }
 
     /**

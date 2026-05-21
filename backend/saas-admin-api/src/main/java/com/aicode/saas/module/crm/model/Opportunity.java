@@ -53,11 +53,12 @@ public class Opportunity {
     /**
      * 更新商机基础信息，保持租户和客户归属不被普通编辑动作改变。
      */
-    public void updateBasicInfo(String name, Integer amountCent, String stage,
+    public void updateBasicInfo(String name, Integer amountCent, String stage, String status,
                                 LocalDate expectedCloseDate, LocalDateTime nextFollowAt) {
         this.name = name;
         this.amountCent = amountCent;
         this.stage = stage;
+        this.status = status;
         this.expectedCloseDate = expectedCloseDate;
         this.nextFollowAt = nextFollowAt;
         this.updatedAt = LocalDateTime.now();

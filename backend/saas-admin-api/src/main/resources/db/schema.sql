@@ -133,6 +133,23 @@ CREATE TABLE crm_opportunity (
   INDEX idx_tenant_next_follow (tenant_id, next_follow_at)
 ) COMMENT='CRM销售商机表';
 
+CREATE TABLE crm_follow_task (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '跟进任务ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  owner_user_id BIGINT NOT NULL COMMENT '负责人用户ID',
+  source_type VARCHAR(32) NOT NULL COMMENT '来源对象类型：lead线索，customer客户，opportunity商机，manual手动',
+  source_id BIGINT NULL COMMENT '来源对象ID',
+  title VARCHAR(128) NOT NULL COMMENT '任务标题',
+  content VARCHAR(1000) NULL COMMENT '任务说明',
+  due_at DATETIME NOT NULL COMMENT '截止时间',
+  status VARCHAR(32) NOT NULL DEFAULT 'pending' COMMENT '状态：pending待完成，completed已完成，closed已关闭',
+  completed_at DATETIME NULL COMMENT '完成时间',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  INDEX idx_tenant_owner_status_due (tenant_id, owner_user_id, status, due_at),
+  INDEX idx_tenant_source (tenant_id, source_type, source_id)
+) COMMENT='CRM跟进任务表';
+
 CREATE TABLE billing_plan (
   code VARCHAR(32) PRIMARY KEY COMMENT '套餐编码',
   name VARCHAR(64) NOT NULL COMMENT '套餐名称',

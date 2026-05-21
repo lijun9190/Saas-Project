@@ -1,0 +1,135 @@
+const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
+
+function test(name, fn) {
+  try {
+    fn()
+    console.log(`PASS ${name}`)
+  } catch (error) {
+    console.error(`FAIL ${name}`)
+    throw error
+  }
+}
+
+function readProjectFile(relativePath) {
+  return fs.readFileSync(path.join(__dirname, '..', relativePath), 'utf8')
+}
+
+function loadTenantApi(request) {
+  const sourcePath = path.resolve(__dirname, '../src/api/tenant.js')
+  const source = fs.readFileSync(sourcePath, 'utf8')
+    .replace(/import request from '.\/request'\r?\n\r?\n/, '')
+    .replace(/export function /g, 'function ')
+
+  const exportedNames = Array.from(source.matchAll(/function\s+([A-Za-z0-9_]+)\s*\(/g)).map(match => match[1])
+  const factory = new Function('request', `${source}\nreturn { ${exportedNames.join(', ')} }`)
+  return factory(request)
+}
+
+test('租户线索 API 封装新增、分配和转客户接口', () => {
+  const calls = []
+  const api = loadTenantApi({
+    get(url, config) {
+      calls.push({ method: 'get', url, params: config && config.params })
+      return Promise.resolve({ data: { data: [] } })
+    },
+    post(url, data) {
+      calls.push({ method: 'post', url, data })
+      return Promise.resolve({ data: { data } })
+    },
+    patch() {},
+    delete() {}
+  })
+
+  assert.strictEqual(typeof api.createTenantLead, 'function')
+  assert.strictEqual(typeof api.assignTenantLead, 'function')
+  assert.strictEqual(typeof api.convertTenantLead, 'function')
+
+  api.fetchTenantLeadsPage({
+    viewScope: 'unassigned',
+    followScope: 'overdue',
+    createdStart: '2026-05-01',
+    createdEnd: '2026-05-21'
+  })
+  api.createTenantLead({ name: '官网线索', source: '官网表单', tenantId: 99, ownerUserId: 88 })
+  api.assignTenantLead(301, { ownerUserId: 20, tenantId: 99 })
+  api.convertTenantLead(301, { contactName: '张三', tenantId: 99 })
+
+  assert.deepStrictEqual(calls, [
+    {
+      method: 'get',
+      url: '/api/tenant/crm/leads/page',
+      params: {
+        viewScope: 'unassigned',
+        followScope: 'overdue',
+        createdStart: '2026-05-01',
+        createdEnd: '2026-05-21'
+      }
+    },
+    {
+      method: 'post',
+      url: '/api/tenant/crm/leads',
+      data: {
+        name: '官网线索',
+        source: '官网表单'
+      }
+    },
+    {
+      method: 'post',
+      url: '/api/tenant/crm/leads/301/assign',
+      data: {
+        ownerUserId: 20
+      }
+    },
+    {
+      method: 'post',
+      url: '/api/tenant/crm/leads/301/convert',
+      data: {
+        contactName: '张三'
+      }
+    }
+  ])
+})
+
+test('线索管理页面提供新增、分配和转客户真实操作闭环', () => {
+  const source = readProjectFile('src/views/TenantLeads.vue')
+
+  assert(source.includes('leadViewScope'))
+  assert(source.includes('followScope'))
+  assert(source.includes('createdRange'))
+  assert(source.includes('未分配线索'))
+  assert(source.includes('逾期未跟进'))
+  assert(source.includes('lastFollowAt'))
+  assert(source.includes('unfollowedDays'))
+  assert(source.includes('overdue'))
+  assert(source.includes('createTenantLead'))
+  assert(source.includes('assignTenantLead'))
+  assert(source.includes('convertTenantLead'))
+  assert(source.includes('@click="openCreateDialog"'))
+  assert(source.includes('@click="openAssignDialog(scope.row)"'))
+  assert(source.includes('@click="openConvertDialog(scope.row)"'))
+  assert(source.includes('leadDialog.visible'))
+  assert(source.includes('assignDialog.visible'))
+  assert(source.includes('convertDialog.visible'))
+  assert(source.includes('saveLead'))
+  assert(source.includes('submitAssignLead'))
+  assert(source.includes('submitConvertLead'))
+  assert(source.includes('convertNextDialog.visible'))
+  assert(source.includes('openConvertedCustomerContacts'))
+  assert(source.includes('openConvertedCustomerOpportunity'))
+  assert(source.includes('await this.loadLeads()'))
+})
+
+test('转客户后的连续动作可跳转客户联系人和商机创建', () => {
+  const leadSource = readProjectFile('src/views/TenantLeads.vue')
+  const customerSource = readProjectFile('src/views/TenantCustomers.vue')
+  const workbenchSource = readProjectFile('src/views/SalesWorkbench.vue')
+
+  assert(leadSource.includes("path: '/tenant/crm/customers'"))
+  assert(leadSource.includes("path: '/tenant/crm/sales-workbench'"))
+  assert(leadSource.includes('createOpportunity'))
+  assert(customerSource.includes('openRouteCustomerDetail'))
+  assert(workbenchSource.includes('openOpportunityDialogFromRoute'))
+  assert(workbenchSource.includes('this.$route.query.customerId'))
+})

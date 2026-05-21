@@ -14,11 +14,13 @@ import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
+import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Contact;
+import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
 import com.aicode.saas.module.crm.model.Opportunity;
@@ -79,6 +81,8 @@ public class SaasConsoleQueryService {
     private ContactMapper contactMapper;
     @Autowired(required = false)
     private OpportunityMapper opportunityMapper;
+    @Autowired(required = false)
+    private FollowTaskMapper followTaskMapper;
     @Autowired(required = false)
     private LoginLogMapper loginLogMapper;
     @Autowired(required = false)
@@ -494,11 +498,25 @@ public class SaasConsoleQueryService {
     public Map<String, Object> tenantLeadsPage(Long tenantId, String keyword, String status, String source,
                                                Long ownerUserId, long page, long pageSize,
                                                Long currentUserId, String roleCode) {
+        return tenantLeadsPage(tenantId, keyword, status, source, ownerUserId, null, null, null, null,
+                page, pageSize, currentUserId, roleCode);
+    }
+
+    /**
+     * 分页查询当前租户线索池，支持销售日常视图、未跟进风险和创建时间筛选。
+     */
+    public Map<String, Object> tenantLeadsPage(Long tenantId, String keyword, String status, String source,
+                                               Long ownerUserId, String viewScope, String followScope,
+                                               String createdStart, String createdEnd, long page, long pageSize,
+                                               Long currentUserId, String roleCode) {
         LeadMapper leadMapper = requireLeadMapper();
         long normalizedPage = normalizePageNumber(page);
         long normalizedPageSize = normalizePageSize(pageSize);
+        String normalizedViewScope = normalizeLeadViewScope(viewScope);
+        Long ownerScope = effectiveLeadPoolOwnerScope(currentUserId, roleCode, ownerUserId, normalizedViewScope);
+        boolean unassignedOnly = canReadAllCrm(roleCode) && "unassigned".equals(normalizedViewScope);
         QueryWrapper<Lead> query = tenantLeadQuery(tenantId, keyword, status, source,
-                effectiveCrmOwnerScope(currentUserId, roleCode, ownerUserId)).orderByDesc("created_at");
+                ownerScope, unassignedOnly, followScope, createdStart, createdEnd).orderByDesc("created_at");
         Page<Lead> pageResult = leadMapper.selectPage(new Page<Lead>(normalizedPage, normalizedPageSize), query);
         List<Map<String, Object>> records = new ArrayList<>();
         for (Lead lead : pageResult.getRecords()) {
@@ -677,10 +695,19 @@ public class SaasConsoleQueryService {
         if ("converted".equals(lead.getStatus())) {
             throw new IllegalStateException("线索已转化");
         }
+        String contactName = optionalString(body.get("contactName"));
         // 客户继承线索的租户、负责人和来源线索，保证 CRM 流转链路可审计。
         Customer customer = new Customer(null, tenantId, lead.getName(), lead.getOwnerUserId(),
-                lead.getId(), optionalString(body.get("contactName")));
+                lead.getId(), contactName);
         customerMapper.insert(customer);
+        if (contactName != null) {
+            // 转化时填写的联系人同步沉淀为客户主要联系人，避免销售转化后还要重复录入基础联系人。
+            Contact contact = new Contact(null, tenantId, customer.getId(), contactName,
+                    null, null, null, true);
+            insertContactWithPrimaryConflictHandling(requireContactMapper(), contact);
+            writeTenantAuditLog(tenantId, actorUserId, "contact.created",
+                    "线索 " + leadId + " 转客户时新增主要联系人 " + contactName);
+        }
         lead.markConverted(customer.getId());
         leadMapper.updateById(lead);
         Map<String, Object> data = customerRow(customer);
@@ -1078,11 +1105,14 @@ public class SaasConsoleQueryService {
      * 查询当前租户销售商机列表，普通成员只能看到本人负责商机，owner/admin 可看当前租户全部商机。
      */
     public List<Map<String, Object>> tenantOpportunities(Long tenantId, String stage, String status,
-                                                         Long currentUserId, String roleCode) {
+                                                         Long requestedOwnerUserId, Integer minAmountCent,
+                                                         Integer maxAmountCent, String expectedCloseStart,
+                                                         String expectedCloseEnd, Long currentUserId, String roleCode) {
         ensurePaidCrmFeatureEnabled(tenantId);
         OpportunityMapper mapper = requireOpportunityMapper();
         QueryWrapper<Opportunity> query = tenantOpportunityQuery(tenantId, stage, status,
-                effectiveCrmOwnerScope(currentUserId, roleCode, null)).orderByDesc("updated_at");
+                effectiveCrmOwnerScope(currentUserId, roleCode, requestedOwnerUserId),
+                minAmountCent, maxAmountCent, expectedCloseStart, expectedCloseEnd).orderByDesc("updated_at");
         List<Opportunity> opportunities = mapper.selectList(query);
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Opportunity opportunity : opportunities) {
@@ -1136,15 +1166,143 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 编辑当前租户商机基础字段，租户、客户和负责人沿用原商机记录，避免前端伪造归属。
+     */
+    public Map<String, Object> updateTenantOpportunity(Long tenantId, Long actorUserId,
+                                                       String roleCode, Long opportunityId, Map<String, Object> body) {
+        ensurePaidCrmFeatureEnabled(tenantId);
+        Opportunity opportunity = loadTenantOpportunityForRead(requireOpportunityMapper(), tenantId,
+                opportunityId, actorUserId, roleCode);
+        String name = stringValue(body.get("name"), "商机名称不能为空");
+        Integer amountCent = nonNegativeIntValue(body.get("amountCent"), "预计金额不能为空", "预计金额不能小于 0");
+        String stage = normalizeOpportunityStage(body.get("stage"));
+        String status = opportunityStatusForStage(stage);
+        LocalDate expectedCloseDate = optionalLocalDate(body.get("expectedCloseDate"), "预计成交日期格式必须是 yyyy-MM-dd");
+        LocalDateTime nextFollowAt = optionalLocalDateTime(body.get("nextFollowAt"), "下次跟进时间格式无效");
+        opportunity.updateBasicInfo(name, amountCent, stage, status, expectedCloseDate, nextFollowAt);
+        requireOpportunityMapper().updateById(opportunity);
+        writeTenantAuditLog(tenantId, actorUserId, "opportunity.updated",
+                "编辑商机 " + opportunityId + "，阶段=" + stage);
+        return opportunityRow(opportunity);
+    }
+
+    /**
+     * 创建独立跟进任务，租户来自登录态，普通销售只能给自己创建任务。
+     */
+    public Map<String, Object> createTenantFollowTask(Long tenantId, Long actorUserId,
+                                                      String roleCode, Map<String, Object> body) {
+        String sourceType = normalizeFollowTaskSourceType(body.get("sourceType"));
+        Long sourceId = "manual".equals(sourceType) ? null : optionalLongValue(body.get("sourceId"), null);
+        String title = stringValue(body.get("title"), "任务标题不能为空");
+        String content = optionalString(body.get("content"));
+        LocalDateTime dueAt = optionalLocalDateTime(body.get("dueAt"), "截止时间格式无效");
+        if (dueAt == null) {
+            throw new IllegalArgumentException("截止时间不能为空");
+        }
+        Long ownerUserId = optionalLongValue(body.get("ownerUserId"), actorUserId);
+        if (!canReadAllCrm(roleCode)) {
+            // 普通销售只能为自己创建跟进任务，避免通过 ownerUserId 伪造团队任务。
+            ownerUserId = actorUserId;
+        }
+        ensureAssignableTenantMember(tenantId, ownerUserId);
+        FollowTask task = new FollowTask(null, tenantId, ownerUserId, sourceType, sourceId, title, content, dueAt);
+        requireFollowTaskMapper().insert(task);
+        writeTenantAuditLog(tenantId, actorUserId, "follow_task.created",
+                "新增跟进任务 " + title + "，负责人=" + ownerUserId);
+        return followTaskRow(task);
+    }
+
+    /**
+     * 查询当前租户跟进任务，普通销售只能读取本人任务，owner/admin 可按负责人筛选团队任务。
+     */
+    public List<Map<String, Object>> tenantFollowTasks(Long tenantId, Long currentUserId, String roleCode,
+                                                       String scope, Long ownerUserId) {
+        QueryWrapper<FollowTask> query = tenantFollowTaskQuery(tenantId, scope,
+                effectiveCrmOwnerScope(currentUserId, roleCode, ownerUserId));
+        List<FollowTask> tasks = requireFollowTaskMapper().selectList(query);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (FollowTask task : tasks) {
+            rows.add(followTaskRow(task));
+        }
+        return rows;
+    }
+
+    /**
+     * 完成当前租户内的跟进任务，完成范围同时受租户和负责人数据权限限制。
+     */
+    public Map<String, Object> completeTenantFollowTask(Long tenantId, Long actorUserId,
+                                                        String roleCode, Long taskId) {
+        FollowTask task = loadTenantFollowTaskForRead(requireFollowTaskMapper(), tenantId, taskId, actorUserId, roleCode);
+        if (!"completed".equals(task.getStatus())) {
+            task.complete(LocalDateTime.now());
+            requireFollowTaskMapper().updateById(task);
+            writeTenantAuditLog(tenantId, actorUserId, "follow_task.completed",
+                    "完成跟进任务 " + taskId + "，标题=" + task.getTitle());
+        }
+        return followTaskRow(task);
+    }
+
+    /**
+     * 延期当前租户跟进任务，延期只接受明确的新截止时间，并保持任务处于待完成状态。
+     */
+    public Map<String, Object> postponeTenantFollowTask(Long tenantId, Long actorUserId,
+                                                        String roleCode, Long taskId, Map<String, Object> body) {
+        FollowTask task = loadTenantFollowTaskForRead(requireFollowTaskMapper(), tenantId, taskId, actorUserId, roleCode);
+        LocalDateTime dueAt = optionalLocalDateTime(body.get("dueAt"), "截止时间格式无效");
+        if (dueAt == null) {
+            throw new IllegalArgumentException("截止时间不能为空");
+        }
+        if (dueAt.isBefore(LocalDateTime.now())) {
+            throw new IllegalArgumentException("延期时间不能早于当前时间");
+        }
+        task.postpone(dueAt, LocalDateTime.now());
+        requireFollowTaskMapper().updateById(task);
+        writeTenantAuditLog(tenantId, actorUserId, "follow_task.postponed",
+                "延期跟进任务 " + taskId + "，新截止时间=" + dueAt);
+        return followTaskRow(task);
+    }
+
+    /**
+     * 关闭当前租户跟进任务，关闭后不再计入今日待办和逾期风险。
+     */
+    public Map<String, Object> closeTenantFollowTask(Long tenantId, Long actorUserId,
+                                                     String roleCode, Long taskId) {
+        FollowTask task = loadTenantFollowTaskForRead(requireFollowTaskMapper(), tenantId, taskId, actorUserId, roleCode);
+        if (!"closed".equals(task.getStatus())) {
+            task.close(LocalDateTime.now());
+            requireFollowTaskMapper().updateById(task);
+            writeTenantAuditLog(tenantId, actorUserId, "follow_task.closed",
+                    "关闭跟进任务 " + taskId + "，标题=" + task.getTitle());
+        }
+        return followTaskRow(task);
+    }
+
+    /**
+     * 重开当前租户跟进任务，重新进入 pending 状态并清理完成时间。
+     */
+    public Map<String, Object> reopenTenantFollowTask(Long tenantId, Long actorUserId,
+                                                      String roleCode, Long taskId) {
+        FollowTask task = loadTenantFollowTaskForRead(requireFollowTaskMapper(), tenantId, taskId, actorUserId, roleCode);
+        if (!"pending".equals(task.getStatus())) {
+            task.reopen(LocalDateTime.now());
+            requireFollowTaskMapper().updateById(task);
+            writeTenantAuditLog(tenantId, actorUserId, "follow_task.reopened",
+                    "重开跟进任务 " + taskId + "，标题=" + task.getTitle());
+        }
+        return followTaskRow(task);
+    }
+
+    /**
      * 查询销售工作台，按套餐返回基础漏斗或专业版分析指标，帮助企业判断销售推进质量。
      */
     public Map<String, Object> tenantSalesWorkbench(Long tenantId, Long currentUserId, String roleCode) {
         Plan plan = ensurePaidCrmFeatureEnabled(tenantId);
         OpportunityMapper mapper = requireOpportunityMapper();
         Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, null);
-        List<Opportunity> opportunities = mapper.selectList(tenantOpportunityQuery(tenantId, null, null, ownerScope));
+        List<Opportunity> opportunities = mapper.selectList(tenantOpportunityQuery(tenantId, null, null, ownerScope,
+                null, null, null, null));
         List<Map<String, Object>> stageRows = opportunityStageRows(opportunities);
-        List<Map<String, Object>> followRows = opportunityFollowRows(opportunities);
+        List<Map<String, Object>> followRows = workbenchFollowRows(tenantId, currentUserId, roleCode, opportunities);
         Map<String, Object> data = row(
                 "planCode", plan.getCode(),
                 "planName", plan.getName(),
@@ -1166,15 +1324,19 @@ public class SaasConsoleQueryService {
      * 将线索实体转换为租户 CRM 列表字段，保留负责人编号用于后续权限和分配展示。
      */
     private Map<String, Object> leadRow(Lead lead) {
-        return row(
+        Map<String, Object> data = row(
                 "id", lead.getId(),
                 "tenantId", lead.getTenantId(),
                 "name", lead.getName(),
                 "source", lead.getSource(),
                 "ownerUserId", lead.getOwnerUserId(),
                 "status", lead.getStatus(),
-                "convertedCustomerId", lead.getConvertedCustomerId()
+                "convertedCustomerId", lead.getConvertedCustomerId(),
+                "createdAt", lead.getCreatedAt(),
+                "unassigned", lead.getOwnerUserId() == null
         );
+        data.putAll(leadFollowSummary(lead));
+        return data;
     }
 
     /**
@@ -1189,6 +1351,30 @@ public class SaasConsoleQueryService {
                 "followType", record.getFollowType(),
                 "content", record.getContent(),
                 "followedAt", record.getFollowedAt()
+        );
+    }
+
+    /**
+     * 汇总线索最近跟进情况，供销售按未跟进天数判断优先级。
+     */
+    private Map<String, Object> leadFollowSummary(Lead lead) {
+        LocalDateTime lastFollowAt = null;
+        LeadFollowRecordMapper mapper = leadFollowRecordMapper;
+        if (mapper != null && lead.getId() != null) {
+            List<LeadFollowRecord> records = mapper.selectList(tenantScope(lead.getTenantId())
+                    .leadFollowRecordQuery(lead.getId())
+                    .orderByDesc("followed_at"));
+            if (records != null && !records.isEmpty()) {
+                lastFollowAt = records.get(0).getFollowedAt();
+            }
+        }
+        LocalDateTime baseline = lastFollowAt == null ? lead.getCreatedAt() : lastFollowAt;
+        Long unfollowedDays = baseline == null ? null : ChronoUnit.DAYS.between(baseline.toLocalDate(), LocalDate.now());
+        boolean overdue = unfollowedDays != null && unfollowedDays >= 3 && !"converted".equals(lead.getStatus());
+        return row(
+                "lastFollowAt", lastFollowAt,
+                "unfollowedDays", unfollowedDays,
+                "overdue", overdue
         );
     }
 
@@ -1225,6 +1411,30 @@ public class SaasConsoleQueryService {
                 "nextFollowAt", opportunity.getNextFollowAt(),
                 "createdAt", opportunity.getCreatedAt(),
                 "updatedAt", opportunity.getUpdatedAt()
+        );
+    }
+
+    /**
+     * 将跟进任务转换为销售工作台展示字段，并计算是否已经逾期。
+     */
+    private Map<String, Object> followTaskRow(FollowTask task) {
+        boolean overdue = "pending".equals(task.getStatus())
+                && task.getDueAt() != null
+                && task.getDueAt().isBefore(LocalDate.now().atStartOfDay());
+        return row(
+                "id", task.getId(),
+                "tenantId", task.getTenantId(),
+                "ownerUserId", task.getOwnerUserId(),
+                "ownerName", actorName(task.getOwnerUserId()),
+                "sourceType", task.getSourceType(),
+                "sourceId", task.getSourceId(),
+                "title", task.getTitle(),
+                "name", task.getTitle(),
+                "content", task.getContent(),
+                "dueAt", task.getDueAt(),
+                "status", task.getStatus(),
+                "completedAt", task.getCompletedAt(),
+                "overdue", overdue
         );
     }
 
@@ -1605,6 +1815,15 @@ public class SaasConsoleQueryService {
      * 构造线索查询条件，负责人筛选只接受后端解析后的成员编号并继续服从当前租户边界。
      */
     private QueryWrapper<Lead> tenantLeadQuery(Long tenantId, String keyword, String status, String source, Long ownerUserId) {
+        return tenantLeadQuery(tenantId, keyword, status, source, ownerUserId, false, null, null, null);
+    }
+
+    /**
+     * 构造线索池查询条件，销售视图、未跟进风险和创建时间都必须叠加在当前租户范围内。
+     */
+    private QueryWrapper<Lead> tenantLeadQuery(Long tenantId, String keyword, String status, String source,
+                                               Long ownerUserId, boolean unassignedOnly, String followScope,
+                                               String createdStart, String createdEnd) {
         QueryWrapper<Lead> query = tenantScope(tenantId).leadQuery();
         String normalizedKeyword = keyword == null ? "" : keyword.trim();
         if (!normalizedKeyword.isEmpty()) {
@@ -1624,6 +1843,21 @@ public class SaasConsoleQueryService {
             // 负责人筛选用于销售人员视角定位线索，必须与 tenant_id 组合，避免跨企业读取相同用户编号的数据。
             query.eq("owner_user_id", ownerUserId);
         }
+        if (unassignedOnly) {
+            query.isNull("owner_user_id");
+        }
+        LocalDate parsedCreatedStart = optionalLocalDate(createdStart, "线索创建开始日期格式必须是 yyyy-MM-dd");
+        LocalDate parsedCreatedEnd = optionalLocalDate(createdEnd, "线索创建结束日期格式必须是 yyyy-MM-dd");
+        if (parsedCreatedStart != null && parsedCreatedEnd != null && parsedCreatedStart.isAfter(parsedCreatedEnd)) {
+            throw new IllegalArgumentException("线索创建开始日期不能晚于结束日期");
+        }
+        if (parsedCreatedStart != null) {
+            query.ge("created_at", parsedCreatedStart.atStartOfDay());
+        }
+        if (parsedCreatedEnd != null) {
+            query.lt("created_at", parsedCreatedEnd.plusDays(1).atStartOfDay());
+        }
+        applyLeadFollowScope(query, followScope);
         return query;
     }
 
@@ -1651,9 +1885,31 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 按线索跟进状态追加风险筛选，未跟进和逾期都在当前线索租户范围内用子查询判断。
+     */
+    private void applyLeadFollowScope(QueryWrapper<Lead> query, String followScope) {
+        String normalizedScope = normalizeLeadFollowScope(followScope);
+        if (normalizedScope == null) {
+            return;
+        }
+        if ("unfollowed".equals(normalizedScope)) {
+            query.apply("NOT EXISTS (SELECT 1 FROM crm_lead_follow_record lfr WHERE lfr.tenant_id = crm_lead.tenant_id AND lfr.lead_id = crm_lead.id)");
+            return;
+        }
+        if ("overdue".equals(normalizedScope)) {
+            LocalDateTime threshold = LocalDate.now().minusDays(3).plusDays(1).atStartOfDay();
+            query.ne("status", "converted")
+                    .apply("(NOT EXISTS (SELECT 1 FROM crm_lead_follow_record lfr WHERE lfr.tenant_id = crm_lead.tenant_id AND lfr.lead_id = crm_lead.id) OR NOT EXISTS (SELECT 1 FROM crm_lead_follow_record recent_lfr WHERE recent_lfr.tenant_id = crm_lead.tenant_id AND recent_lfr.lead_id = crm_lead.id AND recent_lfr.followed_at >= {0}))", threshold);
+        }
+    }
+
+    /**
      * 构造商机查询条件，销售漏斗、列表和工作台统计都必须从当前租户范围继续追加筛选。
      */
-    private QueryWrapper<Opportunity> tenantOpportunityQuery(Long tenantId, String stage, String status, Long ownerUserId) {
+    private QueryWrapper<Opportunity> tenantOpportunityQuery(Long tenantId, String stage, String status,
+                                                             Long ownerUserId, Integer minAmountCent,
+                                                             Integer maxAmountCent, String expectedCloseStart,
+                                                             String expectedCloseEnd) {
         QueryWrapper<Opportunity> query = tenantScope(tenantId).opportunityQuery();
         String normalizedStage = normalizeOptionalOpportunityStage(stage);
         if (normalizedStage != null) {
@@ -1667,6 +1923,56 @@ public class SaasConsoleQueryService {
             // 商机负责人范围继续叠加在 tenant_id 上，避免同一用户编号跨企业串读商机。
             query.eq("owner_user_id", ownerUserId);
         }
+        Integer normalizedMinAmount = optionalNonNegativeInteger(minAmountCent, "最小金额不能小于 0");
+        Integer normalizedMaxAmount = optionalNonNegativeInteger(maxAmountCent, "最大金额不能小于 0");
+        if (normalizedMinAmount != null && normalizedMaxAmount != null && normalizedMinAmount > normalizedMaxAmount) {
+            throw new IllegalArgumentException("最小金额不能大于最大金额");
+        }
+        if (normalizedMinAmount != null) {
+            query.ge("amount_cent", normalizedMinAmount);
+        }
+        if (normalizedMaxAmount != null) {
+            query.le("amount_cent", normalizedMaxAmount);
+        }
+        LocalDate parsedExpectedCloseStart = optionalLocalDate(expectedCloseStart, "预计成交开始日期格式必须是 yyyy-MM-dd");
+        LocalDate parsedExpectedCloseEnd = optionalLocalDate(expectedCloseEnd, "预计成交结束日期格式必须是 yyyy-MM-dd");
+        if (parsedExpectedCloseStart != null && parsedExpectedCloseEnd != null
+                && parsedExpectedCloseStart.isAfter(parsedExpectedCloseEnd)) {
+            throw new IllegalArgumentException("预计成交开始日期不能晚于结束日期");
+        }
+        if (parsedExpectedCloseStart != null) {
+            query.ge("expected_close_date", parsedExpectedCloseStart);
+        }
+        if (parsedExpectedCloseEnd != null) {
+            query.le("expected_close_date", parsedExpectedCloseEnd);
+        }
+        return query;
+    }
+
+    /**
+     * 构造跟进任务查询条件，任务列表必须始终绑定租户、状态范围和最小负责人数据权限。
+     */
+    private QueryWrapper<FollowTask> tenantFollowTaskQuery(Long tenantId, String scope, Long ownerUserId) {
+        QueryWrapper<FollowTask> query = tenantScope(tenantId).followTaskQuery();
+        String normalizedScope = normalizeFollowTaskScope(scope);
+        LocalDate today = LocalDate.now();
+        if ("completed".equals(normalizedScope)) {
+            query.eq("status", "completed");
+        } else if ("closed".equals(normalizedScope)) {
+            query.eq("status", "closed");
+        } else {
+            query.eq("status", "pending");
+            if ("today".equals(normalizedScope)) {
+                query.le("due_at", today.plusDays(1).atStartOfDay());
+            }
+            if ("overdue".equals(normalizedScope)) {
+                query.lt("due_at", today.atStartOfDay());
+            }
+        }
+        if (ownerUserId != null) {
+            query.eq("owner_user_id", ownerUserId);
+        }
+        query.orderByAsc("due_at");
         return query;
     }
 
@@ -1716,6 +2022,16 @@ public class SaasConsoleQueryService {
             throw new IllegalStateException("商机查询组件不可用");
         }
         return opportunityMapper;
+    }
+
+    /**
+     * 获取跟进任务 Mapper，今日待办必须基于独立任务表读写。
+     */
+    private FollowTaskMapper requireFollowTaskMapper() {
+        if (followTaskMapper == null) {
+            throw new IllegalStateException("跟进任务组件不可用");
+        }
+        return followTaskMapper;
     }
 
     /**
@@ -1887,6 +2203,24 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 按最小 CRM 数据权限读取跟进任务，普通销售只能完成本人任务。
+     */
+    private FollowTask loadTenantFollowTaskForRead(FollowTaskMapper mapper, Long tenantId, Long taskId,
+                                                   Long currentUserId, String roleCode) {
+        Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, null);
+        QueryWrapper<FollowTask> query = tenantScope(tenantId).followTaskQuery().eq("id", taskId);
+        if (ownerScope != null) {
+            query.eq("owner_user_id", ownerScope);
+        }
+        FollowTask task = mapper.selectOne(query);
+        if (task == null) {
+            throw new IllegalArgumentException("跟进任务不存在或不属于当前企业");
+        }
+        ensureCrmOwnerReadable(task.getOwnerUserId(), currentUserId, roleCode);
+        return task;
+    }
+
+    /**
      * 计算 CRM 读取负责人范围：owner/admin 可使用请求筛选，其他租户角色只能使用当前登录用户编号。
      */
     private Long effectiveCrmOwnerScope(Long currentUserId, String roleCode, Long requestedOwnerUserId) {
@@ -1894,6 +2228,23 @@ public class SaasConsoleQueryService {
             return requestedOwnerUserId;
         }
         return currentUserId;
+    }
+
+    /**
+     * 根据线索池视图计算负责人范围，普通销售无论选择何种视图都只能回到本人线索范围。
+     */
+    private Long effectiveLeadPoolOwnerScope(Long currentUserId, String roleCode,
+                                             Long requestedOwnerUserId, String viewScope) {
+        if (!canReadAllCrm(roleCode)) {
+            return currentUserId;
+        }
+        if ("mine".equals(viewScope)) {
+            return currentUserId;
+        }
+        if ("unassigned".equals(viewScope)) {
+            return null;
+        }
+        return requestedOwnerUserId;
     }
 
     /**
@@ -2079,6 +2430,19 @@ public class SaasConsoleQueryService {
             throw new IllegalArgumentException(negativeMessage);
         }
         return parsedValue;
+    }
+
+    /**
+     * 读取可选非负整数筛选值，空值代表不追加筛选条件，负数直接作为业务参数错误返回。
+     */
+    private Integer optionalNonNegativeInteger(Integer value, String negativeMessage) {
+        if (value == null) {
+            return null;
+        }
+        if (value < 0) {
+            throw new IllegalArgumentException(negativeMessage);
+        }
+        return value;
     }
 
     /**
@@ -4687,6 +5051,17 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 销售工作台优先读取独立跟进任务，任务组件不可用时回落到商机下次跟进日期。
+     */
+    private List<Map<String, Object>> workbenchFollowRows(Long tenantId, Long currentUserId,
+                                                          String roleCode, List<Opportunity> opportunities) {
+        if (followTaskMapper == null) {
+            return opportunityFollowRows(opportunities);
+        }
+        return tenantFollowTasks(tenantId, currentUserId, roleCode, "today", null);
+    }
+
+    /**
      * 按负责人聚合专业版团队业绩，主管可快速判断谁在推进高价值商机。
      */
     private List<Map<String, Object>> opportunityOwnerRows(List<Opportunity> opportunities) {
@@ -4786,6 +5161,34 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 规范化线索池视图，避免前端传入任意视图值影响负责人范围计算。
+     */
+    private String normalizeLeadViewScope(String value) {
+        String scope = optionalString(value);
+        if (scope == null) {
+            return "team";
+        }
+        if ("team".equals(scope) || "mine".equals(scope) || "unassigned".equals(scope)) {
+            return scope;
+        }
+        throw new IllegalArgumentException("线索视图只能是 team、mine 或 unassigned");
+    }
+
+    /**
+     * 规范化跟进风险筛选，当前只开放未跟进和逾期未跟进两个销售常用范围。
+     */
+    private String normalizeLeadFollowScope(String value) {
+        String scope = optionalString(value);
+        if (scope == null) {
+            return null;
+        }
+        if ("unfollowed".equals(scope) || "overdue".equals(scope)) {
+            return scope;
+        }
+        throw new IllegalArgumentException("线索跟进筛选只能是 unfollowed 或 overdue");
+    }
+
+    /**
      * 规范化商机阶段，阶段直接影响销售漏斗统计和赢单金额口径。
      */
     private String normalizeOpportunityStage(Object value) {
@@ -4822,6 +5225,36 @@ public class SaasConsoleQueryService {
             return status;
         }
         throw new IllegalArgumentException("商机状态只能是 open、won 或 lost");
+    }
+
+    /**
+     * 规范化跟进任务列表范围，今日任务包含今天及以前未完成任务，逾期和已完成可单独查看。
+     */
+    private String normalizeFollowTaskScope(String value) {
+        String scope = optionalString(value);
+        if (scope == null) {
+            return "today";
+        }
+        if ("today".equals(scope) || "overdue".equals(scope) || "completed".equals(scope)
+                || "pending".equals(scope) || "closed".equals(scope)) {
+            return scope;
+        }
+        throw new IllegalArgumentException("跟进任务范围只能是 today、overdue、completed、closed 或 pending");
+    }
+
+    /**
+     * 规范化跟进任务来源对象，manual 任务不接受前端 sourceId 作为业务归属。
+     */
+    private String normalizeFollowTaskSourceType(Object value) {
+        String sourceType = optionalString(value);
+        if (sourceType == null) {
+            return "manual";
+        }
+        if ("lead".equals(sourceType) || "customer".equals(sourceType)
+                || "opportunity".equals(sourceType) || "manual".equals(sourceType)) {
+            return sourceType;
+        }
+        throw new IllegalArgumentException("跟进任务来源只能是 lead、customer、opportunity 或 manual");
     }
 
     /**

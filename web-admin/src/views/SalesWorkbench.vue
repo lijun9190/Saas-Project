@@ -67,16 +67,52 @@
         <el-card shadow="never" class="workbench-card">
           <div slot="header" class="card-head">
             <strong>今日跟进</strong>
-            <span>包含今天应跟进和已经逾期的商机。</span>
+            <span>包含今天应处理和已逾期的独立跟进任务。</span>
+            <el-radio-group v-model="followTaskScope" size="mini" @change="loadFollowTasks">
+              <el-radio-button
+                v-for="scope in followTaskScopes"
+                :key="scope.value"
+                :label="scope.value"
+              >{{ scope.label }}</el-radio-button>
+            </el-radio-group>
           </div>
-          <el-table :data="summary.todayFollows" size="small" empty-text="暂无今日跟进">
-            <el-table-column prop="name" label="商机" min-width="140" />
+          <el-table :data="followTasks" size="small" :empty-text="followTaskEmptyText">
+            <el-table-column prop="title" label="任务" min-width="160" />
             <el-table-column prop="ownerName" label="负责人" width="110" />
+            <el-table-column prop="dueAt" label="截止时间" min-width="160" />
             <el-table-column label="状态" width="90">
               <template slot-scope="scope">
-                <el-tag :type="scope.row.overdue ? 'danger' : 'success'" size="mini">
-                  {{ scope.row.overdue ? '已逾期' : '今日' }}
+                <el-tag :type="followTaskTagType(scope.row)" size="mini">
+                  {{ followTaskStatusText(scope.row) }}
                 </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="220">
+              <template slot-scope="scope">
+                <el-button
+                  v-if="scope.row.status === 'pending'"
+                  type="text"
+                  size="mini"
+                  @click="completeFollowTask(scope.row)"
+                >完成</el-button>
+                <el-button
+                  v-if="scope.row.status === 'pending'"
+                  type="text"
+                  size="mini"
+                  @click="postponeFollowTask(scope.row)"
+                >延期到明天</el-button>
+                <el-button
+                  v-if="scope.row.status === 'pending'"
+                  type="text"
+                  size="mini"
+                  @click="closeFollowTask(scope.row)"
+                >关闭</el-button>
+                <el-button
+                  v-if="scope.row.status === 'completed' || scope.row.status === 'closed'"
+                  type="text"
+                  size="mini"
+                  @click="reopenFollowTask(scope.row)"
+                >重开</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -124,6 +160,39 @@
           <strong>商机列表</strong>
           <span>商机用于承载金额、阶段、预计成交和下次跟进。</span>
         </div>
+        <el-form :inline="true" :model="opportunityFilters" size="small" class="opportunity-filters">
+          <el-form-item label="阶段">
+            <el-select v-model="opportunityFilters.stage" clearable placeholder="全部阶段">
+              <el-option v-for="stage in stages" :key="stage.value" :label="stage.label" :value="stage.value" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="状态">
+            <el-select v-model="opportunityFilters.status" clearable placeholder="全部状态">
+              <el-option label="推进中" value="open" />
+              <el-option label="赢单" value="won" />
+              <el-option label="输单" value="lost" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="金额">
+            <el-input-number v-model="opportunityFilters.minAmountYuan" :min="0" :step="1000" placeholder="最低" />
+            <span class="filter-separator">-</span>
+            <el-input-number v-model="opportunityFilters.maxAmountYuan" :min="0" :step="1000" placeholder="最高" />
+          </el-form-item>
+          <el-form-item label="预计成交">
+            <el-date-picker
+              v-model="opportunityFilters.expectedCloseRange"
+              type="daterange"
+              value-format="yyyy-MM-dd"
+              range-separator="至"
+              start-placeholder="开始日期"
+              end-placeholder="结束日期"
+            />
+          </el-form-item>
+          <el-form-item>
+            <el-button type="primary" @click="applyOpportunityFilters">筛选</el-button>
+            <el-button @click="resetOpportunityFilters">重置</el-button>
+          </el-form-item>
+        </el-form>
         <el-table :data="opportunities" stripe empty-text="暂无商机">
           <el-table-column prop="name" label="商机名称" min-width="160" />
           <el-table-column prop="stageName" label="阶段" width="110" />
@@ -134,6 +203,12 @@
           <el-table-column prop="expectedCloseDate" label="预计成交" width="130" />
           <el-table-column label="操作" width="180">
             <template slot-scope="scope">
+              <el-button
+                v-if="canUseTenantButton('crm.opportunity.stage')"
+                type="text"
+                size="mini"
+                @click="openEditOpportunityDialog(scope.row)"
+              >编辑</el-button>
               <el-select
                 v-if="canUseTenantButton('crm.opportunity.stage')"
                 v-model="scope.row.stage"
@@ -148,10 +223,16 @@
       </el-card>
     </div>
 
-    <el-dialog title="新增商机" :visible.sync="opportunityDialog.visible" width="460px">
+    <el-dialog :title="opportunityDialog.mode === 'edit' ? '编辑商机' : '新增商机'" :visible.sync="opportunityDialog.visible" width="460px">
       <el-form ref="opportunityForm" :model="opportunityDialog.form" :rules="rules" label-width="100px">
         <el-form-item label="客户" prop="customerId">
-          <el-select v-model="opportunityDialog.form.customerId" filterable class="full-field" placeholder="选择客户">
+          <el-select
+            v-model="opportunityDialog.form.customerId"
+            :disabled="opportunityDialog.mode === 'edit'"
+            filterable
+            class="full-field"
+            placeholder="选择客户"
+          >
             <el-option v-for="customer in customers" :key="customer.id" :label="customer.name" :value="customer.id" />
           </el-select>
         </el-form-item>
@@ -180,7 +261,7 @@
       </el-form>
       <span slot="footer">
         <el-button @click="opportunityDialog.visible = false">取消</el-button>
-        <el-button type="primary" :loading="opportunityDialog.submitting" @click="createOpportunity">保存</el-button>
+        <el-button type="primary" :loading="opportunityDialog.submitting" @click="saveOpportunity">保存</el-button>
       </span>
     </el-dialog>
   </section>
@@ -188,10 +269,16 @@
 
 <script>
 import {
+  closeTenantFollowTask,
+  completeTenantFollowTask,
   createTenantOpportunity,
   fetchTenantCustomers,
+  fetchTenantFollowTasks,
   fetchTenantOpportunities,
   fetchTenantSalesWorkbench,
+  postponeTenantFollowTask,
+  reopenTenantFollowTask,
+  updateTenantOpportunity,
   updateTenantOpportunityStage
 } from '../api/tenant'
 import buttonPermissionHelper from '../utils/buttonPermissions'
@@ -207,6 +294,22 @@ export default {
         todayFollows: [],
         ownerStats: []
       },
+      followTaskScope: 'today',
+      followTaskScopes: [
+        { label: '今日', value: 'today' },
+        { label: '逾期', value: 'overdue' },
+        { label: '待办', value: 'pending' },
+        { label: '已完成', value: 'completed' },
+        { label: '已关闭', value: 'closed' }
+      ],
+      followTasks: [],
+      opportunityFilters: {
+        stage: '',
+        status: '',
+        minAmountYuan: null,
+        maxAmountYuan: null,
+        expectedCloseRange: []
+      },
       opportunities: [],
       customers: [],
       stages: [
@@ -219,6 +322,8 @@ export default {
       opportunityDialog: {
         visible: false,
         submitting: false,
+        mode: 'create',
+        editingId: null,
         form: {
           customerId: null,
           name: '',
@@ -239,10 +344,15 @@ export default {
   computed: {
     openStages() {
       return this.stages.filter(stage => stage.value !== 'won' && stage.value !== 'lost')
+    },
+    followTaskEmptyText() {
+      const current = this.followTaskScopes.find(scope => scope.value === this.followTaskScope)
+      return current ? `暂无${current.label}任务` : '暂无跟进任务'
     }
   },
   async created() {
     await this.loadWorkbench()
+    await this.openOpportunityDialogFromRoute()
   },
   methods: {
     // 按服务端按钮权限摘要控制商机操作入口，实际写入仍由后端权限和套餐校验兜底。
@@ -259,9 +369,9 @@ export default {
       this.featureLocked = false
       try {
         const summaryResponse = await fetchTenantSalesWorkbench()
-        const opportunityResponse = await fetchTenantOpportunities()
         this.summary = summaryResponse.data.data || {}
-        this.opportunities = opportunityResponse.data.data || []
+        await this.loadOpportunities()
+        await this.loadFollowTasks()
       } catch (error) {
         const message = error.response && error.response.data && error.response.data.message
         if (message === '当前套餐未开通销售工作台') {
@@ -273,8 +383,64 @@ export default {
         this.loading = false
       }
     },
+    // 按当前范围加载跟进任务，租户、负责人和状态边界由后端统一收敛。
+    async loadFollowTasks() {
+      try {
+        const response = await fetchTenantFollowTasks({ scope: this.followTaskScope })
+        this.followTasks = response.data.data || []
+      } catch (error) {
+        const message = error.response && error.response.data && error.response.data.message
+        this.followTasks = []
+        this.$message.error(message || '跟进任务加载失败')
+      }
+    },
+    // 按筛选条件加载商机列表，普通销售伪造负责人等范围扩展参数仍由后端忽略。
+    async loadOpportunities() {
+      try {
+        const response = await fetchTenantOpportunities(this.buildOpportunityParams())
+        this.opportunities = response.data.data || []
+      } catch (error) {
+        const message = error.response && error.response.data && error.response.data.message
+        this.opportunities = []
+        this.$message.error(message || '商机列表加载失败')
+      }
+    },
+    buildOpportunityParams() {
+      const filters = this.opportunityFilters
+      const params = {}
+      if (filters.stage) {
+        params.stage = filters.stage
+      }
+      if (filters.status) {
+        params.status = filters.status
+      }
+      if (filters.minAmountYuan !== null && filters.minAmountYuan !== undefined) {
+        params.minAmountCent = Math.round(Number(filters.minAmountYuan || 0) * 100)
+      }
+      if (filters.maxAmountYuan !== null && filters.maxAmountYuan !== undefined) {
+        params.maxAmountCent = Math.round(Number(filters.maxAmountYuan || 0) * 100)
+      }
+      if (filters.expectedCloseRange && filters.expectedCloseRange.length === 2) {
+        params.expectedCloseStart = filters.expectedCloseRange[0]
+        params.expectedCloseEnd = filters.expectedCloseRange[1]
+      }
+      return params
+    },
+    async applyOpportunityFilters() {
+      await this.loadOpportunities()
+    },
+    async resetOpportunityFilters() {
+      this.opportunityFilters = {
+        stage: '',
+        status: '',
+        minAmountYuan: null,
+        maxAmountYuan: null,
+        expectedCloseRange: []
+      }
+      await this.loadOpportunities()
+    },
     // 打开新增商机弹窗前加载客户列表，客户范围仍由后端登录态限制。
-    async openOpportunityDialog() {
+    async openOpportunityDialog(preset = {}) {
       try {
         const response = await fetchTenantCustomers()
         this.customers = response.data.data || []
@@ -283,12 +449,53 @@ export default {
         this.$message.error('客户列表加载失败')
       }
       this.opportunityDialog.form = {
-        customerId: null,
-        name: '',
+        customerId: preset.customerId || null,
+        name: preset.name || '',
         amountYuan: 0,
         stage: 'qualified',
         expectedCloseDate: '',
         nextFollowAt: ''
+      }
+      this.opportunityDialog.mode = 'create'
+      this.opportunityDialog.editingId = null
+      this.opportunityDialog.visible = true
+      this.$nextTick(() => {
+        if (this.$refs.opportunityForm) {
+          this.$refs.opportunityForm.clearValidate()
+        }
+      })
+    },
+    // 从线索转客户连续动作进入时，自动打开商机弹窗并预选刚创建的客户。
+    async openOpportunityDialogFromRoute() {
+      if (this.$route.query.createOpportunity !== '1' || this.featureLocked) {
+        return
+      }
+      const customerId = this.$route.query.customerId ? Number(this.$route.query.customerId) : null
+      const customerName = this.$route.query.customerName || ''
+      await this.openOpportunityDialog({
+        customerId,
+        name: customerName ? `${customerName} 商机` : ''
+      })
+    },
+    // 打开编辑弹窗时保留原客户归属，只允许改销售推进字段。
+    async openEditOpportunityDialog(row) {
+      if (!this.customers.length) {
+        try {
+          const response = await fetchTenantCustomers()
+          this.customers = response.data.data || []
+        } catch (error) {
+          this.customers = []
+        }
+      }
+      this.opportunityDialog.mode = 'edit'
+      this.opportunityDialog.editingId = row.id
+      this.opportunityDialog.form = {
+        customerId: row.customerId,
+        name: row.name,
+        amountYuan: Number(row.amountCent || 0) / 100,
+        stage: row.stage,
+        expectedCloseDate: row.expectedCloseDate || '',
+        nextFollowAt: row.nextFollowAt || ''
       }
       this.opportunityDialog.visible = true
       this.$nextTick(() => {
@@ -296,6 +503,13 @@ export default {
           this.$refs.opportunityForm.clearValidate()
         }
       })
+    },
+    async saveOpportunity() {
+      if (this.opportunityDialog.mode === 'edit') {
+        await this.updateOpportunity()
+        return
+      }
+      await this.createOpportunity()
     },
     // 创建商机时前端只提交业务字段，租户、负责人权限和套餐由后端判断。
     async createOpportunity() {
@@ -318,6 +532,26 @@ export default {
         this.opportunityDialog.submitting = false
       }
     },
+    // 编辑商机只提交可变销售字段，客户和负责人归属由后端原记录控制。
+    async updateOpportunity() {
+      await this.$refs.opportunityForm.validate()
+      this.opportunityDialog.submitting = true
+      try {
+        const form = this.opportunityDialog.form
+        await updateTenantOpportunity(this.opportunityDialog.editingId, {
+          name: form.name,
+          amountCent: Math.round(Number(form.amountYuan || 0) * 100),
+          stage: form.stage,
+          expectedCloseDate: form.expectedCloseDate || null,
+          nextFollowAt: form.nextFollowAt || null
+        })
+        this.$message.success('商机已更新')
+        this.opportunityDialog.visible = false
+        await this.loadWorkbench()
+      } finally {
+        this.opportunityDialog.submitting = false
+      }
+    },
     // 阶段推进会同步影响漏斗、赢单和输单统计。
     async changeStage(row, stage) {
       try {
@@ -328,6 +562,81 @@ export default {
         this.$message.error('商机阶段更新失败')
         await this.loadWorkbench()
       }
+    },
+    // 销售完成今日任务后立即刷新工作台，保证逾期与待办统计同步更新。
+    async completeFollowTask(task) {
+      try {
+        await completeTenantFollowTask(task.id)
+        this.$message.success('任务已完成')
+        await this.loadWorkbench()
+      } catch (error) {
+        const message = error.response && error.response.data && error.response.data.message
+        this.$message.error(message || '任务完成失败')
+      }
+    },
+    // 延期任务时默认顺延一天，避免销售在逾期列表中反复处理同一条无效提醒。
+    async postponeFollowTask(task) {
+      try {
+        await postponeTenantFollowTask(task.id, { dueAt: this.nextDayFollowTime(task.dueAt) })
+        this.$message.success('任务已延期')
+        await this.loadWorkbench()
+      } catch (error) {
+        const message = error.response && error.response.data && error.response.data.message
+        this.$message.error(message || '任务延期失败')
+      }
+    },
+    // 关闭任务只影响任务状态，不修改来源线索、客户或商机。
+    async closeFollowTask(task) {
+      try {
+        await closeTenantFollowTask(task.id)
+        this.$message.success('任务已关闭')
+        await this.loadWorkbench()
+      } catch (error) {
+        const message = error.response && error.response.data && error.response.data.message
+        this.$message.error(message || '任务关闭失败')
+      }
+    },
+    // 重开任务后回到 pending，方便从已完成或已关闭视图重新拉回待办。
+    async reopenFollowTask(task) {
+      try {
+        await reopenTenantFollowTask(task.id)
+        this.$message.success('任务已重开')
+        await this.loadWorkbench()
+      } catch (error) {
+        const message = error.response && error.response.data && error.response.data.message
+        this.$message.error(message || '任务重开失败')
+      }
+    },
+    followTaskTagType(task) {
+      if (task.status === 'completed') {
+        return 'success'
+      }
+      if (task.status === 'closed') {
+        return 'info'
+      }
+      return task.overdue ? 'danger' : 'warning'
+    },
+    followTaskStatusText(task) {
+      if (task.status === 'completed') {
+        return '已完成'
+      }
+      if (task.status === 'closed') {
+        return '已关闭'
+      }
+      return task.overdue ? '已逾期' : '待跟进'
+    },
+    nextDayFollowTime(value) {
+      const base = value ? new Date(value) : new Date()
+      const safeBase = Number.isNaN(base.getTime()) ? new Date() : base
+      safeBase.setDate(safeBase.getDate() + 1)
+      if (safeBase.getHours() === 0 && safeBase.getMinutes() === 0) {
+        safeBase.setHours(9, 0, 0, 0)
+      }
+      return this.formatDateTimeValue(safeBase)
+    },
+    formatDateTimeValue(date) {
+      const pad = value => String(value).padStart(2, '0')
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
     },
     formatMoney(amountCent) {
       const amount = Number(amountCent || 0) / 100
@@ -362,6 +671,22 @@ export default {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.card-head .el-radio-group {
+  margin-top: 4px;
+}
+
+.opportunity-filters {
+  margin-bottom: 12px;
+  padding: 10px 0 2px;
+  border-bottom: 1px solid #edf2f7;
+}
+
+.filter-separator {
+  display: inline-block;
+  margin: 0 6px;
+  color: #64748b;
 }
 
 .card-head span {

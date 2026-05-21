@@ -1,0 +1,103 @@
+const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
+
+function test(name, fn) {
+  try {
+    fn()
+    console.log(`PASS ${name}`)
+  } catch (error) {
+    console.error(`FAIL ${name}`)
+    throw error
+  }
+}
+
+function readProjectFile(relativePath) {
+  return fs.readFileSync(path.join(__dirname, '..', relativePath), 'utf8')
+}
+
+function loadTenantApi(request) {
+  const sourcePath = path.resolve(__dirname, '../src/api/tenant.js')
+  const source = fs.readFileSync(sourcePath, 'utf8')
+    .replace(/import request from '.\/request'\r?\n\r?\n/, '')
+    .replace(/export function /g, 'function ')
+
+  const exportedNames = Array.from(source.matchAll(/function\s+([A-Za-z0-9_]+)\s*\(/g)).map(match => match[1])
+  const factory = new Function('request', `${source}\nreturn { ${exportedNames.join(', ')} }`)
+  return factory(request)
+}
+
+test('租户商机 API 封装支持高级筛选和编辑接口', () => {
+  const calls = []
+  const api = loadTenantApi({
+    get(url, options) {
+      calls.push({ method: 'get', url, options })
+      return Promise.resolve({ data: { data: [] } })
+    },
+    post() {},
+    patch(url, data) {
+      calls.push({ method: 'patch', url, data })
+      return Promise.resolve({ data: { data } })
+    },
+    delete() {}
+  })
+
+  api.fetchTenantOpportunities({
+    stage: 'proposal',
+    status: 'open',
+    ownerUserId: 10,
+    minAmountCent: 1000000,
+    maxAmountCent: 2000000,
+    expectedCloseStart: '2026-06-01',
+    expectedCloseEnd: '2026-06-30'
+  })
+  api.updateTenantOpportunity(901, {
+    name: '年度采购二期',
+    amountCent: 1500000,
+    stage: 'proposal',
+    expectedCloseDate: '2026-06-30',
+    nextFollowAt: '2026-05-24T15:00:00'
+  })
+
+  assert.deepStrictEqual(calls, [
+    {
+      method: 'get',
+      url: '/api/tenant/crm/opportunities',
+      options: {
+        params: {
+          stage: 'proposal',
+          status: 'open',
+          ownerUserId: 10,
+          minAmountCent: 1000000,
+          maxAmountCent: 2000000,
+          expectedCloseStart: '2026-06-01',
+          expectedCloseEnd: '2026-06-30'
+        }
+      }
+    },
+    {
+      method: 'patch',
+      url: '/api/tenant/crm/opportunities/901',
+      data: {
+        name: '年度采购二期',
+        amountCent: 1500000,
+        stage: 'proposal',
+        expectedCloseDate: '2026-06-30',
+        nextFollowAt: '2026-05-24T15:00:00'
+      }
+    }
+  ])
+})
+
+test('销售工作台接入商机高级筛选栏和编辑弹窗', () => {
+  const source = readProjectFile('src/views/SalesWorkbench.vue')
+
+  assert(source.includes('opportunityFilters'))
+  assert(source.includes('applyOpportunityFilters'))
+  assert(source.includes('resetOpportunityFilters'))
+  assert(source.includes('openEditOpportunityDialog'))
+  assert(source.includes('updateTenantOpportunity'))
+  assert(source.includes('编辑商机'))
+  assert(source.includes('minAmountYuan'))
+  assert(source.includes('expectedCloseRange'))
+})

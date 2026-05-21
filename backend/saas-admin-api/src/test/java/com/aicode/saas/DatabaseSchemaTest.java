@@ -145,6 +145,36 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证 CRM 跟进任务独立成表，任务必须绑定租户、负责人、截止时间和完成状态。
+     */
+    @Test
+    void shouldPersistCrmFollowTaskTableWithTenantOwnerAndStatus() throws IOException {
+        String followTaskDefinition = tableDefinition("crm_follow_task", "CRM跟进任务表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(followTaskDefinition)
+                .find());
+        assertTrue(Pattern.compile("owner_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'负责人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(followTaskDefinition)
+                .find());
+        assertTrue(Pattern.compile("source_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'来源对象类型：lead线索，customer客户，opportunity商机，manual手动'", Pattern.CASE_INSENSITIVE)
+                .matcher(followTaskDefinition)
+                .find());
+        assertTrue(Pattern.compile("due_at\\s+DATETIME\\s+NOT\\s+NULL\\s+COMMENT\\s+'截止时间'", Pattern.CASE_INSENSITIVE)
+                .matcher(followTaskDefinition)
+                .find());
+        assertTrue(Pattern.compile("status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'pending'\\s+COMMENT\\s+'状态：pending待完成，completed已完成，closed已关闭'", Pattern.CASE_INSENSITIVE)
+                .matcher(followTaskDefinition)
+                .find());
+        assertTrue(Pattern.compile("completed_at\\s+DATETIME\\s+NULL\\s+COMMENT\\s+'完成时间'", Pattern.CASE_INSENSITIVE)
+                .matcher(followTaskDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_owner_status_due\\s+\\(tenant_id,\\s*owner_user_id,\\s*status,\\s*due_at\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(followTaskDefinition)
+                .find());
+    }
+
+    /**
      * 验证 RBAC 基础表存在角色、权限和角色权限关系，支持后续菜单与按钮权限落库。
      */
     @Test

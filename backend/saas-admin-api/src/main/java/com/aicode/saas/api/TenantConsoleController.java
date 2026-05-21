@@ -165,14 +165,18 @@ public class TenantConsoleController {
     @GetMapping("/crm/leads/page")
     public ApiResponse<Map<String, Object>> leadsPage(Authentication authentication,
                                                       @RequestParam(required = false) String keyword,
-                                                      @RequestParam(required = false) String status,
-                                                      @RequestParam(required = false) String source,
-                                                      @RequestParam(required = false) Long ownerUserId,
-                                                      @RequestParam(defaultValue = "1") long page,
-                                                      @RequestParam(defaultValue = "10") long pageSize) {
+                                                       @RequestParam(required = false) String status,
+                                                       @RequestParam(required = false) String source,
+                                                       @RequestParam(required = false) Long ownerUserId,
+                                                       @RequestParam(required = false) String viewScope,
+                                                       @RequestParam(required = false) String followScope,
+                                                       @RequestParam(required = false) String createdStart,
+                                                       @RequestParam(required = false) String createdEnd,
+                                                       @RequestParam(defaultValue = "1") long page,
+                                                       @RequestParam(defaultValue = "10") long pageSize) {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.tenantLeadsPage(context.getTenantId(),
-                keyword, status, source, ownerUserId, page, pageSize,
+                keyword, status, source, ownerUserId, viewScope, followScope, createdStart, createdEnd, page, pageSize,
                 context.getUserId(), context.getRoleCode()));
     }
 
@@ -343,9 +347,15 @@ public class TenantConsoleController {
     @GetMapping("/crm/opportunities")
     public ApiResponse<List<Map<String, Object>>> opportunities(Authentication authentication,
                                                                 @RequestParam(required = false) String stage,
-                                                                @RequestParam(required = false) String status) {
+                                                                @RequestParam(required = false) String status,
+                                                                @RequestParam(required = false) Long ownerUserId,
+                                                                @RequestParam(required = false) Integer minAmountCent,
+                                                                @RequestParam(required = false) Integer maxAmountCent,
+                                                                @RequestParam(required = false) String expectedCloseStart,
+                                                                @RequestParam(required = false) String expectedCloseEnd) {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.tenantOpportunities(context.getTenantId(), stage, status,
+                ownerUserId, minAmountCent, maxAmountCent, expectedCloseStart, expectedCloseEnd,
                 context.getUserId(), context.getRoleCode()));
     }
 
@@ -372,6 +382,92 @@ public class TenantConsoleController {
         requireTenantPermission(context, "crm.opportunity.manage");
         return ApiResponse.success(queryService.updateTenantOpportunityStage(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), opportunityId, body));
+    }
+
+    /**
+     * 编辑当前租户商机基础信息，租户、客户和负责人归属不接受前端覆盖。
+     */
+    @PatchMapping("/crm/opportunities/{opportunityId}")
+    public ApiResponse<Map<String, Object>> updateOpportunity(Authentication authentication,
+                                                              @PathVariable Long opportunityId,
+                                                              @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(queryService.updateTenantOpportunity(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), opportunityId, body));
+    }
+
+    /**
+     * 查询当前租户跟进任务，普通销售只能看到本人任务，主管可按负责人查看团队任务。
+     */
+    @GetMapping("/crm/follow-tasks")
+    public ApiResponse<List<Map<String, Object>>> followTasks(Authentication authentication,
+                                                              @RequestParam(required = false) String scope,
+                                                              @RequestParam(required = false) Long ownerUserId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(queryService.tenantFollowTasks(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), scope, ownerUserId));
+    }
+
+    /**
+     * 创建当前租户跟进任务，租户来自登录态，负责人和来源对象由服务端校验。
+     */
+    @PostMapping("/crm/follow-tasks")
+    public ApiResponse<Map<String, Object>> createFollowTask(Authentication authentication,
+                                                             @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        return ApiResponse.success(queryService.createTenantFollowTask(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), body));
+    }
+
+    /**
+     * 完成当前租户跟进任务，普通销售只能完成本人负责的任务。
+     */
+    @PatchMapping("/crm/follow-tasks/{taskId}/complete")
+    public ApiResponse<Map<String, Object>> completeFollowTask(Authentication authentication,
+                                                               @PathVariable Long taskId) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        return ApiResponse.success(queryService.completeTenantFollowTask(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), taskId));
+    }
+
+    /**
+     * 延期当前租户跟进任务，新的截止时间来自请求体但租户和可操作范围只取登录态。
+     */
+    @PatchMapping("/crm/follow-tasks/{taskId}/postpone")
+    public ApiResponse<Map<String, Object>> postponeFollowTask(Authentication authentication,
+                                                               @PathVariable Long taskId,
+                                                               @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        return ApiResponse.success(queryService.postponeTenantFollowTask(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), taskId, body));
+    }
+
+    /**
+     * 关闭当前租户跟进任务，普通销售只能关闭自己负责的任务。
+     */
+    @PatchMapping("/crm/follow-tasks/{taskId}/close")
+    public ApiResponse<Map<String, Object>> closeFollowTask(Authentication authentication,
+                                                            @PathVariable Long taskId) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        return ApiResponse.success(queryService.closeTenantFollowTask(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), taskId));
+    }
+
+    /**
+     * 重开当前租户跟进任务，重开后任务重新进入待办队列。
+     */
+    @PatchMapping("/crm/follow-tasks/{taskId}/reopen")
+    public ApiResponse<Map<String, Object>> reopenFollowTask(Authentication authentication,
+                                                             @PathVariable Long taskId) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        return ApiResponse.success(queryService.reopenTenantFollowTask(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), taskId));
     }
 
     /**

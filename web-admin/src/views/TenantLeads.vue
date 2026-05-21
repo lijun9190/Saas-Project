@@ -57,19 +57,63 @@
         </el-select>
         <el-button type="primary" icon="el-icon-search" @click="searchLeads">搜索</el-button>
         <el-button v-if="canUseTenantButton('crm.customer.export')" :loading="exporting" @click="exportLeads">导出线索</el-button>
-        <el-button v-if="canUseTenantButton('crm.lead.create')" type="primary">新增线索</el-button>
+        <el-button v-if="canUseTenantButton('crm.lead.create')" type="primary" @click="openCreateDialog">新增线索</el-button>
       </div>
+    </div>
+    <div class="lead-toolbar">
+      <el-radio-group v-model="leadViewScope" size="small" @change="searchLeads">
+        <el-radio-button label="team">团队线索</el-radio-button>
+        <el-radio-button label="mine">我的线索</el-radio-button>
+        <el-radio-button label="unassigned">未分配线索</el-radio-button>
+      </el-radio-group>
+      <el-select
+        v-model="filters.followScope"
+        class="follow-scope-select"
+        clearable
+        placeholder="跟进状态"
+        size="small"
+        @change="searchLeads"
+        @clear="searchLeads"
+      >
+        <el-option label="未跟进" value="unfollowed" />
+        <el-option label="逾期未跟进" value="overdue" />
+      </el-select>
+      <el-date-picker
+        v-model="filters.createdRange"
+        class="created-range-picker"
+        type="daterange"
+        size="small"
+        value-format="yyyy-MM-dd"
+        start-placeholder="创建开始"
+        end-placeholder="创建结束"
+        @change="searchLeads"
+      />
     </div>
     <el-table :data="leads" stripe v-loading="loading">
       <el-table-column prop="name" label="线索名称" />
       <el-table-column prop="source" label="来源" />
       <el-table-column prop="owner" label="负责人" />
       <el-table-column prop="status" label="状态" />
+      <el-table-column prop="lastFollowAt" label="最近跟进" min-width="150">
+        <template slot-scope="scope">{{ scope.row.lastFollowAt || '未跟进' }}</template>
+      </el-table-column>
+      <el-table-column prop="unfollowedDays" label="未跟进天数" width="120">
+        <template slot-scope="scope">
+          <el-tag :type="scope.row.overdue ? 'danger' : 'info'" size="small">
+            {{ formatUnfollowedDays(scope.row) }}
+          </el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="操作" width="200">
         <template slot-scope="scope">
           <el-button type="text" @click="openFollowDialog(scope.row)">跟进</el-button>
-          <el-button v-if="canUseTenantButton('crm.lead.assign')" type="text">分配</el-button>
-          <el-button v-if="canUseTenantButton('crm.lead.convert')" type="text">转客户</el-button>
+          <el-button v-if="canUseTenantButton('crm.lead.assign')" type="text" @click="openAssignDialog(scope.row)">分配</el-button>
+          <el-button
+            v-if="canUseTenantButton('crm.lead.convert')"
+            type="text"
+            :disabled="scope.row.status === 'converted'"
+            @click="openConvertDialog(scope.row)"
+          >转客户</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -84,6 +128,70 @@
       @current-change="handlePageChange"
       @size-change="handlePageSizeChange"
     />
+    <el-dialog title="新增线索" :visible.sync="leadDialog.visible" width="420px">
+      <el-form ref="leadForm" :model="leadDialog.form" :rules="leadRules" label-width="88px">
+        <el-form-item label="线索名称" prop="name">
+          <el-input v-model.trim="leadDialog.form.name" maxlength="64" placeholder="请输入线索名称" />
+        </el-form-item>
+        <el-form-item label="线索来源" prop="source">
+          <el-select v-model="leadDialog.form.source" class="dialog-select" filterable allow-create placeholder="请选择或输入来源">
+            <el-option label="官网表单" value="官网表单" />
+            <el-option label="展会" value="展会" />
+            <el-option label="手动录入" value="手动录入" />
+            <el-option label="活动" value="活动" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <span slot="footer">
+        <el-button @click="leadDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="leadDialog.saving" @click="saveLead">保存</el-button>
+      </span>
+    </el-dialog>
+    <el-dialog
+      :title="assignDialog.lead ? `分配线索：${assignDialog.lead.name}` : '分配线索'"
+      :visible.sync="assignDialog.visible"
+      width="420px"
+    >
+      <el-form ref="assignForm" :model="assignDialog.form" :rules="assignRules" label-width="88px">
+        <el-form-item label="负责人" prop="ownerUserId">
+          <el-select v-model="assignDialog.form.ownerUserId" class="dialog-select" placeholder="请选择负责人">
+            <el-option
+              v-for="member in owners"
+              :key="member.userId"
+              :label="member.name"
+              :value="member.userId"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <span slot="footer">
+        <el-button @click="assignDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="assignDialog.saving" @click="submitAssignLead">确认分配</el-button>
+      </span>
+    </el-dialog>
+    <el-dialog
+      :title="convertDialog.lead ? `转为客户：${convertDialog.lead.name}` : '转为客户'"
+      :visible.sync="convertDialog.visible"
+      width="420px"
+    >
+      <el-alert
+        v-if="convertDialog.lead"
+        class="convert-tip"
+        type="info"
+        :closable="false"
+        show-icon
+        :title="`客户名称将继承线索名称：${convertDialog.lead.name}`"
+      />
+      <el-form ref="convertForm" :model="convertDialog.form" :rules="convertRules" label-width="88px">
+        <el-form-item label="联系人" prop="contactName">
+          <el-input v-model.trim="convertDialog.form.contactName" maxlength="64" placeholder="请输入联系人姓名" />
+        </el-form-item>
+      </el-form>
+      <span slot="footer">
+        <el-button @click="convertDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="convertDialog.saving" @click="submitConvertLead">确认转客户</el-button>
+      </span>
+    </el-dialog>
     <el-dialog
       :visible.sync="followDialog.visible"
       :title="followDialog.lead ? `跟进记录：${followDialog.lead.name}` : '跟进记录'"
@@ -127,11 +235,28 @@
         <el-button type="primary" :loading="followDialog.submitting" @click="submitFollowRecord">保存跟进</el-button>
       </span>
     </el-dialog>
+    <el-dialog
+      title="客户已创建"
+      :visible.sync="convertNextDialog.visible"
+      width="420px"
+    >
+      <p class="convert-next-text">
+        {{ convertNextDialog.customerName }} 已进入客户库，接下来可以继续补联系人或创建首个商机。
+      </p>
+      <span slot="footer">
+        <el-button @click="convertNextDialog.visible = false">稍后处理</el-button>
+        <el-button @click="openConvertedCustomerContacts">补联系人</el-button>
+        <el-button type="primary" @click="openConvertedCustomerOpportunity">创建商机</el-button>
+      </span>
+    </el-dialog>
   </section>
 </template>
 
 <script>
 import {
+  assignTenantLead,
+  convertTenantLead,
+  createTenantLead,
   createTenantLeadFollowRecord,
   exportTenantLeads,
   fetchTenantLeadFollowRecords,
@@ -150,12 +275,44 @@ export default {
         keyword: '',
         status: '',
         source: '',
-        ownerUserId: ''
+        ownerUserId: '',
+        followScope: '',
+        createdRange: []
       },
+      leadViewScope: 'team',
       pagination: {
         page: 1,
         pageSize: 10,
         total: 0
+      },
+      leadDialog: {
+        visible: false,
+        saving: false,
+        form: {
+          name: '',
+          source: '手动录入'
+        }
+      },
+      assignDialog: {
+        visible: false,
+        saving: false,
+        lead: null,
+        form: {
+          ownerUserId: ''
+        }
+      },
+      convertDialog: {
+        visible: false,
+        saving: false,
+        lead: null,
+        form: {
+          contactName: ''
+        }
+      },
+      convertNextDialog: {
+        visible: false,
+        customerId: null,
+        customerName: ''
       },
       followDialog: {
         visible: false,
@@ -169,7 +326,17 @@ export default {
         }
       },
       exporting: false,
-      loading: false
+      loading: false,
+      leadRules: {
+        name: [{ required: true, message: '请输入线索名称', trigger: 'blur' }],
+        source: [{ required: true, message: '请选择或输入线索来源', trigger: 'change' }]
+      },
+      assignRules: {
+        ownerUserId: [{ required: true, message: '请选择负责人', trigger: 'change' }]
+      },
+      convertRules: {
+        contactName: [{ required: true, message: '请输入联系人姓名', trigger: 'blur' }]
+      }
     }
   },
   async created() {
@@ -203,6 +370,10 @@ export default {
           status: this.filters.status || undefined,
           source: this.filters.source || undefined,
           ownerUserId: this.filters.ownerUserId || undefined,
+          viewScope: this.leadViewScope,
+          followScope: this.filters.followScope || undefined,
+          createdStart: this.filters.createdRange && this.filters.createdRange.length === 2 ? this.filters.createdRange[0] : undefined,
+          createdEnd: this.filters.createdRange && this.filters.createdRange.length === 2 ? this.filters.createdRange[1] : undefined,
           page: this.pagination.page,
           pageSize: this.pagination.pageSize
         })
@@ -248,6 +419,149 @@ export default {
       this.pagination.pageSize = pageSize
       this.pagination.page = 1
       await this.loadLeads()
+    },
+    // 打开新增线索弹窗时重置表单，线索归属只由后端登录态决定。
+    openCreateDialog() {
+      this.leadDialog.visible = true
+      this.leadDialog.form = {
+        name: '',
+        source: '手动录入'
+      }
+      this.$nextTick(() => {
+        if (this.$refs.leadForm) {
+          this.$refs.leadForm.clearValidate()
+        }
+      })
+    },
+    // 保存新线索时只提交名称和来源，不允许前端指定租户或负责人。
+    async saveLead() {
+      const valid = await this.validateForm('leadForm')
+      if (!valid) {
+        return
+      }
+      this.leadDialog.saving = true
+      try {
+        await createTenantLead({
+          name: this.leadDialog.form.name,
+          source: this.leadDialog.form.source
+        })
+        this.$message.success('线索已新增')
+        this.leadDialog.visible = false
+        await this.searchLeads()
+      } finally {
+        this.leadDialog.saving = false
+      }
+    },
+    // 打开分配弹窗时以当前负责人作为默认值，便于主管快速调整销售归属。
+    openAssignDialog(lead) {
+      this.assignDialog.visible = true
+      this.assignDialog.lead = lead
+      this.assignDialog.form = {
+        ownerUserId: lead.ownerUserId || ''
+      }
+      this.$nextTick(() => {
+        if (this.$refs.assignForm) {
+          this.$refs.assignForm.clearValidate()
+        }
+      })
+    },
+    // 提交线索分配，负责人有效性和租户归属由后端二次校验。
+    async submitAssignLead() {
+      const valid = await this.validateForm('assignForm')
+      if (!valid || !this.assignDialog.lead) {
+        return
+      }
+      this.assignDialog.saving = true
+      try {
+        await assignTenantLead(this.assignDialog.lead.id, {
+          ownerUserId: this.assignDialog.form.ownerUserId
+        })
+        this.$message.success('线索已分配')
+        this.assignDialog.visible = false
+        await this.loadLeads()
+      } finally {
+        this.assignDialog.saving = false
+      }
+    },
+    // 打开转客户弹窗，已转化线索不允许重复进入转化流程。
+    openConvertDialog(lead) {
+      if (lead.status === 'converted') {
+        this.$message.warning('该线索已转为客户')
+        return
+      }
+      this.convertDialog.visible = true
+      this.convertDialog.lead = lead
+      this.convertDialog.form = {
+        contactName: ''
+      }
+      this.$nextTick(() => {
+        if (this.$refs.convertForm) {
+          this.$refs.convertForm.clearValidate()
+        }
+      })
+    },
+    // 提交线索转客户，客户名称由后端继承线索名称以保持转化链路一致。
+    async submitConvertLead() {
+      const valid = await this.validateForm('convertForm')
+      if (!valid || !this.convertDialog.lead) {
+        return
+      }
+      this.convertDialog.saving = true
+      try {
+        const response = await convertTenantLead(this.convertDialog.lead.id, {
+          contactName: this.convertDialog.form.contactName
+        })
+        const customer = response.data.data || {}
+        this.$message.success('线索已转为客户')
+        this.convertDialog.visible = false
+        this.convertNextDialog = {
+          visible: true,
+          customerId: customer.customerId || customer.id,
+          customerName: customer.name || this.convertDialog.lead.name
+        }
+        await this.loadLeads()
+      } finally {
+        this.convertDialog.saving = false
+      }
+    },
+    // 转化成功后进入客户详情，便于继续补充电话、邮箱、职务等联系人资料。
+    openConvertedCustomerContacts() {
+      if (!this.convertNextDialog.customerId) {
+        this.convertNextDialog.visible = false
+        return
+      }
+      this.$router.push({
+        path: '/tenant/crm/customers',
+        query: {
+          customerId: this.convertNextDialog.customerId
+        }
+      })
+    },
+    // 转化成功后进入商机创建流程，首个商机仍由后端按客户归属和套餐权益校验。
+    openConvertedCustomerOpportunity() {
+      if (!this.convertNextDialog.customerId) {
+        this.convertNextDialog.visible = false
+        return
+      }
+      this.$router.push({
+        path: '/tenant/crm/sales-workbench',
+        query: {
+          createOpportunity: '1',
+          customerId: this.convertNextDialog.customerId,
+          customerName: this.convertNextDialog.customerName
+        }
+      })
+    },
+    // 将 Element UI 表单校验包装为 Promise，避免多个弹窗保存逻辑重复回调处理。
+    validateForm(refName) {
+      return new Promise(resolve => {
+        const form = this.$refs[refName]
+        if (!form) {
+          resolve(true)
+          return
+        }
+        form.validate(valid => resolve(valid))
+      })
     },
     // 打开线索跟进弹窗时实时读取当前线索记录，避免列表页携带过多历史数据。
     async openFollowDialog(lead) {
@@ -301,6 +615,12 @@ export default {
         meeting: '面谈'
       }
       return labels[type] || type
+    },
+    formatUnfollowedDays(row) {
+      if (row.unfollowedDays === null || row.unfollowedDays === undefined) {
+        return '-'
+      }
+      return row.unfollowedDays === 0 ? '今天' : `${row.unfollowedDays} 天`
     }
   }
 }
@@ -326,6 +646,36 @@ export default {
 .pagination {
   margin-top: 16px;
   text-align: right;
+}
+
+.lead-toolbar {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.follow-scope-select {
+  width: 140px;
+}
+
+.created-range-picker {
+  width: 260px;
+}
+
+.dialog-select {
+  width: 100%;
+}
+
+.convert-tip {
+  margin-bottom: 16px;
+}
+
+.convert-next-text {
+  color: #303133;
+  line-height: 1.7;
+  margin: 0;
 }
 
 .follow-list {
@@ -381,7 +731,9 @@ export default {
 
   .status-select,
   .source-select,
-  .owner-select {
+  .owner-select,
+  .follow-scope-select,
+  .created-range-picker {
     width: 100%;
   }
 

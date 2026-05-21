@@ -259,6 +259,7 @@ export default {
   },
   async created() {
     await this.loadCustomers()
+    await this.openRouteCustomerDetail()
   },
   methods: {
     // 按服务端按钮权限摘要控制导出入口，导出权益和租户边界仍以后端校验为准。
@@ -402,6 +403,14 @@ export default {
       } catch (error) {
         this.$message.error('客户详情加载失败')
       }
+    },
+    // 从线索转化后的连续动作进入时，按路由客户编号直接打开客户详情和联系人维护区。
+    async openRouteCustomerDetail() {
+      const customerId = this.$route.query.customerId
+      if (!customerId) {
+        return
+      }
+      await this.showCustomerDetail({ id: customerId })
     },
     // 加载当前客户联系人列表，客户归属和租户隔离由后端按登录态校验。
     async loadCustomerContacts() {
