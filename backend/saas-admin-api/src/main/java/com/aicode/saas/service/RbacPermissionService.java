@@ -48,12 +48,12 @@ public class RbacPermissionService {
         this.auditLogMapperProvider = auditLogMapperProvider;
         registerFallback("tenant", "owner", "tenant.profile.manage", "member.manage", "crm.manage",
                 "crm.lead.manage", "crm.customer.manage", "crm.follow.manage", "crm.assignment.manage",
-                "billing.manage", "customer.export", "dashboard.view");
+                "crm.opportunity.manage", "billing.manage", "customer.export", "dashboard.view");
         registerFallback("tenant", "admin", "tenant.profile.manage", "member.manage", "crm.manage",
                 "crm.lead.manage", "crm.customer.manage", "crm.follow.manage", "crm.assignment.manage",
-                "customer.export", "dashboard.view");
+                "crm.opportunity.manage", "customer.export", "dashboard.view");
         registerFallback("tenant", "member", "crm.lead.manage", "crm.customer.manage",
-                "crm.follow.manage", "dashboard.view");
+                "crm.follow.manage", "crm.opportunity.manage", "dashboard.view");
         registerFallback("platform", "platform_admin", "platform.tenant.manage", "platform.user.manage",
                 "platform.order.manage", "platform.plan.manage", "platform.audit.view");
         registerFallback("platform", "platform_operator", "platform.tenant.manage", "platform.order.manage",
@@ -65,6 +65,7 @@ public class RbacPermissionService {
         registerFallbackPermission("crm.customer.manage", "客户管理", "crm");
         registerFallbackPermission("crm.follow.manage", "跟进记录管理", "crm");
         registerFallbackPermission("crm.assignment.manage", "线索分配管理", "crm");
+        registerFallbackPermission("crm.opportunity.manage", "商机管理", "crm");
         registerFallbackPermission("billing.manage", "订阅账单管理", "billing");
         registerFallbackPermission("customer.export", "客户导出", "crm");
         registerFallbackPermission("dashboard.view", "经营看板查看", "dashboard");
@@ -371,6 +372,10 @@ public class RbacPermissionService {
         }
         if (permissions.contains("crm.assignment.manage") || permissions.contains("crm.manage")) {
             crmButtons.add("crm.lead.assign");
+        }
+        if (permissions.contains("crm.opportunity.manage") || permissions.contains("crm.manage")) {
+            crmButtons.add("crm.opportunity.create");
+            crmButtons.add("crm.opportunity.stage");
         }
         if (permissions.contains("customer.export")) {
             crmButtons.add("crm.customer.export");

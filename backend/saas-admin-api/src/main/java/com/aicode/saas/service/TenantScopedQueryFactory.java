@@ -4,6 +4,7 @@ import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
+import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.billing.model.Order;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.tenant.model.TenantMember;
@@ -62,6 +63,13 @@ public class TenantScopedQueryFactory {
         return new QueryWrapper<LeadFollowRecord>()
                 .eq("tenant_id", tenantId)
                 .eq("lead_id", leadId);
+    }
+
+    /**
+     * 创建商机查询条件，默认绑定当前租户，销售漏斗和待办统计都必须从该边界继续追加条件。
+     */
+    public QueryWrapper<Opportunity> opportunityQuery() {
+        return new QueryWrapper<Opportunity>().eq("tenant_id", tenantId);
     }
 
     /**

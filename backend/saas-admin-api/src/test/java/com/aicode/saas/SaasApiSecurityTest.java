@@ -16,10 +16,12 @@ import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
 import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
+import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
+import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.rbac.mapper.PermissionMapper;
 import com.aicode.saas.module.rbac.mapper.RoleMapper;
 import com.aicode.saas.module.rbac.mapper.RolePermissionMapper;
@@ -119,6 +121,9 @@ class SaasApiSecurityTest {
 
     @MockBean
     private ContactMapper contactMapper;
+
+    @MockBean
+    private OpportunityMapper opportunityMapper;
 
     @MockBean
     private TenantMapper tenantMapper;

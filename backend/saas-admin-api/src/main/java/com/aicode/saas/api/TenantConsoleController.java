@@ -338,6 +338,53 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询当前租户销售商机列表，商机属于付费 CRM 能力，读取范围仍按当前角色的数据权限控制。
+     */
+    @GetMapping("/crm/opportunities")
+    public ApiResponse<List<Map<String, Object>>> opportunities(Authentication authentication,
+                                                                @RequestParam(required = false) String stage,
+                                                                @RequestParam(required = false) String status) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(queryService.tenantOpportunities(context.getTenantId(), stage, status,
+                context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
+     * 创建当前租户销售商机，客户、负责人和租户边界都由服务端校验。
+     */
+    @PostMapping("/crm/opportunities")
+    public ApiResponse<Map<String, Object>> createOpportunity(Authentication authentication,
+                                                              @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(queryService.createTenantOpportunity(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), body));
+    }
+
+    /**
+     * 推进当前租户商机阶段，用于销售漏斗、赢单和输单闭环。
+     */
+    @PatchMapping("/crm/opportunities/{opportunityId}/stage")
+    public ApiResponse<Map<String, Object>> updateOpportunityStage(Authentication authentication,
+                                                                   @PathVariable Long opportunityId,
+                                                                   @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(queryService.updateTenantOpportunityStage(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), opportunityId, body));
+    }
+
+    /**
+     * 查询当前租户销售工作台，基础版返回漏斗和待办，专业版额外返回团队业绩与逾期风险指标。
+     */
+    @GetMapping("/crm/sales-workbench")
+    public ApiResponse<Map<String, Object>> salesWorkbench(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(queryService.tenantSalesWorkbench(context.getTenantId(),
+                context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
      * 查询客户联系人列表，租户编号来自登录态，客户归属由服务层按当前租户校验。
      */
     @GetMapping("/crm/customers/{customerId}/contacts")

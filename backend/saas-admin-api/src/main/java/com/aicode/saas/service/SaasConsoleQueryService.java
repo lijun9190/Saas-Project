@@ -16,10 +16,12 @@ import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
 import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
+import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
+import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
@@ -75,6 +77,8 @@ public class SaasConsoleQueryService {
     private LeadFollowRecordMapper leadFollowRecordMapper;
     @Autowired(required = false)
     private ContactMapper contactMapper;
+    @Autowired(required = false)
+    private OpportunityMapper opportunityMapper;
     @Autowired(required = false)
     private LoginLogMapper loginLogMapper;
     @Autowired(required = false)
@@ -1071,6 +1075,94 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 查询当前租户销售商机列表，普通成员只能看到本人负责商机，owner/admin 可看当前租户全部商机。
+     */
+    public List<Map<String, Object>> tenantOpportunities(Long tenantId, String stage, String status,
+                                                         Long currentUserId, String roleCode) {
+        ensurePaidCrmFeatureEnabled(tenantId);
+        OpportunityMapper mapper = requireOpportunityMapper();
+        QueryWrapper<Opportunity> query = tenantOpportunityQuery(tenantId, stage, status,
+                effectiveCrmOwnerScope(currentUserId, roleCode, null)).orderByDesc("updated_at");
+        List<Opportunity> opportunities = mapper.selectList(query);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Opportunity opportunity : opportunities) {
+            rows.add(opportunityRow(opportunity));
+        }
+        return rows;
+    }
+
+    /**
+     * 创建当前租户销售商机，客户归属、负责人和套餐层级都由服务端校验。
+     */
+    public Map<String, Object> createTenantOpportunity(Long tenantId, Long actorUserId, String roleCode, Map<String, Object> body) {
+        ensurePaidCrmFeatureEnabled(tenantId);
+        CustomerMapper customerMapper = requireCustomerMapper();
+        Long customerId = longValue(body.get("customerId"), "客户不能为空");
+        Customer customer = loadTenantCustomerForRead(customerMapper, tenantId, customerId, actorUserId, roleCode);
+        String name = stringValue(body.get("name"), "商机名称不能为空");
+        Integer amountCent = nonNegativeIntValue(body.get("amountCent"), "预计金额不能为空", "预计金额不能小于 0");
+        String stage = normalizeOpportunityStage(body.get("stage"));
+        LocalDate expectedCloseDate = optionalLocalDate(body.get("expectedCloseDate"), "预计成交日期格式必须是 yyyy-MM-dd");
+        LocalDateTime nextFollowAt = optionalLocalDateTime(body.get("nextFollowAt"), "下次跟进时间格式无效");
+        Long ownerUserId = optionalLongValue(body.get("ownerUserId"), customer.getOwnerUserId());
+        if (!canReadAllCrm(roleCode)) {
+            // 普通成员只能为自己负责的客户创建本人商机，避免通过 ownerUserId 把商机写给其他成员。
+            ownerUserId = actorUserId;
+        }
+        ensureAssignableTenantMember(tenantId, ownerUserId);
+        Opportunity opportunity = new Opportunity(null, tenantId, customerId, name, ownerUserId,
+                amountCent, stage, expectedCloseDate, nextFollowAt);
+        requireOpportunityMapper().insert(opportunity);
+        writeTenantAuditLog(tenantId, actorUserId, "opportunity.created",
+                "客户 " + customerId + " 新增商机 " + name + "，阶段=" + stage);
+        return opportunityRow(opportunity);
+    }
+
+    /**
+     * 更新当前租户销售商机阶段，赢单和输单会进入关闭状态，其他阶段保持推进中。
+     */
+    public Map<String, Object> updateTenantOpportunityStage(Long tenantId, Long actorUserId,
+                                                            String roleCode, Long opportunityId, Map<String, Object> body) {
+        ensurePaidCrmFeatureEnabled(tenantId);
+        Opportunity opportunity = loadTenantOpportunityForRead(requireOpportunityMapper(), tenantId,
+                opportunityId, actorUserId, roleCode);
+        String stage = normalizeOpportunityStage(body.get("stage"));
+        String status = opportunityStatusForStage(stage);
+        opportunity.changeStage(stage, status);
+        requireOpportunityMapper().updateById(opportunity);
+        writeTenantAuditLog(tenantId, actorUserId, "opportunity.stage_changed",
+                "商机 " + opportunityId + " 阶段更新为 " + stage);
+        return opportunityRow(opportunity);
+    }
+
+    /**
+     * 查询销售工作台，按套餐返回基础漏斗或专业版分析指标，帮助企业判断销售推进质量。
+     */
+    public Map<String, Object> tenantSalesWorkbench(Long tenantId, Long currentUserId, String roleCode) {
+        Plan plan = ensurePaidCrmFeatureEnabled(tenantId);
+        OpportunityMapper mapper = requireOpportunityMapper();
+        Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, null);
+        List<Opportunity> opportunities = mapper.selectList(tenantOpportunityQuery(tenantId, null, null, ownerScope));
+        List<Map<String, Object>> stageRows = opportunityStageRows(opportunities);
+        List<Map<String, Object>> followRows = opportunityFollowRows(opportunities);
+        Map<String, Object> data = row(
+                "planCode", plan.getCode(),
+                "planName", plan.getName(),
+                "professionalAnalytics", plan.isAnalyticsEnabled(),
+                "stageStats", stageRows,
+                "todayFollows", followRows,
+                "openAmountCent", sumOpenOpportunityAmount(opportunities),
+                "openCount", countOpenOpportunities(opportunities)
+        );
+        if (plan.isAnalyticsEnabled()) {
+            data.put("ownerStats", opportunityOwnerRows(opportunities));
+            data.put("overdueCount", countOverdueOpportunities(opportunities));
+            data.put("wonAmountCent", sumWonOpportunityAmount(opportunities));
+        }
+        return data;
+    }
+
+    /**
      * 将线索实体转换为租户 CRM 列表字段，保留负责人编号用于后续权限和分配展示。
      */
     private Map<String, Object> leadRow(Lead lead) {
@@ -1111,6 +1203,28 @@ public class SaasConsoleQueryService {
                 "ownerUserId", customer.getOwnerUserId(),
                 "sourceLeadId", customer.getSourceLeadId(),
                 "contactName", customer.getContactName()
+        );
+    }
+
+    /**
+     * 将销售商机转换为租户 CRM 展示字段，保留金额、阶段和下次跟进时间用于销售工作台统计。
+     */
+    private Map<String, Object> opportunityRow(Opportunity opportunity) {
+        return row(
+                "id", opportunity.getId(),
+                "tenantId", opportunity.getTenantId(),
+                "customerId", opportunity.getCustomerId(),
+                "name", opportunity.getName(),
+                "ownerUserId", opportunity.getOwnerUserId(),
+                "ownerName", actorName(opportunity.getOwnerUserId()),
+                "amountCent", opportunity.getAmountCent(),
+                "stage", opportunity.getStage(),
+                "stageName", opportunityStageName(opportunity.getStage()),
+                "status", opportunity.getStatus(),
+                "expectedCloseDate", opportunity.getExpectedCloseDate(),
+                "nextFollowAt", opportunity.getNextFollowAt(),
+                "createdAt", opportunity.getCreatedAt(),
+                "updatedAt", opportunity.getUpdatedAt()
         );
     }
 
@@ -1537,6 +1651,26 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 构造商机查询条件，销售漏斗、列表和工作台统计都必须从当前租户范围继续追加筛选。
+     */
+    private QueryWrapper<Opportunity> tenantOpportunityQuery(Long tenantId, String stage, String status, Long ownerUserId) {
+        QueryWrapper<Opportunity> query = tenantScope(tenantId).opportunityQuery();
+        String normalizedStage = normalizeOptionalOpportunityStage(stage);
+        if (normalizedStage != null) {
+            query.eq("stage", normalizedStage);
+        }
+        String normalizedStatus = normalizeOpportunityStatus(status);
+        if (normalizedStatus != null) {
+            query.eq("status", normalizedStatus);
+        }
+        if (ownerUserId != null) {
+            // 商机负责人范围继续叠加在 tenant_id 上，避免同一用户编号跨企业串读商机。
+            query.eq("owner_user_id", ownerUserId);
+        }
+        return query;
+    }
+
+    /**
      * 规范化分页页码，避免前端传入 0 或负数导致分页插件行为不可控。
      */
     private long normalizePageNumber(long page) {
@@ -1572,6 +1706,16 @@ public class SaasConsoleQueryService {
             throw new IllegalStateException("线索跟进记录组件不可用");
         }
         return leadFollowRecordMapper;
+    }
+
+    /**
+     * 获取商机 Mapper，销售漏斗必须基于真实商机表聚合，不能只返回前端静态数据。
+     */
+    private OpportunityMapper requireOpportunityMapper() {
+        if (opportunityMapper == null) {
+            throw new IllegalStateException("商机查询组件不可用");
+        }
+        return opportunityMapper;
     }
 
     /**
@@ -1722,6 +1866,24 @@ public class SaasConsoleQueryService {
         }
         ensureCrmOwnerReadable(customer.getOwnerUserId(), currentUserId, roleCode);
         return customer;
+    }
+
+    /**
+     * 按最小 CRM 数据权限读取商机，普通成员必须同时命中本人负责范围。
+     */
+    private Opportunity loadTenantOpportunityForRead(OpportunityMapper mapper, Long tenantId, Long opportunityId,
+                                                     Long currentUserId, String roleCode) {
+        Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, null);
+        QueryWrapper<Opportunity> query = tenantScope(tenantId).opportunityQuery().eq("id", opportunityId);
+        if (ownerScope != null) {
+            query.eq("owner_user_id", ownerScope);
+        }
+        Opportunity opportunity = mapper.selectOne(query);
+        if (opportunity == null) {
+            throw new IllegalArgumentException("商机不存在或不属于当前企业");
+        }
+        ensureCrmOwnerReadable(opportunity.getOwnerUserId(), currentUserId, roleCode);
+        return opportunity;
     }
 
     /**
@@ -4472,6 +4634,144 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 校验付费 CRM 能力，免费版只保留基础客户和线索管理，不开放商机和销售漏斗。
+     */
+    private Plan ensurePaidCrmFeatureEnabled(Long tenantId) {
+        Subscription subscription = loadActiveSubscription(tenantId);
+        Plan plan = loadPlan(subscription);
+        if (subscription == null || plan == null || "free".equals(plan.getCode())) {
+            throw new IllegalStateException("当前套餐未开通销售工作台");
+        }
+        return plan;
+    }
+
+    /**
+     * 按销售阶段聚合商机数量和金额，基础版和专业版都复用同一漏斗口径。
+     */
+    private List<Map<String, Object>> opportunityStageRows(List<Opportunity> opportunities) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        String[] stages = new String[] {"qualified", "proposal", "negotiation", "won", "lost"};
+        for (String stage : stages) {
+            int count = 0;
+            long amountCent = 0L;
+            for (Opportunity opportunity : opportunities) {
+                if (stage.equals(opportunity.getStage())) {
+                    count++;
+                    amountCent += safeAmountCent(opportunity);
+                }
+            }
+            rows.add(row("stage", stage, "stageName", opportunityStageName(stage),
+                    "count", count, "amountCent", amountCent));
+        }
+        return rows;
+    }
+
+    /**
+     * 返回今日应跟进和已逾期商机，帮助销售登录后直接看到要处理的客户机会。
+     */
+    private List<Map<String, Object>> opportunityFollowRows(List<Opportunity> opportunities) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        LocalDate today = LocalDate.now();
+        for (Opportunity opportunity : opportunities) {
+            if (!"open".equals(opportunity.getStatus()) || opportunity.getNextFollowAt() == null) {
+                continue;
+            }
+            LocalDate followDate = opportunity.getNextFollowAt().toLocalDate();
+            if (!followDate.isAfter(today)) {
+                Map<String, Object> row = opportunityRow(opportunity);
+                row.put("overdue", followDate.isBefore(today));
+                rows.add(row);
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 按负责人聚合专业版团队业绩，主管可快速判断谁在推进高价值商机。
+     */
+    private List<Map<String, Object>> opportunityOwnerRows(List<Opportunity> opportunities) {
+        Map<Long, Map<String, Object>> ownerRows = new LinkedHashMap<>();
+        for (Opportunity opportunity : opportunities) {
+            Long ownerUserId = opportunity.getOwnerUserId();
+            Map<String, Object> ownerRow = ownerRows.get(ownerUserId);
+            if (ownerRow == null) {
+                ownerRow = row("ownerUserId", ownerUserId, "ownerName", actorName(ownerUserId),
+                        "openCount", 0, "openAmountCent", 0L, "wonAmountCent", 0L);
+                ownerRows.put(ownerUserId, ownerRow);
+            }
+            if ("open".equals(opportunity.getStatus())) {
+                ownerRow.put("openCount", (Integer) ownerRow.get("openCount") + 1);
+                ownerRow.put("openAmountCent", (Long) ownerRow.get("openAmountCent") + safeAmountCent(opportunity));
+            }
+            if ("won".equals(opportunity.getStatus())) {
+                ownerRow.put("wonAmountCent", (Long) ownerRow.get("wonAmountCent") + safeAmountCent(opportunity));
+            }
+        }
+        return new ArrayList<>(ownerRows.values());
+    }
+
+    /**
+     * 统计推进中商机金额，用于销售预测的基础指标。
+     */
+    private long sumOpenOpportunityAmount(List<Opportunity> opportunities) {
+        long amountCent = 0L;
+        for (Opportunity opportunity : opportunities) {
+            if ("open".equals(opportunity.getStatus())) {
+                amountCent += safeAmountCent(opportunity);
+            }
+        }
+        return amountCent;
+    }
+
+    /**
+     * 统计推进中商机数量，用于工作台摘要。
+     */
+    private int countOpenOpportunities(List<Opportunity> opportunities) {
+        int count = 0;
+        for (Opportunity opportunity : opportunities) {
+            if ("open".equals(opportunity.getStatus())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * 统计逾期跟进商机数量，专业版用该指标暴露销售过程风险。
+     */
+    private int countOverdueOpportunities(List<Opportunity> opportunities) {
+        int count = 0;
+        LocalDate today = LocalDate.now();
+        for (Opportunity opportunity : opportunities) {
+            if ("open".equals(opportunity.getStatus()) && opportunity.getNextFollowAt() != null
+                    && opportunity.getNextFollowAt().toLocalDate().isBefore(today)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * 统计已赢单金额，用于专业版团队业绩分析。
+     */
+    private long sumWonOpportunityAmount(List<Opportunity> opportunities) {
+        long amountCent = 0L;
+        for (Opportunity opportunity : opportunities) {
+            if ("won".equals(opportunity.getStatus())) {
+                amountCent += safeAmountCent(opportunity);
+            }
+        }
+        return amountCent;
+    }
+
+    /**
+     * 金额字段兜底为 0，避免历史脏数据导致工作台聚合异常。
+     */
+    private long safeAmountCent(Opportunity opportunity) {
+        return opportunity.getAmountCent() == null ? 0L : opportunity.getAmountCent().longValue();
+    }
+
+    /**
      * 规范化线索状态筛选值，只允许查询系统已知状态，避免任意字段值污染查询语义。
      */
     private String normalizeLeadStatus(String value) {
@@ -4483,6 +4783,113 @@ public class SaasConsoleQueryService {
             return status;
         }
         throw new IllegalArgumentException("线索状态只能是 new、following 或 converted");
+    }
+
+    /**
+     * 规范化商机阶段，阶段直接影响销售漏斗统计和赢单金额口径。
+     */
+    private String normalizeOpportunityStage(Object value) {
+        String stage = optionalString(value);
+        if (stage == null) {
+            return "qualified";
+        }
+        if ("qualified".equals(stage) || "proposal".equals(stage) || "negotiation".equals(stage)
+                || "won".equals(stage) || "lost".equals(stage)) {
+            return stage;
+        }
+        throw new IllegalArgumentException("商机阶段只能是 qualified、proposal、negotiation、won 或 lost");
+    }
+
+    /**
+     * 规范化可选商机阶段筛选，空值代表查询全部阶段。
+     */
+    private String normalizeOptionalOpportunityStage(String value) {
+        if (optionalString(value) == null) {
+            return null;
+        }
+        return normalizeOpportunityStage(value);
+    }
+
+    /**
+     * 规范化商机状态筛选，避免任意状态值污染销售预测统计。
+     */
+    private String normalizeOpportunityStatus(String value) {
+        String status = optionalString(value);
+        if (status == null) {
+            return null;
+        }
+        if ("open".equals(status) || "won".equals(status) || "lost".equals(status)) {
+            return status;
+        }
+        throw new IllegalArgumentException("商机状态只能是 open、won 或 lost");
+    }
+
+    /**
+     * 根据商机阶段推导商机状态，赢单和输单视为关闭，其余阶段仍在推进中。
+     */
+    private String opportunityStatusForStage(String stage) {
+        if ("won".equals(stage)) {
+            return "won";
+        }
+        if ("lost".equals(stage)) {
+            return "lost";
+        }
+        return "open";
+    }
+
+    /**
+     * 将商机阶段转换为中文名称，前端和导出展示统一复用该口径。
+     */
+    private String opportunityStageName(String stage) {
+        if ("qualified".equals(stage)) {
+            return "需求确认";
+        }
+        if ("proposal".equals(stage)) {
+            return "报价方案";
+        }
+        if ("negotiation".equals(stage)) {
+            return "谈判推进";
+        }
+        if ("won".equals(stage)) {
+            return "赢单";
+        }
+        if ("lost".equals(stage)) {
+            return "输单";
+        }
+        return "未知阶段";
+    }
+
+    /**
+     * 读取可选日期，商机预计成交日期允许为空但格式必须稳定。
+     */
+    private LocalDate optionalLocalDate(Object value, String message) {
+        String text = optionalString(value);
+        if (text == null) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(text);
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+
+    /**
+     * 读取可选日期时间，下次跟进时间用于今日待办和逾期统计。
+     */
+    private LocalDateTime optionalLocalDateTime(Object value, String message) {
+        String text = optionalString(value);
+        if (text == null) {
+            return null;
+        }
+        try {
+            if (text.length() == 10) {
+                return LocalDate.parse(text).atStartOfDay();
+            }
+            return LocalDateTime.parse(text);
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException(message);
+        }
     }
 
     /**

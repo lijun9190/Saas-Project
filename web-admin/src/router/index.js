@@ -6,6 +6,7 @@ import TenantSettings from '../views/TenantSettings.vue'
 import TenantMembers from '../views/TenantMembers.vue'
 import TenantLeads from '../views/TenantLeads.vue'
 import TenantCustomers from '../views/TenantCustomers.vue'
+import SalesWorkbench from '../views/SalesWorkbench.vue'
 import BillingCenter from '../views/BillingCenter.vue'
 import PlatformDashboard from '../views/PlatformDashboard.vue'
 import PlatformTenants from '../views/PlatformTenants.vue'
@@ -27,6 +28,7 @@ const router = new Router({
     { path: '/tenant/dashboard', component: Dashboard, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/settings', component: TenantSettings, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/members', component: TenantMembers, meta: { requiresAuth: true, space: 'tenant' } },
+    { path: '/tenant/crm/sales-workbench', component: SalesWorkbench, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/leads', component: TenantLeads, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/customers', component: TenantCustomers, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/billing', component: BillingCenter, meta: { requiresAuth: true, space: 'tenant' } },
