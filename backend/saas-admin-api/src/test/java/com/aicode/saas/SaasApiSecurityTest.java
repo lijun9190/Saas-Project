@@ -2978,6 +2978,109 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证自动分配没有可用候选成员时直接返回业务错误，避免线索被写入空负责人或产生错误历史。
+     */
+    @Test
+    void shouldRejectAutoAssignWhenNoAssignableMembers() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(tenantMemberMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
+
+        mockMvc.perform(post("/api/tenant/crm/leads/auto-assign")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"leadIds\":[301]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("当前企业没有可分配成员"));
+
+        verify(leadMapper, never()).updateById(any(Lead.class));
+        verify(leadAssignmentHistoryMapper, never()).insert(any(LeadAssignmentHistory.class));
+    }
+
+    /**
+     * 验证自动分配候选池只查询当前租户 active 成员，并继续过滤已停用账号。
+     */
+    @Test
+    void shouldAutoAssignOnlyToActiveMembersWithActiveAccounts() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Lead lead = new Lead(301L, 1L, "待分配线索", "官网表单", null);
+        UserAccount inactiveAccount = new UserAccount(21L, "停用销售", "inactive-sales@example.com", "[REDACTED]");
+        inactiveAccount.changeStatus("inactive");
+        when(tenantMemberMapper.selectList(argThat(wrapper -> wrapper.getSqlSegment().contains("tenant_id")
+                && wrapper.getSqlSegment().contains("status")))).thenReturn(Arrays.asList(
+                new TenantMember(701L, 1L, 20L, "member"),
+                new TenantMember(702L, 1L, 21L, "member")
+        ));
+        when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "可用销售", "active-sales@example.com", "[REDACTED]"));
+        when(userAccountMapper.selectById(21L)).thenReturn(inactiveAccount);
+        when(leadMapper.selectCount(any())).thenReturn(0L);
+        when(leadMapper.selectOne(any())).thenReturn(lead);
+        doAnswer(invocation -> 1).when(leadMapper).updateById(any(Lead.class));
+
+        mockMvc.perform(post("/api/tenant/crm/leads/auto-assign")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"leadIds\":[301]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.assignedCount").value(1))
+                .andExpect(jsonPath("$.data.assignments[0].ownerUserId").value(20));
+
+        Assertions.assertEquals(20L, lead.getOwnerUserId());
+        verify(leadAssignmentHistoryMapper).insert(argThat(history -> Long.valueOf(20L).equals(history.getToOwnerUserId())));
+    }
+
+    /**
+     * 验证批量分配会对重复 leadIds 去重，避免同一线索被重复更新和重复写入负责人历史。
+     */
+    @Test
+    void shouldDeduplicateLeadIdsWhenBatchAssigningLeads() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Lead firstLead = new Lead(301L, 1L, "官网线索A", "官网表单", 1L);
+        Lead secondLead = new Lead(302L, 1L, "官网线索B", "官网表单", 2L);
+        when(leadMapper.selectOne(any())).thenReturn(firstLead, secondLead);
+        when(tenantMemberMapper.selectOne(any())).thenReturn(new TenantMember(701L, 1L, 20L, "member"));
+        when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售B", "sales-b@example.com", "[REDACTED]"));
+        doAnswer(invocation -> 1).when(leadMapper).updateById(any(Lead.class));
+
+        mockMvc.perform(post("/api/tenant/crm/leads/batch-assign")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"leadIds\":[301,301,302],\"ownerUserId\":20}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.assignedCount").value(2))
+                .andExpect(jsonPath("$.data.leadIds[0]").value(301))
+                .andExpect(jsonPath("$.data.leadIds[1]").value(302));
+
+        verify(leadMapper, atLeast(2)).updateById(any(Lead.class));
+        org.mockito.ArgumentCaptor<LeadAssignmentHistory> historyCaptor =
+                org.mockito.ArgumentCaptor.forClass(LeadAssignmentHistory.class);
+        verify(leadAssignmentHistoryMapper, atLeast(2)).insert(historyCaptor.capture());
+        Assertions.assertEquals(2, historyCaptor.getAllValues().size());
+    }
+
+    /**
+     * 验证单次分配超过 100 条会被拦截，避免一次请求锁定过多租户线索数据。
+     */
+    @Test
+    void shouldRejectBatchAssignWhenLeadIdsExceedLimit() throws Exception {
+        String token = login("tenant-admin@example.com");
+
+        mockMvc.perform(post("/api/tenant/crm/leads/batch-assign")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"leadIds\":" + leadIdsJson(101) + ",\"ownerUserId\":20}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("单次最多分配 100 条线索"));
+
+        verify(leadMapper, never()).selectOne(any());
+        verify(leadMapper, never()).updateById(any(Lead.class));
+        verify(leadAssignmentHistoryMapper, never()).insert(any(LeadAssignmentHistory.class));
+    }
+
+    /**
      * 验证线索负责人历史只在当前租户和当前线索范围内读取。
      */
     @Test
@@ -4400,6 +4503,20 @@ class SaasApiSecurityTest {
         when(permissionMapper.selectOne(any(QueryWrapper.class))).thenReturn(
                 new Permission(1L, permissionCode, permissionCode, "member")
         );
+    }
+
+    /**
+     * 生成批量线索编号 JSON，便于边界测试稳定构造超过上限的请求体。
+     */
+    private String leadIdsJson(int count) {
+        StringBuilder builder = new StringBuilder("[");
+        for (int index = 1; index <= count; index++) {
+            if (index > 1) {
+                builder.append(',');
+            }
+            builder.append(index);
+        }
+        return builder.append(']').toString();
     }
 
     private void stubCustomerCapacity(Long tenantId, int customerLimit, Long customerUsage) {
