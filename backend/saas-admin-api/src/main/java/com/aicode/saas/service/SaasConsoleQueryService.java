@@ -52,9 +52,11 @@ import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 
@@ -584,12 +586,13 @@ public class SaasConsoleQueryService {
     public Map<String, Object> importTenantLeads(Long tenantId, Long actorUserId, Map<String, Object> body) {
         String content = stringValue(body.get("content"), "导入 CSV 内容不能为空");
         LeadMapper leadMapper = requireLeadMapper();
-        List<Lead> leads = parseLeadImportCsv(tenantId, actorUserId, content);
-        if (leads.isEmpty()) {
+        LeadImportRows importRows = parseLeadImportCsv(tenantId, actorUserId, content);
+        if (importRows.leads.isEmpty() && importRows.invalidRowCount == 0) {
             throw new IllegalArgumentException("导入 CSV 至少需要一条线索数据");
         }
+        int existingNameCount = skipExistingTenantLeadNames(tenantId, leadMapper, importRows.leads);
         try {
-            for (Lead lead : leads) {
+            for (Lead lead : importRows.leads) {
                 leadMapper.insert(lead);
             }
         } catch (RuntimeException ex) {
@@ -597,10 +600,16 @@ public class SaasConsoleQueryService {
             throw new IllegalStateException("线索导入失败，请稍后重试");
         }
         writeTenantAuditLog(tenantId, actorUserId, "lead.imported",
-                "导入线索 " + leads.size() + " 条");
+                "导入线索 " + importRows.leads.size() + " 条");
         return row(
                 "tenantId", tenantId,
-                "count", leads.size()
+                "count", importRows.leads.size(),
+                "skippedCount", importRows.invalidRowCount + importRows.duplicateInFileCount + existingNameCount,
+                "skipReasons", row(
+                        "invalidRow", importRows.invalidRowCount,
+                        "duplicateInFile", importRows.duplicateInFileCount,
+                        "existingName", existingNameCount
+                )
         );
     }
 
@@ -1756,24 +1765,77 @@ public class SaasConsoleQueryService {
     /**
      * 解析线索导入 CSV，支持英文或中文表头，并把租户和负责人强制绑定为服务端登录态。
      */
-    private List<Lead> parseLeadImportCsv(Long tenantId, Long actorUserId, String content) {
+    private LeadImportRows parseLeadImportCsv(Long tenantId, Long actorUserId, String content) {
         List<String> lines = csvLines(content);
         if (lines.isEmpty()) {
             throw new IllegalArgumentException("导入 CSV 至少需要表头");
         }
         Map<String, Integer> headerIndexes = leadImportHeaderIndexes(csvColumns(lines.get(0), 1));
         List<Lead> leads = new ArrayList<>();
+        Set<String> importedNames = new LinkedHashSet<>();
+        int invalidRowCount = 0;
+        int duplicateInFileCount = 0;
         for (int i = 1; i < lines.size(); i++) {
             int lineNumber = i + 1;
             List<String> columns = csvColumns(lines.get(i), lineNumber);
             if (isBlankCsvRow(columns)) {
                 continue;
             }
-            String name = requiredCsvColumn(columns, headerIndexes.get("name"), lineNumber, "线索名称不能为空");
-            String source = requiredCsvColumn(columns, headerIndexes.get("source"), lineNumber, "线索来源不能为空");
+            String name = optionalCsvColumn(columns, headerIndexes.get("name"));
+            String source = optionalCsvColumn(columns, headerIndexes.get("source"));
+            if (name == null || source == null) {
+                // 线索质量收口阶段先跳过明显无效行，避免一行脏数据阻断整批导入。
+                invalidRowCount++;
+                continue;
+            }
+            if (!importedNames.add(name)) {
+                // 同一导入文件只保留清洗后的首条名称，避免静默制造重复线索。
+                duplicateInFileCount++;
+                continue;
+            }
             leads.add(new Lead(null, tenantId, name, source, actorUserId));
         }
-        return leads;
+        return new LeadImportRows(leads, invalidRowCount, duplicateInFileCount);
+    }
+
+    /**
+     * 跳过当前租户内已经存在的重名线索，重复判断不得受其他租户同名记录影响。
+     */
+    private int skipExistingTenantLeadNames(Long tenantId, LeadMapper leadMapper, List<Lead> leads) {
+        if (leads.isEmpty()) {
+            return 0;
+        }
+        List<Lead> existingLeads = leadMapper.selectList(TenantScopedQueryFactory.forTenant(tenantId).leadQuery());
+        if (existingLeads == null || existingLeads.isEmpty()) {
+            return 0;
+        }
+        Set<String> existingNames = new LinkedHashSet<>();
+        for (Lead existingLead : existingLeads) {
+            if (tenantId.equals(existingLead.getTenantId()) && optionalString(existingLead.getName()) != null) {
+                existingNames.add(optionalString(existingLead.getName()));
+            }
+        }
+        int originalSize = leads.size();
+        leads.removeIf(lead -> existingNames.contains(optionalString(lead.getName())));
+        return originalSize - leads.size();
+    }
+
+    /**
+     * 线索导入清洗结果，集中携带可写入行和导入文件内的跳过统计。
+     */
+    private static class LeadImportRows {
+        private final List<Lead> leads;
+        private final int invalidRowCount;
+        private final int duplicateInFileCount;
+
+        /**
+         * 创建线索导入清洗结果，后续同租户重名统计会在真实写入前继续补齐。
+         */
+        private LeadImportRows(List<Lead> leads, int invalidRowCount, int duplicateInFileCount) {
+            this.leads = leads;
+            this.invalidRowCount = invalidRowCount;
+            this.duplicateInFileCount = duplicateInFileCount;
+        }
     }
 
     /**

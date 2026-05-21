@@ -3232,7 +3232,8 @@ class SaasApiSecurityTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.tenantId").value(1))
-                .andExpect(jsonPath("$.data.count").value(1));
+                .andExpect(jsonPath("$.data.count").value(1))
+                .andExpect(jsonPath("$.data.skippedCount").value(0));
 
         org.mockito.ArgumentCaptor<Lead> leadCaptor = org.mockito.ArgumentCaptor.forClass(Lead.class);
         verify(leadMapper).insert(leadCaptor.capture());

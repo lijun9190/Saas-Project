@@ -56,6 +56,19 @@
           />
         </el-select>
         <el-button type="primary" icon="el-icon-search" @click="searchLeads">搜索</el-button>
+        <el-button @click="clearLeadFilters">清空筛选</el-button>
+        <input
+          ref="leadCsvFileInput"
+          class="hidden-file-input"
+          type="file"
+          accept=".csv,text/csv"
+          @change="importLeadsCsv"
+        />
+        <el-button
+          v-if="canUseTenantButton('crm.lead.create')"
+          :loading="importingLeads"
+          @click="triggerLeadCsvImport"
+        >导入 CSV</el-button>
         <el-button v-if="canUseTenantButton('crm.customer.export')" :loading="exporting" @click="exportLeads">导出线索</el-button>
         <el-button v-if="canUseTenantButton('crm.lead.create')" type="primary" @click="openCreateDialog">新增线索</el-button>
       </div>
@@ -328,9 +341,12 @@ import {
   fetchTenantLeadQualitySummary,
   fetchTenantLeadFollowRecords,
   fetchTenantLeadsPage,
-  fetchTenantMembers
+  fetchTenantMembers,
+  importTenantLeads
 } from '../api/tenant'
 import buttonPermissionHelper from '../utils/buttonPermissions'
+
+const LEAD_FILTER_STORAGE_KEY = 'tenant-leads:last-filters'
 
 export default {
   name: 'TenantLeads',
@@ -404,6 +420,7 @@ export default {
         }
       },
       exporting: false,
+      importingLeads: false,
       autoAssigning: false,
       loading: false,
       qualityLoading: false,
@@ -420,6 +437,7 @@ export default {
     }
   },
   async created() {
+    this.restoreLeadFilters()
     await Promise.all([this.loadOwners(), this.loadLeads(), this.loadLeadQualitySummary()])
   },
   methods: {
@@ -484,6 +502,53 @@ export default {
     // 新搜索从第一页开始，避免沿用旧页码导致用户误以为空结果。
     async searchLeads() {
       this.pagination.page = 1
+      this.saveLeadFilters()
+      await this.loadLeads()
+    },
+    // 把最近一次线索筛选保存在当前浏览器，销售返回页面时可继续同一工作上下文。
+    saveLeadFilters() {
+      try {
+        window.localStorage.setItem(LEAD_FILTER_STORAGE_KEY, JSON.stringify({
+          leadViewScope: this.leadViewScope,
+          filters: this.filters
+        }))
+      } catch (error) {
+        // 浏览器禁用本地存储时继续按当前页筛选，不阻断核心线索查询。
+      }
+    },
+    // 恢复当前浏览器最近一次线索筛选，非法缓存直接忽略并保持默认条件。
+    restoreLeadFilters() {
+      try {
+        const saved = JSON.parse(window.localStorage.getItem(LEAD_FILTER_STORAGE_KEY) || 'null')
+        if (saved && saved.filters) {
+          this.leadViewScope = saved.leadViewScope || 'team'
+          this.filters = Object.assign({}, this.filters, saved.filters)
+        }
+      } catch (error) {
+        this.clearSavedLeadFilters()
+      }
+    },
+    // 清掉最近一次筛选缓存，避免用户明确重置后又被旧条件自动恢复。
+    clearSavedLeadFilters() {
+      try {
+        window.localStorage.removeItem(LEAD_FILTER_STORAGE_KEY)
+      } catch (error) {
+        // 本地存储不可用时没有缓存需要清理。
+      }
+    },
+    // 重置当前页筛选并回到团队线索默认视图，随后同步移除浏览器缓存。
+    async clearLeadFilters() {
+      this.filters = {
+        keyword: '',
+        status: '',
+        source: '',
+        ownerUserId: '',
+        followScope: '',
+        createdRange: []
+      }
+      this.leadViewScope = 'team'
+      this.clearSavedLeadFilters()
+      this.pagination.page = 1
       await this.loadLeads()
     },
     // 导出当前租户线索列表，后端会按登录态租户和套餐权益决定导出范围。
@@ -503,6 +568,50 @@ export default {
       } finally {
         this.exporting = false
       }
+    },
+    // 打开隐藏文件选择框，线索导入仍由后端校验登录态租户和 CSV 清洗规则。
+    triggerLeadCsvImport() {
+      if (this.$refs.leadCsvFileInput) {
+        this.$refs.leadCsvFileInput.value = ''
+        this.$refs.leadCsvFileInput.click()
+      }
+    },
+    // 读取线索 CSV 并展示导入清洗统计，避免无效行和重复项被误认为全部写入成功。
+    async importLeadsCsv(event) {
+      const file = event.target.files && event.target.files[0]
+      if (!file) {
+        return
+      }
+      this.importingLeads = true
+      try {
+        const content = await this.readTextFile(file)
+        const response = await importTenantLeads(content)
+        const data = response.data.data || {}
+        const skippedCount = Number(data.skippedCount || 0)
+        this.$message.success(skippedCount
+          ? `导入成功 ${data.count || 0} 条，跳过 ${skippedCount} 条`
+          : `导入成功 ${data.count || 0} 条`)
+        await Promise.all([this.loadLeadQualitySummary(), this.searchLeads()])
+      } catch (error) {
+        const message = error.response && error.response.data && error.response.data.message
+          ? error.response.data.message
+          : '线索导入失败'
+        this.$message.error(message)
+      } finally {
+        this.importingLeads = false
+        if (event.target) {
+          event.target.value = ''
+        }
+      }
+    },
+    // 使用浏览器 FileReader 读取 CSV 文本，复用轻量文件导入模式而不增加额外依赖。
+    readTextFile(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = event => resolve(event.target.result)
+        reader.onerror = () => reject(new Error('CSV 文件读取失败'))
+        reader.readAsText(file, 'UTF-8')
+      })
     },
     // 切换页码时重新读取当前租户范围内的线索数据。
     async handlePageChange(page) {
@@ -816,6 +925,10 @@ export default {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.hidden-file-input {
+  display: none;
 }
 
 .search-input {

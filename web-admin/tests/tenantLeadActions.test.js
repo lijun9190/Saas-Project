@@ -49,6 +49,7 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
   assert.strictEqual(typeof api.fetchTenantLeadAssignmentHistory, 'function')
   assert.strictEqual(typeof api.convertTenantLead, 'function')
   assert.strictEqual(typeof api.fetchTenantLeadQualitySummary, 'function')
+  assert.strictEqual(typeof api.importTenantLeads, 'function')
 
   api.fetchTenantLeadQualitySummary({ tenantId: 99 })
   api.fetchTenantLeadsPage({
@@ -63,6 +64,7 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
   api.autoAssignTenantLeads({ leadIds: [301, 302], tenantId: 99 })
   api.fetchTenantLeadAssignmentHistory(301)
   api.convertTenantLead(301, { contactName: '张三', tenantId: 99 })
+  api.importTenantLeads('name,source\n导入线索,官网表单\n')
 
   assert.deepStrictEqual(calls, [
     {
@@ -121,6 +123,13 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
       data: {
         contactName: '张三'
       }
+    },
+    {
+      method: 'post',
+      url: '/api/tenant/crm/leads/import',
+      data: {
+        content: 'name,source\n导入线索,官网表单\n'
+      }
     }
   ])
 })
@@ -141,6 +150,14 @@ test('线索管理页面提供新增、分配和转客户真实操作闭环', ()
   assert(source.includes('sourceStats'))
   assert(source.includes('duplicateNameGroups'))
   assert(source.includes('重复线索'))
+  assert(source.includes('importTenantLeads'))
+  assert(source.includes('triggerLeadCsvImport'))
+  assert(source.includes('importLeadsCsv'))
+  assert(source.includes('skippedCount'))
+  assert(source.includes('LEAD_FILTER_STORAGE_KEY'))
+  assert(source.includes('restoreLeadFilters'))
+  assert(source.includes('saveLeadFilters'))
+  assert(source.includes('clearSavedLeadFilters'))
   assert(source.includes('createTenantLead'))
   assert(source.includes('assignTenantLead'))
   assert(source.includes('batchAssignTenantLeads'))

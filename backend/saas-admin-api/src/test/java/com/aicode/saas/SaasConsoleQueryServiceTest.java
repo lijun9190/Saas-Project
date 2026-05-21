@@ -394,11 +394,11 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
-     * 验证线索 CSV 导入遇到必填字段缺失时返回清晰行号错误，并且不会写入部分脏数据或审计成功日志。
+     * 验证线索 CSV 导入会清洗空白字段、跳过无效行和同批重名行，并返回清洗统计。
      */
     @Test
     @SuppressWarnings("unchecked")
-    void shouldRejectLeadImportWhenCsvRowMissesRequiredName() {
+    void shouldCleanLeadImportRowsAndReturnSkipSummary() {
         SecurityUsers securityUsers = mock(SecurityUsers.class);
         LeadMapper leadMapper = mock(LeadMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
@@ -410,14 +410,50 @@ class SaasConsoleQueryServiceTest {
                 missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
                 missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
 
-        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
-                () -> service.importTenantLeads(88L, 10L, map(
-                        "content", "name,source\n,官网表单\n"
-                )));
+        Map<String, Object> result = service.importTenantLeads(88L, 10L, map(
+                "content", "name,source\n  未来线索  ,  官网表单  \n\n未来线索,展会\n,活动\n"
+        ));
 
-        assertEquals("第 2 行线索名称不能为空", exception.getMessage());
-        verify(leadMapper, never()).insert(any(Lead.class));
-        verify(auditLogMapper, never()).insert(any(AuditLog.class));
+        assertEquals(1, result.get("count"));
+        assertEquals(2, result.get("skippedCount"));
+        Map<String, Object> skipReasons = (Map<String, Object>) result.get("skipReasons");
+        assertEquals(1, skipReasons.get("duplicateInFile"));
+        assertEquals(1, skipReasons.get("invalidRow"));
+        verify(leadMapper).insert(org.mockito.ArgumentMatchers.argThat(lead ->
+                "未来线索".equals(lead.getName()) && "官网表单".equals(lead.getSource())));
+    }
+
+    /**
+     * 验证线索导入只跳过当前租户已有重名线索，其他租户同名不会影响当前批次。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSkipCurrentTenantDuplicateLeadNamesDuringImport() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Lead(301L, 88L, "北辰线索", "官网表单", 10L),
+                new Lead(401L, 99L, "其他租户线索", "官网表单", 10L)
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> result = service.importTenantLeads(88L, 10L, map(
+                "content", "name,source\n北辰线索,展会\n其他租户线索,活动\n"
+        ));
+
+        assertEquals(1, result.get("count"));
+        assertEquals(1, result.get("skippedCount"));
+        Map<String, Object> skipReasons = (Map<String, Object>) result.get("skipReasons");
+        assertEquals(1, skipReasons.get("existingName"));
+        verify(leadMapper).insert(org.mockito.ArgumentMatchers.argThat(lead ->
+                "其他租户线索".equals(lead.getName()) && 88L == lead.getTenantId()));
     }
 
     /**

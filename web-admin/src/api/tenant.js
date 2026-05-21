@@ -87,6 +87,13 @@ export function exportTenantLeads() {
   return request.get('/api/tenant/crm/leads/export')
 }
 
+// 导入当前租户线索 CSV，清洗与去重统计由后端在登录态租户范围内完成。
+export function importTenantLeads(content) {
+  return request.post('/api/tenant/crm/leads/import', {
+    content
+  })
+}
+
 // 查询当前租户内指定线索的跟进记录，后端会先校验线索归属。
 export function fetchTenantLeadFollowRecords(leadId) {
   return request.get(`/api/tenant/crm/leads/${leadId}/follow-records`)
