@@ -3011,7 +3011,10 @@ class SaasApiSecurityTest {
         org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
         verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
         List<AuditLog> logs = auditLogCaptor.getAllValues();
-        AuditLog auditLog = logs.get(logs.size() - 1);
+        AuditLog auditLog = logs.stream()
+                .filter(log -> "lead.assigned".equals(log.getAction()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("未写入线索分配审计日志"));
         Assertions.assertEquals(1L, auditLog.getTenantId());
         Assertions.assertEquals(1L, auditLog.getActorUserId());
         Assertions.assertEquals("lead.assigned", auditLog.getAction());

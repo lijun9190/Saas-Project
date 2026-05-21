@@ -2736,6 +2736,22 @@ public class SaasConsoleQueryService {
                 fromOwnerUserId, ownerUserId, actorUserId));
         writeTenantAuditLog(tenantId, actorUserId, "lead.assigned",
                 "线索 " + lead.getId() + " 分配给成员 " + ownerUserId);
+        createAssignedLeadFirstFollowTask(tenantId, actorUserId, lead, ownerUserId);
+    }
+
+    /**
+     * 线索分配成功后生成首次跟进任务，确保新负责人接手后能在待办中看到下一步行动。
+     */
+    private void createAssignedLeadFirstFollowTask(Long tenantId, Long actorUserId, Lead lead, Long ownerUserId) {
+        if (ownerUserId == null) {
+            return;
+        }
+        FollowTask task = new FollowTask(null, tenantId, ownerUserId,
+                "lead", lead.getId(), "跟进线索：" + lead.getName(),
+                "线索分配后自动生成首次跟进任务", LocalDateTime.now().plusDays(1));
+        requireFollowTaskMapper().insert(task);
+        writeTenantAuditLog(tenantId, actorUserId, "follow_task.created",
+                "线索 " + lead.getId() + " 分配后自动生成首次跟进任务，负责人=" + ownerUserId);
     }
 
     /**

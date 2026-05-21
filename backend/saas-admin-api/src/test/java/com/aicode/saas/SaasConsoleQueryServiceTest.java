@@ -13,10 +13,13 @@ import com.aicode.saas.module.billing.model.PaymentCallbackRecord;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
+import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
+import com.aicode.saas.module.crm.mapper.LeadAssignmentHistoryMapper;
 import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
@@ -850,6 +853,146 @@ class SaasConsoleQueryServiceTest {
         assertEquals("被合并线索编号不能重复", duplicatedException.getMessage());
         assertEquals("主线索不能同时作为被合并线索", masterException.getMessage());
         verify(leadMapper, never()).selectOne(any(QueryWrapper.class));
+    }
+
+    /**
+     * 验证单条分配成功后自动生成线索首次跟进任务，并写入任务创建审计。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCreateFirstFollowTaskAfterAssigningTenantLead() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        LeadAssignmentHistoryMapper historyMapper = mock(LeadAssignmentHistoryMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(tenantMemberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Lead(301L, 88L, "未来科技", "官网", 10L));
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantMember(1L, 88L, 20L, "member"));
+        when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售B", "sales-b@example.com", "hash"));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), tenantMemberMapperProvider, missingProvider(), missingProvider(), leadMapperProvider,
+                userAccountMapperProvider, auditLogMapperProvider, missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "leadAssignmentHistoryMapper", historyMapper);
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+
+        service.assignTenantLead(88L, 10L, 301L, map("ownerUserId", 20L));
+
+        ArgumentCaptor<FollowTask> taskCaptor = ArgumentCaptor.forClass(FollowTask.class);
+        verify(followTaskMapper).insert(taskCaptor.capture());
+        FollowTask task = taskCaptor.getValue();
+        assertEquals(88L, task.getTenantId());
+        assertEquals(20L, task.getOwnerUserId());
+        assertEquals("lead", task.getSourceType());
+        assertEquals(301L, task.getSourceId());
+        assertEquals("跟进线索：未来科技", task.getTitle());
+        assertEquals("线索分配后自动生成首次跟进任务", task.getContent());
+        assertEquals("pending", task.getStatus());
+        assertNotNull(task.getDueAt());
+        ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, times(2)).insert(auditCaptor.capture());
+        assertTrue(auditCaptor.getAllValues().stream()
+                .anyMatch(log -> "follow_task.created".equals(log.getAction())
+                        && log.getDetail().contains("301")
+                        && log.getDetail().contains("20")));
+    }
+
+    /**
+     * 验证批量分配成功后为每条线索创建首次跟进任务，任务负责人使用服务端校验后的目标负责人。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCreateFirstFollowTasksAfterBatchAssigningTenantLeads() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        LeadAssignmentHistoryMapper historyMapper = mock(LeadAssignmentHistoryMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(tenantMemberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantMember(1L, 88L, 20L, "member"));
+        when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售B", "sales-b@example.com", "hash"));
+        when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Lead(301L, 88L, "未来科技", "官网", 10L),
+                new Lead(302L, 88L, "北辰制造", "展会", 10L)
+        );
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), tenantMemberMapperProvider, missingProvider(), missingProvider(), leadMapperProvider,
+                userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "leadAssignmentHistoryMapper", historyMapper);
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+
+        service.batchAssignTenantLeads(88L, 10L, map("ownerUserId", 20L, "leadIds", Arrays.asList(301L, 302L)));
+
+        ArgumentCaptor<FollowTask> taskCaptor = ArgumentCaptor.forClass(FollowTask.class);
+        verify(followTaskMapper, times(2)).insert(taskCaptor.capture());
+        List<FollowTask> tasks = taskCaptor.getAllValues();
+        assertEquals(301L, tasks.get(0).getSourceId());
+        assertEquals(302L, tasks.get(1).getSourceId());
+        assertEquals(20L, tasks.get(0).getOwnerUserId());
+        assertEquals(20L, tasks.get(1).getOwnerUserId());
+    }
+
+    /**
+     * 验证自动分配成功后按照系统选择的负责人创建首次跟进任务，前端无法指定任务租户或负责人。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCreateFirstFollowTasksAfterAutoAssigningTenantLeads() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        LeadAssignmentHistoryMapper historyMapper = mock(LeadAssignmentHistoryMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(tenantMemberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(tenantMemberMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new TenantMember(1L, 88L, 20L, "member"),
+                new TenantMember(2L, 88L, 21L, "member")
+        ));
+        when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售B", "sales-b@example.com", "hash"));
+        when(userAccountMapper.selectById(21L)).thenReturn(new UserAccount(21L, "销售C", "sales-c@example.com", "hash"));
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L, 0L);
+        when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Lead(301L, 88L, "未来科技", "官网", null),
+                new Lead(302L, 88L, "北辰制造", "展会", null)
+        );
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), tenantMemberMapperProvider, missingProvider(), missingProvider(), leadMapperProvider,
+                userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "leadAssignmentHistoryMapper", historyMapper);
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+
+        service.autoAssignTenantLeads(88L, 10L, map("tenantId", 999L, "leadIds", Arrays.asList(301L, 302L)));
+
+        ArgumentCaptor<FollowTask> taskCaptor = ArgumentCaptor.forClass(FollowTask.class);
+        verify(followTaskMapper, times(2)).insert(taskCaptor.capture());
+        List<FollowTask> tasks = taskCaptor.getAllValues();
+        assertEquals(88L, tasks.get(0).getTenantId());
+        assertEquals(88L, tasks.get(1).getTenantId());
+        assertEquals(20L, tasks.get(0).getOwnerUserId());
+        assertEquals(21L, tasks.get(1).getOwnerUserId());
+        assertEquals(301L, tasks.get(0).getSourceId());
+        assertEquals(302L, tasks.get(1).getSourceId());
     }
 
     /**
