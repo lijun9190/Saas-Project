@@ -175,6 +175,33 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证线索负责人变更历史表具备租户、线索、原负责人、新负责人和操作者字段。
+     */
+    @Test
+    void shouldPersistLeadAssignmentHistoryTableWithTenantAndLeadIndexes() throws IOException {
+        String historyDefinition = tableDefinition("crm_lead_assignment_history", "线索负责人变更历史表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("lead_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'线索ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("from_owner_user_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'原负责人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("to_owner_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'新负责人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("actor_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'操作人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_lead_assigned\\s+\\(tenant_id,\\s*lead_id,\\s*assigned_at\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+    }
+
+    /**
      * 验证 RBAC 基础表存在角色、权限和角色权限关系，支持后续菜单与按钮权限落库。
      */
     @Test

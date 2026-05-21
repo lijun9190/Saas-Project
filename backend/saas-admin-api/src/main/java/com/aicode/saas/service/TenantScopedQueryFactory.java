@@ -4,6 +4,7 @@ import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
+import com.aicode.saas.module.crm.model.LeadAssignmentHistory;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.billing.model.Order;
@@ -62,6 +63,15 @@ public class TenantScopedQueryFactory {
      */
     public QueryWrapper<LeadFollowRecord> leadFollowRecordQuery(Long leadId) {
         return new QueryWrapper<LeadFollowRecord>()
+                .eq("tenant_id", tenantId)
+                .eq("lead_id", leadId);
+    }
+
+    /**
+     * 创建线索负责人历史查询条件，同时绑定当前租户和线索编号，避免跨租户查看分配轨迹。
+     */
+    public QueryWrapper<LeadAssignmentHistory> leadAssignmentHistoryQuery(Long leadId) {
+        return new QueryWrapper<LeadAssignmentHistory>()
                 .eq("tenant_id", tenantId)
                 .eq("lead_id", leadId);
     }

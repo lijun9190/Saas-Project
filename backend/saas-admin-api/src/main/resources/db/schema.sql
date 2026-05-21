@@ -116,6 +116,18 @@ CREATE TABLE crm_lead_follow_record (
   INDEX idx_tenant_lead_time (tenant_id, lead_id, followed_at)
 ) COMMENT='CRM线索跟进记录表';
 
+CREATE TABLE crm_lead_assignment_history (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '历史ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  lead_id BIGINT NOT NULL COMMENT '线索ID',
+  from_owner_user_id BIGINT NULL COMMENT '原负责人用户ID',
+  to_owner_user_id BIGINT NOT NULL COMMENT '新负责人用户ID',
+  actor_user_id BIGINT NOT NULL COMMENT '操作人用户ID',
+  assigned_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '分配时间',
+  INDEX idx_tenant_lead_assigned (tenant_id, lead_id, assigned_at),
+  INDEX idx_tenant_to_owner (tenant_id, to_owner_user_id)
+) COMMENT='线索负责人变更历史表';
+
 CREATE TABLE crm_opportunity (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '商机ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',

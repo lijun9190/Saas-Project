@@ -88,8 +88,23 @@
         end-placeholder="创建结束"
         @change="searchLeads"
       />
+      <el-button
+        v-if="canUseTenantButton('crm.lead.assign')"
+        size="small"
+        type="primary"
+        :disabled="selectedLeads.length === 0"
+        @click="openBatchAssignDialog"
+      >批量分配</el-button>
+      <el-button
+        v-if="canUseTenantButton('crm.lead.assign')"
+        size="small"
+        :loading="autoAssigning"
+        :disabled="selectedLeads.length === 0"
+        @click="submitAutoAssignLeads"
+      >自动分配</el-button>
     </div>
-    <el-table :data="leads" stripe v-loading="loading">
+    <el-table :data="leads" stripe v-loading="loading" @selection-change="handleLeadSelectionChange">
+      <el-table-column type="selection" width="48" />
       <el-table-column prop="name" label="线索名称" />
       <el-table-column prop="source" label="来源" />
       <el-table-column prop="owner" label="负责人" />
@@ -148,7 +163,7 @@
       </span>
     </el-dialog>
     <el-dialog
-      :title="assignDialog.lead ? `分配线索：${assignDialog.lead.name}` : '分配线索'"
+      :title="assignDialog.mode === 'batch' ? `批量分配 ${selectedLeads.length} 条线索` : (assignDialog.lead ? `分配线索：${assignDialog.lead.name}` : '分配线索')"
       :visible.sync="assignDialog.visible"
       width="420px"
     >
@@ -164,9 +179,23 @@
           </el-select>
         </el-form-item>
       </el-form>
+      <div v-if="assignDialog.mode === 'single'" class="assignment-history" v-loading="assignmentHistory.loading">
+        <div class="assignment-history__title">负责人变更历史</div>
+        <div v-if="assignmentHistory.records.length" class="assignment-history__list">
+          <div v-for="record in assignmentHistory.records" :key="record.id" class="assignment-history__item">
+            <span>{{ record.fromOwnerName || '未分配' }} -> {{ record.toOwnerName || record.toOwnerUserId }}</span>
+            <small>{{ record.assignedAt || '-' }}</small>
+          </div>
+        </div>
+        <el-empty v-else description="暂无分配历史" />
+      </div>
       <span slot="footer">
         <el-button @click="assignDialog.visible = false">取消</el-button>
-        <el-button type="primary" :loading="assignDialog.saving" @click="submitAssignLead">确认分配</el-button>
+        <el-button
+          type="primary"
+          :loading="assignDialog.saving"
+          @click="assignDialog.mode === 'batch' ? submitBatchAssignLeads() : submitAssignLead()"
+        >确认分配</el-button>
       </span>
     </el-dialog>
     <el-dialog
@@ -255,10 +284,13 @@
 <script>
 import {
   assignTenantLead,
+  autoAssignTenantLeads,
+  batchAssignTenantLeads,
   convertTenantLead,
   createTenantLead,
   createTenantLeadFollowRecord,
   exportTenantLeads,
+  fetchTenantLeadAssignmentHistory,
   fetchTenantLeadFollowRecords,
   fetchTenantLeadsPage,
   fetchTenantMembers
@@ -271,6 +303,7 @@ export default {
     return {
       leads: [],
       owners: [],
+      selectedLeads: [],
       filters: {
         keyword: '',
         status: '',
@@ -296,10 +329,15 @@ export default {
       assignDialog: {
         visible: false,
         saving: false,
+        mode: 'single',
         lead: null,
         form: {
           ownerUserId: ''
         }
+      },
+      assignmentHistory: {
+        loading: false,
+        records: []
       },
       convertDialog: {
         visible: false,
@@ -326,6 +364,7 @@ export default {
         }
       },
       exporting: false,
+      autoAssigning: false,
       loading: false,
       leadRules: {
         name: [{ required: true, message: '请输入线索名称', trigger: 'blur' }],
@@ -420,6 +459,10 @@ export default {
       this.pagination.page = 1
       await this.loadLeads()
     },
+    // 记录当前页勾选的线索，批量分配时只提交服务端可见的线索编号。
+    handleLeadSelectionChange(selection) {
+      this.selectedLeads = selection
+    },
     // 打开新增线索弹窗时重置表单，线索归属只由后端登录态决定。
     openCreateDialog() {
       this.leadDialog.visible = true
@@ -455,15 +498,48 @@ export default {
     // 打开分配弹窗时以当前负责人作为默认值，便于主管快速调整销售归属。
     openAssignDialog(lead) {
       this.assignDialog.visible = true
+      this.assignDialog.mode = 'single'
       this.assignDialog.lead = lead
       this.assignDialog.form = {
         ownerUserId: lead.ownerUserId || ''
       }
+      this.loadAssignmentHistory(lead.id)
       this.$nextTick(() => {
         if (this.$refs.assignForm) {
           this.$refs.assignForm.clearValidate()
         }
       })
+    },
+    // 打开批量分配弹窗时不预设负责人，避免误把多条线索分给原单条负责人。
+    openBatchAssignDialog() {
+      if (this.selectedLeads.length === 0) {
+        this.$message.warning('请先选择线索')
+        return
+      }
+      this.assignDialog.visible = true
+      this.assignDialog.mode = 'batch'
+      this.assignDialog.lead = null
+      this.assignDialog.form = {
+        ownerUserId: ''
+      }
+      this.assignmentHistory.records = []
+      this.$nextTick(() => {
+        if (this.$refs.assignForm) {
+          this.$refs.assignForm.clearValidate()
+        }
+      })
+    },
+    // 加载单条线索负责人历史，失败时保留空态，不阻塞主管继续分配。
+    async loadAssignmentHistory(leadId) {
+      this.assignmentHistory.loading = true
+      try {
+        const response = await fetchTenantLeadAssignmentHistory(leadId)
+        this.assignmentHistory.records = response.data.data || []
+      } catch (error) {
+        this.assignmentHistory.records = []
+      } finally {
+        this.assignmentHistory.loading = false
+      }
     },
     // 提交线索分配，负责人有效性和租户归属由后端二次校验。
     async submitAssignLead() {
@@ -481,6 +557,44 @@ export default {
         await this.loadLeads()
       } finally {
         this.assignDialog.saving = false
+      }
+    },
+    // 提交批量线索分配，负责人有效性、租户边界和历史留痕由后端统一处理。
+    async submitBatchAssignLeads() {
+      const valid = await this.validateForm('assignForm')
+      if (!valid || this.selectedLeads.length === 0) {
+        return
+      }
+      this.assignDialog.saving = true
+      try {
+        const leadIds = this.selectedLeads.map(lead => lead.id)
+        const response = await batchAssignTenantLeads({
+          leadIds,
+          ownerUserId: this.assignDialog.form.ownerUserId
+        })
+        const data = response.data.data || {}
+        this.$message.success(`已分配 ${data.assignedCount || leadIds.length} 条线索`)
+        this.assignDialog.visible = false
+        await this.loadLeads()
+      } finally {
+        this.assignDialog.saving = false
+      }
+    },
+    // 自动分配按后端成员负载计算负责人，前端只提交选中线索，避免暴露分配规则细节。
+    async submitAutoAssignLeads() {
+      if (this.selectedLeads.length === 0) {
+        this.$message.warning('请先选择线索')
+        return
+      }
+      this.autoAssigning = true
+      try {
+        const leadIds = this.selectedLeads.map(lead => lead.id)
+        const response = await autoAssignTenantLeads({ leadIds })
+        const data = response.data.data || {}
+        this.$message.success(`已自动分配 ${data.assignedCount || leadIds.length} 条线索`)
+        await this.loadLeads()
+      } finally {
+        this.autoAssigning = false
       }
     },
     // 打开转客户弹窗，已转化线索不允许重复进入转化流程。
@@ -666,6 +780,36 @@ export default {
 
 .dialog-select {
   width: 100%;
+}
+
+.assignment-history {
+  border-top: 1px solid #ebeef5;
+  margin-top: 16px;
+  padding-top: 12px;
+}
+
+.assignment-history__title {
+  color: #606266;
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+
+.assignment-history__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 160px;
+  overflow-y: auto;
+}
+
+.assignment-history__item {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+}
+
+.assignment-history__item small {
+  color: #909399;
 }
 
 .convert-tip {

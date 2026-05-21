@@ -15,6 +15,7 @@ import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
+import com.aicode.saas.module.crm.mapper.LeadAssignmentHistoryMapper;
 import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
@@ -22,6 +23,7 @@ import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
+import com.aicode.saas.module.crm.model.LeadAssignmentHistory;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
@@ -83,6 +85,8 @@ public class SaasConsoleQueryService {
     private OpportunityMapper opportunityMapper;
     @Autowired(required = false)
     private FollowTaskMapper followTaskMapper;
+    @Autowired(required = false)
+    private LeadAssignmentHistoryMapper leadAssignmentHistoryMapper;
     @Autowired(required = false)
     private LoginLogMapper loginLogMapper;
     @Autowired(required = false)
@@ -674,10 +678,76 @@ public class SaasConsoleQueryService {
         LeadMapper leadMapper = requireLeadMapper();
         Lead lead = loadTenantLeadForUpdate(leadMapper, tenantId, leadId);
         ensureAssignableTenantMember(tenantId, ownerUserId);
-        lead.assignOwner(ownerUserId);
-        leadMapper.updateById(lead);
-        writeTenantAuditLog(tenantId, actorUserId, "lead.assigned", "线索 " + leadId + " 分配给成员 " + ownerUserId);
+        assignTenantLeadOwner(leadMapper, tenantId, actorUserId, lead, ownerUserId);
         return leadRow(lead);
+    }
+
+    /**
+     * 批量分配当前租户线索负责人，逐条按租户读取线索，避免前端伪造跨租户线索编号。
+     */
+    @Transactional
+    public Map<String, Object> batchAssignTenantLeads(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        Long ownerUserId = longValue(body.get("ownerUserId"), "负责人不能为空");
+        List<Long> leadIds = leadIdsValue(body.get("leadIds"));
+        ensureAssignableTenantMember(tenantId, ownerUserId);
+        LeadMapper leadMapper = requireLeadMapper();
+        for (Long leadId : leadIds) {
+            Lead lead = loadTenantLeadForUpdate(leadMapper, tenantId, leadId);
+            assignTenantLeadOwner(leadMapper, tenantId, actorUserId, lead, ownerUserId);
+        }
+        writeTenantAuditLog(tenantId, actorUserId, "lead.batch_assigned",
+                "批量分配线索 " + leadIds.size() + " 条给成员 " + ownerUserId);
+        return row(
+                "tenantId", tenantId,
+                "ownerUserId", ownerUserId,
+                "assignedCount", leadIds.size(),
+                "leadIds", leadIds
+        );
+    }
+
+    /**
+     * 自动分配当前租户线索，按可用成员已有线索数选择负载最低的负责人。
+     */
+    @Transactional
+    public Map<String, Object> autoAssignTenantLeads(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        List<Long> leadIds = leadIdsValue(body.get("leadIds"));
+        List<Long> memberUserIds = assignableTenantMemberUserIds(tenantId);
+        if (memberUserIds.isEmpty()) {
+            throw new IllegalStateException("当前企业没有可分配成员");
+        }
+        LeadMapper leadMapper = requireLeadMapper();
+        Map<Long, Long> ownerLoads = currentLeadOwnerLoads(leadMapper, tenantId, memberUserIds);
+        List<Map<String, Object>> assignments = new ArrayList<>();
+        for (Long leadId : leadIds) {
+            Long ownerUserId = lowestLoadOwnerUserId(ownerLoads, memberUserIds);
+            Lead lead = loadTenantLeadForUpdate(leadMapper, tenantId, leadId);
+            assignTenantLeadOwner(leadMapper, tenantId, actorUserId, lead, ownerUserId);
+            ownerLoads.put(ownerUserId, ownerLoads.get(ownerUserId) + 1L);
+            assignments.add(row("leadId", leadId, "ownerUserId", ownerUserId));
+        }
+        writeTenantAuditLog(tenantId, actorUserId, "lead.auto_assigned",
+                "自动分配线索 " + leadIds.size() + " 条");
+        return row(
+                "tenantId", tenantId,
+                "assignedCount", assignments.size(),
+                "assignments", assignments
+        );
+    }
+
+    /**
+     * 查询当前租户内指定线索的负责人变更历史，普通成员只能查看本人可读线索。
+     */
+    public List<Map<String, Object>> tenantLeadAssignmentHistory(Long tenantId, Long leadId,
+                                                                 Long currentUserId, String roleCode) {
+        loadTenantLeadForRead(requireLeadMapper(), tenantId, leadId, currentUserId, roleCode);
+        List<LeadAssignmentHistory> histories = requireLeadAssignmentHistoryMapper().selectList(tenantScope(tenantId)
+                .leadAssignmentHistoryQuery(leadId)
+                .orderByDesc("assigned_at"));
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (LeadAssignmentHistory history : histories) {
+            rows.add(leadAssignmentHistoryRow(history));
+        }
+        return rows;
     }
 
     /**
@@ -1355,6 +1425,24 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 将线索负责人变更历史转换为前端展示字段，并补充负责人和操作人姓名。
+     */
+    private Map<String, Object> leadAssignmentHistoryRow(LeadAssignmentHistory history) {
+        return row(
+                "id", history.getId(),
+                "tenantId", history.getTenantId(),
+                "leadId", history.getLeadId(),
+                "fromOwnerUserId", history.getFromOwnerUserId(),
+                "fromOwnerName", nullableActorName(history.getFromOwnerUserId()),
+                "toOwnerUserId", history.getToOwnerUserId(),
+                "toOwnerName", nullableActorName(history.getToOwnerUserId()),
+                "actorUserId", history.getActorUserId(),
+                "actorName", nullableActorName(history.getActorUserId()),
+                "assignedAt", history.getAssignedAt()
+        );
+    }
+
+    /**
      * 汇总线索最近跟进情况，供销售按未跟进天数判断优先级。
      */
     private Map<String, Object> leadFollowSummary(Lead lead) {
@@ -2015,6 +2103,16 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 获取线索负责人历史 Mapper，负责人变更必须独立留痕，便于销售主管追溯分配过程。
+     */
+    private LeadAssignmentHistoryMapper requireLeadAssignmentHistoryMapper() {
+        if (leadAssignmentHistoryMapper == null) {
+            throw new IllegalStateException("线索负责人历史组件不可用");
+        }
+        return leadAssignmentHistoryMapper;
+    }
+
+    /**
      * 获取商机 Mapper，销售漏斗必须基于真实商机表聚合，不能只返回前端静态数据。
      */
     private OpportunityMapper requireOpportunityMapper() {
@@ -2062,6 +2160,66 @@ public class SaasConsoleQueryService {
         }
         ensureCrmOwnerReadable(lead.getOwnerUserId(), currentUserId, roleCode);
         return lead;
+    }
+
+    /**
+     * 更新线索负责人并写入独立历史，批量和单条分配复用同一逻辑保证审计口径一致。
+     */
+    private void assignTenantLeadOwner(LeadMapper leadMapper, Long tenantId, Long actorUserId,
+                                       Lead lead, Long ownerUserId) {
+        Long fromOwnerUserId = lead.getOwnerUserId();
+        lead.assignOwner(ownerUserId);
+        leadMapper.updateById(lead);
+        requireLeadAssignmentHistoryMapper().insert(new LeadAssignmentHistory(null, tenantId, lead.getId(),
+                fromOwnerUserId, ownerUserId, actorUserId));
+        writeTenantAuditLog(tenantId, actorUserId, "lead.assigned",
+                "线索 " + lead.getId() + " 分配给成员 " + ownerUserId);
+    }
+
+    /**
+     * 查询当前租户可参与自动分配的 active 成员，账号不可用的成员不会进入候选池。
+     */
+    private List<Long> assignableTenantMemberUserIds(Long tenantId) {
+        List<TenantMember> members = requireTenantMemberMapper().selectList(tenantScope(tenantId)
+                .tenantMemberQuery()
+                .eq("status", "active")
+                .orderByAsc("user_id"));
+        List<Long> userIds = new ArrayList<>();
+        for (TenantMember member : members) {
+            UserAccount account = loadUserAccount(member.getUserId());
+            if (account != null && "active".equals(account.getStatus())) {
+                userIds.add(member.getUserId());
+            }
+        }
+        return userIds;
+    }
+
+    /**
+     * 统计候选成员当前负责线索数，作为自动分配的负载基线。
+     */
+    private Map<Long, Long> currentLeadOwnerLoads(LeadMapper leadMapper, Long tenantId, List<Long> memberUserIds) {
+        Map<Long, Long> loads = new LinkedHashMap<>();
+        for (Long userId : memberUserIds) {
+            Long count = leadMapper.selectCount(tenantLeadQuery(tenantId, null, userId));
+            loads.put(userId, count == null ? 0L : count);
+        }
+        return loads;
+    }
+
+    /**
+     * 从候选成员中选择当前负载最低的负责人，负载相同时按成员列表顺序稳定选择。
+     */
+    private Long lowestLoadOwnerUserId(Map<Long, Long> ownerLoads, List<Long> memberUserIds) {
+        Long selectedUserId = memberUserIds.get(0);
+        Long selectedLoad = ownerLoads.get(selectedUserId);
+        for (Long userId : memberUserIds) {
+            Long load = ownerLoads.get(userId);
+            if (load < selectedLoad) {
+                selectedUserId = userId;
+                selectedLoad = load;
+            }
+        }
+        return selectedUserId;
     }
 
     /**
@@ -2419,6 +2577,30 @@ public class SaasConsoleQueryService {
         } catch (NumberFormatException ex) {
             throw new IllegalArgumentException(message);
         }
+    }
+
+    /**
+     * 读取批量线索编号，去除重复编号并限制单次处理量，避免一次请求锁定过多销售数据。
+     */
+    private List<Long> leadIdsValue(Object value) {
+        if (!(value instanceof List)) {
+            throw new IllegalArgumentException("请选择要分配的线索");
+        }
+        List<?> rawIds = (List<?>) value;
+        if (rawIds.isEmpty()) {
+            throw new IllegalArgumentException("请选择要分配的线索");
+        }
+        List<Long> leadIds = new ArrayList<>();
+        for (Object rawId : rawIds) {
+            Long leadId = longValue(rawId, "线索编号格式无效");
+            if (!leadIds.contains(leadId)) {
+                leadIds.add(leadId);
+            }
+        }
+        if (leadIds.size() > 100) {
+            throw new IllegalArgumentException("单次最多分配 100 条线索");
+        }
+        return leadIds;
     }
 
     /**

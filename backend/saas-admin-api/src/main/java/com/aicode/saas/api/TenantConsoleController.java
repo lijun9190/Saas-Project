@@ -274,6 +274,42 @@ public class TenantConsoleController {
     }
 
     /**
+     * 批量分配线索负责人，线索范围和负责人归属都由服务端按当前租户校验。
+     */
+    @PostMapping("/crm/leads/batch-assign")
+    public ApiResponse<Map<String, Object>> batchAssignLeads(Authentication authentication,
+                                                             @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.assignment.manage");
+        return ApiResponse.success(queryService.batchAssignTenantLeads(context.getTenantId(),
+                context.getUserId(), body));
+    }
+
+    /**
+     * 自动分配线索负责人，按当前租户成员线索负载尽量均衡地分配选中线索。
+     */
+    @PostMapping("/crm/leads/auto-assign")
+    public ApiResponse<Map<String, Object>> autoAssignLeads(Authentication authentication,
+                                                            @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.assignment.manage");
+        return ApiResponse.success(queryService.autoAssignTenantLeads(context.getTenantId(),
+                context.getUserId(), body));
+    }
+
+    /**
+     * 查询线索负责人变更历史，普通成员只能查看本人可读线索的分配轨迹。
+     */
+    @GetMapping("/crm/leads/{leadId}/assignment-history")
+    public ApiResponse<List<Map<String, Object>>> leadAssignmentHistory(Authentication authentication,
+                                                                        @PathVariable Long leadId) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.lead.manage");
+        return ApiResponse.success(queryService.tenantLeadAssignmentHistory(context.getTenantId(), leadId,
+                context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
      * 线索转客户接口，在当前租户边界内写客户表并更新原线索状态。
      */
     @PostMapping("/crm/leads/{leadId}/convert")

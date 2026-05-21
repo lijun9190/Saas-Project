@@ -15,6 +15,7 @@ import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
+import com.aicode.saas.module.crm.mapper.LeadAssignmentHistoryMapper;
 import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
@@ -22,6 +23,7 @@ import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
+import com.aicode.saas.module.crm.model.LeadAssignmentHistory;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.rbac.mapper.PermissionMapper;
@@ -129,6 +131,9 @@ class SaasApiSecurityTest {
 
     @MockBean
     private FollowTaskMapper followTaskMapper;
+
+    @MockBean
+    private LeadAssignmentHistoryMapper leadAssignmentHistoryMapper;
 
     @MockBean
     private TenantMapper tenantMapper;
@@ -2895,6 +2900,104 @@ class SaasApiSecurityTest {
         Assertions.assertEquals(1L, auditLog.getActorUserId());
         Assertions.assertEquals("lead.assigned", auditLog.getAction());
         Assertions.assertEquals("线索 301 分配给成员 20", auditLog.getDetail());
+    }
+
+    /**
+     * 验证批量分配线索时逐条限定当前租户线索，并为每条负责人变更写入历史。
+     */
+    @Test
+    void shouldBatchAssignLeadsAndWriteAssignmentHistory() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Lead firstLead = new Lead(301L, 1L, "官网线索A", "官网表单", 1L);
+        Lead secondLead = new Lead(302L, 1L, "官网线索B", "官网表单", 2L);
+        when(leadMapper.selectOne(any())).thenReturn(firstLead, secondLead);
+        when(tenantMemberMapper.selectOne(any())).thenReturn(new TenantMember(701L, 1L, 20L, "member"));
+        when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售B", "sales-b@example.com", "[REDACTED]"));
+        doAnswer(invocation -> 1).when(leadMapper).updateById(any(Lead.class));
+
+        mockMvc.perform(post("/api/tenant/crm/leads/batch-assign")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"leadIds\":[301,302],\"ownerUserId\":20}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.ownerUserId").value(20))
+                .andExpect(jsonPath("$.data.assignedCount").value(2));
+
+        verify(leadMapper, atLeast(2)).updateById(any(Lead.class));
+        org.mockito.ArgumentCaptor<LeadAssignmentHistory> historyCaptor =
+                org.mockito.ArgumentCaptor.forClass(LeadAssignmentHistory.class);
+        verify(leadAssignmentHistoryMapper, atLeast(2)).insert(historyCaptor.capture());
+        List<LeadAssignmentHistory> histories = historyCaptor.getAllValues();
+        Assertions.assertEquals(301L, histories.get(0).getLeadId());
+        Assertions.assertEquals(1L, histories.get(0).getFromOwnerUserId());
+        Assertions.assertEquals(20L, histories.get(0).getToOwnerUserId());
+        Assertions.assertEquals(1L, histories.get(0).getActorUserId());
+        Assertions.assertEquals(302L, histories.get(1).getLeadId());
+        Assertions.assertEquals(2L, histories.get(1).getFromOwnerUserId());
+    }
+
+    /**
+     * 验证自动分配线索时会按当前成员线索负载选择负责人，并为每条变更写入历史。
+     */
+    @Test
+    void shouldAutoAssignLeadsByCurrentMemberLoad() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Lead firstLead = new Lead(301L, 1L, "自动线索A", "官网表单", 1L);
+        Lead secondLead = new Lead(302L, 1L, "自动线索B", "官网表单", 1L);
+        when(tenantMemberMapper.selectList(any())).thenReturn(Arrays.asList(
+                new TenantMember(701L, 1L, 20L, "member"),
+                new TenantMember(702L, 1L, 21L, "member")
+        ));
+        when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售A", "sales-a@example.com", "[REDACTED]"));
+        when(userAccountMapper.selectById(21L)).thenReturn(new UserAccount(21L, "销售B", "sales-b@example.com", "[REDACTED]"));
+        when(leadMapper.selectCount(any())).thenReturn(5L, 4L);
+        when(leadMapper.selectOne(any())).thenReturn(firstLead, secondLead);
+        doAnswer(invocation -> 1).when(leadMapper).updateById(any(Lead.class));
+
+        mockMvc.perform(post("/api/tenant/crm/leads/auto-assign")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"leadIds\":[301,302]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.assignedCount").value(2))
+                .andExpect(jsonPath("$.data.assignments[0].leadId").value(301))
+                .andExpect(jsonPath("$.data.assignments[0].ownerUserId").value(21))
+                .andExpect(jsonPath("$.data.assignments[1].leadId").value(302))
+                .andExpect(jsonPath("$.data.assignments[1].ownerUserId").value(20));
+
+        org.mockito.ArgumentCaptor<LeadAssignmentHistory> historyCaptor =
+                org.mockito.ArgumentCaptor.forClass(LeadAssignmentHistory.class);
+        verify(leadAssignmentHistoryMapper, atLeast(2)).insert(historyCaptor.capture());
+        List<LeadAssignmentHistory> histories = historyCaptor.getAllValues();
+        Assertions.assertEquals(21L, histories.get(0).getToOwnerUserId());
+        Assertions.assertEquals(20L, histories.get(1).getToOwnerUserId());
+    }
+
+    /**
+     * 验证线索负责人历史只在当前租户和当前线索范围内读取。
+     */
+    @Test
+    void shouldLoadLeadAssignmentHistoryWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Lead lead = new Lead(301L, 1L, "待查看线索", "官网表单", 20L);
+        when(leadMapper.selectOne(any())).thenReturn(lead);
+        when(leadAssignmentHistoryMapper.selectList(any())).thenReturn(Arrays.asList(
+                new LeadAssignmentHistory(801L, 1L, 301L, 1L, 20L, 1L)
+        ));
+
+        mockMvc.perform(get("/api/tenant/crm/leads/301/assignment-history")
+                        .param("tenantId", "999")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[0].tenantId").value(1))
+                .andExpect(jsonPath("$.data[0].leadId").value(301))
+                .andExpect(jsonPath("$.data[0].fromOwnerUserId").value(1))
+                .andExpect(jsonPath("$.data[0].toOwnerUserId").value(20));
     }
 
     /**
