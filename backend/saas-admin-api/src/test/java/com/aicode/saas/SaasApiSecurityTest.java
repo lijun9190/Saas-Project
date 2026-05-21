@@ -4295,6 +4295,148 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证商机创建时的下次跟进时间会沉淀为当前租户内的待办任务，租户和负责人都继承已校验商机。
+     */
+    @Test
+    void shouldCreateOpportunityFollowTaskFromNextFollowAt() throws Exception {
+        String token = tenantToken("member");
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 1L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(701L, 1L, "年度客户", 10L, null, "李总"));
+        when(tenantMemberMapper.selectOne(any())).thenReturn(new TenantMember(702L, 1L, 10L, "member"));
+        when(userAccountMapper.selectById(10L)).thenReturn(new UserAccount(10L, "销售A", "sales-a@example.com", "[REDACTED]"));
+        doAnswer(invocation -> {
+            Opportunity opportunity = invocation.getArgument(0);
+            ReflectionTestUtils.setField(opportunity, "id", 901L);
+            return 1;
+        }).when(opportunityMapper).insert(any(Opportunity.class));
+
+        mockMvc.perform(post("/api/tenant/crm/opportunities")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"customerId\":701,\"name\":\"年度采购\",\"amountCent\":880000,\"stage\":\"proposal\",\"expectedCloseDate\":\"2026-06-30\",\"nextFollowAt\":\"2026-05-24T15:00:00\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
+
+        org.mockito.ArgumentCaptor<FollowTask> taskCaptor = org.mockito.ArgumentCaptor.forClass(FollowTask.class);
+        verify(followTaskMapper).insert(taskCaptor.capture());
+        FollowTask task = taskCaptor.getValue();
+        Assertions.assertEquals(1L, task.getTenantId());
+        Assertions.assertEquals(10L, task.getOwnerUserId());
+        Assertions.assertEquals("opportunity", task.getSourceType());
+        Assertions.assertEquals(901L, task.getSourceId());
+        Assertions.assertEquals(LocalDateTime.parse("2026-05-24T15:00:00"), task.getDueAt());
+        Assertions.assertEquals("pending", task.getStatus());
+    }
+
+    /**
+     * 验证商机改期时会同步当前待完成任务，不让工作台继续展示旧截止时间。
+     */
+    @Test
+    void shouldReschedulePendingOpportunityFollowTaskWhenOpportunityChanges() throws Exception {
+        String token = tenantToken("member");
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 1L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        Opportunity opportunity = new Opportunity(901L, 1L, 701L, "年度采购", 10L,
+                880000, "proposal", LocalDate.parse("2026-06-30"), LocalDateTime.parse("2026-05-24T15:00:00"));
+        FollowTask task = new FollowTask(801L, 1L, 10L, "opportunity", 901L,
+                "跟进商机：年度采购", "商机下次跟进时间自动生成", LocalDateTime.parse("2026-05-24T15:00:00"));
+        when(opportunityMapper.selectOne(any())).thenReturn(opportunity);
+        when(followTaskMapper.selectOne(any())).thenReturn(task);
+
+        mockMvc.perform(patch("/api/tenant/crm/opportunities/901")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"name\":\"年度采购\",\"amountCent\":880000,\"stage\":\"proposal\",\"expectedCloseDate\":\"2026-06-30\",\"nextFollowAt\":\"2026-05-26T10:30:00\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
+
+        verify(followTaskMapper).updateById(org.mockito.ArgumentMatchers.argThat(updated ->
+                Long.valueOf(801L).equals(updated.getId())
+                        && LocalDateTime.parse("2026-05-26T10:30:00").equals(updated.getDueAt())
+                        && "pending".equals(updated.getStatus())));
+    }
+
+    /**
+     * 验证商机已有完成历史时，新的跟进计划补建待办而不是改写已完成任务。
+     */
+    @Test
+    void shouldCreateNewOpportunityFollowTaskWhenOnlyCompletedHistoryExists() throws Exception {
+        String token = tenantToken("member");
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 1L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        Opportunity opportunity = new Opportunity(901L, 1L, 701L, "年度采购", 10L,
+                880000, "proposal", LocalDate.parse("2026-06-30"), LocalDateTime.parse("2026-05-24T15:00:00"));
+        when(opportunityMapper.selectOne(any())).thenReturn(opportunity);
+        when(followTaskMapper.selectOne(any())).thenReturn(null);
+
+        mockMvc.perform(patch("/api/tenant/crm/opportunities/901")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"name\":\"年度采购\",\"amountCent\":880000,\"stage\":\"proposal\",\"expectedCloseDate\":\"2026-06-30\",\"nextFollowAt\":\"2026-05-27T09:00:00\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
+
+        verify(followTaskMapper).insert(org.mockito.ArgumentMatchers.argThat(created ->
+                "opportunity".equals(created.getSourceType())
+                        && Long.valueOf(901L).equals(created.getSourceId())
+                        && LocalDateTime.parse("2026-05-27T09:00:00").equals(created.getDueAt())));
+        verify(followTaskMapper, never()).updateById(any(FollowTask.class));
+    }
+
+    /**
+     * 验证商机清空下次跟进时间后关闭当前待办，避免无效任务继续进入逾期列表。
+     */
+    @Test
+    void shouldClosePendingOpportunityFollowTaskWhenNextFollowAtCleared() throws Exception {
+        String token = tenantToken("member");
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 1L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        Opportunity opportunity = new Opportunity(901L, 1L, 701L, "年度采购", 10L,
+                880000, "proposal", LocalDate.parse("2026-06-30"), LocalDateTime.parse("2026-05-24T15:00:00"));
+        FollowTask task = new FollowTask(801L, 1L, 10L, "opportunity", 901L,
+                "跟进商机：年度采购", "商机下次跟进时间自动生成", LocalDateTime.parse("2026-05-24T15:00:00"));
+        when(opportunityMapper.selectOne(any())).thenReturn(opportunity);
+        when(followTaskMapper.selectOne(any())).thenReturn(task);
+
+        mockMvc.perform(patch("/api/tenant/crm/opportunities/901")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"name\":\"年度采购\",\"amountCent\":880000,\"stage\":\"proposal\",\"expectedCloseDate\":\"2026-06-30\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
+
+        verify(followTaskMapper).updateById(org.mockito.ArgumentMatchers.argThat(updated ->
+                Long.valueOf(801L).equals(updated.getId()) && "closed".equals(updated.getStatus())));
+    }
+
+    /**
+     * 验证商机赢单后关闭当前待办，销售工作台不再提示继续推进已成交商机。
+     */
+    @Test
+    void shouldClosePendingOpportunityFollowTaskWhenOpportunityWon() throws Exception {
+        String token = tenantToken("member");
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 1L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        Opportunity opportunity = new Opportunity(901L, 1L, 701L, "年度采购", 10L,
+                880000, "proposal", LocalDate.parse("2026-06-30"), LocalDateTime.parse("2026-05-24T15:00:00"));
+        FollowTask task = new FollowTask(801L, 1L, 10L, "opportunity", 901L,
+                "跟进商机：年度采购", "商机下次跟进时间自动生成", LocalDateTime.parse("2026-05-24T15:00:00"));
+        when(opportunityMapper.selectOne(any())).thenReturn(opportunity);
+        when(followTaskMapper.selectOne(any())).thenReturn(task);
+
+        mockMvc.perform(patch("/api/tenant/crm/opportunities/901/stage")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"stage\":\"won\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
+
+        verify(followTaskMapper).updateById(org.mockito.ArgumentMatchers.argThat(updated ->
+                Long.valueOf(801L).equals(updated.getId()) && "closed".equals(updated.getStatus())));
+    }
+
+    /**
      * 验证租户创建套餐订单时会按 JWT 租户落库，并使用服务端套餐金额而不是前端传价。
      */
     @Test
