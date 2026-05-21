@@ -191,6 +191,16 @@ public class TenantConsoleController {
     }
 
     /**
+     * 检测当前租户可见范围内的重复线索，租户和负责人范围只来自登录态，不能由前端参数扩大。
+     */
+    @GetMapping("/crm/leads/duplicates")
+    public ApiResponse<Map<String, Object>> leadDuplicates(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(queryService.tenantLeadDuplicates(context.getTenantId(),
+                context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
      * 查询当前租户线索成员负载，供主管分配线索前判断团队承接情况。
      */
     @GetMapping("/crm/leads/owner-loads")

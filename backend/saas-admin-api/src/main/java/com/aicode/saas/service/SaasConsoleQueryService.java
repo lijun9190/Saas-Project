@@ -552,6 +552,23 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 检测当前登录用户可见范围内的重复线索，本轮仅基于标准化名称分组，后续联系方式字段补齐后再扩展类型。
+     */
+    public Map<String, Object> tenantLeadDuplicates(Long tenantId, Long currentUserId, String roleCode) {
+        LeadMapper leadMapper = requireLeadMapper();
+        QueryWrapper<Lead> query = tenantLeadQuery(tenantId, null,
+                effectiveCrmOwnerScope(currentUserId, roleCode, null)).orderByDesc("created_at");
+        List<Lead> leads = leadMapper.selectList(query);
+        List<Lead> safeLeads = leads == null ? new ArrayList<>() : leads;
+        List<String> supportedTypes = new ArrayList<>();
+        supportedTypes.add("name");
+        return row(
+                "supportedTypes", supportedTypes,
+                "duplicateGroups", duplicateLeadGroupsByName(safeLeads)
+        );
+    }
+
+    /**
      * 汇总当前租户可分配成员的线索负载，并单独暴露未分配线索数量帮助主管分配线索。
      */
     public Map<String, Object> tenantLeadOwnerLoads(Long tenantId) {
@@ -1654,6 +1671,73 @@ public class SaasConsoleQueryService {
                         "leadIds", entry.getValue()
                 )));
         return groups;
+    }
+
+    /**
+     * 按标准化后的线索名称构造重复检测结果，保留后续按手机号、邮箱等类型扩展的统一结构。
+     */
+    private List<Map<String, Object>> duplicateLeadGroupsByName(List<Lead> leads) {
+        Map<String, List<Lead>> nameToLeads = new LinkedHashMap<>();
+        for (Lead lead : leads) {
+            String name = optionalString(lead.getName());
+            if (name == null) {
+                continue;
+            }
+            nameToLeads.computeIfAbsent(name, key -> new ArrayList<>()).add(lead);
+        }
+        List<Map<String, Object>> groups = new ArrayList<>();
+        nameToLeads.entrySet().stream()
+                .filter(entry -> entry.getValue().size() > 1)
+                .sorted(Comparator.<Map.Entry<String, List<Lead>>>comparingInt(entry -> entry.getValue().size())
+                        .reversed()
+                        .thenComparing(Map.Entry::getKey))
+                .forEach(entry -> groups.add(row(
+                        "duplicateKey", entry.getKey(),
+                        "duplicateType", "name",
+                        "count", entry.getValue().size(),
+                        "leadIds", duplicateLeadIds(entry.getValue()),
+                        "leads", duplicateLeadRows(entry.getValue())
+                )));
+        return groups;
+    }
+
+    /**
+     * 提取重复组内线索编号，供后续前端列表和合并接口直接定位候选线索。
+     */
+    private List<Long> duplicateLeadIds(List<Lead> leads) {
+        List<Long> leadIds = new ArrayList<>();
+        for (Lead lead : leads) {
+            leadIds.add(lead.getId());
+        }
+        return leadIds;
+    }
+
+    /**
+     * 返回重复检测所需的最小线索字段，避免把租户内部不需要展示的字段暴露给清洗入口。
+     */
+    private List<Map<String, Object>> duplicateLeadRows(List<Lead> leads) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Lead lead : leads) {
+            rows.add(duplicateLeadRow(lead));
+        }
+        return rows;
+    }
+
+    /**
+     * 构造重复检测列表中的单条线索展示数据，并复用最近跟进摘要帮助销售判断保留哪条线索。
+     */
+    private Map<String, Object> duplicateLeadRow(Lead lead) {
+        Map<String, Object> followSummary = leadFollowSummary(lead);
+        return row(
+                "id", lead.getId(),
+                "name", lead.getName(),
+                "source", lead.getSource(),
+                "ownerUserId", lead.getOwnerUserId(),
+                "status", lead.getStatus(),
+                "createdAt", lead.getCreatedAt(),
+                "lastFollowAt", followSummary.get("lastFollowAt"),
+                "unfollowedDays", followSummary.get("unfollowedDays")
+        );
     }
 
     /**

@@ -2600,6 +2600,43 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证重复线索检测接口只使用登录态租户和普通成员本人范围，前端伪造 tenantId 不能扩大检测边界。
+     */
+    @Test
+    void shouldReturnLeadDuplicatesWithinCurrentTenantAndMemberScope() throws Exception {
+        String token = tenantToken("member");
+        when(leadMapper.selectList(any())).thenReturn(Arrays.asList(
+                new Lead(301L, 1L, "重复线索", "官网表单", 10L),
+                new Lead(302L, 1L, "重复线索", "展会", 10L),
+                new Lead(303L, 1L, "普通线索", "官网表单", 10L)
+        ));
+
+        mockMvc.perform(get("/api/tenant/crm/leads/duplicates")
+                        .param("tenantId", "999")
+                        .param("ownerUserId", "20")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.supportedTypes[0]").value("name"))
+                .andExpect(jsonPath("$.data.duplicateGroups[0].duplicateKey").value("重复线索"))
+                .andExpect(jsonPath("$.data.duplicateGroups[0].duplicateType").value("name"))
+                .andExpect(jsonPath("$.data.duplicateGroups[0].count").value(2))
+                .andExpect(jsonPath("$.data.duplicateGroups[0].leadIds[0]").value(301))
+                .andExpect(jsonPath("$.data.duplicateGroups[0].leads[0].id").value(301))
+                .andExpect(jsonPath("$.data.duplicateGroups[0].leads[0].ownerUserId").value(10))
+                .andExpect(jsonPath("$.data.duplicateGroups[0].leads[0].unfollowedDays").exists());
+
+        org.mockito.ArgumentCaptor<QueryWrapper> queryCaptor = org.mockito.ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(leadMapper).selectList(queryCaptor.capture());
+        String sqlSegment = queryCaptor.getValue().getSqlSegment();
+        Assertions.assertTrue(sqlSegment.contains("tenant_id"));
+        Assertions.assertTrue(sqlSegment.contains("owner_user_id"));
+        Assertions.assertTrue(queryCaptor.getValue().getParamNameValuePairs().containsValue(10L));
+        Assertions.assertFalse(queryCaptor.getValue().getParamNameValuePairs().containsValue(999L));
+        Assertions.assertFalse(queryCaptor.getValue().getParamNameValuePairs().containsValue(20L));
+    }
+
+    /**
      * 验证普通成员不能读取其他负责人线索的跟进记录，即使线索仍属于当前租户。
      */
     @Test

@@ -604,6 +604,79 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证重复线索检测按标准化名称分组，并为 owner/admin 保留当前租户全量检测范围。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildTenantLeadDuplicatesForAdminWithinCurrentTenant() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Lead(301L, 88L, "未来科技", "官网表单", 10L),
+                new Lead(302L, 88L, " 未来科技 ", "展会", 11L),
+                new Lead(303L, 88L, "北辰制造", "官网表单", 10L)
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        Map<String, Object> result = service.tenantLeadDuplicates(88L, 10L, "admin");
+
+        assertEquals(Arrays.asList("name"), result.get("supportedTypes"));
+        List<Map<String, Object>> groups = (List<Map<String, Object>>) result.get("duplicateGroups");
+        assertEquals(1, groups.size());
+        assertEquals("未来科技", groups.get(0).get("duplicateKey"));
+        assertEquals("name", groups.get(0).get("duplicateType"));
+        assertEquals(2, groups.get(0).get("count"));
+        assertEquals(Arrays.asList(301L, 302L), groups.get(0).get("leadIds"));
+        List<Map<String, Object>> leads = (List<Map<String, Object>>) groups.get(0).get("leads");
+        assertEquals(301L, leads.get(0).get("id"));
+        assertEquals("官网表单", leads.get(0).get("source"));
+        assertTrue(leads.get(0).containsKey("createdAt"));
+        assertTrue(leads.get(0).containsKey("lastFollowAt"));
+        assertTrue(leads.get(0).containsKey("unfollowedDays"));
+        ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(leadMapper).selectList(queryCaptor.capture());
+        String sqlSegment = queryCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertFalse(sqlSegment.contains("owner_user_id"));
+    }
+
+    /**
+     * 验证普通成员重复线索检测只能基于本人负责线索，非重复名称不会进入检测结果。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildTenantLeadDuplicatesForMemberOwnerScopeOnly() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Lead(301L, 88L, "重复线索", "官网表单", 10L),
+                new Lead(302L, 88L, "重复线索", "展会", 10L),
+                new Lead(303L, 88L, "单条线索", "官网表单", 10L)
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        Map<String, Object> result = service.tenantLeadDuplicates(88L, 10L, "member");
+
+        List<Map<String, Object>> groups = (List<Map<String, Object>>) result.get("duplicateGroups");
+        assertEquals(1, groups.size());
+        assertEquals("重复线索", groups.get(0).get("duplicateKey"));
+        ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(leadMapper).selectList(queryCaptor.capture());
+        String sqlSegment = queryCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("owner_user_id"));
+        assertTrue(queryCaptor.getValue().getParamNameValuePairs().containsValue(10L));
+    }
+
+    /**
      * 验证当前租户摘要在 Mapper 可用时从真实业务表聚合，避免工作台继续展示固定演示数据。
      */
     @Test
