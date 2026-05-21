@@ -1246,9 +1246,61 @@ public class SaasConsoleQueryService {
         Opportunity opportunity = new Opportunity(null, tenantId, customerId, name, ownerUserId,
                 amountCent, stage, expectedCloseDate, nextFollowAt);
         requireOpportunityMapper().insert(opportunity);
+        createOpportunityFollowTaskIfNeeded(opportunity);
         writeTenantAuditLog(tenantId, actorUserId, "opportunity.created",
                 "客户 " + customerId + " 新增商机 " + name + "，阶段=" + stage);
         return opportunityRow(opportunity);
+    }
+
+    /**
+     * 为仍需跟进的商机创建自动待办，任务归属完全继承已校验的商机数据。
+     */
+    private void createOpportunityFollowTaskIfNeeded(Opportunity opportunity) {
+        if (!"open".equals(opportunity.getStatus()) || opportunity.getNextFollowAt() == null) {
+            return;
+        }
+        FollowTask task = new FollowTask(null, opportunity.getTenantId(), opportunity.getOwnerUserId(),
+                "opportunity", opportunity.getId(), "跟进商机：" + opportunity.getName(),
+                "商机下次跟进时间自动生成", opportunity.getNextFollowAt());
+        requireFollowTaskMapper().insert(task);
+    }
+
+    /**
+     * 同步商机当前待完成任务，避免改期后工作台继续展示旧计划。
+     */
+    private void syncOpportunityFollowTask(Opportunity opportunity) {
+        FollowTask pendingTask = pendingOpportunityFollowTask(opportunity);
+        if (!"open".equals(opportunity.getStatus()) || opportunity.getNextFollowAt() == null) {
+            closePendingOpportunityFollowTask(pendingTask);
+            return;
+        }
+        if (pendingTask == null) {
+            createOpportunityFollowTaskIfNeeded(opportunity);
+            return;
+        }
+        pendingTask.reschedule(opportunity.getNextFollowAt(), LocalDateTime.now());
+        requireFollowTaskMapper().updateById(pendingTask);
+    }
+
+    /**
+     * 读取当前租户商机关联的待完成任务，自动化同步不得触碰历史状态任务。
+     */
+    private FollowTask pendingOpportunityFollowTask(Opportunity opportunity) {
+        return requireFollowTaskMapper().selectOne(tenantScope(opportunity.getTenantId()).followTaskQuery()
+                .eq("source_type", "opportunity")
+                .eq("source_id", opportunity.getId())
+                .eq("status", "pending"));
+    }
+
+    /**
+     * 关闭商机当前待办，不影响已完成和已关闭的历史记录。
+     */
+    private void closePendingOpportunityFollowTask(FollowTask pendingTask) {
+        if (pendingTask == null) {
+            return;
+        }
+        pendingTask.close(LocalDateTime.now());
+        requireFollowTaskMapper().updateById(pendingTask);
     }
 
     /**
@@ -1263,6 +1315,7 @@ public class SaasConsoleQueryService {
         String status = opportunityStatusForStage(stage);
         opportunity.changeStage(stage, status);
         requireOpportunityMapper().updateById(opportunity);
+        syncOpportunityFollowTask(opportunity);
         writeTenantAuditLog(tenantId, actorUserId, "opportunity.stage_changed",
                 "商机 " + opportunityId + " 阶段更新为 " + stage);
         return opportunityRow(opportunity);
@@ -1284,6 +1337,7 @@ public class SaasConsoleQueryService {
         LocalDateTime nextFollowAt = optionalLocalDateTime(body.get("nextFollowAt"), "下次跟进时间格式无效");
         opportunity.updateBasicInfo(name, amountCent, stage, status, expectedCloseDate, nextFollowAt);
         requireOpportunityMapper().updateById(opportunity);
+        syncOpportunityFollowTask(opportunity);
         writeTenantAuditLog(tenantId, actorUserId, "opportunity.updated",
                 "编辑商机 " + opportunityId + "，阶段=" + stage);
         return opportunityRow(opportunity);

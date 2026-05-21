@@ -67,6 +67,15 @@ public class FollowTask {
     }
 
     /**
+     * 同步自动任务的新截止时间，保持 pending 状态用于今日待办继续追踪。
+     */
+    public void reschedule(LocalDateTime dueAt, LocalDateTime updatedAt) {
+        this.status = "pending";
+        this.dueAt = dueAt;
+        this.updatedAt = updatedAt;
+    }
+
+    /**
      * 关闭无需继续处理的任务，避免它继续出现在今日待办和逾期列表中。
      */
     public void close(LocalDateTime updatedAt) {
