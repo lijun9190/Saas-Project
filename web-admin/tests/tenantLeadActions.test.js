@@ -48,7 +48,9 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
   assert.strictEqual(typeof api.autoAssignTenantLeads, 'function')
   assert.strictEqual(typeof api.fetchTenantLeadAssignmentHistory, 'function')
   assert.strictEqual(typeof api.convertTenantLead, 'function')
+  assert.strictEqual(typeof api.fetchTenantLeadQualitySummary, 'function')
 
+  api.fetchTenantLeadQualitySummary({ tenantId: 99 })
   api.fetchTenantLeadsPage({
     viewScope: 'unassigned',
     followScope: 'overdue',
@@ -63,6 +65,11 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
   api.convertTenantLead(301, { contactName: '张三', tenantId: 99 })
 
   assert.deepStrictEqual(calls, [
+    {
+      method: 'get',
+      url: '/api/tenant/crm/leads/quality-summary',
+      params: {}
+    },
     {
       method: 'get',
       url: '/api/tenant/crm/leads/page',
@@ -129,6 +136,11 @@ test('线索管理页面提供新增、分配和转客户真实操作闭环', ()
   assert(source.includes('lastFollowAt'))
   assert(source.includes('unfollowedDays'))
   assert(source.includes('overdue'))
+  assert(source.includes('fetchTenantLeadQualitySummary'))
+  assert(source.includes('qualitySummary'))
+  assert(source.includes('sourceStats'))
+  assert(source.includes('duplicateNameGroups'))
+  assert(source.includes('重复线索'))
   assert(source.includes('createTenantLead'))
   assert(source.includes('assignTenantLead'))
   assert(source.includes('batchAssignTenantLeads'))

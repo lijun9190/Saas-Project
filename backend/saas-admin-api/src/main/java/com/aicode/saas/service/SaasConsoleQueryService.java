@@ -51,6 +51,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -531,6 +532,22 @@ public class SaasConsoleQueryService {
                 "total", pageResult.getTotal(),
                 "page", pageResult.getCurrent(),
                 "pageSize", pageResult.getSize()
+        );
+    }
+
+    /**
+     * 汇总当前登录用户可见线索质量，来源聚合和重复名称都必须先限定在服务端租户与数据权限范围内。
+     */
+    public Map<String, Object> tenantLeadQualitySummary(Long tenantId, Long currentUserId, String roleCode) {
+        LeadMapper leadMapper = requireLeadMapper();
+        QueryWrapper<Lead> query = tenantLeadQuery(tenantId, null,
+                effectiveCrmOwnerScope(currentUserId, roleCode, null)).orderByDesc("created_at");
+        List<Lead> leads = leadMapper.selectList(query);
+        List<Lead> safeLeads = leads == null ? new ArrayList<>() : leads;
+        return row(
+                "totalCount", safeLeads.size(),
+                "sourceStats", leadSourceStats(safeLeads),
+                "duplicateNameGroups", duplicateLeadNameGroups(safeLeads)
         );
     }
 
@@ -1464,6 +1481,53 @@ public class SaasConsoleQueryService {
                 "unfollowedDays", unfollowedDays,
                 "overdue", overdue
         );
+    }
+
+    /**
+     * 按来源统计线索数量，空来源归入未标注，便于销售主管发现导入或录入质量问题。
+     */
+    private List<Map<String, Object>> leadSourceStats(List<Lead> leads) {
+        Map<String, Integer> sourceCounts = new LinkedHashMap<>();
+        for (Lead lead : leads) {
+            String source = optionalString(lead.getSource());
+            String sourceName = source == null ? "未标注" : source;
+            sourceCounts.put(sourceName, sourceCounts.getOrDefault(sourceName, 0) + 1);
+        }
+        List<Map<String, Object>> stats = new ArrayList<>();
+        sourceCounts.entrySet().stream()
+                .sorted(Comparator.<Map.Entry<String, Integer>>comparingInt(Map.Entry::getValue).reversed()
+                        .thenComparing(Map.Entry::getKey))
+                .forEach(entry -> stats.add(row(
+                        "source", entry.getKey(),
+                        "count", entry.getValue()
+                )));
+        return stats;
+    }
+
+    /**
+     * 按线索名称查找重复分组，只返回同名数量大于 1 的分组，供前端提示销售去重。
+     */
+    private List<Map<String, Object>> duplicateLeadNameGroups(List<Lead> leads) {
+        Map<String, List<Long>> nameToLeadIds = new LinkedHashMap<>();
+        for (Lead lead : leads) {
+            String name = optionalString(lead.getName());
+            if (name == null) {
+                continue;
+            }
+            nameToLeadIds.computeIfAbsent(name, key -> new ArrayList<>()).add(lead.getId());
+        }
+        List<Map<String, Object>> groups = new ArrayList<>();
+        nameToLeadIds.entrySet().stream()
+                .filter(entry -> entry.getValue().size() > 1)
+                .sorted(Comparator.<Map.Entry<String, List<Long>>>comparingInt(entry -> entry.getValue().size())
+                        .reversed()
+                        .thenComparing(Map.Entry::getKey))
+                .forEach(entry -> groups.add(row(
+                        "name", entry.getKey(),
+                        "count", entry.getValue().size(),
+                        "leadIds", entry.getValue()
+                )));
+        return groups;
     }
 
     /**

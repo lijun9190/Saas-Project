@@ -103,6 +103,40 @@
         @click="submitAutoAssignLeads"
       >自动分配</el-button>
     </div>
+    <div class="lead-quality" v-loading="qualityLoading">
+      <div class="quality-section">
+        <div class="quality-title">来源聚合</div>
+        <div v-if="qualitySummary.sourceStats.length" class="quality-tags">
+          <el-tag
+            v-for="item in qualitySummary.sourceStats"
+            :key="item.source"
+            class="quality-tag"
+            type="info"
+            size="small"
+            @click="applySourceFilter(item.source)"
+          >
+            {{ item.source }} {{ item.count }}
+          </el-tag>
+        </div>
+        <span v-else class="quality-empty">暂无来源数据</span>
+      </div>
+      <div class="quality-section">
+        <div class="quality-title">重复线索</div>
+        <div v-if="qualitySummary.duplicateNameGroups.length" class="duplicate-list">
+          <el-alert
+            v-for="item in qualitySummary.duplicateNameGroups"
+            :key="item.name"
+            class="duplicate-alert"
+            type="warning"
+            :closable="false"
+            show-icon
+            @click.native="searchDuplicateLead(item.name)"
+            :title="`${item.name} 出现 ${item.count} 次`"
+          />
+        </div>
+        <span v-else class="quality-empty">暂无重复名称</span>
+      </div>
+    </div>
     <el-table :data="leads" stripe v-loading="loading" @selection-change="handleLeadSelectionChange">
       <el-table-column type="selection" width="48" />
       <el-table-column prop="name" label="线索名称" />
@@ -291,6 +325,7 @@ import {
   createTenantLeadFollowRecord,
   exportTenantLeads,
   fetchTenantLeadAssignmentHistory,
+  fetchTenantLeadQualitySummary,
   fetchTenantLeadFollowRecords,
   fetchTenantLeadsPage,
   fetchTenantMembers
@@ -304,6 +339,11 @@ export default {
       leads: [],
       owners: [],
       selectedLeads: [],
+      qualitySummary: {
+        totalCount: 0,
+        sourceStats: [],
+        duplicateNameGroups: []
+      },
       filters: {
         keyword: '',
         status: '',
@@ -366,6 +406,7 @@ export default {
       exporting: false,
       autoAssigning: false,
       loading: false,
+      qualityLoading: false,
       leadRules: {
         name: [{ required: true, message: '请输入线索名称', trigger: 'blur' }],
         source: [{ required: true, message: '请选择或输入线索来源', trigger: 'change' }]
@@ -379,7 +420,7 @@ export default {
     }
   },
   async created() {
-    await Promise.all([this.loadOwners(), this.loadLeads()])
+    await Promise.all([this.loadOwners(), this.loadLeads(), this.loadLeadQualitySummary()])
   },
   methods: {
     // 按服务端按钮权限摘要控制线索页操作入口，摘要未加载时保留入口以避免首屏闪烁。
@@ -397,6 +438,21 @@ export default {
         this.owners = (response.data.data || []).filter(member => member.userId)
       } catch (error) {
         this.owners = []
+      }
+    },
+    // 读取线索质量摘要，来源聚合和重复名称都由后端按登录态租户与角色边界计算。
+    async loadLeadQualitySummary() {
+      this.qualityLoading = true
+      try {
+        const response = await fetchTenantLeadQualitySummary()
+        const data = response.data.data || {}
+        this.qualitySummary = {
+          totalCount: data.totalCount || 0,
+          sourceStats: data.sourceStats || [],
+          duplicateNameGroups: data.duplicateNameGroups || []
+        }
+      } finally {
+        this.qualityLoading = false
       }
     },
     // 加载当前用户可见线索，关键词、状态、来源和负责人由后端在当前租户范围内组合筛选。
@@ -490,6 +546,7 @@ export default {
         })
         this.$message.success('线索已新增')
         this.leadDialog.visible = false
+        await this.loadLeadQualitySummary()
         await this.searchLeads()
       } finally {
         this.leadDialog.saving = false
@@ -633,6 +690,7 @@ export default {
           customerId: customer.customerId || customer.id,
           customerName: customer.name || this.convertDialog.lead.name
         }
+        await this.loadLeadQualitySummary()
         await this.loadLeads()
       } finally {
         this.convertDialog.saving = false
@@ -730,6 +788,19 @@ export default {
       }
       return labels[type] || type
     },
+    // 点击来源聚合项时直接套用来源筛选，帮助销售定位某个渠道的线索质量。
+    async applySourceFilter(source) {
+      if (source === '未标注') {
+        return
+      }
+      this.filters.source = source
+      await this.searchLeads()
+    },
+    // 点击重复线索提示时使用名称搜索，让销售快速核对并处理同名线索。
+    async searchDuplicateLead(name) {
+      this.filters.keyword = name
+      await this.searchLeads()
+    },
     formatUnfollowedDays(row) {
       if (row.unfollowedDays === null || row.unfollowedDays === undefined) {
         return '-'
@@ -776,6 +847,51 @@ export default {
 
 .created-range-picker {
   width: 260px;
+}
+
+.lead-quality {
+  border: 1px solid #ebeef5;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  margin-bottom: 12px;
+  padding: 12px;
+}
+
+.quality-section {
+  min-width: 0;
+}
+
+.quality-title {
+  color: #606266;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.quality-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.quality-tag {
+  cursor: pointer;
+}
+
+.duplicate-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.duplicate-alert {
+  cursor: pointer;
+}
+
+.quality-empty {
+  color: #909399;
+  font-size: 13px;
 }
 
 .dialog-select {
@@ -879,6 +995,10 @@ export default {
   .follow-scope-select,
   .created-range-picker {
     width: 100%;
+  }
+
+  .lead-quality {
+    grid-template-columns: 1fr;
   }
 
   .pagination {
