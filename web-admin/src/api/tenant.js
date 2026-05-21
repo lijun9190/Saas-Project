@@ -124,6 +124,26 @@ export function deleteTenantCustomer(customerId) {
   return request.delete(`/api/tenant/crm/customers/${customerId}`)
 }
 
+// 查询当前租户销售商机列表，后端会按套餐和数据权限过滤。
+export function fetchTenantOpportunities(params = {}) {
+  return request.get('/api/tenant/crm/opportunities', { params })
+}
+
+// 创建当前租户销售商机，客户、负责人和租户边界由后端校验。
+export function createTenantOpportunity(data) {
+  return request.post('/api/tenant/crm/opportunities', data)
+}
+
+// 推进当前租户销售商机阶段，用于销售漏斗、赢单和输单闭环。
+export function updateTenantOpportunityStage(opportunityId, data) {
+  return request.patch(`/api/tenant/crm/opportunities/${opportunityId}/stage`, data)
+}
+
+// 查询销售工作台摘要，基础版返回漏斗和待办，专业版额外返回团队分析。
+export function fetchTenantSalesWorkbench() {
+  return request.get('/api/tenant/crm/sales-workbench')
+}
+
 // 导出当前租户客户列表，后端会校验当前套餐是否开通导出权益。
 export function exportTenantCustomers() {
   return request.get('/api/tenant/crm/customers/export')

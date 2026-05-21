@@ -11,7 +11,9 @@ const BUTTON_PERMISSION_FALLBACKS = {
   'crm.customer.export': ['customer.export'],
   'crm.contact.manage': ['crm.customer.manage', 'crm.manage'],
   'crm.contact.import': ['crm.customer.manage', 'crm.manage'],
-  'crm.contact.export': ['customer.export']
+  'crm.contact.export': ['customer.export'],
+  'crm.opportunity.create': ['crm.opportunity.manage', 'crm.manage'],
+  'crm.opportunity.stage': ['crm.opportunity.manage', 'crm.manage']
 }
 
 // 根据按钮编码推断服务端按钮权限分组，保持和 /api/tenant/permissions/me 返回结构一致。

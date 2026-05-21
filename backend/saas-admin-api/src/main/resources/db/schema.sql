@@ -116,6 +116,23 @@ CREATE TABLE crm_lead_follow_record (
   INDEX idx_tenant_lead_time (tenant_id, lead_id, followed_at)
 ) COMMENT='CRM线索跟进记录表';
 
+CREATE TABLE crm_opportunity (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '商机ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  customer_id BIGINT NOT NULL COMMENT '客户ID',
+  name VARCHAR(128) NOT NULL COMMENT '商机名称',
+  owner_user_id BIGINT NOT NULL COMMENT '负责人用户ID',
+  amount_cent INT NOT NULL DEFAULT 0 COMMENT '预计成交金额分',
+  stage VARCHAR(32) NOT NULL DEFAULT 'qualified' COMMENT '阶段：qualified需求确认，proposal报价，negotiation谈判，won赢单，lost输单',
+  status VARCHAR(32) NOT NULL DEFAULT 'open' COMMENT '状态：open推进中，won赢单，lost输单',
+  expected_close_date DATE NULL COMMENT '预计成交日期',
+  next_follow_at DATETIME NULL COMMENT '下次跟进时间',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  INDEX idx_tenant_owner_stage (tenant_id, owner_user_id, stage),
+  INDEX idx_tenant_next_follow (tenant_id, next_follow_at)
+) COMMENT='CRM销售商机表';
+
 CREATE TABLE billing_plan (
   code VARCHAR(32) PRIMARY KEY COMMENT '套餐编码',
   name VARCHAR(64) NOT NULL COMMENT '套餐名称',

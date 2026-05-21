@@ -14,8 +14,10 @@ import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
+import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Lead;
+import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
@@ -3608,6 +3610,72 @@ class SaasConsoleQueryServiceTest {
         assertFalse(lastRun.getErrorSummary().toLowerCase().contains("token"));
         assertFalse(lastRun.getErrorSummary().toLowerCase().contains("password"));
         assertFalse(lastRun.getErrorSummary().contains("secret"));
+    }
+
+    /**
+     * 验证专业版销售工作台会聚合商机漏斗、今日跟进、逾期风险和团队业绩。
+     */
+    @Test
+    void shouldBuildProfessionalSalesWorkbenchFromOpportunities() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 88L, "professional", "payment"));
+        when(planMapper.selectById("professional")).thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        when(userAccountMapper.selectById(10L)).thenReturn(new UserAccount(10L, "销售主管", "leader@example.com", "[REDACTED]"));
+        Opportunity proposal = new Opportunity(901L, 88L, 701L, "年度采购", 10L,
+                1200000, "proposal", LocalDate.now().plusDays(10), LocalDateTime.now().minusDays(1));
+        Opportunity won = new Opportunity(902L, 88L, 702L, "续费扩容", 10L,
+                800000, "won", LocalDate.now(), LocalDateTime.now());
+        won.changeStage("won", "won");
+        when(opportunityMapper.selectList(any())).thenReturn(Arrays.asList(proposal, won));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+
+        Map<String, Object> result = service.tenantSalesWorkbench(88L, 10L, "owner");
+
+        assertEquals("professional", result.get("planCode"));
+        assertEquals(true, result.get("professionalAnalytics"));
+        assertEquals(1, result.get("openCount"));
+        assertEquals(1200000L, result.get("openAmountCent"));
+        assertEquals(800000L, result.get("wonAmountCent"));
+        assertEquals(1, result.get("overdueCount"));
+        List<Map<String, Object>> ownerStats = (List<Map<String, Object>>) result.get("ownerStats");
+        assertEquals("销售主管", ownerStats.get(0).get("ownerName"));
+    }
+
+    /**
+     * 验证免费版不能打开销售工作台，商机和漏斗只作为付费 CRM 能力开放。
+     */
+    @Test
+    void shouldRejectSalesWorkbenchForFreePlan() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 88L, "free", "register"));
+        when(planMapper.selectById("free")).thenReturn(new Plan("free", "免费版", 0, 3, 20, false, false));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        IllegalStateException thrown = assertThrows(IllegalStateException.class,
+                () -> service.tenantSalesWorkbench(88L, 10L, "owner"));
+
+        assertEquals("当前套餐未开通销售工作台", thrown.getMessage());
     }
 
     @SuppressWarnings("unchecked")
