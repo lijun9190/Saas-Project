@@ -1070,7 +1070,7 @@ export default {
           content,
           nextFollowAt: nextFollowAt || undefined
         })
-        this.$message.success(nextFollowAt ? '跟进记录已保存，待办已生成' : '跟进记录已保存')
+        this.$message.success(nextFollowAt ? '跟进记录已保存，待办已同步' : '跟进记录已保存')
         this.followDialog.form.content = ''
         this.followDialog.form.nextFollowAt = ''
         await this.loadFollowRecords()

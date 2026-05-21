@@ -102,11 +102,25 @@
           <el-table :data="followTasks" size="small" :empty-text="followTaskEmptyText">
             <el-table-column prop="title" label="任务" min-width="160" />
             <el-table-column prop="ownerName" label="负责人" width="110" />
+            <el-table-column label="来源" width="110">
+              <template slot-scope="scope">
+                <el-tag :type="followTaskSourceTagType(scope.row)" size="mini">
+                  {{ followTaskSourceText(scope.row) }}
+                </el-tag>
+              </template>
+            </el-table-column>
             <el-table-column prop="dueAt" label="截止时间" min-width="160" />
             <el-table-column label="状态" width="90">
               <template slot-scope="scope">
                 <el-tag :type="followTaskTagType(scope.row)" size="mini">
                   {{ followTaskStatusText(scope.row) }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="风险" width="90">
+              <template slot-scope="scope">
+                <el-tag :type="followTaskRiskTagType(scope.row)" size="mini">
+                  {{ followTaskRiskText(scope.row) }}
                 </el-tag>
               </template>
             </el-table-column>
@@ -822,6 +836,39 @@ export default {
         return '已关闭'
       }
       return task.overdue ? '已逾期' : '待跟进'
+    },
+    followTaskSourceText(task) {
+      const labels = {
+        lead: '线索',
+        customer: '客户',
+        opportunity: '商机',
+        manual: '手动'
+      }
+      return labels[task.sourceType] || '其他'
+    },
+    followTaskSourceTagType(task) {
+      const types = {
+        lead: 'primary',
+        customer: 'success',
+        opportunity: 'warning',
+        manual: 'info'
+      }
+      return types[task.sourceType] || 'info'
+    },
+    followTaskRiskText(task) {
+      if (task.status === 'completed') {
+        return '已完成'
+      }
+      if (task.status === 'closed') {
+        return '已关闭'
+      }
+      return task.overdue ? '逾期' : '正常'
+    },
+    followTaskRiskTagType(task) {
+      if (task.status === 'completed' || task.status === 'closed') {
+        return 'info'
+      }
+      return task.overdue ? 'danger' : 'success'
     },
     nextDayFollowTime(value) {
       const base = value ? new Date(value) : new Date()

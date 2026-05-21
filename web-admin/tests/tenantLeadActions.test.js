@@ -228,6 +228,7 @@ test('线索管理页面提供新增、分配和转客户真实操作闭环', ()
   assert(source.includes('openConvertedCustomerContacts'))
   assert(source.includes('openConvertedCustomerOpportunity'))
   assert(source.includes('await this.loadLeads()'))
+  assert(source.includes("nextFollowAt ? '跟进记录已保存，待办已同步'"))
 })
 
 test('转客户后的连续动作可跳转客户联系人和商机创建', () => {
