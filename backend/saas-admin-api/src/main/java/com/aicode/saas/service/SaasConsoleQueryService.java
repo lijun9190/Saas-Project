@@ -1185,6 +1185,7 @@ public class SaasConsoleQueryService {
         addSourceLeadTimelineEvent(events, tenantId, customer);
         addContactTimelineEvents(events, tenantId, customerId);
         addOpportunityTimelineEvents(events, tenantId, customerId);
+        addCustomerFollowTaskTimelineEvents(events, tenantId, customerId);
         events.sort(Comparator.comparing(this::timelineOccurredAtForSort).reversed());
         return events;
     }
@@ -2066,6 +2067,41 @@ public class SaasConsoleQueryService {
                     "商机 " + opportunity.getName() + "，阶段=" + opportunityStageName(opportunity.getStage()),
                     opportunity.getCreatedAt(), opportunity.getId(), "opportunity"));
         }
+    }
+
+    /**
+     * 记录客户来源的已完成跟进任务，先复用现有任务表沉淀客户过程，不引入新的客户跟进记录表。
+     */
+    private void addCustomerFollowTaskTimelineEvents(List<Map<String, Object>> events, Long tenantId, Long customerId) {
+        List<FollowTask> tasks = requireFollowTaskMapper().selectList(tenantScope(tenantId)
+                .followTaskQuery()
+                .eq("source_type", "customer")
+                .eq("source_id", customerId)
+                .eq("status", "completed")
+                .orderByDesc("completed_at"));
+        for (FollowTask task : tasks) {
+            if (!isCompletedCurrentCustomerFollowTask(task, tenantId, customerId)) {
+                continue;
+            }
+            String detail = "完成跟进任务：" + task.getTitle();
+            if (task.getContent() != null && !task.getContent().trim().isEmpty()) {
+                detail += "，结果=" + task.getContent();
+            }
+            events.add(timelineEvent("customer_follow", "客户跟进完成",
+                    detail, task.getCompletedAt(), task.getId(), "follow_task"));
+        }
+    }
+
+    /**
+     * 对 Mapper 返回结果做防御校验，避免异常数据把其他租户、其他客户或未完成任务混入客户时间线。
+     */
+    private boolean isCompletedCurrentCustomerFollowTask(FollowTask task, Long tenantId, Long customerId) {
+        return task != null
+                && tenantId.equals(task.getTenantId())
+                && "customer".equals(task.getSourceType())
+                && customerId.equals(task.getSourceId())
+                && "completed".equals(task.getStatus())
+                && task.getCompletedAt() != null;
     }
 
     /**

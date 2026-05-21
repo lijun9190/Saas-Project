@@ -13,11 +13,13 @@ import com.aicode.saas.module.billing.model.PaymentCallbackRecord;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
+import com.aicode.saas.module.crm.mapper.ContactMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadAssignmentHistoryMapper;
 import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
+import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
@@ -1160,6 +1162,89 @@ class SaasConsoleQueryServiceTest {
         verify(auditLogMapper).insert(auditCaptor.capture());
         assertEquals("follow_task.created", auditCaptor.getValue().getAction());
         assertTrue(auditCaptor.getValue().getDetail().contains("501"));
+    }
+
+    /**
+     * 验证客户时间线会展示当前客户已完成的客户来源跟进任务，并过滤其他来源、其他客户和未完成任务。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldIncludeCompletedCustomerFollowTasksInCustomerTimeline() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ContactMapper contactMapper = mock(ContactMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "未来客户", 20L, null, "陈总"));
+        when(contactMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        LocalDateTime completedAt = LocalDateTime.now().minusHours(2);
+        FollowTask completedCustomerTask = new FollowTask(801L, 88L, 20L, "customer", 501L,
+                "回访未来客户", "已确认下次采购预算", LocalDateTime.now().minusDays(1));
+        completedCustomerTask.complete(completedAt);
+        FollowTask pendingCustomerTask = new FollowTask(802L, 88L, 20L, "customer", 501L,
+                "待完成客户任务", "未完成任务不进入客户过程", LocalDateTime.now().plusDays(1));
+        FollowTask otherCustomerTask = new FollowTask(803L, 88L, 20L, "customer", 502L,
+                "其他客户任务", "不属于当前客户", LocalDateTime.now().minusDays(1));
+        otherCustomerTask.complete(LocalDateTime.now().minusHours(1));
+        FollowTask leadTask = new FollowTask(804L, 88L, 20L, "lead", 501L,
+                "线索任务", "来源类型不属于客户", LocalDateTime.now().minusDays(1));
+        leadTask.complete(LocalDateTime.now().minusHours(1));
+        FollowTask foreignTenantTask = new FollowTask(805L, 99L, 20L, "customer", 501L,
+                "其他租户客户任务", "防御异常 Mapper 返回", LocalDateTime.now().minusDays(1));
+        foreignTenantTask.complete(LocalDateTime.now().minusHours(1));
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                completedCustomerTask, pendingCustomerTask, otherCustomerTask, leadTask, foreignTenantTask
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "contactMapper", contactMapper);
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+
+        List<Map<String, Object>> timeline = service.tenantCustomerTimeline(88L, 501L, 20L, "member");
+
+        Map<String, Object> followEvent = timeline.stream()
+                .filter(event -> "customer_follow".equals(event.get("type")))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("客户时间线缺少客户跟进事件"));
+        assertEquals("客户跟进完成", followEvent.get("title"));
+        assertEquals("完成跟进任务：回访未来客户，结果=已确认下次采购预算", followEvent.get("detail"));
+        assertEquals(completedAt, followEvent.get("occurredAt"));
+        assertEquals(801L, followEvent.get("sourceId"));
+        assertEquals("follow_task", followEvent.get("sourceType"));
+        assertEquals(1L, timeline.stream()
+                .filter(event -> "customer_follow".equals(event.get("type")))
+                .count());
+    }
+
+    /**
+     * 验证普通销售读取他人客户时间线时会先被客户负责人边界拦截，不继续查询跟进任务。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectCustomerTimelineFollowTasksForUnauthorizedOwner() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "未来客户", 21L, null, "陈总"));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> service.tenantCustomerTimeline(88L, 501L, 20L, "member"));
+
+        assertEquals("无权读取该 CRM 数据", exception.getMessage());
+        verify(followTaskMapper, never()).selectList(any(QueryWrapper.class));
     }
 
     /**
