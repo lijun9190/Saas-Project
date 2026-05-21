@@ -342,6 +342,17 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询客户时间线，聚合当前租户客户创建、来源线索、联系人和商机事件。
+     */
+    @GetMapping("/crm/customers/{customerId}/timeline")
+    public ApiResponse<List<Map<String, Object>>> customerTimeline(Authentication authentication,
+                                                                   @PathVariable Long customerId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(queryService.tenantCustomerTimeline(context.getTenantId(), customerId,
+                context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
      * 查询当前租户销售商机列表，商机属于付费 CRM 能力，读取范围仍按当前角色的数据权限控制。
      */
     @GetMapping("/crm/opportunities")

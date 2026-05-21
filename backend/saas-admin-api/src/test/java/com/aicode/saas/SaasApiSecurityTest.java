@@ -3211,6 +3211,52 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证客户时间线聚合当前租户真实客户、来源线索、联系人和商机数据，便于前端后续按统一结构展示客户活动。
+     */
+    @Test
+    void shouldLoadCustomerTimelineWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Customer customer = new Customer(901L, 1L, "真实客户", 1L, 301L, "陈总");
+        when(customerMapper.selectOne(any())).thenReturn(customer);
+        when(leadMapper.selectOne(any())).thenReturn(new Lead(301L, 1L, "官网线索", "官网", 1L));
+        when(contactMapper.selectList(any())).thenReturn(Arrays.asList(
+                new Contact(3011L, 1L, 901L, "陈总", "CEO", "13800000000", "chen@example.com", true)
+        ));
+        when(opportunityMapper.selectList(any())).thenReturn(Arrays.asList(
+                new Opportunity(4011L, 1L, 901L, "年度采购", 1L, 300000,
+                        "qualified", LocalDate.parse("2026-06-30"), LocalDateTime.parse("2026-05-22T09:00:00"))
+        ));
+
+        mockMvc.perform(get("/api/tenant/crm/customers/901/timeline")
+                        .param("tenantId", "999")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[*].type", hasItem("opportunity")))
+                .andExpect(jsonPath("$.data[*].sourceId", hasItem(4011)))
+                .andExpect(jsonPath("$.data[*].type", hasItem("contact")))
+                .andExpect(jsonPath("$.data[*].sourceId", hasItem(3011)))
+                .andExpect(jsonPath("$.data[*].type", hasItem("lead_converted")))
+                .andExpect(jsonPath("$.data[*].sourceId", hasItem(301)))
+                .andExpect(jsonPath("$.data[*].type", hasItem("customer_created")))
+                .andExpect(jsonPath("$.data[*].sourceId", hasItem(901)));
+    }
+
+    /**
+     * 验证普通成员不能读取其他负责人客户时间线，避免通过时间线聚合绕过客户详情的最小数据权限。
+     */
+    @Test
+    void shouldRejectTenantMemberFromReadingOtherOwnerCustomerTimeline() throws Exception {
+        String token = tenantToken("member");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(902L, 1L, "他人客户", 20L, 301L, "李总"));
+
+        mockMvc.perform(get("/api/tenant/crm/customers/902/timeline")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("无权读取该 CRM 数据"));
+    }
+
+    /**
      * 验证联系人列表只按当前登录租户和当前客户读取，前端伪造 tenantId 不能切换范围。
      */
     @Test
