@@ -45,6 +45,14 @@ export function fetchTenantLeadDuplicates() {
   return request.get('/api/tenant/crm/leads/duplicates', { params: {} })
 }
 
+// 合并当前租户可见范围内的重复线索，前端只提交线索编号，租户范围由后端登录态决定。
+export function mergeTenantLeads(data) {
+  return request.post('/api/tenant/crm/leads/merge', {
+    masterLeadId: data.masterLeadId,
+    mergedLeadIds: data.mergedLeadIds
+  })
+}
+
 // 查询当前租户成员线索负载，帮助主管分配前判断团队承接情况。
 export function fetchTenantLeadOwnerLoads() {
   return request.get('/api/tenant/crm/leads/owner-loads', { params: {} })

@@ -275,9 +275,24 @@
                 <strong>{{ group.duplicateKey }}</strong>
                 <span>共 {{ group.count }} 条</span>
               </div>
-              <el-tag type="warning" size="small">重复原因：名称重复</el-tag>
+              <div class="duplicate-merge-actions">
+                <el-tag type="warning" size="small">重复原因：名称重复</el-tag>
+                <el-button
+                  v-if="canUseTenantButton('crm.lead.create')"
+                  type="primary"
+                  size="mini"
+                  :loading="duplicateDialog.merging && duplicateDialog.mergingKey === group.duplicateKey"
+                  :disabled="duplicateDialog.loading || duplicateDialog.merging"
+                  @click="submitMergeDuplicateLeads(group)"
+                >合并所选</el-button>
+              </div>
             </div>
             <el-table :data="group.leads" size="small" border>
+              <el-table-column label="主线索" width="90" align="center">
+                <template slot-scope="scope">
+                  <el-radio v-model="group.masterLeadId" :label="scope.row.id">&nbsp;</el-radio>
+                </template>
+              </el-table-column>
               <el-table-column prop="id" label="线索编号" width="90" />
               <el-table-column prop="name" label="线索名称" min-width="130" />
               <el-table-column prop="source" label="来源" min-width="110" />
@@ -442,7 +457,8 @@ import {
   fetchTenantLeadOwnerLoads,
   fetchTenantLeadsPage,
   fetchTenantMembers,
-  importTenantLeads
+  importTenantLeads,
+  mergeTenantLeads
 } from '../api/tenant'
 import buttonPermissionHelper from '../utils/buttonPermissions'
 
@@ -494,6 +510,8 @@ export default {
       duplicateDialog: {
         visible: false,
         loading: false,
+        merging: false,
+        mergingKey: '',
         error: '',
         supportedTypes: [],
         groups: []
@@ -722,13 +740,77 @@ export default {
         const response = await fetchTenantLeadDuplicates()
         const data = response.data.data || {}
         this.duplicateDialog.supportedTypes = data.supportedTypes || []
-        this.duplicateDialog.groups = data.duplicateGroups || []
+        this.duplicateDialog.groups = this.normalizeDuplicateGroups(data.duplicateGroups || [])
       } catch (error) {
         this.duplicateDialog.supportedTypes = []
         this.duplicateDialog.groups = []
         this.duplicateDialog.error = '疑似重复线索加载失败，请稍后重试'
       } finally {
         this.duplicateDialog.loading = false
+      }
+    },
+    // 为每个重复分组补默认主线索，默认保留组内第一条线索，减少主管确认成本。
+    normalizeDuplicateGroups(groups) {
+      return groups.map(group => {
+        const leads = group.leads || []
+        return {
+          ...group,
+          leads,
+          masterLeadId: leads.length ? leads[0].id : ''
+        }
+      })
+    },
+    // 合并前二次确认，前端只提交线索编号，租户、负责人和审计均由后端控制。
+    async submitMergeDuplicateLeads(group) {
+      if (!group || !group.masterLeadId) {
+        this.$message.warning('请选择保留的主线索')
+        return
+      }
+      const mergedLeadIds = (group.leads || [])
+        .filter(lead => lead.id !== group.masterLeadId)
+        .map(lead => lead.id)
+      if (!mergedLeadIds.length) {
+        this.$message.warning('至少需要选择一条被合并线索')
+        return
+      }
+      try {
+        await this.$confirm(
+          `当前仅支持按名称维度合并，系统会保留主线索 ${group.masterLeadId}，迁移跟进记录并移除 ${mergedLeadIds.length} 条被合并线索。`,
+          '确认合并重复线索',
+          {
+            type: 'warning',
+            confirmButtonText: '确认合并',
+            cancelButtonText: '取消'
+          }
+        )
+      } catch (error) {
+        return
+      }
+      this.duplicateDialog.merging = true
+      this.duplicateDialog.mergingKey = group.duplicateKey
+      try {
+        const response = await mergeTenantLeads({
+          masterLeadId: group.masterLeadId,
+          mergedLeadIds
+        })
+        const data = response.data.data || {}
+        this.$message.success(`已合并 ${data.mergedCount || mergedLeadIds.length} 条重复线索`)
+        this.duplicateDialog.error = ''
+        await Promise.all([
+          this.loadLeadDuplicates(),
+          this.loadLeadQualitySummary(),
+          this.loadLeads(),
+          this.loadOwnerLoads()
+        ])
+      } catch (error) {
+        const message = error && error.response && error.response.data && error.response.data.message
+          ? error.response.data.message
+          : '重复线索合并失败，请稍后重试'
+        this.duplicateDialog.error = message
+        this.$message.error(message)
+      } finally {
+        this.duplicateDialog.merging = false
+        this.duplicateDialog.mergingKey = ''
       }
     },
     // 打开新增线索弹窗时重置表单，线索归属只由后端登录态决定。
@@ -1215,6 +1297,12 @@ export default {
   display: flex;
   justify-content: space-between;
   margin-bottom: 10px;
+}
+
+.duplicate-merge-actions {
+  align-items: center;
+  display: flex;
+  gap: 10px;
 }
 
 .duplicate-group__header strong {

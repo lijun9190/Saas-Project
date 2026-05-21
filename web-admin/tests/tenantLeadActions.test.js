@@ -51,10 +51,12 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
   assert.strictEqual(typeof api.convertTenantLead, 'function')
   assert.strictEqual(typeof api.fetchTenantLeadQualitySummary, 'function')
   assert.strictEqual(typeof api.fetchTenantLeadDuplicates, 'function')
+  assert.strictEqual(typeof api.mergeTenantLeads, 'function')
   assert.strictEqual(typeof api.importTenantLeads, 'function')
 
   api.fetchTenantLeadQualitySummary({ tenantId: 99 })
   api.fetchTenantLeadDuplicates({ tenantId: 99, ownerUserId: 88 })
+  api.mergeTenantLeads({ masterLeadId: 301, mergedLeadIds: [302], tenantId: 99 })
   api.fetchTenantLeadsPage({
     viewScope: 'unassigned',
     followScope: 'overdue',
@@ -80,6 +82,14 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
       method: 'get',
       url: '/api/tenant/crm/leads/duplicates',
       params: {}
+    },
+    {
+      method: 'post',
+      url: '/api/tenant/crm/leads/merge',
+      data: {
+        masterLeadId: 301,
+        mergedLeadIds: [302]
+      }
     },
     {
       method: 'get',
@@ -165,6 +175,11 @@ test('线索管理页面提供新增、分配和转客户真实操作闭环', ()
   assert(source.includes('qualitySummary'))
   assert(source.includes('duplicateDialog.visible'))
   assert(source.includes('duplicateDialog.groups'))
+  assert(source.includes('duplicateDialog.merging'))
+  assert(source.includes('masterLeadId'))
+  assert(source.includes('mergeTenantLeads'))
+  assert(source.includes('submitMergeDuplicateLeads'))
+  assert(source.includes('当前仅支持按名称维度合并'))
   assert(source.includes('loadLeadDuplicates'))
   assert(source.includes('openDuplicateDialog'))
   assert(source.includes('重复原因'))
