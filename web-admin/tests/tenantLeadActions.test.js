@@ -50,8 +50,11 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
   assert.strictEqual(typeof api.fetchTenantLeadAssignmentHistory, 'function')
   assert.strictEqual(typeof api.convertTenantLead, 'function')
   assert.strictEqual(typeof api.fetchTenantLeadQualitySummary, 'function')
+  assert.strictEqual(typeof api.fetchTenantLeadDuplicates, 'function')
+  assert.strictEqual(typeof api.importTenantLeads, 'function')
 
   api.fetchTenantLeadQualitySummary({ tenantId: 99 })
+  api.fetchTenantLeadDuplicates({ tenantId: 99, ownerUserId: 88 })
   api.fetchTenantLeadsPage({
     viewScope: 'unassigned',
     followScope: 'overdue',
@@ -65,11 +68,17 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
   api.fetchTenantLeadOwnerLoads({ tenantId: 99 })
   api.fetchTenantLeadAssignmentHistory(301)
   api.convertTenantLead(301, { contactName: '张三', tenantId: 99 })
+  api.importTenantLeads('name,source\n重复线索,官网表单')
 
   assert.deepStrictEqual(calls, [
     {
       method: 'get',
       url: '/api/tenant/crm/leads/quality-summary',
+      params: {}
+    },
+    {
+      method: 'get',
+      url: '/api/tenant/crm/leads/duplicates',
       params: {}
     },
     {
@@ -128,6 +137,13 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
       data: {
         contactName: '张三'
       }
+    },
+    {
+      method: 'post',
+      url: '/api/tenant/crm/leads/import',
+      data: {
+        content: 'name,source\n重复线索,官网表单'
+      }
     }
   ])
 })
@@ -144,7 +160,24 @@ test('线索管理页面提供新增、分配和转客户真实操作闭环', ()
   assert(source.includes('unfollowedDays'))
   assert(source.includes('overdue'))
   assert(source.includes('fetchTenantLeadQualitySummary'))
+  assert(source.includes('fetchTenantLeadDuplicates'))
+  assert(source.includes('importTenantLeads'))
   assert(source.includes('qualitySummary'))
+  assert(source.includes('duplicateDialog.visible'))
+  assert(source.includes('duplicateDialog.groups'))
+  assert(source.includes('loadLeadDuplicates'))
+  assert(source.includes('openDuplicateDialog'))
+  assert(source.includes('重复原因'))
+  assert(source.includes('当前仅支持按线索名称识别重复'))
+  assert(source.includes('导入清洗摘要'))
+  assert(source.includes('importDialog.visible'))
+  assert(source.includes('importDialog.summary'))
+  assert(source.includes('submitImportLeads'))
+  assert(source.includes('createdCount'))
+  assert(source.includes('duplicateNameCount'))
+  assert(source.includes('skippedCount'))
+  assert(source.includes('errorCount'))
+  assert(source.includes('duplicateGroups'))
   assert(source.includes('sourceStats'))
   assert(source.includes('duplicateNameGroups'))
   assert(source.includes('重复线索'))

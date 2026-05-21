@@ -57,6 +57,7 @@
         </el-select>
         <el-button type="primary" icon="el-icon-search" @click="searchLeads">搜索</el-button>
         <el-button v-if="canUseTenantButton('crm.customer.export')" :loading="exporting" @click="exportLeads">导出线索</el-button>
+        <el-button v-if="canUseTenantButton('crm.lead.create')" :loading="importDialog.importing" @click="openImportDialog">导入线索</el-button>
         <el-button v-if="canUseTenantButton('crm.lead.create')" type="primary" @click="openCreateDialog">新增线索</el-button>
       </div>
     </div>
@@ -121,7 +122,10 @@
         <span v-else class="quality-empty">暂无来源数据</span>
       </div>
       <div class="quality-section">
-        <div class="quality-title">重复线索</div>
+        <div class="quality-title">
+          <span>重复线索</span>
+          <el-button type="text" :loading="duplicateDialog.loading" @click="openDuplicateDialog">查看疑似重复</el-button>
+        </div>
         <div v-if="qualitySummary.duplicateNameGroups.length" class="duplicate-list">
           <el-alert
             v-for="item in qualitySummary.duplicateNameGroups"
@@ -205,6 +209,93 @@
       <span slot="footer">
         <el-button @click="leadDialog.visible = false">取消</el-button>
         <el-button type="primary" :loading="leadDialog.saving" @click="saveLead">保存</el-button>
+      </span>
+    </el-dialog>
+    <el-dialog title="导入线索" :visible.sync="importDialog.visible" width="560px">
+      <el-alert
+        class="import-tip"
+        type="info"
+        :closable="false"
+        show-icon
+        title="CSV 表头支持 name,source 或 线索名称,来源；租户和负责人由后端登录态决定。"
+      />
+      <el-input
+        v-model="importDialog.content"
+        class="import-textarea"
+        type="textarea"
+        :rows="8"
+        placeholder="name,source&#10;上海样例客户,官网表单"
+      />
+      <div v-if="importDialog.summary" class="import-summary">
+        <div class="import-summary__title">导入清洗摘要</div>
+        <div class="import-summary__stats">
+          <div><span>新增</span><strong>{{ importDialog.summary.createdCount }}</strong></div>
+          <div><span>疑似重复</span><strong>{{ importDialog.summary.duplicateNameCount }}</strong></div>
+          <div><span>跳过</span><strong>{{ importDialog.summary.skippedCount }}</strong></div>
+          <div><span>错误</span><strong>{{ importDialog.summary.errorCount }}</strong></div>
+        </div>
+        <div v-if="importDialog.summary.duplicateGroups.length" class="import-duplicates">
+          <div
+            v-for="group in importDialog.summary.duplicateGroups"
+            :key="group.duplicateKey"
+            class="import-duplicate-item"
+          >
+            <span>{{ group.duplicateKey }}</span>
+            <small>历史 {{ group.existingCount }} 条，本批 {{ group.importedCount }} 条</small>
+          </div>
+        </div>
+      </div>
+      <span slot="footer">
+        <el-button @click="importDialog.visible = false">关闭</el-button>
+        <el-button type="primary" :loading="importDialog.importing" @click="submitImportLeads">开始导入</el-button>
+      </span>
+    </el-dialog>
+    <el-dialog title="疑似重复线索" :visible.sync="duplicateDialog.visible" width="860px" custom-class="duplicate-dialog">
+      <el-alert
+        class="duplicate-tip"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="当前仅支持按线索名称识别重复，不展示手机号/邮箱维度。"
+      />
+      <div v-loading="duplicateDialog.loading">
+        <el-alert
+          v-if="duplicateDialog.error"
+          class="duplicate-tip"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="duplicateDialog.error"
+        />
+        <el-empty v-else-if="!duplicateDialog.groups.length" description="暂无疑似重复线索" />
+        <div v-else class="duplicate-groups">
+          <div v-for="group in duplicateDialog.groups" :key="group.duplicateKey" class="duplicate-group">
+            <div class="duplicate-group__header">
+              <div>
+                <strong>{{ group.duplicateKey }}</strong>
+                <span>共 {{ group.count }} 条</span>
+              </div>
+              <el-tag type="warning" size="small">重复原因：名称重复</el-tag>
+            </div>
+            <el-table :data="group.leads" size="small" border>
+              <el-table-column prop="id" label="线索编号" width="90" />
+              <el-table-column prop="name" label="线索名称" min-width="130" />
+              <el-table-column prop="source" label="来源" min-width="110" />
+              <el-table-column prop="ownerUserId" label="负责人" width="90" />
+              <el-table-column prop="status" label="状态" width="90" />
+              <el-table-column prop="lastFollowAt" label="最近跟进" min-width="150">
+                <template slot-scope="scope">{{ scope.row.lastFollowAt || '未跟进' }}</template>
+              </el-table-column>
+              <el-table-column prop="unfollowedDays" label="未跟进天数" width="120">
+                <template slot-scope="scope">{{ formatUnfollowedDays(scope.row) }}</template>
+              </el-table-column>
+            </el-table>
+          </div>
+        </div>
+      </div>
+      <span slot="footer">
+        <el-button @click="duplicateDialog.visible = false">关闭</el-button>
+        <el-button type="primary" :loading="duplicateDialog.loading" @click="loadLeadDuplicates">刷新</el-button>
       </span>
     </el-dialog>
     <el-dialog
@@ -345,11 +436,13 @@ import {
   createTenantLeadFollowRecord,
   exportTenantLeads,
   fetchTenantLeadAssignmentHistory,
+  fetchTenantLeadDuplicates,
   fetchTenantLeadQualitySummary,
   fetchTenantLeadFollowRecords,
   fetchTenantLeadOwnerLoads,
   fetchTenantLeadsPage,
-  fetchTenantMembers
+  fetchTenantMembers,
+  importTenantLeads
 } from '../api/tenant'
 import buttonPermissionHelper from '../utils/buttonPermissions'
 
@@ -391,6 +484,19 @@ export default {
           name: '',
           source: '手动录入'
         }
+      },
+      importDialog: {
+        visible: false,
+        importing: false,
+        content: '',
+        summary: null
+      },
+      duplicateDialog: {
+        visible: false,
+        loading: false,
+        error: '',
+        supportedTypes: [],
+        groups: []
       },
       assignDialog: {
         visible: false,
@@ -563,6 +669,67 @@ export default {
     // 记录当前页勾选的线索，批量分配时只提交服务端可见的线索编号。
     handleLeadSelectionChange(selection) {
       this.selectedLeads = selection
+    },
+    // 打开导入弹窗时保留上次摘要，方便主管连续导入后对比清洗结果。
+    openImportDialog() {
+      this.importDialog.visible = true
+      if (!this.importDialog.content) {
+        this.importDialog.content = 'name,source\n'
+      }
+    },
+    // 提交线索 CSV 时只传内容，导入后的租户、负责人、重复统计全部以后端结果为准。
+    async submitImportLeads() {
+      const content = this.importDialog.content.trim()
+      if (!content) {
+        this.$message.warning('请输入线索 CSV 内容')
+        return
+      }
+      this.importDialog.importing = true
+      try {
+        const response = await importTenantLeads(content)
+        const data = response.data.data || {}
+        this.importDialog.summary = this.normalizeImportSummary(data.summary)
+        this.$message.success(`已导入 ${data.count || this.importDialog.summary.createdCount} 条线索`)
+        await this.loadLeadQualitySummary()
+        await this.loadOwnerLoads()
+        await this.searchLeads()
+      } catch (error) {
+        this.$message.error('线索导入失败，请检查 CSV 内容')
+      } finally {
+        this.importDialog.importing = false
+      }
+    },
+    // 统一导入摘要默认值，避免旧后端或空响应导致页面字段访问报错。
+    normalizeImportSummary(summary = {}) {
+      return {
+        createdCount: summary.createdCount || 0,
+        duplicateNameCount: summary.duplicateNameCount || 0,
+        skippedCount: summary.skippedCount || 0,
+        errorCount: summary.errorCount || 0,
+        duplicateGroups: summary.duplicateGroups || []
+      }
+    },
+    // 打开重复线索弹窗时立即读取后端检测结果，前端不拼装租户或负责人条件。
+    async openDuplicateDialog() {
+      this.duplicateDialog.visible = true
+      await this.loadLeadDuplicates()
+    },
+    // 读取疑似重复线索详情，后端会按当前登录态收敛普通销售和主管的可见范围。
+    async loadLeadDuplicates() {
+      this.duplicateDialog.loading = true
+      try {
+        this.duplicateDialog.error = ''
+        const response = await fetchTenantLeadDuplicates()
+        const data = response.data.data || {}
+        this.duplicateDialog.supportedTypes = data.supportedTypes || []
+        this.duplicateDialog.groups = data.duplicateGroups || []
+      } catch (error) {
+        this.duplicateDialog.supportedTypes = []
+        this.duplicateDialog.groups = []
+        this.duplicateDialog.error = '疑似重复线索加载失败，请稍后重试'
+      } finally {
+        this.duplicateDialog.loading = false
+      }
     },
     // 打开新增线索弹窗时重置表单，线索归属只由后端登录态决定。
     openCreateDialog() {
@@ -914,9 +1081,12 @@ export default {
 }
 
 .quality-title {
+  align-items: center;
   color: #606266;
+  display: flex;
   font-size: 13px;
   font-weight: 600;
+  justify-content: space-between;
   margin-bottom: 8px;
 }
 
@@ -968,6 +1138,93 @@ export default {
 
 .dialog-select {
   width: 100%;
+}
+
+.import-tip,
+.duplicate-tip {
+  margin-bottom: 12px;
+}
+
+.import-textarea {
+  margin-bottom: 12px;
+}
+
+.import-summary {
+  border: 1px solid #ebeef5;
+  padding: 12px;
+}
+
+.import-summary__title {
+  color: #303133;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+
+.import-summary__stats {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.import-summary__stats div {
+  background: #f5f7fa;
+  padding: 8px;
+}
+
+.import-summary__stats span,
+.import-duplicate-item small {
+  color: #909399;
+  display: block;
+  font-size: 12px;
+}
+
+.import-summary__stats strong {
+  color: #303133;
+  display: block;
+  font-size: 18px;
+  margin-top: 4px;
+}
+
+.import-duplicates {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.import-duplicate-item {
+  align-items: center;
+  border-top: 1px solid #ebeef5;
+  display: flex;
+  justify-content: space-between;
+  padding-top: 8px;
+}
+
+.duplicate-groups {
+  display: grid;
+  gap: 16px;
+}
+
+.duplicate-group {
+  border: 1px solid #ebeef5;
+  padding: 12px;
+}
+
+.duplicate-group__header {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.duplicate-group__header strong {
+  color: #303133;
+  margin-right: 8px;
+}
+
+.duplicate-group__header span {
+  color: #909399;
+  font-size: 13px;
 }
 
 .assignment-history {
@@ -1075,6 +1332,17 @@ export default {
 
   .lead-quality {
     grid-template-columns: 1fr;
+  }
+
+  .import-summary__stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .duplicate-group__header,
+  .import-duplicate-item {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
   }
 
   .pagination {

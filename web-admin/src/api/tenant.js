@@ -40,6 +40,11 @@ export function fetchTenantLeadQualitySummary() {
   return request.get('/api/tenant/crm/leads/quality-summary', { params: {} })
 }
 
+// 查询当前租户可见范围内的疑似重复线索，重复范围只由后端登录态和角色权限决定。
+export function fetchTenantLeadDuplicates() {
+  return request.get('/api/tenant/crm/leads/duplicates', { params: {} })
+}
+
 // 查询当前租户成员线索负载，帮助主管分配前判断团队承接情况。
 export function fetchTenantLeadOwnerLoads() {
   return request.get('/api/tenant/crm/leads/owner-loads', { params: {} })
@@ -90,6 +95,13 @@ export function convertTenantLead(leadId, data) {
 // 导出当前租户线索列表，后端会校验当前套餐是否开通导出权益。
 export function exportTenantLeads() {
   return request.get('/api/tenant/crm/leads/export')
+}
+
+// 导入当前租户线索 CSV，前端只提交文件内容，租户、负责人和清洗摘要由后端生成。
+export function importTenantLeads(content) {
+  return request.post('/api/tenant/crm/leads/import', {
+    content
+  })
 }
 
 // 查询当前租户内指定线索的跟进记录，后端会先校验线索归属。
