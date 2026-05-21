@@ -935,6 +935,7 @@ public class SaasConsoleQueryService {
         lead.markConverted(customer.getId());
         leadMapper.updateById(lead);
         closeConvertedLeadPendingTasks(tenantId, actorUserId, leadId);
+        createConvertedCustomerFollowTaskIfNeeded(tenantId, actorUserId, lead, customer, body);
         Map<String, Object> data = customerRow(customer);
         data.put("customerId", customer.getId());
         data.put("status", lead.getStatus());
@@ -964,6 +965,26 @@ public class SaasConsoleQueryService {
             writeTenantAuditLog(tenantId, actorUserId, "follow_task.closed",
                     "线索 " + leadId + " 转客户后关闭未完成跟进任务 " + closedCount + " 条，触发来源=lead.converted");
         }
+    }
+
+    /**
+     * 线索转客户请求显式设置下次跟进时间时，在新客户上创建承接任务，避免关闭线索任务后销售动作断档。
+     */
+    private void createConvertedCustomerFollowTaskIfNeeded(Long tenantId, Long actorUserId,
+                                                           Lead lead, Customer customer, Map<String, Object> body) {
+        LocalDateTime nextFollowAt = optionalLocalDateTime(body.get("nextFollowAt"), "下次跟进时间格式无效");
+        if (nextFollowAt == null || customer.getId() == null) {
+            return;
+        }
+        Long ownerUserId = lead.getOwnerUserId() == null ? actorUserId : lead.getOwnerUserId();
+        if (ownerUserId == null) {
+            return;
+        }
+        FollowTask task = new FollowTask(null, tenantId, ownerUserId, "customer", customer.getId(),
+                "跟进客户：" + customer.getName(), "线索转客户后自动创建客户后续跟进任务", nextFollowAt);
+        requireFollowTaskMapper().insert(task);
+        writeTenantAuditLog(tenantId, actorUserId, "follow_task.created",
+                "线索 " + lead.getId() + " 转客户 " + customer.getId() + " 后创建客户跟进任务，触发来源=lead.converted");
     }
 
     /**

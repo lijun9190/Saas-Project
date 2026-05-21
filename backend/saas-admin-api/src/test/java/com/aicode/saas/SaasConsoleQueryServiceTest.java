@@ -1110,6 +1110,59 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证线索转客户时可按服务端生成的客户编号创建后续客户任务，避免关闭线索任务后流程断档。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCreateCustomerFollowTaskAfterConvertingLeadWhenNextFollowAtProvided() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        Lead lead = new Lead(301L, 88L, "未来科技", "官网", 20L);
+        when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(lead);
+        doAnswer(invocation -> {
+            Customer customer = invocation.getArgument(0);
+            ReflectionTestUtils.setField(customer, "id", 501L);
+            return 1;
+        }).when(customerMapper).insert(any(Customer.class));
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider, leadMapperProvider,
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+        LocalDateTime nextFollowAt = LocalDateTime.now().plusDays(2);
+
+        service.convertTenantLead(88L, 10L, 301L, map(
+                "tenantId", 999L,
+                "ownerUserId", 999L,
+                "sourceType", "manual",
+                "sourceId", 999L,
+                "nextFollowAt", nextFollowAt.toString()
+        ));
+
+        ArgumentCaptor<FollowTask> taskCaptor = ArgumentCaptor.forClass(FollowTask.class);
+        verify(followTaskMapper).insert(taskCaptor.capture());
+        FollowTask task = taskCaptor.getValue();
+        assertEquals(88L, task.getTenantId());
+        assertEquals(20L, task.getOwnerUserId());
+        assertEquals("customer", task.getSourceType());
+        assertEquals(501L, task.getSourceId());
+        assertEquals(nextFollowAt, task.getDueAt());
+        ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditCaptor.capture());
+        assertEquals("follow_task.created", auditCaptor.getValue().getAction());
+        assertTrue(auditCaptor.getValue().getDetail().contains("501"));
+    }
+
+    /**
      * 验证当前租户摘要在 Mapper 可用时从真实业务表聚合，避免工作台继续展示固定演示数据。
      */
     @Test
