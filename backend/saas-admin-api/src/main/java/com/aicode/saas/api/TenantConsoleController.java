@@ -191,6 +191,16 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询当前租户线索成员负载，供主管分配线索前判断团队承接情况。
+     */
+    @GetMapping("/crm/leads/owner-loads")
+    public ApiResponse<Map<String, Object>> leadOwnerLoads(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.assignment.manage");
+        return ApiResponse.success(queryService.tenantLeadOwnerLoads(context.getTenantId()));
+    }
+
+    /**
      * 导出当前租户线索列表，复用导出权限和套餐导出权益，不接收前端 tenantId。
      */
     @GetMapping("/crm/leads/export")

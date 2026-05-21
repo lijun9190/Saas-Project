@@ -10,8 +10,10 @@
 ## 演示账号
 
 ```text
-租户后台账号：tenant-admin@example.com / 12345678
-平台后台账号：platform-admin@example.com / 12345678
+免费版租户账号：tenant-free@example.com / Demo@123456
+基础版租户账号：tenant-basic@example.com / Demo@123456
+专业版租户账号：tenant-pro@example.com / Demo@123456
+平台后台账号：platform-admin@example.com / Demo@123456
 ```
 
 租户账号登录后进入 `/tenant/dashboard`，平台账号登录后进入 `/platform/dashboard`。

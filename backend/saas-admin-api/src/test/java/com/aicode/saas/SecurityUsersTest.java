@@ -496,25 +496,22 @@ class SecurityUsersTest {
     }
 
     /**
-     * 验证真实用户表查询异常时回落演示账号，避免数据库初始化不完整时登录接口直接 500。
+     * 验证真实用户表查询异常时不再回落内存账号，登录身份必须来自数据库。
      */
     @Test
     @SuppressWarnings("unchecked")
-    void shouldFallbackToDemoUserWhenPersistedUserLookupFails() {
+    void shouldRejectLoginWhenPersistedUserLookupFails() {
         PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
         UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
         ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
         when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
         when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenThrow(new RuntimeException("sys_user missing"));
         SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, emptyProvider(), emptyProvider());
-        securityUsers.init();
 
-        SecurityUserRecord record = assertDoesNotThrow(() -> securityUsers.login("tenant-admin@example.com", "12345678"));
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> securityUsers.login("tenant-admin@example.com", "12345678"));
 
-        assertEquals(1L, record.getUserId());
-        assertEquals(1L, record.getTenantId());
-        assertEquals("tenant", record.getUserType());
-        assertEquals("owner", record.getRoleCode());
+        assertEquals("账号或密码错误", exception.getMessage());
     }
 
     /**

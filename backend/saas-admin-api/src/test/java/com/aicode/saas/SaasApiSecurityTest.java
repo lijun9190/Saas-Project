@@ -44,6 +44,7 @@ import com.aicode.saas.service.SaasMvpService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -160,6 +161,18 @@ class SaasApiSecurityTest {
     private RoleMapper roleMapper;
 
     /**
+     * 为无真实数据源的 MockMvc 测试准备数据库账号，认证链路不再依赖内存兜底用户。
+     */
+    @BeforeEach
+    void stubDefaultDatabaseLoginUsers() {
+        BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccount tenantAdmin = new UserAccount(1L, "租户管理员", "tenant-admin@example.com",
+                passwordEncoder.encode("12345678"));
+        when(userAccountMapper.selectOne(any())).thenReturn(tenantAdmin);
+        when(tenantMemberMapper.selectOne(any())).thenReturn(new TenantMember(1L, 1L, 1L, "owner"));
+    }
+
+    /**
      * 验证登录成功后返回 JWT，前端可用该凭证访问受保护接口。
      */
     @Test
@@ -234,19 +247,18 @@ class SaasApiSecurityTest {
     }
 
     /**
-     * 验证真实用户表查询异常时登录接口仍可回落演示账号，避免数据库初始化不完整导致 500。
+     * 验证真实用户表查询异常时不会回落内存演示账号，登录只允许来自数据库。
      */
     @Test
-    void shouldReturnTokenForDemoUserWhenPersistedUserLookupFails() throws Exception {
+    void shouldRejectDemoUserWhenPersistedUserLookupFails() throws Exception {
         when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenThrow(new RuntimeException("sys_user missing"));
 
         mockMvc.perform(post("/api/auth/login")
                         .contentType("application/json")
                         .content("{\"email\":\"tenant-admin@example.com\",\"password\":\"12345678\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(0))
-                .andExpect(jsonPath("$.data.token", not(blankOrNullString())))
-                .andExpect(jsonPath("$.data.tenantId").value(1));
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("账号或密码错误"));
     }
 
     /**
@@ -314,6 +326,7 @@ class SaasApiSecurityTest {
      */
     @Test
     void shouldRegisterTenantOwnerAndReturnToken() throws Exception {
+        when(userAccountMapper.selectOne(any())).thenReturn(null);
         doAnswer(invocation -> {
             UserAccount account = invocation.getArgument(0);
             ReflectionTestUtils.setField(account, "id", 100L);
@@ -2077,6 +2090,7 @@ class SaasApiSecurityTest {
         stubMemberCapacity(1L, 3, 2L);
         when(userAccountMapper.selectOne(any())).thenReturn(new UserAccount(20L, "新成员",
                 "new-member@example.com", "[REDACTED]"));
+        when(tenantMemberMapper.selectOne(any())).thenReturn(null);
         doAnswer(invocation -> {
             TenantMember member = invocation.getArgument(0);
             ReflectionTestUtils.setField(member, "id", 701L);
@@ -2108,6 +2122,7 @@ class SaasApiSecurityTest {
         stubMemberCapacity(1L, 3, 2L);
         when(userAccountMapper.selectOne(any())).thenReturn(new UserAccount(20L, "新成员",
                 "new-member@example.com", "[REDACTED]"));
+        when(tenantMemberMapper.selectOne(any())).thenReturn(null);
         doAnswer(invocation -> {
             TenantMember member = invocation.getArgument(0);
             ReflectionTestUtils.setField(member, "id", 701L);
@@ -2673,6 +2688,38 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.content").value("已电话沟通"));
 
         verify(leadFollowRecordMapper).insert(any(LeadFollowRecord.class));
+    }
+
+    /**
+     * 验证线索跟进填写下次跟进时间后会自动生成真实跟进任务，销售工作台可从数据库待办读取该计划。
+     */
+    @Test
+    void shouldCreateLeadFollowTaskFromNextFollowAt() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(leadMapper.selectOne(any())).thenReturn(new Lead(301L, 1L, "真实线索", "官网表单", 1L));
+        doAnswer(invocation -> {
+            LeadFollowRecord record = invocation.getArgument(0);
+            ReflectionTestUtils.setField(record, "id", 702L);
+            return 1;
+        }).when(leadFollowRecordMapper).insert(any(LeadFollowRecord.class));
+
+        mockMvc.perform(post("/api/tenant/crm/leads/301/follow-records")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"followType\":\"phone\",\"content\":\"客户要求下周再联系\",\"nextFollowAt\":\"2026-05-24T10:30:00\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
+
+        org.mockito.ArgumentCaptor<FollowTask> taskCaptor = org.mockito.ArgumentCaptor.forClass(FollowTask.class);
+        verify(followTaskMapper).insert(taskCaptor.capture());
+        FollowTask task = taskCaptor.getValue();
+        Assertions.assertEquals(1L, task.getTenantId());
+        Assertions.assertEquals(1L, task.getOwnerUserId());
+        Assertions.assertEquals("lead", task.getSourceType());
+        Assertions.assertEquals(301L, task.getSourceId());
+        Assertions.assertEquals("跟进线索：真实线索", task.getTitle());
+        Assertions.assertEquals(LocalDateTime.of(2026, 5, 24, 10, 30), task.getDueAt());
+        Assertions.assertEquals("pending", task.getStatus());
     }
 
     /**
@@ -4662,13 +4709,12 @@ class SaasApiSecurityTest {
     }
 
     private String login(String email) throws Exception {
-        return mockMvc.perform(post("/api/auth/login")
-                        .contentType("application/json")
-                        .content("{\"email\":\"" + email + "\",\"password\":\"12345678\"}"))
-                .andReturn()
-                .getResponse()
-                .getContentAsString()
-                .replaceAll(".*\"token\":\"([^\"]+)\".*", "$1");
+        boolean platform = email.startsWith("platform-");
+        Long userId = platform ? 2L : 1L;
+        Long tenantId = platform ? null : 1L;
+        String userType = platform ? "platform" : "tenant";
+        String roleCode = platform ? "platform_admin" : "owner";
+        return jwtTokenService.createToken(new LoginUser(userId, tenantId, email, userType, roleCode));
     }
 
     /**

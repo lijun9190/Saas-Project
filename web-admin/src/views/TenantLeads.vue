@@ -136,6 +136,17 @@
         </div>
         <span v-else class="quality-empty">暂无重复名称</span>
       </div>
+      <div class="quality-section">
+        <div class="quality-title">成员负载</div>
+        <div v-if="ownerLoads.ownerLoads.length" class="owner-load-list">
+          <div v-for="item in ownerLoads.ownerLoads" :key="item.ownerUserId" class="owner-load-item">
+            <span>{{ item.ownerName }}</span>
+            <strong>{{ item.leadCount }}</strong>
+          </div>
+        </div>
+        <span v-else class="quality-empty">暂无成员负载</span>
+        <div class="owner-load-unassigned">未分配 {{ ownerLoads.unassignedCount }}</div>
+      </div>
     </div>
     <el-table :data="leads" stripe v-loading="loading" @selection-change="handleLeadSelectionChange">
       <el-table-column type="selection" width="48" />
@@ -291,6 +302,15 @@
               placeholder="记录本次沟通要点、客户意向和下一步动作"
             />
           </el-form-item>
+          <el-form-item label="下次跟进">
+            <el-date-picker
+              v-model="followDialog.form.nextFollowAt"
+              class="next-follow-picker"
+              type="datetime"
+              value-format="yyyy-MM-ddTHH:mm:ss"
+              placeholder="选择下次跟进时间"
+            />
+          </el-form-item>
         </el-form>
       </div>
       <span slot="footer">
@@ -327,6 +347,7 @@ import {
   fetchTenantLeadAssignmentHistory,
   fetchTenantLeadQualitySummary,
   fetchTenantLeadFollowRecords,
+  fetchTenantLeadOwnerLoads,
   fetchTenantLeadsPage,
   fetchTenantMembers
 } from '../api/tenant'
@@ -343,6 +364,11 @@ export default {
         totalCount: 0,
         sourceStats: [],
         duplicateNameGroups: []
+      },
+      ownerLoads: {
+        assignedCount: 0,
+        unassignedCount: 0,
+        ownerLoads: []
       },
       filters: {
         keyword: '',
@@ -400,7 +426,8 @@ export default {
         records: [],
         form: {
           followType: 'note',
-          content: ''
+          content: '',
+          nextFollowAt: ''
         }
       },
       exporting: false,
@@ -420,7 +447,7 @@ export default {
     }
   },
   async created() {
-    await Promise.all([this.loadOwners(), this.loadLeads(), this.loadLeadQualitySummary()])
+    await Promise.all([this.loadOwners(), this.loadLeads(), this.loadLeadQualitySummary(), this.loadOwnerLoads()])
   },
   methods: {
     // 按服务端按钮权限摘要控制线索页操作入口，摘要未加载时保留入口以避免首屏闪烁。
@@ -453,6 +480,24 @@ export default {
         }
       } finally {
         this.qualityLoading = false
+      }
+    },
+    // 读取团队成员线索负载，分配后刷新该摘要，帮助主管判断后续线索应分给谁。
+    async loadOwnerLoads() {
+      try {
+        const response = await fetchTenantLeadOwnerLoads()
+        const data = response.data.data || {}
+        this.ownerLoads = {
+          assignedCount: data.assignedCount || 0,
+          unassignedCount: data.unassignedCount || 0,
+          ownerLoads: data.ownerLoads || []
+        }
+      } catch (error) {
+        this.ownerLoads = {
+          assignedCount: 0,
+          unassignedCount: 0,
+          ownerLoads: []
+        }
       }
     },
     // 加载当前用户可见线索，关键词、状态、来源和负责人由后端在当前租户范围内组合筛选。
@@ -547,6 +592,7 @@ export default {
         this.$message.success('线索已新增')
         this.leadDialog.visible = false
         await this.loadLeadQualitySummary()
+        await this.loadOwnerLoads()
         await this.searchLeads()
       } finally {
         this.leadDialog.saving = false
@@ -611,7 +657,7 @@ export default {
         })
         this.$message.success('线索已分配')
         this.assignDialog.visible = false
-        await this.loadLeads()
+        await Promise.all([this.loadLeads(), this.loadOwnerLoads()])
       } finally {
         this.assignDialog.saving = false
       }
@@ -632,7 +678,7 @@ export default {
         const data = response.data.data || {}
         this.$message.success(`已分配 ${data.assignedCount || leadIds.length} 条线索`)
         this.assignDialog.visible = false
-        await this.loadLeads()
+        await Promise.all([this.loadLeads(), this.loadOwnerLoads()])
       } finally {
         this.assignDialog.saving = false
       }
@@ -649,7 +695,7 @@ export default {
         const response = await autoAssignTenantLeads({ leadIds })
         const data = response.data.data || {}
         this.$message.success(`已自动分配 ${data.assignedCount || leadIds.length} 条线索`)
-        await this.loadLeads()
+        await Promise.all([this.loadLeads(), this.loadOwnerLoads()])
       } finally {
         this.autoAssigning = false
       }
@@ -742,7 +788,8 @@ export default {
       this.followDialog.records = []
       this.followDialog.form = {
         followType: 'note',
-        content: ''
+        content: '',
+        nextFollowAt: ''
       }
       await this.loadFollowRecords()
     },
@@ -768,13 +815,17 @@ export default {
       }
       this.followDialog.submitting = true
       try {
+        const nextFollowAt = this.followDialog.form.nextFollowAt
         await createTenantLeadFollowRecord(this.followDialog.lead.id, {
           followType: this.followDialog.form.followType,
-          content
+          content,
+          nextFollowAt: nextFollowAt || undefined
         })
-        this.$message.success('跟进记录已保存')
+        this.$message.success(nextFollowAt ? '跟进记录已保存，待办已生成' : '跟进记录已保存')
         this.followDialog.form.content = ''
+        this.followDialog.form.nextFollowAt = ''
         await this.loadFollowRecords()
+        await this.loadLeads()
       } finally {
         this.followDialog.submitting = false
       }
@@ -853,7 +904,7 @@ export default {
   border: 1px solid #ebeef5;
   display: grid;
   gap: 12px;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
   margin-bottom: 12px;
   padding: 12px;
 }
@@ -892,6 +943,27 @@ export default {
 .quality-empty {
   color: #909399;
   font-size: 13px;
+}
+
+.owner-load-list {
+  display: grid;
+  gap: 8px;
+}
+
+.owner-load-item {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+}
+
+.owner-load-item strong {
+  color: #303133;
+}
+
+.owner-load-unassigned {
+  color: #909399;
+  font-size: 12px;
+  margin-top: 8px;
 }
 
 .dialog-select {
@@ -973,6 +1045,10 @@ export default {
 
 .follow-type-select {
   width: 160px;
+}
+
+.next-follow-picker {
+  width: 100%;
 }
 
 ::v-deep .follow-dialog {

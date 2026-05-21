@@ -552,6 +552,43 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 汇总当前租户可分配成员的线索负载，并单独暴露未分配线索数量帮助主管分配线索。
+     */
+    public Map<String, Object> tenantLeadOwnerLoads(Long tenantId) {
+        LeadMapper leadMapper = requireLeadMapper();
+        TenantMemberMapper tenantMemberMapper = requireTenantMemberMapper();
+        List<TenantMember> members = tenantMemberMapper.selectList(tenantScope(tenantId)
+                .tenantMemberQuery()
+                .orderByAsc("id"));
+        List<Map<String, Object>> ownerLoads = new ArrayList<>();
+        long assignedCount = 0L;
+        for (TenantMember member : members) {
+            if (!"active".equals(member.getStatus())) {
+                continue;
+            }
+            UserAccount account = loadUserAccount(member.getUserId());
+            if (account != null && !"active".equals(account.getStatus())) {
+                continue;
+            }
+            Long leadCount = leadMapper.selectCount(tenantLeadQuery(tenantId, null, member.getUserId()));
+            long safeLeadCount = leadCount == null ? 0L : leadCount;
+            assignedCount += safeLeadCount;
+            ownerLoads.add(row(
+                    "ownerUserId", member.getUserId(),
+                    "ownerName", account == null ? "用户-" + member.getUserId() : account.getName(),
+                    "roleCode", member.getRoleCode(),
+                    "leadCount", safeLeadCount
+            ));
+        }
+        Long unassignedCount = leadMapper.selectCount(tenantScope(tenantId).leadQuery().isNull("owner_user_id"));
+        return row(
+                "assignedCount", assignedCount,
+                "unassignedCount", unassignedCount == null ? 0L : unassignedCount,
+                "ownerLoads", ownerLoads
+        );
+    }
+
+    /**
      * 导出当前租户线索列表，导出前复用套餐导出权益，查询条件只使用服务端登录态租户编号。
      */
     public Map<String, Object> exportTenantLeads(Long tenantId, Long actorUserId) {
@@ -677,14 +714,33 @@ public class SaasConsoleQueryService {
      */
     public Map<String, Object> createTenantLeadFollowRecord(Long tenantId, Long actorUserId, Long leadId, Map<String, Object> body) {
         LeadMapper leadMapper = requireLeadMapper();
-        loadTenantLeadForUpdate(leadMapper, tenantId, leadId);
+        Lead lead = loadTenantLeadForUpdate(leadMapper, tenantId, leadId);
         String followType = normalizeLeadFollowType(body.get("followType"));
         String content = stringValue(body.get("content"), "跟进内容不能为空");
         LeadFollowRecord record = new LeadFollowRecord(null, tenantId, leadId, actorUserId, followType, content);
         requireLeadFollowRecordMapper().insert(record);
+        createLeadFollowTaskIfNeeded(lead, actorUserId, body);
         writeTenantAuditLog(tenantId, actorUserId, "lead.follow_record_created",
                 "线索 " + leadId + " 新增跟进记录，类型=" + followType);
         return leadFollowRecordRow(record);
+    }
+
+    /**
+     * 线索跟进可同步生成下一次沟通待办，任务负责人继承线索负责人，未分配线索回落为当前跟进人。
+     */
+    private void createLeadFollowTaskIfNeeded(Lead lead, Long actorUserId, Map<String, Object> body) {
+        LocalDateTime nextFollowAt = optionalLocalDateTime(body.get("nextFollowAt"), "下次跟进时间格式无效");
+        if (nextFollowAt == null) {
+            return;
+        }
+        Long ownerUserId = lead.getOwnerUserId() == null ? actorUserId : lead.getOwnerUserId();
+        if (ownerUserId == null) {
+            return;
+        }
+        FollowTask task = new FollowTask(null, lead.getTenantId(), ownerUserId,
+                "lead", lead.getId(), "跟进线索：" + lead.getName(),
+                "线索跟进记录设置的下次沟通时间", nextFollowAt);
+        requireFollowTaskMapper().insert(task);
     }
 
     /**

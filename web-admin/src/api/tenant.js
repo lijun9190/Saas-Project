@@ -40,6 +40,11 @@ export function fetchTenantLeadQualitySummary() {
   return request.get('/api/tenant/crm/leads/quality-summary', { params: {} })
 }
 
+// 查询当前租户成员线索负载，帮助主管分配前判断团队承接情况。
+export function fetchTenantLeadOwnerLoads() {
+  return request.get('/api/tenant/crm/leads/owner-loads', { params: {} })
+}
+
 // 新增当前租户线索，租户和负责人由后端登录态决定，前端只提交线索业务字段。
 export function createTenantLead(data) {
   return request.post('/api/tenant/crm/leads', {
@@ -110,6 +115,11 @@ export function fetchTenantCustomersPage(params = {}) {
 // 查询当前租户内客户详情，后端按登录态租户校验客户归属。
 export function fetchTenantCustomerDetail(customerId) {
   return request.get(`/api/tenant/crm/customers/${customerId}`)
+}
+
+// 查询当前租户内客户时间线，客户可见范围和事件聚合由后端登录态控制。
+export function fetchTenantCustomerTimeline(customerId) {
+  return request.get(`/api/tenant/crm/customers/${customerId}/timeline`)
 }
 
 // 查询当前租户内客户联系人列表，后端会先校验客户归属当前租户。

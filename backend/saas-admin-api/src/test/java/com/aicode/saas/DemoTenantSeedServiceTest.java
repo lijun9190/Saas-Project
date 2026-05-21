@@ -2,6 +2,8 @@ package com.aicode.saas;
 
 import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
 import com.aicode.saas.module.billing.model.Subscription;
+import com.aicode.saas.module.crm.mapper.LeadMapper;
+import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
@@ -25,6 +27,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -34,7 +37,7 @@ import static org.mockito.Mockito.when;
 class DemoTenantSeedServiceTest {
 
     /**
-     * 验证初始化服务会创建三个不同套餐级别的演示企业账号，避免继续依赖内存模拟租户。
+     * 验证初始化服务会创建平台账号和三个不同套餐级别的演示企业账号，避免继续依赖内存模拟用户。
      */
     @Test
     void shouldSeedDemoTenantOwnersWithDifferentPlanLevels() throws Exception {
@@ -43,10 +46,12 @@ class DemoTenantSeedServiceTest {
         TenantMapper tenantMapper = mock(TenantMapper.class);
         TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
         SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
         when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
         when(tenantMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
         when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
         when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
         long[] userId = {10L};
         doAnswer(invocation -> {
             assignId(invocation.getArgument(0), "id", userId[0]++);
@@ -64,21 +69,21 @@ class DemoTenantSeedServiceTest {
             return 1;
         }).when(tenantMapper).insert(any(Tenant.class));
         DemoTenantSeedService service = new DemoTenantSeedService(passwordEncoder, userAccountMapper,
-                tenantMapper, tenantMemberMapper, subscriptionMapper, true, "Demo@123456");
+                tenantMapper, tenantMemberMapper, subscriptionMapper, leadMapper, true, "Demo@123456");
 
         service.seedDemoTenants();
 
         ArgumentCaptor<UserAccount> userCaptor = ArgumentCaptor.forClass(UserAccount.class);
         ArgumentCaptor<TenantMember> memberCaptor = ArgumentCaptor.forClass(TenantMember.class);
         ArgumentCaptor<Subscription> subscriptionCaptor = ArgumentCaptor.forClass(Subscription.class);
-        verify(userAccountMapper, org.mockito.Mockito.times(3)).insert(userCaptor.capture());
+        verify(userAccountMapper, org.mockito.Mockito.times(4)).insert(userCaptor.capture());
         verify(tenantMemberMapper, org.mockito.Mockito.times(3)).insert(memberCaptor.capture());
         verify(subscriptionMapper, org.mockito.Mockito.times(3)).insert(subscriptionCaptor.capture());
         List<UserAccount> accounts = userCaptor.getAllValues();
         List<Subscription> subscriptions = subscriptionCaptor.getAllValues();
-        assertEquals("tenant-free@example.com,tenant-basic@example.com,tenant-pro@example.com",
+        assertEquals("platform-admin@example.com,tenant-free@example.com,tenant-basic@example.com,tenant-pro@example.com",
                 accounts.stream().map(UserAccount::getEmail).collect(Collectors.joining(",")));
-        assertEquals("owner,owner,owner",
+        assertEquals("platform_admin,owner,owner,owner",
                 accounts.stream().map(UserAccount::getRoleCode).collect(Collectors.joining(",")));
         assertTrue(accounts.stream().allMatch(account -> passwordEncoder.matches("Demo@123456", account.getPasswordHash())));
         assertEquals("free,basic,professional",
@@ -91,6 +96,91 @@ class DemoTenantSeedServiceTest {
     }
 
     /**
+     * 验证专业版演示租户会写入真实数据库线索，线索列表页面应通过 crm_lead 表读取而不是内存模拟。
+     */
+    @Test
+    void shouldSeedProfessionalTenantLeadsIntoDatabase() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        UserAccount platformAccount = new UserAccount(9L, "平台管理员", "platform-admin@example.com",
+                passwordEncoder.encode("Demo@123456"));
+        platformAccount.changeIdentity("platform", "platform_admin");
+        UserAccount freeAccount = new UserAccount(11L, "免费版用户", "tenant-free@example.com",
+                passwordEncoder.encode("Demo@123456"));
+        UserAccount basicAccount = new UserAccount(12L, "基础版用户", "tenant-basic@example.com",
+                passwordEncoder.encode("Demo@123456"));
+        UserAccount proAccount = new UserAccount(13L, "专业版用户", "tenant-pro@example.com",
+                passwordEncoder.encode("Demo@123456"));
+        Tenant freeTenant = new Tenant(21L, "星河科技");
+        Tenant basicTenant = new Tenant(22L, "北辰咨询");
+        Tenant proTenant = new Tenant(23L, "云帆贸易");
+        when(userAccountMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(platformAccount, freeAccount, basicAccount, proAccount);
+        when(tenantMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(freeTenant, basicTenant, proTenant);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new TenantMember(31L, 21L, 11L, "owner"),
+                        new TenantMember(32L, 22L, 12L, "owner"),
+                        new TenantMember(33L, 23L, 13L, "owner"));
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(41L, 21L, "free", "demo_seed"),
+                        new Subscription(42L, 22L, "basic", "demo_seed"),
+                        new Subscription(43L, 23L, "professional", "demo_seed"));
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        DemoTenantSeedService service = new DemoTenantSeedService(passwordEncoder, userAccountMapper,
+                tenantMapper, tenantMemberMapper, subscriptionMapper, leadMapper, true, "Demo@123456");
+
+        service.seedDemoTenants();
+
+        ArgumentCaptor<Lead> leadCaptor = ArgumentCaptor.forClass(Lead.class);
+        verify(leadMapper, times(15)).insert(leadCaptor.capture());
+        List<Lead> leads = leadCaptor.getAllValues();
+        assertTrue(leads.stream().allMatch(lead -> Long.valueOf(23L).equals(lead.getTenantId())));
+        assertTrue(leads.stream().allMatch(lead -> Long.valueOf(13L).equals(lead.getOwnerUserId())));
+        assertEquals(15, leads.stream().map(Lead::getName).distinct().count());
+        assertTrue(leads.stream().map(Lead::getSource).collect(Collectors.toSet()).size() >= 5);
+    }
+
+    /**
+     * 验证专业版演示线索按名称幂等写入，应用重复启动不会污染线索池。
+     */
+    @Test
+    void shouldSkipExistingProfessionalDemoLeadsWhenSeedRunsAgain() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new UserAccount(9L, "平台管理员", "platform-admin@example.com", passwordEncoder.encode("Demo@123456")),
+                new UserAccount(11L, "免费版用户", "tenant-free@example.com", passwordEncoder.encode("Demo@123456")),
+                new UserAccount(12L, "基础版用户", "tenant-basic@example.com", passwordEncoder.encode("Demo@123456")),
+                new UserAccount(13L, "专业版用户", "tenant-pro@example.com", passwordEncoder.encode("Demo@123456")));
+        when(tenantMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Tenant(21L, "星河科技"), new Tenant(22L, "北辰咨询"), new Tenant(23L, "云帆贸易"));
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new TenantMember(31L, 21L, 11L, "owner"),
+                new TenantMember(32L, 22L, 12L, "owner"),
+                new TenantMember(33L, 23L, 13L, "owner"));
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Subscription(41L, 21L, "free", "demo_seed"),
+                new Subscription(42L, 22L, "basic", "demo_seed"),
+                new Subscription(43L, 23L, "professional", "demo_seed"));
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(1L);
+        DemoTenantSeedService service = new DemoTenantSeedService(passwordEncoder, userAccountMapper,
+                tenantMapper, tenantMemberMapper, subscriptionMapper, leadMapper, true, "Demo@123456");
+
+        service.seedDemoTenants();
+
+        verify(leadMapper, never()).insert(any(Lead.class));
+    }
+
+    /**
      * 验证演示账号、企业、成员和订阅已存在时不会重复写入，保证启动初始化幂等。
      */
     @Test
@@ -100,13 +190,16 @@ class DemoTenantSeedServiceTest {
         TenantMapper tenantMapper = mock(TenantMapper.class);
         TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
         SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
         when(userAccountMapper.selectOne(any(QueryWrapper.class)))
-                .thenReturn(new UserAccount(11L, "演示用户", "tenant-free@example.com", "hash"));
+                .thenReturn(new UserAccount(11L, "演示用户", "tenant-free@example.com",
+                        passwordEncoder.encode("Demo@123456")));
         when(tenantMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Tenant(21L, "星河科技"));
         when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantMember(31L, 21L, 11L, "owner"));
         when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(41L, 21L, "free", "demo_seed"));
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(1L);
         DemoTenantSeedService service = new DemoTenantSeedService(passwordEncoder, userAccountMapper,
-                tenantMapper, tenantMemberMapper, subscriptionMapper, true, "Demo@123456");
+                tenantMapper, tenantMemberMapper, subscriptionMapper, leadMapper, true, "Demo@123456");
 
         service.seedDemoTenants();
 
@@ -114,6 +207,65 @@ class DemoTenantSeedServiceTest {
         verify(tenantMapper, never()).insert(any(Tenant.class));
         verify(tenantMemberMapper, never()).insert(any(TenantMember.class));
         verify(subscriptionMapper, never()).insert(any(Subscription.class));
+    }
+
+    /**
+     * 验证旧库中已存在但不可登录的演示账号会被幂等修复，避免移除内存兜底后演示登录失败。
+     */
+    @Test
+    void shouldRepairExistingDemoTenantLoginRowsWhenSeedRunsAgain() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        UserAccount platformAccount = new UserAccount(9L, "平台旧账号", "platform-admin@example.com",
+                passwordEncoder.encode("old-password"));
+        platformAccount.changeStatus("inactive");
+        UserAccount freeAccount = new UserAccount(11L, "演示用户", "tenant-free@example.com",
+                passwordEncoder.encode("old-password"));
+        freeAccount.changeStatus("inactive");
+        UserAccount basicAccount = new UserAccount(12L, "基础版用户", "tenant-basic@example.com",
+                passwordEncoder.encode("Demo@123456"));
+        UserAccount proAccount = new UserAccount(13L, "专业版用户", "tenant-pro@example.com",
+                passwordEncoder.encode("Demo@123456"));
+        Tenant freeTenant = new Tenant(21L, "星河科技");
+        Tenant basicTenant = new Tenant(22L, "北辰咨询");
+        Tenant proTenant = new Tenant(23L, "云帆贸易");
+        TenantMember inactiveMember = new TenantMember(31L, 21L, 11L, "member");
+        inactiveMember.changeStatus("inactive");
+        when(userAccountMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(platformAccount, freeAccount, basicAccount, proAccount);
+        when(tenantMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(freeTenant, basicTenant, proTenant);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(inactiveMember, new TenantMember(32L, 22L, 12L, "owner"),
+                        new TenantMember(33L, 23L, 13L, "owner"));
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(41L, 21L, "free", "demo_seed"),
+                        new Subscription(42L, 22L, "basic", "demo_seed"),
+                        new Subscription(43L, 23L, "professional", "demo_seed"));
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(1L);
+        DemoTenantSeedService service = new DemoTenantSeedService(passwordEncoder, userAccountMapper,
+                tenantMapper, tenantMemberMapper, subscriptionMapper, leadMapper, true, "Demo@123456");
+
+        service.seedDemoTenants();
+
+        assertEquals("active", platformAccount.getStatus());
+        assertEquals("platform", platformAccount.getUserType());
+        assertEquals("platform_admin", platformAccount.getRoleCode());
+        assertTrue(passwordEncoder.matches("Demo@123456", platformAccount.getPasswordHash()));
+        assertEquals("active", freeAccount.getStatus());
+        assertEquals("tenant", freeAccount.getUserType());
+        assertEquals("owner", freeAccount.getRoleCode());
+        assertTrue(passwordEncoder.matches("Demo@123456", freeAccount.getPasswordHash()));
+        assertEquals("owner", basicAccount.getRoleCode());
+        assertEquals("owner", proAccount.getRoleCode());
+        assertEquals("active", inactiveMember.getStatus());
+        assertEquals("owner", inactiveMember.getRoleCode());
+        verify(userAccountMapper, org.mockito.Mockito.times(4)).updateById(any(UserAccount.class));
+        verify(tenantMemberMapper).updateById(inactiveMember);
     }
 
     /**

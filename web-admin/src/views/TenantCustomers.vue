@@ -87,6 +87,29 @@
         <el-descriptions-item label="负责人ID">{{ customerDetail.ownerUserId || '-' }}</el-descriptions-item>
         <el-descriptions-item label="来源线索ID">{{ customerDetail.sourceLeadId || '-' }}</el-descriptions-item>
       </el-descriptions>
+      <div class="timeline-panel" v-loading="timelineLoading">
+        <div class="panel-title">
+          <span>客户时间线</span>
+        </div>
+        <el-empty
+          v-if="!timelineLoading && customerTimeline.length === 0"
+          class="timeline-empty"
+          description="暂无客户动态"
+          :image-size="80"
+        />
+        <el-timeline v-else class="customer-timeline">
+          <el-timeline-item
+            v-for="item in customerTimeline"
+            :key="`${item.type}-${item.relatedId || 'none'}-${item.occurredAt || item.title}`"
+            :timestamp="formatTimelineTime(item.occurredAt)"
+            :type="timelineItemType(item.type)"
+            placement="top"
+          >
+            <div class="timeline-title">{{ item.title || '-' }}</div>
+            <div class="timeline-detail">{{ item.detail || '-' }}</div>
+          </el-timeline-item>
+        </el-timeline>
+      </div>
       <div class="contact-panel">
         <div class="panel-title">
           <span>联系人维护</span>
@@ -199,6 +222,7 @@ import {
   exportTenantCustomers,
   fetchTenantCustomerContacts,
   fetchTenantCustomerDetail,
+  fetchTenantCustomerTimeline,
   fetchTenantCustomersPage,
   importTenantCustomerContacts,
   updateTenantCustomerContact,
@@ -225,6 +249,7 @@ export default {
       detailDialogVisible: false,
       savingCustomer: false,
       contactsLoading: false,
+      timelineLoading: false,
       savingContact: false,
       importingContacts: false,
       exportingContacts: false,
@@ -234,6 +259,7 @@ export default {
       editingContactId: null,
       customerDetail: null,
       customerContacts: [],
+      customerTimeline: [],
       contactImportError: '',
       customerForm: {
         name: '',
@@ -382,6 +408,7 @@ export default {
           this.detailDialogVisible = false
           this.customerDetail = null
           this.customerContacts = []
+          this.customerTimeline = []
           this.resetContactForm()
         }
         await this.loadCustomers()
@@ -397,9 +424,13 @@ export default {
         const response = await fetchTenantCustomerDetail(customer.id)
         this.customerDetail = response.data.data
         this.customerContacts = []
+        this.customerTimeline = []
         this.resetContactForm()
         this.detailDialogVisible = true
-        await this.loadCustomerContacts()
+        await Promise.all([
+          this.loadCustomerContacts(),
+          this.loadCustomerTimeline()
+        ])
       } catch (error) {
         this.$message.error('客户详情加载失败')
       }
@@ -426,6 +457,22 @@ export default {
         this.$message.error('联系人列表加载失败')
       } finally {
         this.contactsLoading = false
+      }
+    },
+    // 加载客户时间线，用于把客户创建、来源线索、联系人和商机事件串成可追溯的客户上下文。
+    async loadCustomerTimeline() {
+      if (!this.customerDetail || !this.customerDetail.id) {
+        return
+      }
+      this.timelineLoading = true
+      try {
+        const response = await fetchTenantCustomerTimeline(this.customerDetail.id)
+        this.customerTimeline = response.data.data || []
+      } catch (error) {
+        this.customerTimeline = []
+        this.$message.error('时间线加载失败')
+      } finally {
+        this.timelineLoading = false
       }
     },
     // 导出当前客户联系人 CSV，客户归属和联系人范围由后端按登录态租户校验。
@@ -597,6 +644,23 @@ export default {
       this.pagination.pageSize = pageSize
       this.pagination.page = 1
       await this.loadCustomers()
+    },
+    // 将后端事件时间转为页面短日期时间，不改变后端返回的真实时间字段。
+    formatTimelineTime(value) {
+      if (!value) {
+        return '-'
+      }
+      return String(value).replace('T', ' ').slice(0, 16)
+    },
+    // 按事件类型映射 Element UI 时间线样式，帮助销售快速区分转化、联系人和商机事件。
+    timelineItemType(type) {
+      const types = {
+        customer_created: 'primary',
+        lead_converted: 'success',
+        contact: 'warning',
+        opportunity: 'success'
+      }
+      return types[type] || 'info'
     }
   },
   computed: {
@@ -634,6 +698,10 @@ export default {
   margin-top: 18px;
 }
 
+.timeline-panel {
+  margin-top: 18px;
+}
+
 .panel-title {
   display: flex;
   align-items: center;
@@ -655,6 +723,27 @@ export default {
 
 .contact-import-error {
   margin-bottom: 10px;
+}
+
+.customer-timeline {
+  margin-top: 12px;
+  padding-left: 4px;
+}
+
+.timeline-title {
+  font-weight: 600;
+  color: #1f2d3d;
+}
+
+.timeline-detail {
+  margin-top: 4px;
+  color: #606266;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.timeline-empty {
+  padding: 12px 0;
 }
 
 .contact-form {

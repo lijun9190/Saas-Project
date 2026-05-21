@@ -3497,6 +3497,51 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证线索成员负载视图只统计当前租户可用成员，并单独返回未分配线索数。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildTenantLeadOwnerLoadsFromActiveMembers() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        TenantMember owner = new TenantMember(701L, 88L, 10L, "owner");
+        TenantMember member = new TenantMember(702L, 88L, 11L, "member");
+        TenantMember inactiveMember = new TenantMember(703L, 88L, 12L, "member");
+        inactiveMember.changeStatus("inactive");
+        when(tenantMemberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(tenantMemberMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(owner, member, inactiveMember));
+        when(userAccountMapper.selectById(10L)).thenReturn(new UserAccount(10L, "企业负责人",
+                "owner@example.com", "[REDACTED]"));
+        when(userAccountMapper.selectById(11L)).thenReturn(new UserAccount(11L, "销售成员",
+                "sales@example.com", "[REDACTED]"));
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(2L, 1L, 3L);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), tenantMemberMapperProvider, missingProvider(), missingProvider(), leadMapperProvider,
+                userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
+
+        Map<String, Object> result = service.tenantLeadOwnerLoads(88L);
+
+        assertEquals(3L, result.get("assignedCount"));
+        assertEquals(3L, result.get("unassignedCount"));
+        List<Map<String, Object>> ownerLoads = (List<Map<String, Object>>) result.get("ownerLoads");
+        assertEquals(2, ownerLoads.size());
+        assertEquals(10L, ownerLoads.get(0).get("ownerUserId"));
+        assertEquals("企业负责人", ownerLoads.get(0).get("ownerName"));
+        assertEquals("owner", ownerLoads.get(0).get("roleCode"));
+        assertEquals(2L, ownerLoads.get(0).get("leadCount"));
+        assertEquals(11L, ownerLoads.get(1).get("ownerUserId"));
+        assertEquals(1L, ownerLoads.get(1).get("leadCount"));
+        verify(leadMapper, times(3)).selectCount(any(QueryWrapper.class));
+    }
+
+    /**
      * 验证当前企业资料维护会真实更新 tenant 表，并写入租户侧审计日志。
      */
     @Test

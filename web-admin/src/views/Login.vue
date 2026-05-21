@@ -14,7 +14,7 @@
       />
       <el-form :model="form" label-position="top" @submit.native.prevent>
         <el-form-item label="邮箱">
-          <el-input v-model="form.email" placeholder="tenant-admin@example.com" />
+          <el-input v-model="form.email" placeholder="tenant-free@example.com" />
         </el-form-item>
         <el-form-item label="密码">
           <el-input v-model="form.password" type="password" placeholder="Demo@123456" show-password />
@@ -22,7 +22,9 @@
         <el-button type="primary" :loading="loading" class="full-button" @click="submit">登录</el-button>
       </el-form>
       <div class="demo-users">
-        <button @click="useTenant">租户演示账号</button>
+        <button @click="useTenantFree">免费版租户</button>
+        <button @click="useTenantBasic">基础版租户</button>
+        <button @click="useTenantPro">专业版租户</button>
         <button @click="usePlatform">平台演示账号</button>
       </div>
     </div>
@@ -38,20 +40,31 @@ export default {
     return {
       loading: false,
       form: {
-        email: 'tenant-admin@example.com',
+        email: 'tenant-free@example.com',
         password: 'Demo@123456'
       }
     }
   },
   methods: {
-    // 使用租户演示账号，便于快速进入客户企业后台。
-    useTenant() {
-      this.form.email = 'tenant-admin@example.com'
-      this.form.password = 'Demo@123456'
+    // 使用免费版演示租户账号，便于验证免费套餐容量和功能限制。
+    useTenantFree() {
+      this.useDemoAccount('tenant-free@example.com')
+    },
+    // 使用基础版演示租户账号，便于验证导出等基础套餐权益。
+    useTenantBasic() {
+      this.useDemoAccount('tenant-basic@example.com')
+    },
+    // 使用专业版演示租户账号，便于验证团队分析等高级套餐权益。
+    useTenantPro() {
+      this.useDemoAccount('tenant-pro@example.com')
     },
     // 使用平台演示账号，便于快速进入 SaaS 厂商管理后台。
     usePlatform() {
-      this.form.email = 'platform-admin@example.com'
+      this.useDemoAccount('platform-admin@example.com')
+    },
+    // 回填真实数据库种子账号，所有演示入口共享同一默认密码。
+    useDemoAccount(email) {
+      this.form.email = email
       this.form.password = 'Demo@123456'
     },
     // 提交登录表单，保存 token 后按账号类型跳转到对应后台。

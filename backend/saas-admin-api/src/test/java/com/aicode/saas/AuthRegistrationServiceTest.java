@@ -10,7 +10,6 @@ import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.Tenant;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.security.SecurityUserRecord;
-import com.aicode.saas.security.SecurityUsers;
 import com.aicode.saas.service.AuthRegistrationService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -37,7 +36,6 @@ class AuthRegistrationServiceTest {
     @SuppressWarnings("unchecked")
     void shouldRegisterTenantOwnerWithPersistedEntitiesWhenMapperAvailable() {
         PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
-        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, emptyProvider(), emptyProvider(), emptyProvider());
         UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
         TenantMapper tenantMapper = mock(TenantMapper.class);
         TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
@@ -67,7 +65,7 @@ class AuthRegistrationServiceTest {
         }).when(tenantMapper).insert(any(Tenant.class));
         doAnswer(invocation -> 1).when(tenantMemberMapper).insert(any(TenantMember.class));
         doAnswer(invocation -> 1).when(subscriptionMapper).insert(any(Subscription.class));
-        AuthRegistrationService registrationService = new AuthRegistrationService(passwordEncoder, securityUsers,
+        AuthRegistrationService registrationService = new AuthRegistrationService(passwordEncoder,
                 userMapperProvider, tenantMapperProvider, memberMapperProvider, subscriptionMapperProvider);
 
         SecurityUserRecord record = registrationService.registerTenantOwner(

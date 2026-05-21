@@ -9,7 +9,6 @@ import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.Tenant;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.security.SecurityUserRecord;
-import com.aicode.saas.security.SecurityUsers;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -22,23 +21,20 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AuthRegistrationService {
     private final PasswordEncoder passwordEncoder;
-    private final SecurityUsers securityUsers;
     private final ObjectProvider<UserAccountMapper> userAccountMapperProvider;
     private final ObjectProvider<TenantMapper> tenantMapperProvider;
     private final ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
     private final ObjectProvider<SubscriptionMapper> subscriptionMapperProvider;
 
     /**
-     * 注入注册所需依赖，在 MyBatis 可用时走真实落库，不可用时保留演示兜底能力。
+     * 注入注册所需依赖，注册必须走真实落库，不再创建内存账号。
      */
     public AuthRegistrationService(PasswordEncoder passwordEncoder,
-                                   SecurityUsers securityUsers,
                                    ObjectProvider<UserAccountMapper> userAccountMapperProvider,
                                    ObjectProvider<TenantMapper> tenantMapperProvider,
                                    ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
                                    ObjectProvider<SubscriptionMapper> subscriptionMapperProvider) {
         this.passwordEncoder = passwordEncoder;
-        this.securityUsers = securityUsers;
         this.userAccountMapperProvider = userAccountMapperProvider;
         this.tenantMapperProvider = tenantMapperProvider;
         this.tenantMemberMapperProvider = tenantMemberMapperProvider;
@@ -60,9 +56,7 @@ public class AuthRegistrationService {
         TenantMemberMapper tenantMemberMapper = tenantMemberMapperProvider.getIfAvailable();
         SubscriptionMapper subscriptionMapper = subscriptionMapperProvider.getIfAvailable();
         if (userAccountMapper == null || tenantMapper == null || tenantMemberMapper == null || subscriptionMapper == null) {
-            long fallbackId = System.currentTimeMillis();
-            return securityUsers.register(fallbackId, fallbackId, normalizedEmail, normalizedName,
-                    "tenant", "owner", password);
+            throw new IllegalStateException("注册服务需要真实数据库支持");
         }
 
         UserAccount existingAccount = userAccountMapper.selectOne(new QueryWrapper<UserAccount>().eq("email", normalizedEmail));

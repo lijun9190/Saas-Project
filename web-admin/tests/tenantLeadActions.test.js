@@ -46,6 +46,7 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
   assert.strictEqual(typeof api.assignTenantLead, 'function')
   assert.strictEqual(typeof api.batchAssignTenantLeads, 'function')
   assert.strictEqual(typeof api.autoAssignTenantLeads, 'function')
+  assert.strictEqual(typeof api.fetchTenantLeadOwnerLoads, 'function')
   assert.strictEqual(typeof api.fetchTenantLeadAssignmentHistory, 'function')
   assert.strictEqual(typeof api.convertTenantLead, 'function')
   assert.strictEqual(typeof api.fetchTenantLeadQualitySummary, 'function')
@@ -61,6 +62,7 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
   api.assignTenantLead(301, { ownerUserId: 20, tenantId: 99 })
   api.batchAssignTenantLeads({ leadIds: [301, 302], ownerUserId: 20, tenantId: 99 })
   api.autoAssignTenantLeads({ leadIds: [301, 302], tenantId: 99 })
+  api.fetchTenantLeadOwnerLoads({ tenantId: 99 })
   api.fetchTenantLeadAssignmentHistory(301)
   api.convertTenantLead(301, { contactName: '张三', tenantId: 99 })
 
@@ -112,6 +114,11 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
     },
     {
       method: 'get',
+      url: '/api/tenant/crm/leads/owner-loads',
+      params: {}
+    },
+    {
+      method: 'get',
       url: '/api/tenant/crm/leads/301/assignment-history',
       params: undefined
     },
@@ -145,6 +152,9 @@ test('线索管理页面提供新增、分配和转客户真实操作闭环', ()
   assert(source.includes('assignTenantLead'))
   assert(source.includes('batchAssignTenantLeads'))
   assert(source.includes('autoAssignTenantLeads'))
+  assert(source.includes('fetchTenantLeadOwnerLoads'))
+  assert(source.includes('ownerLoads'))
+  assert(source.includes('成员负载'))
   assert(source.includes('fetchTenantLeadAssignmentHistory'))
   assert(source.includes('convertTenantLead'))
   assert(source.includes('type="selection"'))

@@ -49,6 +49,7 @@ test('租户客户联系人 API 调用后端客户联系人接口', () => {
   })
 
   assert.strictEqual(typeof api.fetchTenantCustomerContacts, 'function')
+  assert.strictEqual(typeof api.fetchTenantCustomerTimeline, 'function')
   assert.strictEqual(typeof api.createTenantCustomerContact, 'function')
   assert.strictEqual(typeof api.updateTenantCustomerContact, 'function')
   assert.strictEqual(typeof api.deleteTenantCustomerContact, 'function')
@@ -56,6 +57,7 @@ test('租户客户联系人 API 调用后端客户联系人接口', () => {
   assert.strictEqual(typeof api.importTenantCustomerContacts, 'function')
 
   api.fetchTenantCustomerContacts(42)
+  api.fetchTenantCustomerTimeline(42)
   api.exportTenantCustomerContacts(42)
   api.importTenantCustomerContacts(42, 'name,title,phone,email,primary\n张三,采购经理,13800000000,zhangsan@example.com,true')
   api.createTenantCustomerContact(42, {
@@ -78,6 +80,10 @@ test('租户客户联系人 API 调用后端客户联系人接口', () => {
     {
       method: 'get',
       url: '/api/tenant/crm/customers/42/contacts'
+    },
+    {
+      method: 'get',
+      url: '/api/tenant/crm/customers/42/timeline'
     },
     {
       method: 'get',
@@ -148,4 +154,19 @@ test('客户详情弹窗提供联系人列表加载、新增、编辑和删除�
   assert(source.includes('联系人姓名'))
   assert(source.includes('编辑'))
   assert(source.includes('删除'))
+})
+
+test('客户详情弹窗展示客户时间线并处理加载和空状态', () => {
+  const source = readProjectFile('src/views/TenantCustomers.vue')
+
+  assert(source.includes('fetchTenantCustomerTimeline'))
+  assert(source.includes('customerTimeline'))
+  assert(source.includes('timelineLoading'))
+  assert(source.includes('loadCustomerTimeline'))
+  assert(source.includes('客户时间线'))
+  assert(source.includes('el-timeline'))
+  assert(source.includes('timelineItemType'))
+  assert(source.includes('formatTimelineTime'))
+  assert(source.includes('暂无客户动态'))
+  assert(source.includes('时间线加载失败'))
 })

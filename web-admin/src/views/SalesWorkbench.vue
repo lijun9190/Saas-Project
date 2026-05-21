@@ -5,12 +5,19 @@
         <p class="eyebrow">CRM 销售管理</p>
         <h1>销售工作台</h1>
       </div>
-      <el-button
-        v-if="canUseTenantButton('crm.opportunity.create') && !featureLocked"
-        type="primary"
-        icon="el-icon-plus"
-        @click="openOpportunityDialog"
-      >新增商机</el-button>
+      <div class="page-actions">
+        <el-button
+          v-if="canUseTenantButton('crm.follow.manage') && !featureLocked"
+          icon="el-icon-plus"
+          @click="openFollowTaskDialog"
+        >新增任务</el-button>
+        <el-button
+          v-if="canUseTenantButton('crm.opportunity.create') && !featureLocked"
+          type="primary"
+          icon="el-icon-plus"
+          @click="openOpportunityDialog"
+        >新增商机</el-button>
+      </div>
     </div>
 
     <el-alert
@@ -75,6 +82,22 @@
                 :label="scope.value"
               >{{ scope.label }}</el-radio-button>
             </el-radio-group>
+            <el-select
+              v-model="followTaskOwnerFilter"
+              clearable
+              filterable
+              size="mini"
+              class="follow-owner-filter"
+              placeholder="按负责人筛选"
+              @change="loadFollowTasks"
+            >
+              <el-option
+                v-for="member in followTaskOwners"
+                :key="member.userId"
+                :label="member.name"
+                :value="member.userId"
+              />
+            </el-select>
           </div>
           <el-table :data="followTasks" size="small" :empty-text="followTaskEmptyText">
             <el-table-column prop="title" label="任务" min-width="160" />
@@ -99,8 +122,8 @@
                   v-if="scope.row.status === 'pending'"
                   type="text"
                   size="mini"
-                  @click="postponeFollowTask(scope.row)"
-                >延期到明天</el-button>
+                  @click="openPostponeDialog(scope.row)"
+                >延期</el-button>
                 <el-button
                   v-if="scope.row.status === 'pending'"
                   type="text"
@@ -264,6 +287,69 @@
         <el-button type="primary" :loading="opportunityDialog.submitting" @click="saveOpportunity">保存</el-button>
       </span>
     </el-dialog>
+
+    <el-dialog title="新增跟进任务" :visible.sync="followTaskDialog.visible" width="460px">
+      <el-form ref="followTaskForm" :model="followTaskDialog.form" :rules="followTaskRules" label-width="100px">
+        <el-form-item label="负责人" prop="ownerUserId">
+          <el-select v-model="followTaskDialog.form.ownerUserId" class="full-field" placeholder="请选择负责人">
+            <el-option
+              v-for="member in followTaskOwners"
+              :key="member.userId"
+              :label="member.name"
+              :value="member.userId"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="任务标题" prop="title">
+          <el-input v-model.trim="followTaskDialog.form.title" maxlength="120" placeholder="例如：联系客户确认报价" />
+        </el-form-item>
+        <el-form-item label="截止时间" prop="dueAt">
+          <el-date-picker
+            v-model="followTaskDialog.form.dueAt"
+            type="datetime"
+            value-format="yyyy-MM-ddTHH:mm:ss"
+            class="full-field"
+            placeholder="选择跟进时间"
+          />
+        </el-form-item>
+        <el-form-item label="任务说明">
+          <el-input
+            v-model="followTaskDialog.form.content"
+            type="textarea"
+            :rows="3"
+            maxlength="500"
+            show-word-limit
+            placeholder="补充客户背景、沟通目标或注意事项"
+          />
+        </el-form-item>
+      </el-form>
+      <span slot="footer">
+        <el-button @click="followTaskDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="followTaskDialog.submitting" @click="saveFollowTask">保存</el-button>
+      </span>
+    </el-dialog>
+
+    <el-dialog
+      :title="postponeDialog.task ? `延期任务：${postponeDialog.task.title}` : '延期任务'"
+      :visible.sync="postponeDialog.visible"
+      width="420px"
+    >
+      <el-form ref="postponeForm" :model="postponeDialog.form" :rules="postponeRules" label-width="88px">
+        <el-form-item label="延期时间" prop="dueAt">
+          <el-date-picker
+            v-model="postponeDialog.form.dueAt"
+            type="datetime"
+            value-format="yyyy-MM-ddTHH:mm:ss"
+            class="full-field"
+            placeholder="选择新的跟进时间"
+          />
+        </el-form-item>
+      </el-form>
+      <span slot="footer">
+        <el-button @click="postponeDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="postponeDialog.submitting" @click="savePostponeTask">确认延期</el-button>
+      </span>
+    </el-dialog>
   </section>
 </template>
 
@@ -271,9 +357,11 @@
 import {
   closeTenantFollowTask,
   completeTenantFollowTask,
+  createTenantFollowTask,
   createTenantOpportunity,
   fetchTenantCustomers,
   fetchTenantFollowTasks,
+  fetchTenantMembers,
   fetchTenantOpportunities,
   fetchTenantSalesWorkbench,
   postponeTenantFollowTask,
@@ -303,6 +391,8 @@ export default {
         { label: '已关闭', value: 'closed' }
       ],
       followTasks: [],
+      followTaskOwners: [],
+      followTaskOwnerFilter: null,
       opportunityFilters: {
         stage: '',
         status: '',
@@ -333,11 +423,37 @@ export default {
           nextFollowAt: ''
         }
       },
+      followTaskDialog: {
+        visible: false,
+        submitting: false,
+        form: {
+          ownerUserId: null,
+          title: '',
+          dueAt: '',
+          content: ''
+        }
+      },
+      postponeDialog: {
+        visible: false,
+        submitting: false,
+        task: null,
+        form: {
+          dueAt: ''
+        }
+      },
       rules: {
         customerId: [{ required: true, message: '请选择客户', trigger: 'change' }],
         name: [{ required: true, message: '请输入商机名称', trigger: 'blur' }],
         amountYuan: [{ required: true, message: '请输入预计金额', trigger: 'change' }],
         stage: [{ required: true, message: '请选择阶段', trigger: 'change' }]
+      },
+      followTaskRules: {
+        ownerUserId: [{ required: true, message: '请选择负责人', trigger: 'change' }],
+        title: [{ required: true, message: '请输入任务标题', trigger: 'blur' }],
+        dueAt: [{ required: true, message: '请选择截止时间', trigger: 'change' }]
+      },
+      postponeRules: {
+        dueAt: [{ required: true, message: '请选择延期时间', trigger: 'change' }]
       }
     }
   },
@@ -371,6 +487,7 @@ export default {
         const summaryResponse = await fetchTenantSalesWorkbench()
         this.summary = summaryResponse.data.data || {}
         await this.loadOpportunities()
+        await this.loadFollowTaskOwners()
         await this.loadFollowTasks()
       } catch (error) {
         const message = error.response && error.response.data && error.response.data.message
@@ -383,15 +500,73 @@ export default {
         this.loading = false
       }
     },
+    // 加载任务负责人筛选选项，筛选只作为查询条件，后端仍按当前角色收敛可见范围。
+    async loadFollowTaskOwners() {
+      try {
+        const response = await fetchTenantMembers()
+        this.followTaskOwners = (response.data.data || []).filter(member => member.userId && member.status === 'active')
+      } catch (error) {
+        this.followTaskOwners = []
+      }
+    },
+    // 组装跟进任务筛选参数，避免空负责人条件影响普通销售的默认待办视图。
+    buildFollowTaskParams() {
+      const params = { scope: this.followTaskScope }
+      if (this.followTaskOwnerFilter) {
+        params.ownerUserId = this.followTaskOwnerFilter
+      }
+      return params
+    },
     // 按当前范围加载跟进任务，租户、负责人和状态边界由后端统一收敛。
     async loadFollowTasks() {
       try {
-        const response = await fetchTenantFollowTasks({ scope: this.followTaskScope })
+        const response = await fetchTenantFollowTasks(this.buildFollowTaskParams())
         this.followTasks = response.data.data || []
       } catch (error) {
         const message = error.response && error.response.data && error.response.data.message
         this.followTasks = []
         this.$message.error(message || '跟进任务加载失败')
+      }
+    },
+    // 打开手动任务弹窗时读取当前租户成员，负责人归属最终仍由后端按租户校验。
+    async openFollowTaskDialog() {
+      await this.loadFollowTaskOwners()
+      if (!this.followTaskOwners.length) {
+        this.$message.error('成员列表加载失败')
+      }
+      this.followTaskDialog.form = {
+        ownerUserId: this.followTaskOwners.length ? this.followTaskOwners[0].userId : null,
+        title: '',
+        dueAt: this.defaultFollowTaskDueAt(),
+        content: ''
+      }
+      this.followTaskDialog.visible = true
+      this.$nextTick(() => {
+        if (this.$refs.followTaskForm) {
+          this.$refs.followTaskForm.clearValidate()
+        }
+      })
+    },
+    // 保存手动跟进任务，租户、权限和负责人有效性由服务端统一校验。
+    async saveFollowTask() {
+      await this.$refs.followTaskForm.validate()
+      this.followTaskDialog.submitting = true
+      try {
+        const form = this.followTaskDialog.form
+        await createTenantFollowTask({
+          ownerUserId: form.ownerUserId,
+          title: form.title,
+          content: form.content || null,
+          dueAt: form.dueAt,
+          sourceType: 'manual'
+        })
+        this.$message.success('跟进任务已创建')
+        this.followTaskDialog.visible = false
+        this.followTaskScope = 'pending'
+        this.followTaskOwnerFilter = form.ownerUserId
+        await this.loadWorkbench()
+      } finally {
+        this.followTaskDialog.submitting = false
       }
     },
     // 按筛选条件加载商机列表，普通销售伪造负责人等范围扩展参数仍由后端忽略。
@@ -574,15 +749,38 @@ export default {
         this.$message.error(message || '任务完成失败')
       }
     },
-    // 延期任务时默认顺延一天，避免销售在逾期列表中反复处理同一条无效提醒。
-    async postponeFollowTask(task) {
+    // 打开延期弹窗时默认顺延一天，销售可按实际沟通安排调整到具体时间。
+    openPostponeDialog(task) {
+      this.postponeDialog.task = task
+      this.postponeDialog.form = {
+        dueAt: this.nextDayFollowTime(task.dueAt)
+      }
+      this.postponeDialog.visible = true
+      this.$nextTick(() => {
+        if (this.$refs.postponeForm) {
+          this.$refs.postponeForm.clearValidate()
+        }
+      })
+    },
+    // 保存自定义延期时间，服务端按任务租户和负责人权限再次校验可操作范围。
+    async savePostponeTask() {
+      await this.$refs.postponeForm.validate()
+      if (!this.postponeDialog.task) {
+        return
+      }
+      this.postponeDialog.submitting = true
       try {
-        await postponeTenantFollowTask(task.id, { dueAt: this.nextDayFollowTime(task.dueAt) })
+        await postponeTenantFollowTask(this.postponeDialog.task.id, {
+          dueAt: this.postponeDialog.form.dueAt
+        })
         this.$message.success('任务已延期')
+        this.postponeDialog.visible = false
         await this.loadWorkbench()
       } catch (error) {
         const message = error.response && error.response.data && error.response.data.message
         this.$message.error(message || '任务延期失败')
+      } finally {
+        this.postponeDialog.submitting = false
       }
     },
     // 关闭任务只影响任务状态，不修改来源线索、客户或商机。
@@ -634,6 +832,11 @@ export default {
       }
       return this.formatDateTimeValue(safeBase)
     },
+    defaultFollowTaskDueAt() {
+      const value = new Date()
+      value.setHours(18, 0, 0, 0)
+      return this.formatDateTimeValue(value)
+    },
     formatDateTimeValue(date) {
       const pad = value => String(value).padStart(2, '0')
       return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
@@ -675,6 +878,10 @@ export default {
 
 .card-head .el-radio-group {
   margin-top: 4px;
+}
+
+.follow-owner-filter {
+  width: 180px;
 }
 
 .opportunity-filters {
