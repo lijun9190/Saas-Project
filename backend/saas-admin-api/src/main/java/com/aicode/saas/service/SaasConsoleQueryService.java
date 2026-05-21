@@ -980,6 +980,22 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 查询客户时间线，先复用客户读取权限守卫，再在当前租户边界内聚合相关真实业务数据。
+     */
+    public List<Map<String, Object>> tenantCustomerTimeline(Long tenantId, Long customerId,
+                                                            Long currentUserId, String roleCode) {
+        CustomerMapper customerMapper = requireCustomerMapper();
+        Customer customer = loadTenantCustomerForRead(customerMapper, tenantId, customerId, currentUserId, roleCode);
+        List<Map<String, Object>> events = new ArrayList<>();
+        addCustomerCreatedTimelineEvent(events, customer);
+        addSourceLeadTimelineEvent(events, tenantId, customer);
+        addContactTimelineEvents(events, tenantId, customerId);
+        addOpportunityTimelineEvents(events, tenantId, customerId);
+        events.sort(Comparator.comparing(this::timelineOccurredAtForSort).reversed());
+        return events;
+    }
+
+    /**
      * 查询当前租户客户下的联系人列表，先校验客户归属再读取联系人，避免跨租户串读。
      */
     public List<Map<String, Object>> tenantCustomerContacts(Long tenantId, Long customerId) {
@@ -1604,6 +1620,89 @@ public class SaasConsoleQueryService {
                 "email", contact.getEmail(),
                 "primary", contact.getPrimaryContact()
         );
+    }
+
+    /**
+     * 记录客户创建事件，作为时间线最基础的客户资产沉淀节点。
+     */
+    private void addCustomerCreatedTimelineEvent(List<Map<String, Object>> events, Customer customer) {
+        events.add(timelineEvent("customer_created", "客户创建",
+                "客户 " + customer.getName() + " 进入客户库",
+                customer.getCreatedAt(), customer.getId(), "customer"));
+    }
+
+    /**
+     * 记录来源线索转化事件，只有客户保留 sourceLeadId 时才回查线索来源信息。
+     */
+    private void addSourceLeadTimelineEvent(List<Map<String, Object>> events, Long tenantId, Customer customer) {
+        if (customer.getSourceLeadId() == null) {
+            return;
+        }
+        Lead lead = requireLeadMapper().selectOne(tenantScope(tenantId).leadQuery()
+                .eq("id", customer.getSourceLeadId()));
+        if (lead == null) {
+            return;
+        }
+        events.add(timelineEvent("lead_converted", "来源线索转化",
+                "由线索 " + lead.getName() + " 转化，来源=" + lead.getSource(),
+                lead.getCreatedAt(), lead.getId(), "lead"));
+    }
+
+    /**
+     * 记录客户联系人事件，联系人只从当前租户和当前客户编号范围读取。
+     */
+    private void addContactTimelineEvents(List<Map<String, Object>> events, Long tenantId, Long customerId) {
+        List<Contact> contacts = requireContactMapper().selectList(tenantScope(tenantId)
+                .contactQuery(customerId)
+                .orderByDesc("is_primary")
+                .orderByDesc("created_at"));
+        for (Contact contact : contacts) {
+            String title = contact.getTitle() == null ? "" : "（" + contact.getTitle() + "）";
+            events.add(timelineEvent("contact", "新增联系人",
+                    "新增联系人 " + contact.getName() + title,
+                    contact.getCreatedAt(), contact.getId(), "contact"));
+        }
+    }
+
+    /**
+     * 记录客户下商机事件，商机查询必须同时绑定租户和客户，避免同编号客户跨租户串读。
+     */
+    private void addOpportunityTimelineEvents(List<Map<String, Object>> events, Long tenantId, Long customerId) {
+        List<Opportunity> opportunities = requireOpportunityMapper().selectList(tenantScope(tenantId)
+                .opportunityQuery()
+                .eq("customer_id", customerId)
+                .orderByDesc("updated_at"));
+        for (Opportunity opportunity : opportunities) {
+            events.add(timelineEvent("opportunity", "新增商机",
+                    "商机 " + opportunity.getName() + "，阶段=" + opportunityStageName(opportunity.getStage()),
+                    opportunity.getCreatedAt(), opportunity.getId(), "opportunity"));
+        }
+    }
+
+    /**
+     * 组装统一时间线事件结构，字段名面向后续前端时间线组件稳定展示。
+     */
+    private Map<String, Object> timelineEvent(String type, String title, String detail,
+                                              LocalDateTime occurredAt, Long sourceId, String sourceType) {
+        return row(
+                "type", type,
+                "title", title,
+                "detail", detail,
+                "occurredAt", occurredAt,
+                "sourceId", sourceId,
+                "sourceType", sourceType
+        );
+    }
+
+    /**
+     * 时间线排序对历史脏数据做空时间兜底，保证接口不会因为缺少 created_at 中断。
+     */
+    private LocalDateTime timelineOccurredAtForSort(Map<String, Object> event) {
+        Object occurredAt = event.get("occurredAt");
+        if (occurredAt instanceof LocalDateTime) {
+            return (LocalDateTime) occurredAt;
+        }
+        return LocalDateTime.MIN;
     }
 
     /**
