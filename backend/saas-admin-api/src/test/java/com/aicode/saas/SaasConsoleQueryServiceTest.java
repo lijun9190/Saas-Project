@@ -13,6 +13,7 @@ import com.aicode.saas.module.billing.model.PaymentCallbackRecord;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
+import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.model.Customer;
@@ -31,6 +32,7 @@ import com.aicode.saas.service.SaasConsoleQueryService;
 import com.aicode.saas.service.SubscriptionExpiryJobMonitor;
 import com.aicode.saas.service.SubscriptionExpiryJobRun;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.Test;
@@ -51,6 +53,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -715,6 +718,138 @@ class SaasConsoleQueryServiceTest {
         assertTrue(sqlSegment.contains("tenant_id"));
         assertTrue(sqlSegment.contains("owner_user_id"));
         assertTrue(queryCaptor.getValue().getParamNameValuePairs().containsValue(10L));
+    }
+
+    /**
+     * 验证重复线索合并只使用服务端租户和可见范围，合并后迁移跟进记录、删除重复线索并写入审计。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldMergeTenantDuplicateLeadsWithinCurrentTenantAndWriteAuditLog() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        LeadFollowRecordMapper leadFollowRecordMapper = mock(LeadFollowRecordMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Lead(301L, 88L, "未来科技", null, null),
+                new Lead(302L, 88L, " 未来科技 ", "展会", 10L)
+        );
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "leadFollowRecordMapper", leadFollowRecordMapper);
+
+        Map<String, Object> result = service.mergeTenantLeads(88L, 10L, "admin", map(
+                "tenantId", 999L,
+                "masterLeadId", 301L,
+                "mergedLeadIds", Arrays.asList(302L)
+        ));
+
+        assertEquals(301L, result.get("masterLeadId"));
+        assertEquals(Arrays.asList(302L), result.get("mergedLeadIds"));
+        assertEquals(1, result.get("mergedCount"));
+        assertEquals("name", result.get("duplicateReason"));
+        ArgumentCaptor<QueryWrapper> selectCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(leadMapper, times(2)).selectOne(selectCaptor.capture());
+        for (QueryWrapper wrapper : selectCaptor.getAllValues()) {
+            String sqlSegment = wrapper.getSqlSegment();
+            assertTrue(sqlSegment.contains("tenant_id"));
+            assertFalse(wrapper.getParamNameValuePairs().containsValue(999L));
+            assertTrue(wrapper.getParamNameValuePairs().containsValue(88L));
+        }
+        ArgumentCaptor<UpdateWrapper> followUpdateCaptor = ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(leadFollowRecordMapper).update(isNull(), followUpdateCaptor.capture());
+        assertTrue(followUpdateCaptor.getValue().getSqlSegment().contains("tenant_id"));
+        assertTrue(followUpdateCaptor.getValue().getSqlSegment().contains("lead_id"));
+        assertTrue(followUpdateCaptor.getValue().getParamNameValuePairs().containsValue(88L));
+        assertTrue(followUpdateCaptor.getValue().getParamNameValuePairs().containsValue(302L));
+        ArgumentCaptor<QueryWrapper> deleteCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(leadMapper).delete(deleteCaptor.capture());
+        assertTrue(deleteCaptor.getValue().getSqlSegment().contains("tenant_id"));
+        assertTrue(deleteCaptor.getValue().getSqlSegment().contains("id"));
+        assertTrue(deleteCaptor.getValue().getParamNameValuePairs().containsValue(88L));
+        assertTrue(deleteCaptor.getValue().getParamNameValuePairs().containsValue(302L));
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        assertEquals(88L, auditLogCaptor.getValue().getTenantId());
+        assertEquals(10L, auditLogCaptor.getValue().getActorUserId());
+        assertEquals("lead.merged", auditLogCaptor.getValue().getAction());
+        assertTrue(auditLogCaptor.getValue().getDetail().contains("301"));
+        assertTrue(auditLogCaptor.getValue().getDetail().contains("302"));
+    }
+
+    /**
+     * 验证普通成员不能通过合并接口处理本人不可见线索，避免借合并动作跨负责人删除数据。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectMergeWhenMemberCannotReadMergedLead() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        LeadFollowRecordMapper leadFollowRecordMapper = mock(LeadFollowRecordMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Lead(301L, 88L, "未来科技", "官网表单", 10L),
+                null
+        );
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "leadFollowRecordMapper", leadFollowRecordMapper);
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.mergeTenantLeads(88L, 10L, "member", map(
+                        "masterLeadId", 301L,
+                        "mergedLeadIds", Arrays.asList(302L)
+                )));
+
+        assertEquals("线索不存在或不属于当前企业", exception.getMessage());
+        verify(leadFollowRecordMapper, never()).update(any(), any(UpdateWrapper.class));
+        verify(leadMapper, never()).delete(any(QueryWrapper.class));
+        verify(auditLogMapper, never()).insert(any(AuditLog.class));
+    }
+
+    /**
+     * 验证合并请求必须提供有效且不重复的被合并线索编号，不能把主线索放入被合并列表。
+     */
+    @Test
+    void shouldRejectInvalidMergeLeadIds() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        IllegalArgumentException emptyException = assertThrows(IllegalArgumentException.class,
+                () -> service.mergeTenantLeads(88L, 10L, "admin", map(
+                        "masterLeadId", 301L,
+                        "mergedLeadIds", Arrays.asList()
+                )));
+        IllegalArgumentException duplicatedException = assertThrows(IllegalArgumentException.class,
+                () -> service.mergeTenantLeads(88L, 10L, "admin", map(
+                        "masterLeadId", 301L,
+                        "mergedLeadIds", Arrays.asList(302L, 302L)
+                )));
+        IllegalArgumentException masterException = assertThrows(IllegalArgumentException.class,
+                () -> service.mergeTenantLeads(88L, 10L, "admin", map(
+                        "masterLeadId", 301L,
+                        "mergedLeadIds", Arrays.asList(301L)
+                )));
+
+        assertEquals("请选择要合并的线索", emptyException.getMessage());
+        assertEquals("被合并线索编号不能重复", duplicatedException.getMessage());
+        assertEquals("主线索不能同时作为被合并线索", masterException.getMessage());
+        verify(leadMapper, never()).selectOne(any(QueryWrapper.class));
     }
 
     /**

@@ -201,6 +201,18 @@ public class TenantConsoleController {
     }
 
     /**
+     * 合并当前租户可见范围内的重复线索，租户和负责人范围均由登录态控制。
+     */
+    @PostMapping("/crm/leads/merge")
+    public ApiResponse<Map<String, Object>> mergeLeads(Authentication authentication,
+                                                       @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.lead.manage");
+        return ApiResponse.success(queryService.mergeTenantLeads(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), body));
+    }
+
+    /**
      * 查询当前租户线索成员负载，供主管分配线索前判断团队承接情况。
      */
     @GetMapping("/crm/leads/owner-loads")

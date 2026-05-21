@@ -569,6 +569,42 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 合并当前租户可见范围内的重复线索，保留主线索并把被合并线索的跟进记录迁移到主线索。
+     */
+    @Transactional
+    public Map<String, Object> mergeTenantLeads(Long tenantId, Long actorUserId, String roleCode,
+                                                Map<String, Object> body) {
+        if (body == null) {
+            throw new IllegalArgumentException("合并参数不能为空");
+        }
+        Long masterLeadId = longValue(body.get("masterLeadId"), "主线索不能为空");
+        List<Long> mergedLeadIds = mergeLeadIdsValue(body.get("mergedLeadIds"), masterLeadId);
+        LeadMapper leadMapper = requireLeadMapper();
+        Lead masterLead = loadTenantLeadForRead(leadMapper, tenantId, masterLeadId, actorUserId, roleCode);
+        ensureMergeableLead(masterLead, "主线索已转化，不能合并");
+        List<Lead> mergedLeads = new ArrayList<>();
+        for (Long mergedLeadId : mergedLeadIds) {
+            Lead mergedLead = loadTenantLeadForRead(leadMapper, tenantId, mergedLeadId, actorUserId, roleCode);
+            ensureMergeableLead(mergedLead, "被合并线索已转化，不能合并");
+            ensureDuplicateLeadName(masterLead, mergedLead);
+            mergedLeads.add(mergedLead);
+        }
+        fillMasterLeadFromMergedLeads(leadMapper, masterLead, mergedLeads);
+        migrateMergedLeadFollowRecords(tenantId, masterLeadId, mergedLeadIds);
+        leadMapper.delete(tenantScope(tenantId).leadQuery().in("id", mergedLeadIds));
+        writeTenantAuditLog(tenantId, actorUserId, "lead.merged",
+                "合并重复线索，主线索=" + masterLeadId + "，被合并线索=" + mergedLeadIds
+                        + "，重复原因=name，操作人=" + actorUserId);
+        return row(
+                "tenantId", tenantId,
+                "masterLeadId", masterLeadId,
+                "mergedLeadIds", mergedLeadIds,
+                "mergedCount", mergedLeadIds.size(),
+                "duplicateReason", "name"
+        );
+    }
+
+    /**
      * 汇总当前租户可分配成员的线索负载，并单独暴露未分配线索数量帮助主管分配线索。
      */
     public Map<String, Object> tenantLeadOwnerLoads(Long tenantId) {
@@ -2630,6 +2666,65 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 校验线索可参与合并，已转化线索已有客户追溯关系，本轮不通过删除方式处理。
+     */
+    private void ensureMergeableLead(Lead lead, String message) {
+        if ("converted".equals(lead.getStatus()) || lead.getConvertedCustomerId() != null) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+
+    /**
+     * 当前重复合并仅支持名称维度，合并前强制校验标准化名称一致，避免误删非重复线索。
+     */
+    private void ensureDuplicateLeadName(Lead masterLead, Lead mergedLead) {
+        String masterName = optionalString(masterLead.getName());
+        String mergedName = optionalString(mergedLead.getName());
+        if (masterName == null || mergedName == null || !masterName.equals(mergedName)) {
+            throw new IllegalArgumentException("只能合并同名重复线索");
+        }
+    }
+
+    /**
+     * 主线索缺少来源或负责人时，从被合并线索继承已有信息；状态字段当前不伪造迁移。
+     */
+    private void fillMasterLeadFromMergedLeads(LeadMapper leadMapper, Lead masterLead, List<Lead> mergedLeads) {
+        boolean changed = false;
+        String source = optionalString(masterLead.getSource());
+        Long ownerUserId = masterLead.getOwnerUserId();
+        for (Lead mergedLead : mergedLeads) {
+            if (source == null) {
+                String mergedSource = optionalString(mergedLead.getSource());
+                if (mergedSource != null) {
+                    source = mergedSource;
+                    changed = true;
+                }
+            }
+            if (ownerUserId == null && mergedLead.getOwnerUserId() != null) {
+                ownerUserId = mergedLead.getOwnerUserId();
+                changed = true;
+            }
+        }
+        if (changed) {
+            masterLead.updateBasicInfo(masterLead.getName(), source);
+            if (masterLead.getOwnerUserId() == null && ownerUserId != null) {
+                masterLead.assignOwner(ownerUserId);
+            }
+            leadMapper.updateById(masterLead);
+        }
+    }
+
+    /**
+     * 将被合并线索的跟进记录迁移到主线索，保留销售沟通过程并限定当前租户范围。
+     */
+    private void migrateMergedLeadFollowRecords(Long tenantId, Long masterLeadId, List<Long> mergedLeadIds) {
+        requireLeadFollowRecordMapper().update(null, new UpdateWrapper<LeadFollowRecord>()
+                .eq("tenant_id", tenantId)
+                .in("lead_id", mergedLeadIds)
+                .set("lead_id", masterLeadId));
+    }
+
+    /**
      * 更新线索负责人并写入独立历史，批量和单条分配复用同一逻辑保证审计口径一致。
      */
     private void assignTenantLeadOwner(LeadMapper leadMapper, Long tenantId, Long actorUserId,
@@ -3066,6 +3161,34 @@ public class SaasConsoleQueryService {
         }
         if (leadIds.size() > 100) {
             throw new IllegalArgumentException("单次最多分配 100 条线索");
+        }
+        return leadIds;
+    }
+
+    /**
+     * 读取重复合并线索编号，保留重复编号错误而不是静默去重，防止前端误提交造成误判。
+     */
+    private List<Long> mergeLeadIdsValue(Object value, Long masterLeadId) {
+        if (!(value instanceof List)) {
+            throw new IllegalArgumentException("请选择要合并的线索");
+        }
+        List<?> rawIds = (List<?>) value;
+        if (rawIds.isEmpty()) {
+            throw new IllegalArgumentException("请选择要合并的线索");
+        }
+        List<Long> leadIds = new ArrayList<>();
+        for (Object rawId : rawIds) {
+            Long leadId = longValue(rawId, "线索编号格式无效");
+            if (masterLeadId.equals(leadId)) {
+                throw new IllegalArgumentException("主线索不能同时作为被合并线索");
+            }
+            if (leadIds.contains(leadId)) {
+                throw new IllegalArgumentException("被合并线索编号不能重复");
+            }
+            leadIds.add(leadId);
+        }
+        if (leadIds.size() > 100) {
+            throw new IllegalArgumentException("单次最多合并 100 条线索");
         }
         return leadIds;
     }
