@@ -17,7 +17,7 @@
           <el-input v-model="form.email" placeholder="tenant-admin@example.com" />
         </el-form-item>
         <el-form-item label="密码">
-          <el-input v-model="form.password" type="password" placeholder="12345678" show-password />
+          <el-input v-model="form.password" type="password" placeholder="Demo@123456" show-password />
         </el-form-item>
         <el-button type="primary" :loading="loading" class="full-button" @click="submit">登录</el-button>
       </el-form>
@@ -39,7 +39,7 @@ export default {
       loading: false,
       form: {
         email: 'tenant-admin@example.com',
-        password: '12345678'
+        password: 'Demo@123456'
       }
     }
   },
@@ -47,12 +47,12 @@ export default {
     // 使用租户演示账号，便于快速进入客户企业后台。
     useTenant() {
       this.form.email = 'tenant-admin@example.com'
-      this.form.password = '12345678'
+      this.form.password = 'Demo@123456'
     },
     // 使用平台演示账号，便于快速进入 SaaS 厂商管理后台。
     usePlatform() {
       this.form.email = 'platform-admin@example.com'
-      this.form.password = '12345678'
+      this.form.password = 'Demo@123456'
     },
     // 提交登录表单，保存 token 后按账号类型跳转到对应后台。
     async submit() {
