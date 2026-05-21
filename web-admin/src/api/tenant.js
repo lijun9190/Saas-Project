@@ -35,6 +35,11 @@ export function fetchTenantLeadsPage(params = {}) {
   return request.get('/api/tenant/crm/leads/page', { params })
 }
 
+// 查询当前租户线索质量摘要，租户和可见范围由后端登录态决定。
+export function fetchTenantLeadQualitySummary() {
+  return request.get('/api/tenant/crm/leads/quality-summary', { params: {} })
+}
+
 // 新增当前租户线索，租户和负责人由后端登录态决定，前端只提交线索业务字段。
 export function createTenantLead(data) {
   return request.post('/api/tenant/crm/leads', {

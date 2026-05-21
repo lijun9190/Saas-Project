@@ -181,6 +181,16 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询当前租户线索质量摘要，来源聚合和重复线索提示都只基于登录态租户与角色可见范围。
+     */
+    @GetMapping("/crm/leads/quality-summary")
+    public ApiResponse<Map<String, Object>> leadQualitySummary(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(queryService.tenantLeadQualitySummary(context.getTenantId(),
+                context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
      * 导出当前租户线索列表，复用导出权限和套餐导出权益，不接收前端 tenantId。
      */
     @GetMapping("/crm/leads/export")
