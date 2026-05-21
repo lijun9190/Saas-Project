@@ -3307,16 +3307,27 @@ class SaasApiSecurityTest {
     @Test
     void shouldImportLeadsWithinCurrentTenant() throws Exception {
         String token = login("tenant-admin@example.com");
+        when(leadMapper.selectList(any())).thenReturn(Arrays.asList(
+                new Lead(301L, 1L, "导入线索", "历史导入", 1L)
+        ));
         doAnswer(invocation -> 1).when(leadMapper).insert(any(Lead.class));
 
         mockMvc.perform(post("/api/tenant/crm/leads/import")
                         .header("Authorization", "Bearer " + token)
                         .contentType("application/json")
-                        .content("{\"tenantId\":999,\"content\":\"name,source\\n导入线索,官网表单\\n\"}"))
+                        .content("{\"tenantId\":999,\"ownerUserId\":20,\"content\":\"name,source\\n导入线索,官网表单\\n\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.tenantId").value(1))
-                .andExpect(jsonPath("$.data.count").value(1));
+                .andExpect(jsonPath("$.data.count").value(1))
+                .andExpect(jsonPath("$.data.summary.createdCount").value(1))
+                .andExpect(jsonPath("$.data.summary.duplicateNameCount").value(1))
+                .andExpect(jsonPath("$.data.summary.skippedCount").value(0))
+                .andExpect(jsonPath("$.data.summary.errorCount").value(0))
+                .andExpect(jsonPath("$.data.summary.duplicateGroups[0].duplicateKey").value("导入线索"))
+                .andExpect(jsonPath("$.data.summary.duplicateGroups[0].duplicateType").value("name"))
+                .andExpect(jsonPath("$.data.summary.duplicateGroups[0].existingCount").value(1))
+                .andExpect(jsonPath("$.data.summary.duplicateGroups[0].importedCount").value(1));
 
         org.mockito.ArgumentCaptor<Lead> leadCaptor = org.mockito.ArgumentCaptor.forClass(Lead.class);
         verify(leadMapper).insert(leadCaptor.capture());
@@ -3324,6 +3335,11 @@ class SaasApiSecurityTest {
         Assertions.assertEquals(1L, importedLead.getTenantId());
         Assertions.assertEquals(1L, importedLead.getOwnerUserId());
         Assertions.assertEquals("导入线索", importedLead.getName());
+        org.mockito.ArgumentCaptor<QueryWrapper> queryCaptor = org.mockito.ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(leadMapper).selectList(queryCaptor.capture());
+        Assertions.assertTrue(queryCaptor.getValue().getSqlSegment().contains("tenant_id"));
+        Assertions.assertFalse(queryCaptor.getValue().getParamNameValuePairs().containsValue(999L));
+        Assertions.assertFalse(queryCaptor.getValue().getParamNameValuePairs().containsValue(20L));
     }
 
     /**

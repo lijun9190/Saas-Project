@@ -638,10 +638,13 @@ public class SaasConsoleQueryService {
     public Map<String, Object> importTenantLeads(Long tenantId, Long actorUserId, Map<String, Object> body) {
         String content = stringValue(body.get("content"), "导入 CSV 内容不能为空");
         LeadMapper leadMapper = requireLeadMapper();
-        List<Lead> leads = parseLeadImportCsv(tenantId, actorUserId, content);
+        LeadImportParseResult parseResult = parseLeadImportCsv(tenantId, actorUserId, content);
+        List<Lead> leads = parseResult.getLeads();
         if (leads.isEmpty()) {
             throw new IllegalArgumentException("导入 CSV 至少需要一条线索数据");
         }
+        List<Lead> existingLeads = leadMapper.selectList(tenantLeadQuery(tenantId, null));
+        Map<String, Object> summary = leadImportSummary(leads, existingLeads, parseResult.getSkippedCount());
         try {
             for (Lead lead : leads) {
                 leadMapper.insert(lead);
@@ -654,7 +657,8 @@ public class SaasConsoleQueryService {
                 "导入线索 " + leads.size() + " 条");
         return row(
                 "tenantId", tenantId,
-                "count", leads.size()
+                "count", leads.size(),
+                "summary", summary
         );
     }
 
@@ -1724,6 +1728,80 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 构造线索导入清洗摘要，在正式写入前对比当前租户已有线索和本批线索，提示可能需要人工去重的名称。
+     */
+    private Map<String, Object> leadImportSummary(List<Lead> importedLeads, List<Lead> existingLeads, int skippedCount) {
+        List<Map<String, Object>> duplicateGroups = leadImportDuplicateGroupsByName(importedLeads, existingLeads);
+        return row(
+                "createdCount", importedLeads.size(),
+                "duplicateNameCount", duplicateGroups.size(),
+                "skippedCount", skippedCount,
+                "errorCount", 0,
+                "duplicateGroups", duplicateGroups
+        );
+    }
+
+    /**
+     * 按线索名称汇总导入重复风险，分别标出历史存量和本批导入数量，便于前端展示重复来源。
+     */
+    private List<Map<String, Object>> leadImportDuplicateGroupsByName(List<Lead> importedLeads, List<Lead> existingLeads) {
+        Map<String, Integer> existingCounts = leadNameCounts(existingLeads);
+        Map<String, Integer> importedCounts = leadNameCounts(importedLeads);
+        Map<String, Map<String, Object>> groupsByName = new LinkedHashMap<>();
+        for (Map.Entry<String, Integer> entry : existingCounts.entrySet()) {
+            appendLeadImportDuplicateGroup(groupsByName, entry.getKey(), entry.getValue(), importedCounts.get(entry.getKey()));
+        }
+        for (Map.Entry<String, Integer> entry : importedCounts.entrySet()) {
+            if (!groupsByName.containsKey(entry.getKey())) {
+                appendLeadImportDuplicateGroup(groupsByName, entry.getKey(), existingCounts.get(entry.getKey()), entry.getValue());
+            }
+        }
+        List<Map<String, Object>> groups = new ArrayList<>(groupsByName.values());
+        groups.sort(Comparator.<Map<String, Object>>comparingInt(group -> (Integer) group.get("count"))
+                .reversed()
+                .thenComparing(group -> String.valueOf(group.get("duplicateKey"))));
+        return groups;
+    }
+
+    /**
+     * 统计标准化后的线索名称数量，忽略空名称以避免把脏数据误报为重复候选。
+     */
+    private Map<String, Integer> leadNameCounts(List<Lead> leads) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        if (leads == null) {
+            return counts;
+        }
+        for (Lead lead : leads) {
+            String name = optionalString(lead.getName());
+            if (name == null) {
+                continue;
+            }
+            counts.put(name, counts.getOrDefault(name, 0) + 1);
+        }
+        return counts;
+    }
+
+    /**
+     * 只保留总数大于 1 的名称分组，避免正常导入行被前端误判为重复提醒。
+     */
+    private void appendLeadImportDuplicateGroup(Map<String, Map<String, Object>> groupsByName, String name,
+                                                Integer existingCount, Integer importedCount) {
+        int safeExistingCount = existingCount == null ? 0 : existingCount;
+        int safeImportedCount = importedCount == null ? 0 : importedCount;
+        int count = safeExistingCount + safeImportedCount;
+        if (count <= 1) {
+            return;
+        }
+        groupsByName.put(name, row(
+                "duplicateKey", name,
+                "duplicateType", "name",
+                "count", count,
+                "existingCount", safeExistingCount,
+                "importedCount", safeImportedCount
+        ));
+    }
+
+    /**
      * 构造重复检测列表中的单条线索展示数据，并复用最近跟进摘要帮助销售判断保留哪条线索。
      */
     private Map<String, Object> duplicateLeadRow(Lead lead) {
@@ -1948,26 +2026,58 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 线索导入解析结果，保留可落库线索和被忽略空行数，供导入接口返回清洗摘要。
+     */
+    private static class LeadImportParseResult {
+        private final List<Lead> leads;
+        private final int skippedCount;
+
+        /**
+         * 保存解析后的有效线索和空行跳过数量，避免导入后重复解析 CSV。
+         */
+        private LeadImportParseResult(List<Lead> leads, int skippedCount) {
+            this.leads = leads;
+            this.skippedCount = skippedCount;
+        }
+
+        /**
+         * 返回已通过必填校验、可写入当前租户的线索列表。
+         */
+        private List<Lead> getLeads() {
+            return leads;
+        }
+
+        /**
+         * 返回导入清洗阶段跳过的空白数据行数量。
+         */
+        private int getSkippedCount() {
+            return skippedCount;
+        }
+    }
+
+    /**
      * 解析线索导入 CSV，支持英文或中文表头，并把租户和负责人强制绑定为服务端登录态。
      */
-    private List<Lead> parseLeadImportCsv(Long tenantId, Long actorUserId, String content) {
+    private LeadImportParseResult parseLeadImportCsv(Long tenantId, Long actorUserId, String content) {
         List<String> lines = csvLines(content);
         if (lines.isEmpty()) {
             throw new IllegalArgumentException("导入 CSV 至少需要表头");
         }
         Map<String, Integer> headerIndexes = leadImportHeaderIndexes(csvColumns(lines.get(0), 1));
         List<Lead> leads = new ArrayList<>();
+        int skippedCount = 0;
         for (int i = 1; i < lines.size(); i++) {
             int lineNumber = i + 1;
             List<String> columns = csvColumns(lines.get(i), lineNumber);
             if (isBlankCsvRow(columns)) {
+                skippedCount++;
                 continue;
             }
             String name = requiredCsvColumn(columns, headerIndexes.get("name"), lineNumber, "线索名称不能为空");
             String source = requiredCsvColumn(columns, headerIndexes.get("source"), lineNumber, "线索来源不能为空");
             leads.add(new Lead(null, tenantId, name, source, actorUserId));
         }
-        return leads;
+        return new LeadImportParseResult(leads, skippedCount);
     }
 
     /**

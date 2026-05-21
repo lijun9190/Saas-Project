@@ -394,6 +394,46 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证线索导入会返回清洗摘要，疑似重复名称同时覆盖库内已有线索和本批次内部重复。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldReturnLeadImportCleaningSummaryWithDuplicateNames() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Lead(301L, 88L, "已有重复", "历史导入", 10L)
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> result = service.importTenantLeads(88L, 10L, map(
+                "content", "name,source\n已有重复,官网表单\n本批重复,展会\n本批重复,广告投放\n   ,   \n"
+        ));
+
+        assertEquals(3, result.get("count"));
+        Map<String, Object> summary = (Map<String, Object>) result.get("summary");
+        assertEquals(3, summary.get("createdCount"));
+        assertEquals(2, summary.get("duplicateNameCount"));
+        assertEquals(1, summary.get("skippedCount"));
+        assertEquals(0, summary.get("errorCount"));
+        List<Map<String, Object>> duplicateGroups = (List<Map<String, Object>>) summary.get("duplicateGroups");
+        assertEquals(2, duplicateGroups.size());
+        assertTrue(hasImportDuplicateGroup(duplicateGroups, "已有重复", 2, 1, 1));
+        assertTrue(hasImportDuplicateGroup(duplicateGroups, "本批重复", 2, 0, 2));
+        ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(leadMapper).selectList(queryCaptor.capture());
+        assertTrue(queryCaptor.getValue().getSqlSegment().contains("tenant_id"));
+        verify(leadMapper, org.mockito.Mockito.times(3)).insert(any(Lead.class));
+    }
+
+    /**
      * 验证线索 CSV 导入遇到必填字段缺失时返回清晰行号错误，并且不会写入部分脏数据或审计成功日志。
      */
     @Test
@@ -417,6 +457,7 @@ class SaasConsoleQueryServiceTest {
 
         assertEquals("第 2 行线索名称不能为空", exception.getMessage());
         verify(leadMapper, never()).insert(any(Lead.class));
+        verify(leadMapper, never()).selectList(any(QueryWrapper.class));
         verify(auditLogMapper, never()).insert(any(AuditLog.class));
     }
 
@@ -3851,5 +3892,18 @@ class SaasConsoleQueryServiceTest {
             data.put(String.valueOf(values[i]), values[i + 1]);
         }
         return data;
+    }
+
+    private boolean hasImportDuplicateGroup(List<Map<String, Object>> groups, String duplicateKey,
+                                            int count, int existingCount, int importedCount) {
+        for (Map<String, Object> group : groups) {
+            if (duplicateKey.equals(group.get("duplicateKey"))
+                    && Integer.valueOf(count).equals(group.get("count"))
+                    && Integer.valueOf(existingCount).equals(group.get("existingCount"))
+                    && Integer.valueOf(importedCount).equals(group.get("importedCount"))) {
+                return true;
+            }
+        }
+        return false;
     }
 }
