@@ -790,6 +790,14 @@ public class SaasConsoleQueryService {
         if (nextFollowAt == null) {
             return;
         }
+        FollowTask pendingTask = pendingLeadFollowTask(lead);
+        if (pendingTask != null) {
+            pendingTask.reschedule(nextFollowAt, LocalDateTime.now());
+            requireFollowTaskMapper().updateById(pendingTask);
+            writeTenantAuditLog(lead.getTenantId(), actorUserId, "follow_task.rescheduled",
+                    "线索 " + lead.getId() + " 跟进记录改期未完成任务 " + pendingTask.getId() + "，触发来源=lead.follow_record");
+            return;
+        }
         Long ownerUserId = lead.getOwnerUserId() == null ? actorUserId : lead.getOwnerUserId();
         if (ownerUserId == null) {
             return;
@@ -798,6 +806,22 @@ public class SaasConsoleQueryService {
                 "lead", lead.getId(), "跟进线索：" + lead.getName(),
                 "线索跟进记录设置的下次沟通时间", nextFollowAt);
         requireFollowTaskMapper().insert(task);
+    }
+
+    /**
+     * 查找同一线索当前仍未完成的自动任务，并对结果做字段防御校验，避免重复生成待办。
+     */
+    private FollowTask pendingLeadFollowTask(Lead lead) {
+        List<FollowTask> tasks = requireFollowTaskMapper().selectList(tenantScope(lead.getTenantId()).followTaskQuery()
+                .eq("source_type", "lead")
+                .eq("source_id", lead.getId())
+                .eq("status", "pending"));
+        for (FollowTask task : tasks) {
+            if (isCurrentPendingLeadTask(task, lead.getTenantId(), lead.getId())) {
+                return task;
+            }
+        }
+        return null;
     }
 
     /**

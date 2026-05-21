@@ -996,6 +996,65 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证线索跟进设置新的下次跟进时间时复用当前未完成任务，避免同一线索产生重复待办。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRescheduleExistingPendingLeadFollowTaskInsteadOfCreatingDuplicate() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        LeadFollowRecordMapper leadFollowRecordMapper = mock(LeadFollowRecordMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        Lead lead = new Lead(301L, 88L, "未来科技", "官网", 20L);
+        when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(lead);
+        LocalDateTime oldDueAt = LocalDateTime.now().plusDays(1);
+        LocalDateTime nextFollowAt = LocalDateTime.now().plusDays(3);
+        FollowTask pendingTask = new FollowTask(801L, 88L, 20L, "lead", 301L,
+                "跟进线索：未来科技", "线索跟进记录设置的下次沟通时间", oldDueAt);
+        FollowTask completedTask = new FollowTask(802L, 88L, 20L, "lead", 301L,
+                "历史线索任务", "已完成任务不应被改期", LocalDateTime.now().minusDays(1));
+        completedTask.complete(LocalDateTime.now().minusHours(1));
+        FollowTask foreignTenantTask = new FollowTask(803L, 99L, 20L, "lead", 301L,
+                "其他租户任务", "防御异常 Mapper 返回", oldDueAt);
+        FollowTask otherLeadTask = new FollowTask(804L, 88L, 20L, "lead", 302L,
+                "其他线索任务", "不属于当前线索", oldDueAt);
+        FollowTask customerTask = new FollowTask(805L, 88L, 20L, "customer", 301L,
+                "客户任务", "不是 lead 来源任务", oldDueAt);
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                pendingTask, completedTask, foreignTenantTask, otherLeadTask, customerTask
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "leadFollowRecordMapper", leadFollowRecordMapper);
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+
+        service.createTenantLeadFollowRecord(88L, 10L, 301L, map(
+                "followType", "phone",
+                "content", "客户希望三天后再沟通",
+                "nextFollowAt", nextFollowAt.toString()
+        ));
+
+        verify(followTaskMapper, never()).insert(any(FollowTask.class));
+        verify(followTaskMapper).updateById(org.mockito.ArgumentMatchers.argThat(updated ->
+                Long.valueOf(801L).equals(updated.getId())
+                        && "pending".equals(updated.getStatus())
+                        && nextFollowAt.equals(updated.getDueAt())));
+        verify(followTaskMapper, times(1)).updateById(any(FollowTask.class));
+        ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, times(2)).insert(auditCaptor.capture());
+        assertTrue(auditCaptor.getAllValues().stream()
+                .anyMatch(log -> "follow_task.rescheduled".equals(log.getAction())
+                        && log.getDetail().contains("301")
+                        && log.getDetail().contains("801")));
+    }
+
+    /**
      * 验证线索转客户成功后只关闭当前租户当前线索的未完成任务，不改写历史任务或其他来源任务。
      */
     @Test
