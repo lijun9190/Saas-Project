@@ -44,6 +44,9 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
 
   assert.strictEqual(typeof api.createTenantLead, 'function')
   assert.strictEqual(typeof api.assignTenantLead, 'function')
+  assert.strictEqual(typeof api.batchAssignTenantLeads, 'function')
+  assert.strictEqual(typeof api.autoAssignTenantLeads, 'function')
+  assert.strictEqual(typeof api.fetchTenantLeadAssignmentHistory, 'function')
   assert.strictEqual(typeof api.convertTenantLead, 'function')
 
   api.fetchTenantLeadsPage({
@@ -54,6 +57,9 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
   })
   api.createTenantLead({ name: '官网线索', source: '官网表单', tenantId: 99, ownerUserId: 88 })
   api.assignTenantLead(301, { ownerUserId: 20, tenantId: 99 })
+  api.batchAssignTenantLeads({ leadIds: [301, 302], ownerUserId: 20, tenantId: 99 })
+  api.autoAssignTenantLeads({ leadIds: [301, 302], tenantId: 99 })
+  api.fetchTenantLeadAssignmentHistory(301)
   api.convertTenantLead(301, { contactName: '张三', tenantId: 99 })
 
   assert.deepStrictEqual(calls, [
@@ -84,6 +90,26 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
     },
     {
       method: 'post',
+      url: '/api/tenant/crm/leads/batch-assign',
+      data: {
+        leadIds: [301, 302],
+        ownerUserId: 20
+      }
+    },
+    {
+      method: 'post',
+      url: '/api/tenant/crm/leads/auto-assign',
+      data: {
+        leadIds: [301, 302]
+      }
+    },
+    {
+      method: 'get',
+      url: '/api/tenant/crm/leads/301/assignment-history',
+      params: undefined
+    },
+    {
+      method: 'post',
       url: '/api/tenant/crm/leads/301/convert',
       data: {
         contactName: '张三'
@@ -105,15 +131,28 @@ test('线索管理页面提供新增、分配和转客户真实操作闭环', ()
   assert(source.includes('overdue'))
   assert(source.includes('createTenantLead'))
   assert(source.includes('assignTenantLead'))
+  assert(source.includes('batchAssignTenantLeads'))
+  assert(source.includes('autoAssignTenantLeads'))
+  assert(source.includes('fetchTenantLeadAssignmentHistory'))
   assert(source.includes('convertTenantLead'))
+  assert(source.includes('type="selection"'))
+  assert(source.includes('@selection-change="handleLeadSelectionChange"'))
+  assert(source.includes('selectedLeads'))
+  assert(source.includes('openBatchAssignDialog'))
+  assert(source.includes('submitAutoAssignLeads'))
+  assert(source.includes('自动分配'))
   assert(source.includes('@click="openCreateDialog"'))
   assert(source.includes('@click="openAssignDialog(scope.row)"'))
   assert(source.includes('@click="openConvertDialog(scope.row)"'))
   assert(source.includes('leadDialog.visible'))
   assert(source.includes('assignDialog.visible'))
+  assert(source.includes('assignmentHistory'))
+  assert(source.includes('批量分配'))
   assert(source.includes('convertDialog.visible'))
   assert(source.includes('saveLead'))
   assert(source.includes('submitAssignLead'))
+  assert(source.includes('submitBatchAssignLeads'))
+  assert(source.includes('submitAutoAssignLeads'))
   assert(source.includes('submitConvertLead'))
   assert(source.includes('convertNextDialog.visible'))
   assert(source.includes('openConvertedCustomerContacts'))

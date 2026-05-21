@@ -50,6 +50,26 @@ export function assignTenantLead(leadId, data) {
   })
 }
 
+// 批量分配当前租户线索负责人，前端只提交选中的线索编号和目标负责人。
+export function batchAssignTenantLeads(data) {
+  return request.post('/api/tenant/crm/leads/batch-assign', {
+    leadIds: data.leadIds,
+    ownerUserId: data.ownerUserId
+  })
+}
+
+// 按当前租户成员线索负载自动分配选中线索，分配结果和历史由后端写入。
+export function autoAssignTenantLeads(data) {
+  return request.post('/api/tenant/crm/leads/auto-assign', {
+    leadIds: data.leadIds
+  })
+}
+
+// 查询当前租户内指定线索的负责人变更历史，用于主管追溯线索流转。
+export function fetchTenantLeadAssignmentHistory(leadId) {
+  return request.get(`/api/tenant/crm/leads/${leadId}/assignment-history`)
+}
+
 // 将当前租户线索转为客户，客户名称继承线索名称，前端只补充联系人信息。
 export function convertTenantLead(leadId, data) {
   return request.post(`/api/tenant/crm/leads/${leadId}/convert`, {
