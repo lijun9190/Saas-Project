@@ -910,11 +910,47 @@ public class SaasConsoleQueryService {
         }
         lead.markConverted(customer.getId());
         leadMapper.updateById(lead);
+        closeConvertedLeadPendingTasks(tenantId, actorUserId, leadId);
         Map<String, Object> data = customerRow(customer);
         data.put("customerId", customer.getId());
         data.put("status", lead.getStatus());
         data.put("actorUserId", actorUserId);
         return data;
+    }
+
+    /**
+     * 线索转客户后关闭当前线索仍未完成的待办，避免销售工作台继续提示已完成转化的线索。
+     */
+    private void closeConvertedLeadPendingTasks(Long tenantId, Long actorUserId, Long leadId) {
+        FollowTaskMapper mapper = requireFollowTaskMapper();
+        List<FollowTask> tasks = mapper.selectList(tenantScope(tenantId).followTaskQuery()
+                .eq("source_type", "lead")
+                .eq("source_id", leadId)
+                .eq("status", "pending"));
+        int closedCount = 0;
+        for (FollowTask task : tasks) {
+            if (!isCurrentPendingLeadTask(task, tenantId, leadId)) {
+                continue;
+            }
+            task.close(LocalDateTime.now());
+            mapper.updateById(task);
+            closedCount++;
+        }
+        if (closedCount > 0) {
+            writeTenantAuditLog(tenantId, actorUserId, "follow_task.closed",
+                    "线索 " + leadId + " 转客户后关闭未完成跟进任务 " + closedCount + " 条，触发来源=lead.converted");
+        }
+    }
+
+    /**
+     * 对 Mapper 返回结果再做业务字段防御校验，避免异常桩或脏数据导致关闭其他租户、其他来源或历史任务。
+     */
+    private boolean isCurrentPendingLeadTask(FollowTask task, Long tenantId, Long leadId) {
+        return task != null
+                && tenantId.equals(task.getTenantId())
+                && "lead".equals(task.getSourceType())
+                && leadId.equals(task.getSourceId())
+                && "pending".equals(task.getStatus());
     }
 
     /**

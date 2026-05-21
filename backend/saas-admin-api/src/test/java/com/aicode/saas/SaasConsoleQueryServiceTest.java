@@ -996,6 +996,61 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证线索转客户成功后只关闭当前租户当前线索的未完成任务，不改写历史任务或其他来源任务。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldClosePendingLeadFollowTasksAfterConvertingTenantLead() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        Lead lead = new Lead(301L, 88L, "未来科技", "官网", 20L);
+        when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(lead);
+        doAnswer(invocation -> {
+            Customer customer = invocation.getArgument(0);
+            ReflectionTestUtils.setField(customer, "id", 501L);
+            return 1;
+        }).when(customerMapper).insert(any(Customer.class));
+        FollowTask pendingTask = new FollowTask(801L, 88L, 20L, "lead", 301L,
+                "跟进线索：未来科技", "线索分配后自动生成首次跟进任务", LocalDateTime.now().plusDays(1));
+        FollowTask completedTask = new FollowTask(802L, 88L, 20L, "lead", 301L,
+                "历史线索任务", "已经完成的任务不应被关闭", LocalDateTime.now().minusDays(1));
+        completedTask.complete(LocalDateTime.now().minusHours(1));
+        FollowTask foreignTenantTask = new FollowTask(803L, 99L, 20L, "lead", 301L,
+                "其他租户任务", "防御异常 Mapper 返回", LocalDateTime.now().plusDays(1));
+        FollowTask otherLeadTask = new FollowTask(804L, 88L, 20L, "lead", 302L,
+                "其他线索任务", "不属于当前转化线索", LocalDateTime.now().plusDays(1));
+        FollowTask customerTask = new FollowTask(805L, 88L, 20L, "customer", 301L,
+                "客户任务", "不是 lead 来源任务", LocalDateTime.now().plusDays(1));
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                pendingTask, completedTask, foreignTenantTask, otherLeadTask, customerTask
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider, leadMapperProvider,
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+
+        service.convertTenantLead(88L, 10L, 301L, map());
+
+        verify(followTaskMapper).updateById(org.mockito.ArgumentMatchers.argThat(updated ->
+                Long.valueOf(801L).equals(updated.getId()) && "closed".equals(updated.getStatus())));
+        verify(followTaskMapper, times(1)).updateById(any(FollowTask.class));
+        ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditCaptor.capture());
+        assertEquals("follow_task.closed", auditCaptor.getValue().getAction());
+        assertTrue(auditCaptor.getValue().getDetail().contains("301"));
+        assertTrue(auditCaptor.getValue().getDetail().contains("1"));
+    }
+
+    /**
      * 验证当前租户摘要在 Mapper 可用时从真实业务表聚合，避免工作台继续展示固定演示数据。
      */
     @Test
