@@ -13,3 +13,9 @@ spring:
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
+
+saas:
+  demo:
+    seed:
+      enabled: true
+      default-password: ${SAAS_DEMO_DEFAULT_PASSWORD:Demo@123456}

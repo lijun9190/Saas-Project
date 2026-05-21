@@ -14,6 +14,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -95,12 +96,7 @@ class RealMysqlCrmImportExportIsolationIntegrationTest {
         String unique = uniqueSuffix();
         long currentTenantId = 8800L;
         long currentUserId = 880001L;
-        Map<String, Object> forgedRow = Map.of(
-                "tenantId", 8899L,
-                "ownerUserId", 889901L,
-                "name", "导入线索-" + unique,
-                "source", "CSV"
-        );
+        Map<String, Object> forgedRow = forgedImportRow("导入线索-" + unique, "source", "CSV");
 
         try (Connection connection = openConnection()) {
             long leadId = importLeadAsServer(connection, currentTenantId, currentUserId, forgedRow);
@@ -120,12 +116,7 @@ class RealMysqlCrmImportExportIsolationIntegrationTest {
         String unique = uniqueSuffix();
         long currentTenantId = 8810L;
         long currentUserId = 881001L;
-        Map<String, Object> forgedRow = Map.of(
-                "tenantId", 8899L,
-                "ownerUserId", 889901L,
-                "name", "导入客户-" + unique,
-                "contactName", "联系人-" + unique
-        );
+        Map<String, Object> forgedRow = forgedImportRow("导入客户-" + unique, "contactName", "联系人-" + unique);
 
         try (Connection connection = openConnection()) {
             long customerId = importCustomerAsServer(connection, currentTenantId, currentUserId, forgedRow);
@@ -444,6 +435,18 @@ class RealMysqlCrmImportExportIsolationIntegrationTest {
             throw new IllegalArgumentException("导入字段不能为空：" + key);
         }
         return value.toString().trim();
+    }
+
+    /**
+     * 构造包含伪造租户和负责人的导入行，使用 Java 8 兼容集合写法覆盖导入归属隔离场景。
+     */
+    private Map<String, Object> forgedImportRow(String name, String businessKey, String businessValue) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("tenantId", 8899L);
+        row.put("ownerUserId", 889901L);
+        row.put("name", name);
+        row.put(businessKey, businessValue);
+        return row;
     }
 
     /**

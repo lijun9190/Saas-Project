@@ -670,6 +670,34 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证演示租户在真实订阅尚未初始化时仍能进入登录后的工作台首屏，避免演示账号被权益表缺失阻断。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldFallbackDemoTenantDashboardWhenSubscriptionMissing() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        PlanEntitlementService entitlementService = mock(PlanEntitlementService.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<PlanEntitlementService> entitlementServiceProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(entitlementServiceProvider.getIfAvailable()).thenReturn(entitlementService);
+        when(tenantMapper.selectById(1L)).thenReturn(null);
+        doThrow(new IllegalStateException("当前租户未开通有效订阅"))
+                .when(entitlementService).ensureFeatureEnabled(1L, "analytics");
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), entitlementServiceProvider);
+
+        Map<String, Object> summary = service.tenantDashboard(1L);
+
+        assertEquals(1L, summary.get("tenantId"));
+        assertEquals("星河科技", summary.get("name"));
+        assertEquals("免费版", summary.get("planName"));
+        verify(entitlementService).ensureFeatureEnabled(1L, "analytics");
+    }
+
+    /**
      * 验证套餐未开通看板时直接拒绝，不继续读取租户摘要数据。
      */
     @Test

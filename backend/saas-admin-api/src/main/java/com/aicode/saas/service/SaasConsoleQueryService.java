@@ -172,8 +172,28 @@ public class SaasConsoleQueryService {
      * 查询当前租户看板摘要，经营看板属于套餐功能，读取摘要前必须先校验功能开关。
      */
     public Map<String, Object> tenantDashboard(Long tenantId) {
-        ensureAnalyticsFeatureEnabled(tenantId);
+        try {
+            ensureAnalyticsFeatureEnabled(tenantId);
+        } catch (IllegalStateException ex) {
+            if (!isDemoTenant(tenantId) || !"当前租户未开通有效订阅".equals(ex.getMessage())) {
+                throw ex;
+            }
+            // 演示账号依赖内存兜底租户，真实订阅表尚未初始化时允许进入首屏演示数据。
+            log.warn("演示租户缺少有效订阅，已回落演示工作台: tenantId={}", tenantId);
+        }
         return currentTenant(tenantId);
+    }
+
+    /**
+     * 判断是否为内置演示租户，用于数据库未完整初始化时保护演示账号登录首屏。
+     */
+    private boolean isDemoTenant(Long tenantId) {
+        for (Map<String, Object> demoTenant : demoTenants) {
+            if (tenantId != null && tenantId.equals(demoTenant.get("tenantId"))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
