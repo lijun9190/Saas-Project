@@ -109,3 +109,23 @@ test('平台概览页面接入付费试用运营检查摘要', () => {
   assert(source.includes('7天内到期订阅'))
   assert(source.includes('人工运营检查视图'))
 })
+
+test('平台概览页面接入支付对账异常明细且不展示敏感字段', () => {
+  const source = readProjectFile('src/views/PlatformDashboard.vue')
+
+  assert(source.includes('fetchPlatformPaymentReconciliationSummary'))
+  assert(source.includes('paymentReconciliation'))
+  assert(source.includes('支付回调对账异常'))
+  assert(source.includes('异常回调'))
+  assert(source.includes('匹配'))
+  assert(source.includes('重复'))
+  assert(source.includes('冲突'))
+  assert(source.includes('待核对'))
+  assert(source.includes('issueCallbacks'))
+  assert(source.includes('reconciliationStatusLabel(row.reconciliationStatus)'))
+  assert(source.includes('prop="orderNo" label="订单号"'))
+  assert(source.includes('prop="channel" label="渠道"'))
+  assert(!source.includes('providerTradeNo'))
+  assert(!source.includes('rawSource'))
+  assert(!source.includes('callbackSignature'))
+})

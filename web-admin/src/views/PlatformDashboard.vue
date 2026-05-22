@@ -60,6 +60,41 @@
         </el-table-column>
       </el-table>
     </div>
+    <div class="section-panel reconciliation-panel">
+      <div class="section-head">
+        <div>
+          <h2>支付回调对账异常</h2>
+          <p>基于回调表状态扫描，展示异常回调明细；不等同于真实支付网关账单文件对账。</p>
+        </div>
+      </div>
+      <div class="reconciliation-summary">
+        <div class="metric"><span>异常回调</span><strong>{{ paymentReconciliation.issueCallbackCount }}</strong></div>
+        <div class="metric"><span>匹配</span><strong>{{ paymentReconciliation.statusCounts.matched }}</strong></div>
+        <div class="metric"><span>重复</span><strong>{{ paymentReconciliation.statusCounts.duplicate }}</strong></div>
+        <div class="metric"><span>冲突</span><strong>{{ paymentReconciliation.statusCounts.conflict }}</strong></div>
+        <div class="metric"><span>待核对</span><strong>{{ paymentReconciliation.statusCounts.pending }}</strong></div>
+      </div>
+      <el-table
+        :data="paymentReconciliation.issueCallbacks"
+        size="small"
+        border
+        empty-text="暂无对账异常"
+      >
+        <el-table-column prop="orderNo" label="订单号" min-width="150" />
+        <el-table-column prop="channel" label="渠道" min-width="100" />
+        <el-table-column label="对账状态" min-width="120">
+          <template slot-scope="{ row }">
+            <el-tag size="mini" :type="reconciliationStatusTagType(row.reconciliationStatus)">
+              {{ reconciliationStatusLabel(row.reconciliationStatus) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="callbackStatus" label="回调状态" min-width="110" />
+        <el-table-column prop="handledResult" label="处理结果" min-width="140" />
+        <el-table-column prop="failureReason" label="失败原因" min-width="180" />
+        <el-table-column prop="createdAt" label="创建时间" min-width="160" />
+      </el-table>
+    </div>
     <div class="section-panel">
       <div class="section-head">
         <h2>最近 7 天收入趋势</h2>
@@ -94,7 +129,11 @@
 </template>
 
 <script>
-import { fetchPlatformOverview, fetchPlatformTrialOperationChecklist } from '../api/platform'
+import {
+  fetchPlatformOverview,
+  fetchPlatformPaymentReconciliationSummary,
+  fetchPlatformTrialOperationChecklist
+} from '../api/platform'
 import { buildRenewalMetricCards } from '../utils/platformDashboardMetrics'
 
 export default {
@@ -148,6 +187,17 @@ export default {
           { key: 'expiringSubscriptions', label: '7天内到期订阅', count: 0 },
           { key: 'expiredSubscriptions', label: '已过期付费订阅', count: 0 }
         ]
+      },
+      paymentReconciliation: {
+        totalCallbackCount: 0,
+        issueCallbackCount: 0,
+        statusCounts: {
+          matched: 0,
+          duplicate: 0,
+          conflict: 0,
+          pending: 0
+        },
+        issueCallbacks: []
       }
     }
   },
@@ -165,9 +215,10 @@ export default {
     async loadOverview() {
       this.loading = true
       try {
-        const [response, checklistResponse] = await Promise.all([
+        const [response, checklistResponse, reconciliationResponse] = await Promise.all([
           fetchPlatformOverview(),
-          fetchPlatformTrialOperationChecklist()
+          fetchPlatformTrialOperationChecklist(),
+          fetchPlatformPaymentReconciliationSummary()
         ])
         this.overview = {
           ...this.overview,
@@ -181,6 +232,15 @@ export default {
           ...checklistResponse.data.data,
           riskItems: checklistResponse.data.data.riskItems || this.trialOperationChecklist.riskItems
         }
+        this.paymentReconciliation = {
+          ...this.paymentReconciliation,
+          ...reconciliationResponse.data.data,
+          statusCounts: {
+            ...this.paymentReconciliation.statusCounts,
+            ...(reconciliationResponse.data.data.statusCounts || {})
+          },
+          issueCallbacks: reconciliationResponse.data.data.issueCallbacks || []
+        }
       } finally {
         this.loading = false
       }
@@ -188,6 +248,32 @@ export default {
     // 根据风险数量返回标签样式，帮助运营先处理有数量的风险项。
     riskItemTagType(count) {
       return count > 0 ? 'danger' : 'success'
+    },
+    // 将后端对账状态映射为平台运营可读文案。
+    reconciliationStatusLabel(status) {
+      if (status === 'matched') {
+        return '匹配'
+      }
+      if (status === 'duplicate') {
+        return '重复'
+      }
+      if (status === 'conflict') {
+        return '冲突'
+      }
+      return '待核对'
+    },
+    // 根据对账状态返回标签样式，突出需要人工核对的冲突回调。
+    reconciliationStatusTagType(status) {
+      if (status === 'matched') {
+        return 'success'
+      }
+      if (status === 'conflict') {
+        return 'danger'
+      }
+      if (status === 'duplicate') {
+        return 'warning'
+      }
+      return 'info'
     }
   }
 }
@@ -203,6 +289,11 @@ export default {
 .operation-checklist {
   border-color: #fecaca;
   background: #fffafa;
+}
+
+.reconciliation-panel {
+  border-color: #bfdbfe;
+  background: #f8fbff;
 }
 
 .risk-grid {
@@ -236,5 +327,12 @@ export default {
 
 .risk-item .el-tag {
   justify-self: start;
+}
+
+.reconciliation-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
 }
 </style>
