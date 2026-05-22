@@ -159,36 +159,88 @@
       <div v-if="summary.professionalAnalytics" class="workbench-grid">
         <el-card shadow="never" class="workbench-card">
           <div slot="header" class="card-head">
-            <strong>团队业绩</strong>
-            <span>专业版按负责人聚合推进中和已赢单金额。</span>
+            <strong>老板看板</strong>
+            <span>专业版汇总团队过程、转化和输单原因。</span>
           </div>
-          <el-table :data="summary.ownerStats" size="small" empty-text="暂无团队商机">
+          <div class="boss-metrics">
+            <div>
+              <span>今日新增线索</span>
+              <strong>{{ bossDashboard.summary.todayNewLeadCount || 0 }}</strong>
+            </div>
+            <div>
+              <span>今日已跟进</span>
+              <strong>{{ bossDashboard.summary.todayFollowedCount || 0 }}</strong>
+            </div>
+            <div>
+              <span>逾期未跟进</span>
+              <strong>{{ bossDashboard.summary.overdueFollowCount || 0 }}</strong>
+            </div>
+            <div>
+              <span>本月赢单</span>
+              <strong>{{ formatMoney(bossDashboard.summary.monthWonAmountCent) }}</strong>
+            </div>
+          </div>
+          <div class="conversion-strip">
+            <div>
+              <span>线索转客户</span>
+              <strong>{{ formatRate(bossDashboard.conversionStats.leadToCustomerRate) }}</strong>
+            </div>
+            <div>
+              <span>客户转商机</span>
+              <strong>{{ formatRate(bossDashboard.conversionStats.customerToOpportunityRate) }}</strong>
+            </div>
+            <div>
+              <span>赢单率</span>
+              <strong>{{ formatRate(bossDashboard.conversionStats.winRate) }}</strong>
+            </div>
+          </div>
+        </el-card>
+
+        <el-card shadow="never" class="workbench-card">
+          <div slot="header" class="card-head">
+            <strong>成员排行</strong>
+            <span>按当前可见范围展示线索、跟进、客户和商机贡献。</span>
+          </div>
+          <el-table :data="bossDashboard.memberRanking" size="small" empty-text="暂无成员排行">
             <el-table-column prop="ownerName" label="负责人" min-width="120" />
-            <el-table-column prop="openCount" label="推进中" width="90" />
-            <el-table-column label="预计金额" min-width="110">
-              <template slot-scope="scope">{{ formatMoney(scope.row.openAmountCent) }}</template>
-            </el-table-column>
+            <el-table-column prop="leadCount" label="线索" width="70" />
+            <el-table-column prop="followCount" label="跟进" width="70" />
+            <el-table-column prop="customerNewCount" label="新增客户" width="90" />
             <el-table-column label="赢单金额" min-width="110">
               <template slot-scope="scope">{{ formatMoney(scope.row.wonAmountCent) }}</template>
+            </el-table-column>
+          </el-table>
+        </el-card>
+      </div>
+
+      <div v-if="summary.professionalAnalytics" class="workbench-grid">
+        <el-card shadow="never" class="workbench-card">
+          <div slot="header" class="card-head">
+            <strong>来源转化</strong>
+            <span>按线索来源查看渠道质量。</span>
+          </div>
+          <el-table :data="bossDashboard.conversionStats.sourceStats" size="small" empty-text="暂无来源统计">
+            <el-table-column prop="source" label="来源" min-width="120" />
+            <el-table-column prop="leadCount" label="线索" width="80" />
+            <el-table-column prop="convertedLeadCount" label="转客户" width="90" />
+            <el-table-column label="转化率" width="90">
+              <template slot-scope="scope">{{ formatRate(scope.row.conversionRate) }}</template>
             </el-table-column>
           </el-table>
         </el-card>
 
         <el-card shadow="never" class="workbench-card">
           <div slot="header" class="card-head">
-            <strong>过程风险</strong>
-            <span>用逾期跟进暴露销售管理风险。</span>
+            <strong>输单原因</strong>
+            <span>按原因聚合输单数量和金额。</span>
           </div>
-          <div class="risk-grid">
-            <div>
-              <span>逾期跟进</span>
-              <strong>{{ summary.overdueCount || 0 }}</strong>
-            </div>
-            <div>
-              <span>已赢单金额</span>
-              <strong>{{ formatMoney(summary.wonAmountCent) }}</strong>
-            </div>
-          </div>
+          <el-table :data="bossDashboard.lossReasonStats" size="small" empty-text="暂无输单原因">
+            <el-table-column prop="reason" label="原因" min-width="120" />
+            <el-table-column prop="lostCount" label="数量" width="80" />
+            <el-table-column label="金额" min-width="110">
+              <template slot-scope="scope">{{ formatMoney(scope.row.amountCent) }}</template>
+            </el-table-column>
+          </el-table>
         </el-card>
       </div>
 
@@ -373,6 +425,10 @@ import {
   completeTenantFollowTask,
   createTenantFollowTask,
   createTenantOpportunity,
+  fetchTenantBossDashboardConversionStats,
+  fetchTenantBossDashboardLossReasonStats,
+  fetchTenantBossDashboardMemberRanking,
+  fetchTenantBossDashboardSummary,
   fetchTenantCustomers,
   fetchTenantFollowTasks,
   fetchTenantMembers,
@@ -395,6 +451,15 @@ export default {
         stageStats: [],
         todayFollows: [],
         ownerStats: []
+      },
+      bossDashboard: {
+        summary: {},
+        memberRanking: [],
+        conversionStats: {
+          sourceStats: [],
+          stageStats: []
+        },
+        lossReasonStats: []
       },
       followTaskScope: 'today',
       followTaskScopes: [
@@ -500,6 +565,11 @@ export default {
       try {
         const summaryResponse = await fetchTenantSalesWorkbench()
         this.summary = summaryResponse.data.data || {}
+        if (this.summary.professionalAnalytics) {
+          await this.loadBossDashboard()
+        } else {
+          this.resetBossDashboard()
+        }
         await this.loadOpportunities()
         await this.loadFollowTaskOwners()
         await this.loadFollowTasks()
@@ -512,6 +582,39 @@ export default {
         this.$message.error(message || '销售工作台加载失败')
       } finally {
         this.loading = false
+      }
+    },
+    // 仅专业版加载老板看板敏感统计，基础版和免费版只展示升级引导，不主动请求明细接口。
+    async loadBossDashboard() {
+      try {
+        const [summaryResponse, rankingResponse, conversionResponse, lossReasonResponse] = await Promise.all([
+          fetchTenantBossDashboardSummary(),
+          fetchTenantBossDashboardMemberRanking(),
+          fetchTenantBossDashboardConversionStats(),
+          fetchTenantBossDashboardLossReasonStats()
+        ])
+        this.bossDashboard = {
+          summary: summaryResponse.data.data || {},
+          memberRanking: rankingResponse.data.data || [],
+          conversionStats: Object.assign({ sourceStats: [], stageStats: [] }, conversionResponse.data.data || {}),
+          lossReasonStats: lossReasonResponse.data.data || []
+        }
+      } catch (error) {
+        this.resetBossDashboard()
+        const message = error.response && error.response.data && error.response.data.message
+        this.$message.error(message || '老板看板加载失败')
+      }
+    },
+    // 清理老板看板明细，避免从专业版切换到低套餐时继续显示旧敏感统计。
+    resetBossDashboard() {
+      this.bossDashboard = {
+        summary: {},
+        memberRanking: [],
+        conversionStats: {
+          sourceStats: [],
+          stageStats: []
+        },
+        lossReasonStats: []
       }
     },
     // 加载任务负责人筛选选项，筛选只作为查询条件，后端仍按当前角色收敛可见范围。
@@ -891,6 +994,9 @@ export default {
     formatMoney(amountCent) {
       const amount = Number(amountCent || 0) / 100
       return `${amount.toLocaleString('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} 元`
+    },
+    formatRate(value) {
+      return `${Number(value || 0)}%`
     }
   }
 }
@@ -990,6 +1096,40 @@ export default {
   gap: 14px;
 }
 
+.boss-metrics,
+.conversion-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.conversion-strip {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 14px;
+}
+
+.boss-metrics div,
+.conversion-strip div {
+  padding: 12px;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.boss-metrics span,
+.conversion-strip span {
+  display: block;
+  margin-bottom: 6px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.boss-metrics strong,
+.conversion-strip strong {
+  color: #111827;
+  font-size: 20px;
+}
+
 .risk-grid div {
   padding: 14px;
   background: #f8fafc;
@@ -1010,6 +1150,11 @@ export default {
 @media (max-width: 960px) {
   .workbench-grid {
     grid-template-columns: 1fr;
+  }
+
+  .boss-metrics,
+  .conversion-strip {
+    grid-template-columns: 1fr 1fr;
   }
 }
 </style>

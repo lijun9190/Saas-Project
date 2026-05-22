@@ -226,6 +226,26 @@ export function fetchTenantSalesWorkbench() {
   return request.get('/api/tenant/crm/sales-workbench')
 }
 
+// 查询专业版老板看板汇总指标，后端会强制校验专业版看板权益。
+export function fetchTenantBossDashboardSummary() {
+  return request.get('/api/tenant/crm/boss-dashboard/summary')
+}
+
+// 查询专业版老板看板成员排行，普通成员只能看到本人范围。
+export function fetchTenantBossDashboardMemberRanking() {
+  return request.get('/api/tenant/crm/boss-dashboard/member-ranking')
+}
+
+// 查询专业版老板看板转化率统计，租户和负责人范围由后端登录态决定。
+export function fetchTenantBossDashboardConversionStats() {
+  return request.get('/api/tenant/crm/boss-dashboard/conversion-stats')
+}
+
+// 查询专业版老板看板输单原因统计，非专业版会被服务端拒绝。
+export function fetchTenantBossDashboardLossReasonStats() {
+  return request.get('/api/tenant/crm/boss-dashboard/loss-reasons')
+}
+
 // 查询当前租户跟进任务列表，支持 today/overdue/completed 等范围筛选。
 export function fetchTenantFollowTasks(params = {}) {
   return request.get('/api/tenant/crm/follow-tasks', { params })

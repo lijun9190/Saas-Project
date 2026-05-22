@@ -1,0 +1,71 @@
+const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
+
+function test(name, fn) {
+  try {
+    fn()
+    console.log(`PASS ${name}`)
+  } catch (error) {
+    console.error(`FAIL ${name}`)
+    throw error
+  }
+}
+
+function readProjectFile(relativePath) {
+  return fs.readFileSync(path.join(__dirname, '..', relativePath), 'utf8')
+}
+
+function loadTenantApi(request) {
+  const sourcePath = path.resolve(__dirname, '../src/api/tenant.js')
+  const source = fs.readFileSync(sourcePath, 'utf8')
+    .replace(/import request from '.\/request'\r?\n\r?\n/, '')
+    .replace(/export function /g, 'function ')
+
+  const exportedNames = Array.from(source.matchAll(/function\s+([A-Za-z0-9_]+)\s*\(/g)).map(match => match[1])
+  const factory = new Function('request', `${source}\nreturn { ${exportedNames.join(', ')} }`)
+  return factory(request)
+}
+
+test('租户老板看板 API 封装只访问专业版统计端点', () => {
+  const calls = []
+  const api = loadTenantApi({
+    get(url, options) {
+      calls.push({ method: 'get', url, options })
+      return Promise.resolve({ data: { data: {} } })
+    },
+    post() {},
+    patch() {},
+    delete() {}
+  })
+
+  api.fetchTenantBossDashboardSummary()
+  api.fetchTenantBossDashboardMemberRanking()
+  api.fetchTenantBossDashboardConversionStats()
+  api.fetchTenantBossDashboardLossReasonStats()
+
+  assert.deepStrictEqual(calls, [
+    { method: 'get', url: '/api/tenant/crm/boss-dashboard/summary', options: undefined },
+    { method: 'get', url: '/api/tenant/crm/boss-dashboard/member-ranking', options: undefined },
+    { method: 'get', url: '/api/tenant/crm/boss-dashboard/conversion-stats', options: undefined },
+    { method: 'get', url: '/api/tenant/crm/boss-dashboard/loss-reasons', options: undefined }
+  ])
+})
+
+test('销售工作台展示老板看板并为非专业版保留升级引导', () => {
+  const source = readProjectFile('src/views/SalesWorkbench.vue')
+
+  assert(source.includes('老板看板'))
+  assert(source.includes('bossDashboard'))
+  assert(source.includes('loadBossDashboard'))
+  assert(source.includes('fetchTenantBossDashboardSummary'))
+  assert(source.includes('fetchTenantBossDashboardMemberRanking'))
+  assert(source.includes('fetchTenantBossDashboardConversionStats'))
+  assert(source.includes('fetchTenantBossDashboardLossReasonStats'))
+  assert(source.includes('summary.professionalAnalytics'))
+  assert(source.includes('professionalAnalytics === false'))
+  assert(source.includes('loadBossDashboard()'))
+  assert(source.includes('memberRanking'))
+  assert(source.includes('conversionStats'))
+  assert(source.includes('lossReasonStats'))
+})

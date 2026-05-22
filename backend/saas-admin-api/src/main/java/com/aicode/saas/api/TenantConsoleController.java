@@ -582,6 +582,46 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询专业版老板看板汇总指标，服务层会校验套餐权益并按当前角色收敛数据范围。
+     */
+    @GetMapping("/crm/boss-dashboard/summary")
+    public ApiResponse<Map<String, Object>> bossDashboardSummary(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(queryService.tenantBossDashboardSummary(context.getTenantId(),
+                context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
+     * 查询专业版老板看板成员排行，普通成员只能读取本人范围。
+     */
+    @GetMapping("/crm/boss-dashboard/member-ranking")
+    public ApiResponse<List<Map<String, Object>>> bossDashboardMemberRanking(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(queryService.tenantBossDashboardMemberRanking(context.getTenantId(),
+                context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
+     * 查询专业版老板看板转化统计，租户和负责人范围都由登录态决定。
+     */
+    @GetMapping("/crm/boss-dashboard/conversion-stats")
+    public ApiResponse<Map<String, Object>> bossDashboardConversionStats(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(queryService.tenantBossDashboardConversionStats(context.getTenantId(),
+                context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
+     * 查询专业版老板看板输单原因统计，用于解释商机流失原因。
+     */
+    @GetMapping("/crm/boss-dashboard/loss-reasons")
+    public ApiResponse<List<Map<String, Object>>> bossDashboardLossReasons(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(queryService.tenantBossDashboardLossReasonStats(context.getTenantId(),
+                context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
      * 查询客户联系人列表，租户编号来自登录态，客户归属由服务层按当前租户校验。
      */
     @GetMapping("/crm/customers/{customerId}/contacts")
