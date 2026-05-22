@@ -59,8 +59,10 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 
@@ -1748,6 +1750,39 @@ public class SaasConsoleQueryService {
         fillBossDashboardFollowCounts(ownerRows, tasks, tenantId, ownerScope);
         fillBossDashboardOpportunityAmounts(ownerRows, opportunities, tenantId, ownerScope);
         return new ArrayList<>(ownerRows.values());
+    }
+
+    /**
+     * 查询专业版老板看板转化统计，按当前租户和可见负责人范围计算漏斗与来源渠道转化率。
+     */
+    public Map<String, Object> tenantBossDashboardConversionStats(Long tenantId, Long currentUserId, String roleCode) {
+        ensureBossDashboardEnabled(tenantId);
+        Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, null);
+        List<Lead> leads = filterCurrentOwnerLeads(requireLeadMapper().selectList(
+                tenantLeadQuery(tenantId, null, ownerScope)), tenantId, ownerScope);
+        List<Customer> customers = filterCurrentOwnerCustomers(requireCustomerMapper().selectList(
+                tenantCustomerQuery(tenantId, null, ownerScope)), tenantId, ownerScope);
+        List<Opportunity> opportunities = filterCurrentOwnerOpportunities(requireOpportunityMapper().selectList(
+                tenantOpportunityQuery(tenantId, null, null, ownerScope, null, null, null, null)), tenantId, ownerScope);
+        int leadCount = leads.size();
+        int convertedLeadCount = countConvertedLeads(leads);
+        int customerCount = customers.size();
+        int opportunityCustomerCount = countOpportunityCustomers(opportunities);
+        int opportunityCount = opportunities.size();
+        int wonOpportunityCount = countWonOpportunities(opportunities);
+        return row(
+                "leadCount", leadCount,
+                "convertedLeadCount", convertedLeadCount,
+                "leadToCustomerRate", percent(convertedLeadCount, leadCount),
+                "customerCount", customerCount,
+                "opportunityCustomerCount", opportunityCustomerCount,
+                "customerToOpportunityRate", percent(opportunityCustomerCount, customerCount),
+                "opportunityCount", opportunityCount,
+                "wonOpportunityCount", wonOpportunityCount,
+                "winRate", percent(wonOpportunityCount, opportunityCount),
+                "stageStats", opportunityStageRows(opportunities),
+                "sourceStats", leadSourceConversionRows(leads)
+        );
     }
 
     /**
@@ -6609,6 +6644,122 @@ public class SaasConsoleQueryService {
         return customer != null
                 && tenantId.equals(customer.getTenantId())
                 && (ownerScope == null || ownerScope.equals(customer.getOwnerUserId()));
+    }
+
+    /**
+     * 过滤当前租户和当前可见负责人范围内的线索，作为转化率统计的可信输入。
+     */
+    private List<Lead> filterCurrentOwnerLeads(List<Lead> leads, Long tenantId, Long ownerScope) {
+        List<Lead> rows = new ArrayList<>();
+        for (Lead lead : leads) {
+            if (isCurrentOwnerLead(lead, tenantId, ownerScope)) {
+                rows.add(lead);
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 过滤当前租户和当前可见负责人范围内的客户。
+     */
+    private List<Customer> filterCurrentOwnerCustomers(List<Customer> customers, Long tenantId, Long ownerScope) {
+        List<Customer> rows = new ArrayList<>();
+        for (Customer customer : customers) {
+            if (isCurrentOwnerCustomer(customer, tenantId, ownerScope)) {
+                rows.add(customer);
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 过滤当前租户和当前可见负责人范围内的商机。
+     */
+    private List<Opportunity> filterCurrentOwnerOpportunities(List<Opportunity> opportunities, Long tenantId, Long ownerScope) {
+        List<Opportunity> rows = new ArrayList<>();
+        for (Opportunity opportunity : opportunities) {
+            if (isCurrentOwnerOpportunity(opportunity, tenantId, ownerScope)) {
+                rows.add(opportunity);
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 统计已转化线索数量，已转化必须有客户编号，避免仅状态异常导致虚高。
+     */
+    private int countConvertedLeads(List<Lead> leads) {
+        int count = 0;
+        for (Lead lead : leads) {
+            if ("converted".equals(lead.getStatus()) && lead.getConvertedCustomerId() != null) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * 统计已产生商机的客户数量，同一客户多个商机只计一次。
+     */
+    private int countOpportunityCustomers(List<Opportunity> opportunities) {
+        Set<Long> customerIds = new LinkedHashSet<>();
+        for (Opportunity opportunity : opportunities) {
+            if (opportunity.getCustomerId() != null) {
+                customerIds.add(opportunity.getCustomerId());
+            }
+        }
+        return customerIds.size();
+    }
+
+    /**
+     * 统计赢单商机数量。
+     */
+    private int countWonOpportunities(List<Opportunity> opportunities) {
+        int count = 0;
+        for (Opportunity opportunity : opportunities) {
+            if ("won".equals(opportunity.getStatus())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * 计算百分比，使用四舍五入整数，避免前端重复处理小数精度。
+     */
+    private int percent(int numerator, int denominator) {
+        if (denominator <= 0) {
+            return 0;
+        }
+        return Math.round(numerator * 100.0f / denominator);
+    }
+
+    /**
+     * 按线索来源聚合转化率，空来源统一归为未标注。
+     */
+    private List<Map<String, Object>> leadSourceConversionRows(List<Lead> leads) {
+        Map<String, int[]> sourceStats = new LinkedHashMap<>();
+        for (Lead lead : leads) {
+            String source = optionalString(lead.getSource());
+            String sourceName = source == null ? "未标注" : source;
+            int[] counters = sourceStats.computeIfAbsent(sourceName, key -> new int[] {0, 0});
+            counters[0]++;
+            if ("converted".equals(lead.getStatus()) && lead.getConvertedCustomerId() != null) {
+                counters[1]++;
+            }
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Map.Entry<String, int[]> entry : sourceStats.entrySet()) {
+            int leadCount = entry.getValue()[0];
+            int convertedCount = entry.getValue()[1];
+            rows.add(row(
+                    "source", entry.getKey(),
+                    "leadCount", leadCount,
+                    "convertedLeadCount", convertedCount,
+                    "conversionRate", percent(convertedCount, leadCount)
+            ));
+        }
+        return rows;
     }
 
     /**

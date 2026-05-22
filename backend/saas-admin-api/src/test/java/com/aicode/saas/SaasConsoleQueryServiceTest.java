@@ -5044,6 +5044,134 @@ class SaasConsoleQueryServiceTest {
         assertEquals(1, ranking.get(0).get("leadCount"));
     }
 
+    /**
+     * 验证专业版老板看板可统计漏斗转化率和来源渠道转化率，并过滤其他租户数据。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildProfessionalBossDashboardConversionStats() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "professional", "payment"));
+        when(planMapper.selectById("professional"))
+                .thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        Lead webConverted = new Lead(301L, 88L, "官网成交线索", "官网", 20L);
+        webConverted.markConverted(501L);
+        Lead webOpen = new Lead(302L, 88L, "官网未转化", "官网", 20L);
+        Lead expoConverted = new Lead(303L, 88L, "展会成交线索", "展会", 21L);
+        expoConverted.markConverted(502L);
+        Lead foreignTenantLead = new Lead(304L, 99L, "其他租户线索", "官网", 20L);
+        foreignTenantLead.markConverted(503L);
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                webConverted, webOpen, expoConverted, foreignTenantLead
+        ));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Customer(501L, 88L, "官网客户", 20L, 301L, "陈总"),
+                new Customer(502L, 88L, "展会客户", 21L, 303L, "王总"),
+                new Customer(503L, 99L, "其他租户客户", 20L, 304L, "李总")
+        ));
+        Opportunity won = new Opportunity(901L, 88L, 501L, "官网赢单", 20L,
+                100000, "won", LocalDate.now(), null);
+        won.changeStage("won", "won");
+        Opportunity proposal = new Opportunity(902L, 88L, 502L, "展会报价", 21L,
+                200000, "proposal", LocalDate.now().plusDays(5), null);
+        Opportunity foreignTenantOpportunity = new Opportunity(903L, 99L, 503L, "其他租户商机", 20L,
+                300000, "won", LocalDate.now(), null);
+        foreignTenantOpportunity.changeStage("won", "won");
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                won, proposal, foreignTenantOpportunity
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, customerMapperProvider,
+                leadMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+
+        Map<String, Object> stats = service.tenantBossDashboardConversionStats(88L, 10L, "owner");
+
+        assertEquals(3, stats.get("leadCount"));
+        assertEquals(2, stats.get("convertedLeadCount"));
+        assertEquals(67, stats.get("leadToCustomerRate"));
+        assertEquals(2, stats.get("customerCount"));
+        assertEquals(2, stats.get("opportunityCustomerCount"));
+        assertEquals(100, stats.get("customerToOpportunityRate"));
+        assertEquals(2, stats.get("opportunityCount"));
+        assertEquals(1, stats.get("wonOpportunityCount"));
+        assertEquals(50, stats.get("winRate"));
+        List<Map<String, Object>> stageStats = (List<Map<String, Object>>) stats.get("stageStats");
+        assertTrue(stageStats.stream().anyMatch(row -> "won".equals(row.get("stage")) && Integer.valueOf(1).equals(row.get("count"))));
+        assertTrue(stageStats.stream().anyMatch(row -> "proposal".equals(row.get("stage")) && Integer.valueOf(1).equals(row.get("count"))));
+        List<Map<String, Object>> sourceStats = (List<Map<String, Object>>) stats.get("sourceStats");
+        assertTrue(sourceStats.stream().anyMatch(row -> "官网".equals(row.get("source"))
+                && Integer.valueOf(2).equals(row.get("leadCount"))
+                && Integer.valueOf(1).equals(row.get("convertedLeadCount"))
+                && Integer.valueOf(50).equals(row.get("conversionRate"))));
+        assertTrue(sourceStats.stream().anyMatch(row -> "展会".equals(row.get("source"))
+                && Integer.valueOf(1).equals(row.get("leadCount"))
+                && Integer.valueOf(1).equals(row.get("convertedLeadCount"))
+                && Integer.valueOf(100).equals(row.get("conversionRate"))));
+    }
+
+    /**
+     * 验证普通成员读取转化统计时只看到本人负责范围。
+     */
+    @Test
+    void shouldLimitBossDashboardConversionStatsForMemberRole() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "professional", "payment"));
+        when(planMapper.selectById("professional"))
+                .thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        Lead ownerLead = new Lead(301L, 88L, "主管线索", "官网", 20L);
+        Lead memberLead = new Lead(302L, 88L, "成员线索", "官网", 21L);
+        memberLead.markConverted(502L);
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(ownerLead, memberLead));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Customer(501L, 88L, "主管客户", 20L, 301L, "陈总"),
+                new Customer(502L, 88L, "成员客户", 21L, 302L, "王总")
+        ));
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Opportunity(901L, 88L, 501L, "主管商机", 20L, 100000, "proposal", LocalDate.now(), null),
+                new Opportunity(902L, 88L, 502L, "成员商机", 21L, 200000, "proposal", LocalDate.now(), null)
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, customerMapperProvider,
+                leadMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+
+        Map<String, Object> stats = service.tenantBossDashboardConversionStats(88L, 21L, "member");
+
+        assertEquals(1, stats.get("leadCount"));
+        assertEquals(1, stats.get("convertedLeadCount"));
+        assertEquals(1, stats.get("customerCount"));
+        assertEquals(1, stats.get("opportunityCount"));
+    }
+
     @SuppressWarnings("unchecked")
     private <T> ObjectProvider<T> missingProvider() {
         ObjectProvider<T> provider = mock(ObjectProvider.class);
