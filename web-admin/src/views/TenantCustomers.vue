@@ -90,16 +90,23 @@
       <div class="timeline-panel" v-loading="timelineLoading">
         <div class="panel-title">
           <span>客户时间线</span>
+          <el-radio-group v-model="timelineTypeFilter" class="timeline-filter" size="mini">
+            <el-radio-button
+              v-for="option in timelineTypeOptions"
+              :key="option.value"
+              :label="option.value"
+            >{{ option.label }}</el-radio-button>
+          </el-radio-group>
         </div>
         <el-empty
-          v-if="!timelineLoading && customerTimeline.length === 0"
+          v-if="!timelineLoading && filteredCustomerTimeline.length === 0"
           class="timeline-empty"
           description="暂无客户动态"
           :image-size="80"
         />
         <el-timeline v-else class="customer-timeline">
           <el-timeline-item
-            v-for="item in customerTimeline"
+            v-for="item in filteredCustomerTimeline"
             :key="`${item.type}-${item.relatedId || 'none'}-${item.occurredAt || item.title}`"
             :timestamp="formatTimelineTime(item.occurredAt)"
             :type="timelineItemType(item.type)"
@@ -260,6 +267,16 @@ export default {
       customerDetail: null,
       customerContacts: [],
       customerTimeline: [],
+      timelineTypeFilter: 'all',
+      timelineTypeOptions: [
+        { label: '全部', value: 'all' },
+        { label: '资料', value: 'profile' },
+        { label: '联系人', value: 'contact' },
+        { label: '跟进', value: 'follow' },
+        { label: '商机', value: 'opportunity' },
+        { label: '负责人', value: 'owner' },
+        { label: '备注', value: 'note' }
+      ],
       contactImportError: '',
       customerForm: {
         name: '',
@@ -425,6 +442,7 @@ export default {
         this.customerDetail = response.data.data
         this.customerContacts = []
         this.customerTimeline = []
+        this.timelineTypeFilter = 'all'
         this.resetContactForm()
         this.detailDialogVisible = true
         await Promise.all([
@@ -652,13 +670,31 @@ export default {
       }
       return String(value).replace('T', ' ').slice(0, 16)
     },
-    // 按事件类型映射 Element UI 时间线样式，帮助销售快速区分转化、联系人和商机事件。
+    // 将后端时间线事件归入页面筛选组，未知类型只在“全部”里兜底展示。
+    timelineEventGroup(type) {
+      const groups = {
+        customer_created: 'profile',
+        lead_converted: 'profile',
+        contact: 'contact',
+        customer_follow: 'follow',
+        opportunity: 'opportunity',
+        opportunity_stage_changed: 'opportunity',
+        customer_owner_changed: 'owner',
+        customer_note: 'note'
+      }
+      return groups[type] || 'other'
+    },
+    // 按事件类型映射 Element UI 时间线样式，帮助销售快速区分资料、跟进、负责人、备注和商机事件。
     timelineItemType(type) {
       const types = {
         customer_created: 'primary',
         lead_converted: 'success',
         contact: 'warning',
-        opportunity: 'success'
+        customer_follow: 'primary',
+        opportunity: 'success',
+        opportunity_stage_changed: 'success',
+        customer_owner_changed: 'info',
+        customer_note: 'warning'
       }
       return types[type] || 'info'
     }
@@ -669,6 +705,12 @@ export default {
     },
     contactSubmitText() {
       return this.editingContactId ? '保存联系人' : '新增联系人'
+    },
+    filteredCustomerTimeline() {
+      if (this.timelineTypeFilter === 'all') {
+        return this.customerTimeline
+      }
+      return this.customerTimeline.filter(item => this.timelineEventGroup(item.type) === this.timelineTypeFilter)
     }
   }
 }
@@ -715,6 +757,12 @@ export default {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.timeline-filter {
+  max-width: 520px;
+  overflow-x: auto;
+  white-space: nowrap;
 }
 
 .hidden-file-input {
@@ -774,6 +822,16 @@ export default {
 
   .pagination {
     text-align: left;
+  }
+
+  .panel-title {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .timeline-filter {
+    max-width: 100%;
   }
 }
 </style>

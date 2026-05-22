@@ -170,3 +170,23 @@ test('客户详情弹窗展示客户时间线并处理加载和空状态', () =>
   assert(source.includes('暂无客户动态'))
   assert(source.includes('时间线加载失败'))
 })
+
+test('客户详情时间线支持事件类型筛选并覆盖新增事件类型', () => {
+  const source = readProjectFile('src/views/TenantCustomers.vue')
+
+  assert(source.includes('timelineTypeFilter'))
+  assert(source.includes('timelineTypeOptions'))
+  assert(source.includes('filteredCustomerTimeline'))
+  assert(source.includes('timelineEventGroup'))
+  assert(source.includes('全部'))
+  assert(source.includes('资料'))
+  assert(source.includes('联系人'))
+  assert(source.includes('跟进'))
+  assert(source.includes('商机'))
+  assert(source.includes('负责人'))
+  assert(source.includes('备注'))
+  assert(source.includes('customer_follow'))
+  assert(source.includes('customer_owner_changed'))
+  assert(source.includes('customer_note'))
+  assert(source.includes('opportunity_stage_changed'))
+})
