@@ -4005,6 +4005,25 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 创建平台升级差价订单，订单金额复用服务端差价预览结果，避免前端传价影响真实账务。
+     */
+    public Map<String, Object> createPlatformTenantUpgradeOrder(Long actorUserId, Long tenantId, Map<String, Object> body) {
+        Map<String, Object> preview = previewPlatformTenantPlanChange(tenantId, body);
+        if (!"upgrade".equals(preview.get("changeType")) || ((Number) preview.get("dueAmountCent")).intValue() <= 0) {
+            throw new IllegalStateException("只有升级补差价允许创建支付订单");
+        }
+        String channel = String.valueOf(body.getOrDefault("channel", "manual"));
+        String targetPlanCode = String.valueOf(preview.get("targetPlanCode"));
+        int dueAmountCent = ((Number) preview.get("dueAmountCent")).intValue();
+        Order order = new Order(null, tenantId, nextOrderNo(), targetPlanCode, "upgrade", channel, dueAmountCent);
+        requireOrderMapper().insert(order);
+        writePlatformAuditLog(actorUserId, "order.upgrade_created",
+                "租户 " + tenantId + " 创建升级差价订单 " + order.getOrderNo()
+                        + "，目标套餐=" + targetPlanCode + "，金额=" + dueAmountCent);
+        return orderRow(order);
+    }
+
+    /**
      * 创建租户套餐订单，真实 Mapper 可用时写入 billing_order，金额始终来自服务端套餐配置。
      */
     public Map<String, Object> createTenantOrder(Long tenantId, Map<String, Object> body) {
@@ -5611,7 +5630,13 @@ public class SaasConsoleQueryService {
      * 规范化订单类型展示值，历史订单字段为空时按建表默认的新购订单处理。
      */
     private String normalizedOrderType(Order order) {
-        return "renewal".equals(order.getOrderType()) ? "renewal" : "purchase";
+        if ("renewal".equals(order.getOrderType())) {
+            return "renewal";
+        }
+        if ("upgrade".equals(order.getOrderType())) {
+            return "upgrade";
+        }
+        return "purchase";
     }
 
     /**

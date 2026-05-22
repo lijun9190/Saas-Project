@@ -129,6 +129,17 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 创建租户升级差价订单，订单金额由服务端差价规则计算，支付成功后复用订单激活订阅逻辑。
+     */
+    @PostMapping("/tenants/{tenantId}/upgrade-orders")
+    public ApiResponse<Map<String, Object>> createTenantUpgradeOrder(Authentication authentication,
+                                                                    @PathVariable Long tenantId,
+                                                                    @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.createPlatformTenantUpgradeOrder(
+                CurrentUser.userId(authentication), tenantId, body));
+    }
+
+    /**
      * 创建平台演示租户，后续会替换为写入 tenant、tenant_member 和 billing_subscription 表。
      */
     @PostMapping("/tenants")

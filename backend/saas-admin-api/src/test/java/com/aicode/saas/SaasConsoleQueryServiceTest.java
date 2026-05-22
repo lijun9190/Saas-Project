@@ -336,6 +336,94 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台创建升级差价订单时金额来自服务端差价预览，前端伪造金额不会生效。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCreateUpgradePlanChangeOrderWithServerCalculatedAmount() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        Subscription subscription = new Subscription(603L, 88L, "basic", "payment");
+        ReflectionTestUtils.setField(subscription, "expiresAt", LocalDate.now().plusDays(10).atTime(23, 59));
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(subscription);
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(planMapper.selectById("professional")).thenReturn(new Plan("professional", "专业版",
+                29900, 100, 5000, true, true));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, orderMapperProvider, missingProvider());
+
+        Map<String, Object> result = service.createPlatformTenantUpgradeOrder(2L, 88L, map(
+                "targetPlanCode", "professional",
+                "channel", "alipay",
+                "amountCent", 1
+        ));
+
+        assertEquals("professional", result.get("planCode"));
+        assertEquals("upgrade", result.get("orderType"));
+        assertEquals(6667, result.get("amountCent"));
+        assertEquals("pending", result.get("status"));
+        assertEquals("alipay", result.get("channel"));
+        ArgumentCaptor<Order> orderCaptor = ArgumentCaptor.forClass(Order.class);
+        verify(orderMapper).insert(orderCaptor.capture());
+        Order order = orderCaptor.getValue();
+        assertEquals(88L, order.getTenantId());
+        assertEquals("professional", order.getPlanCode());
+        assertEquals("upgrade", order.getOrderType());
+        assertEquals(6667, order.getAmountCent());
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        assertEquals("order.upgrade_created", auditLogCaptor.getValue().getAction());
+    }
+
+    /**
+     * 验证降级预览不能创建支付订单，降级只能走到期后生效或人工退款流程。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectUpgradeOrderForDowngradePlanChange() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        Subscription subscription = new Subscription(604L, 88L, "professional", "payment");
+        ReflectionTestUtils.setField(subscription, "expiresAt", LocalDate.now().plusDays(10).atTime(23, 59));
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(subscription);
+        when(planMapper.selectById("professional")).thenReturn(new Plan("professional", "专业版",
+                29900, 100, 5000, true, true));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), orderMapperProvider, missingProvider());
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> service.createPlatformTenantUpgradeOrder(2L, 88L, map(
+                        "targetPlanCode", "basic",
+                        "channel", "wechat"
+                )));
+
+        assertEquals("只有升级补差价允许创建支付订单", exception.getMessage());
+        verify(orderMapper, never()).insert(any(Order.class));
+    }
+
+    /**
      * 验证客户导出会先校验套餐导出权益，再按当前租户导出客户 CSV 并写入审计日志。
      */
     @Test

@@ -67,6 +67,8 @@ test('平台订单页展示订单类型文案', () => {
   assert(source.includes('label="类型"'))
   assert(source.includes('orderTypeLabel(row.orderType)'))
   assert(source.includes('orderTypeLabel(orderDetail.orderType)'))
+  assert(source.includes("orderType === 'upgrade'"))
+  assert(source.includes("return '升级'"))
   assert(source.includes("return '续费'"))
   assert(source.includes("return '新购'"))
 })
@@ -98,6 +100,25 @@ test('平台套餐差价预览调用服务端计算接口且不传前端金额',
     {
       url: '/api/platform/tenants/88/plan-change-preview',
       data: { targetPlanCode: 'professional' }
+    }
+  ])
+})
+
+test('平台升级差价订单调用服务端订单接口且不传前端金额', () => {
+  const calls = []
+  const api = loadPlatformApi({
+    post(url, data) {
+      calls.push({ url, data })
+      return Promise.resolve({ data: { data: { orderType: 'upgrade', amountCent: 6667 } } })
+    }
+  })
+
+  api.createPlatformTenantUpgradeOrder(88, { targetPlanCode: 'professional', channel: 'wechat' })
+
+  assert.deepStrictEqual(calls, [
+    {
+      url: '/api/platform/tenants/88/upgrade-orders',
+      data: { targetPlanCode: 'professional', channel: 'wechat' }
     }
   ])
 })

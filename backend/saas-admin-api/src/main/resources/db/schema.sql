@@ -249,7 +249,7 @@ CREATE TABLE billing_order (
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
   order_no VARCHAR(64) NOT NULL UNIQUE COMMENT '订单号',
   plan_code VARCHAR(32) NOT NULL COMMENT '套餐编码',
-  order_type VARCHAR(32) NOT NULL DEFAULT 'purchase' COMMENT '订单类型：purchase新购，renewal续费',
+  order_type VARCHAR(32) NOT NULL DEFAULT 'purchase' COMMENT '订单类型：purchase新购，renewal续费，upgrade升级差价',
   channel VARCHAR(32) NOT NULL COMMENT '支付渠道',
   amount_cent INT NOT NULL COMMENT '金额分',
   status VARCHAR(32) NOT NULL DEFAULT 'pending' COMMENT '状态',

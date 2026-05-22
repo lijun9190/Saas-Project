@@ -103,7 +103,7 @@ class DatabaseSchemaTest {
     void shouldPersistBillingOrderTypeWithPurchaseDefault() throws IOException {
         String orderDefinition = tableDefinition("billing_order", "套餐订单表");
 
-        assertTrue(Pattern.compile("order_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'purchase'\\s+COMMENT\\s+'订单类型：purchase新购，renewal续费'",
+        assertTrue(Pattern.compile("order_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'purchase'\\s+COMMENT\\s+'订单类型：purchase新购，renewal续费，upgrade升级差价'",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(orderDefinition)
                 .find());

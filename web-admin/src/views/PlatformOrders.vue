@@ -306,8 +306,11 @@ export default {
       }
       return 'warning'
     },
-    // 将服务端订单类型映射为平台运营可读文案，便于区分新购与续费。
+    // 将服务端订单类型映射为平台运营可读文案，便于区分新购、续费与升级差价。
     orderTypeLabel(orderType) {
+      if (orderType === 'upgrade') {
+        return '升级'
+      }
       if (orderType === 'renewal') {
         return '续费'
       }

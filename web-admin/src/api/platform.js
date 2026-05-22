@@ -45,6 +45,11 @@ export function previewPlatformTenantPlanChange(tenantId, data) {
   return request.post(`/api/platform/tenants/${tenantId}/plan-change-preview`, data)
 }
 
+// 创建平台租户升级差价订单，金额由服务端差价规则计算。
+export function createPlatformTenantUpgradeOrder(tenantId, data) {
+  return request.post(`/api/platform/tenants/${tenantId}/upgrade-orders`, data)
+}
+
 // 查询租户状态变更历史，后端仅返回动作、原因、操作者和时间等审计展示字段。
 export function fetchPlatformTenantStatusHistory(tenantId, params = {}) {
   return request.get(`/api/platform/tenants/${tenantId}/status-history`, { params })
