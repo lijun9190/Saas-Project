@@ -30,6 +30,7 @@ class RealMysqlPaymentCallbackIdempotencyIntegrationTest {
     private static final String URL_PROPERTY = "saas.mysql.integration.url";
     private static final String USER_PROPERTY = "saas.mysql.integration.user";
     private static final String PASSWORD_PROPERTY = "saas.mysql.integration.password";
+    private static final String ALLOW_DEFAULT_DATABASE_PROPERTY = "saas.mysql.integration.allow-default-database";
 
     /**
      * 真实 MySQL 测试必须显式启用，并限制为测试库，避免误连正式业务库。
@@ -40,10 +41,12 @@ class RealMysqlPaymentCallbackIdempotencyIntegrationTest {
                 "真实 MySQL 集成测试默认跳过，请显式设置 -D" + ENABLED_PROPERTY + "=true");
         String url = requiredProperty(URL_PROPERTY);
         String lowerUrl = url.toLowerCase(Locale.ROOT);
-        Assumptions.assumeTrue(lowerUrl.contains("test") || lowerUrl.contains("integration"),
-                "真实 MySQL 集成测试只允许连接库名包含 test 或 integration 的测试库");
-        Assumptions.assumeFalse(lowerUrl.matches(".*[/]saas_project([?].*)?$"),
-                "真实 MySQL 集成测试不能直接连接默认业务库 saas_project");
+        boolean explicitlyAllowedDefaultDatabase = Boolean.parseBoolean(System.getProperty(ALLOW_DEFAULT_DATABASE_PROPERTY));
+        Assumptions.assumeTrue(lowerUrl.contains("test") || lowerUrl.contains("integration") || explicitlyAllowedDefaultDatabase,
+                "真实 MySQL 集成测试只允许连接测试库；如 application.yml 已确认是测试库，请显式设置 -D"
+                        + ALLOW_DEFAULT_DATABASE_PROPERTY + "=true");
+        Assumptions.assumeFalse(lowerUrl.matches(".*[/]saas_project([?].*)?$") && !explicitlyAllowedDefaultDatabase,
+                "真实 MySQL 集成测试不能直接连接默认业务库 saas_project，除非显式确认该库为测试库");
     }
 
     /**
@@ -130,6 +133,42 @@ class RealMysqlPaymentCallbackIdempotencyIntegrationTest {
                     }
                 }
             }
+            ensurePaymentCallbackSchema(connection);
+        }
+    }
+
+    /**
+     * 对已存在的旧版支付回调表做非破坏性补列，保证真实测试库能验证新增对账字段。
+     */
+    private void ensurePaymentCallbackSchema(Connection connection) throws SQLException {
+        if (!tableExists(connection, "billing_payment_callback")) {
+            return;
+        }
+        if (!columnExists(connection, "billing_payment_callback", "callback_key")) {
+            executeSchemaPatch(connection,
+                    "ALTER TABLE billing_payment_callback "
+                            + "ADD COLUMN callback_key VARCHAR(255) NOT NULL DEFAULT 'legacy_callback' COMMENT '回调唯一键'");
+        }
+        if (!columnExists(connection, "billing_payment_callback", "reconciliation_status")) {
+            executeSchemaPatch(connection,
+                    "ALTER TABLE billing_payment_callback "
+                            + "ADD COLUMN reconciliation_status VARCHAR(32) NOT NULL DEFAULT 'pending' COMMENT '对账状态：matched匹配，duplicate重复，conflict冲突，pending待核对'");
+        }
+        if (!indexExists(connection, "billing_payment_callback", "idx_callback_key")) {
+            executeSchemaPatch(connection, "ALTER TABLE billing_payment_callback ADD INDEX idx_callback_key (callback_key)");
+        }
+        if (!indexExists(connection, "billing_payment_callback", "idx_reconciliation_status")) {
+            executeSchemaPatch(connection,
+                    "ALTER TABLE billing_payment_callback ADD INDEX idx_reconciliation_status (reconciliation_status, created_at)");
+        }
+    }
+
+    /**
+     * 执行白名单内的非破坏性 DDL，只允许本测试补充缺失字段或索引。
+     */
+    private void executeSchemaPatch(Connection connection, String sql) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.execute(sql);
         }
     }
 
@@ -149,12 +188,12 @@ class RealMysqlPaymentCallbackIdempotencyIntegrationTest {
     }
 
     /**
-     * 打开测试库连接，密码只从 JVM 参数读取，测试不会输出明文凭据。
+     * 打开测试库连接，账号密码统一走必填配置读取，测试不会输出明文凭据。
      */
     private Connection openConnection() throws SQLException {
         return DriverManager.getConnection(requiredProperty(URL_PROPERTY),
                 requiredProperty(USER_PROPERTY),
-                System.getProperty(PASSWORD_PROPERTY, ""));
+                requiredProperty(PASSWORD_PROPERTY));
     }
 
     /**
@@ -414,6 +453,31 @@ class RealMysqlPaymentCallbackIdempotencyIntegrationTest {
     }
 
     /**
+     * 判断目标列是否已存在，避免重复执行真实测试库补列语句。
+     */
+    private boolean columnExists(Connection connection, String tableName, String columnName) throws SQLException {
+        try (ResultSet resultSet = connection.getMetaData()
+                .getColumns(connection.getCatalog(), null, tableName, columnName)) {
+            return resultSet.next();
+        }
+    }
+
+    /**
+     * 判断目标索引是否已存在，避免重复执行真实测试库补索引语句。
+     */
+    private boolean indexExists(Connection connection, String tableName, String indexName) throws SQLException {
+        try (ResultSet resultSet = connection.getMetaData()
+                .getIndexInfo(connection.getCatalog(), null, tableName, false, false)) {
+            while (resultSet.next()) {
+                if (indexName.equalsIgnoreCase(resultSet.getString("INDEX_NAME"))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    /**
      * 提取 CREATE TABLE 语句中的表名。
      */
     private String tableName(String createTableStatement) {
@@ -462,10 +526,96 @@ class RealMysqlPaymentCallbackIdempotencyIntegrationTest {
      */
     private static String requiredProperty(String key) {
         String value = System.getProperty(key);
+        if ((value == null || value.trim().isEmpty()) && !ENABLED_PROPERTY.equals(key)) {
+            value = applicationDatasourceProperty(key);
+        }
         if (value == null || value.trim().isEmpty()) {
             throw new IllegalStateException("缺少必填测试参数：" + key);
         }
-        return value.trim();
+        return resolveSpringPlaceholder(value.trim());
+    }
+
+    /**
+     * 从 application.yml 读取测试库 datasource 配置，避免 Maven 命令行暴露数据库连接参数。
+     */
+    private static String applicationDatasourceProperty(String key) {
+        String yaml;
+        try {
+            yaml = readClasspathResource("application.yml");
+        } catch (Exception ex) {
+            return null;
+        }
+        String yamlKey;
+        if (URL_PROPERTY.equals(key)) {
+            yamlKey = "url";
+        } else if (USER_PROPERTY.equals(key)) {
+            yamlKey = "username";
+        } else if (PASSWORD_PROPERTY.equals(key)) {
+            yamlKey = "password";
+        } else {
+            return null;
+        }
+        for (String line : yaml.split("\\R")) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith(yamlKey + ":")) {
+                return cleanYamlScalar(trimmed.substring((yamlKey + ":").length()).trim());
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 处理简单 YAML 标量的引号和行内注释，避免测试连接使用未清洗的配置字面量。
+     */
+    private static String cleanYamlScalar(String value) {
+        String cleaned = value;
+        int commentIndex = cleaned.indexOf(" #");
+        if (commentIndex >= 0) {
+            cleaned = cleaned.substring(0, commentIndex).trim();
+        }
+        if ((cleaned.startsWith("\"") && cleaned.endsWith("\""))
+                || (cleaned.startsWith("'") && cleaned.endsWith("'"))) {
+            cleaned = cleaned.substring(1, cleaned.length() - 1);
+        }
+        return cleaned;
+    }
+
+    /**
+     * 支持 application.yml 中常见的 ${ENV:default} 占位符，避免测试命令行携带明文密码。
+     */
+    private static String resolveSpringPlaceholder(String value) {
+        if (!value.startsWith("${") || !value.endsWith("}")) {
+            return value;
+        }
+        String expression = value.substring(2, value.length() - 1);
+        String[] parts = expression.split(":", 2);
+        String configured = System.getProperty(parts[0]);
+        if (configured == null || configured.trim().isEmpty()) {
+            configured = System.getenv(parts[0]);
+        }
+        if (configured != null && !configured.trim().isEmpty()) {
+            return configured.trim();
+        }
+        return parts.length > 1 ? parts[1] : "";
+    }
+
+    /**
+     * 按 UTF-8 读取 classpath 资源，不在异常中携带资源内容，避免泄露配置。
+     */
+    private static String readClasspathResource(String path) throws Exception {
+        InputStream inputStream = RealMysqlPaymentCallbackIdempotencyIntegrationTest.class
+                .getClassLoader().getResourceAsStream(path);
+        if (inputStream == null) {
+            return null;
+        }
+        try (InputStream input = inputStream; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[1024];
+            int length;
+            while ((length = input.read(buffer)) != -1) {
+                output.write(buffer, 0, length);
+            }
+            return new String(output.toByteArray(), StandardCharsets.UTF_8);
+        }
     }
 
     /**

@@ -1,6 +1,5 @@
 package com.aicode.saas;
 
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -8,7 +7,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -27,24 +25,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 真实 MySQL 成员隔离集成测试，显式启用后验证 tenant_member 的租户边界和唯一约束。
  */
 class RealMysqlMemberIsolationIntegrationTest {
-    private static final String ENABLED_PROPERTY = "saas.mysql.integration.enabled";
-    private static final String URL_PROPERTY = "saas.mysql.integration.url";
-    private static final String USER_PROPERTY = "saas.mysql.integration.user";
-    private static final String PASSWORD_PROPERTY = "saas.mysql.integration.password";
-
     /**
      * 在真实 MySQL 测试前校验连接参数，避免默认运行时误连业务库。
      */
     @BeforeAll
     static void requireExplicitTestDatabase() {
-        Assumptions.assumeTrue(Boolean.parseBoolean(System.getProperty(ENABLED_PROPERTY)),
-                "真实 MySQL 集成测试默认跳过，请显式设置 -D" + ENABLED_PROPERTY + "=true");
-        String url = requiredProperty(URL_PROPERTY);
-        String lowerUrl = url.toLowerCase(Locale.ROOT);
-        Assumptions.assumeTrue(lowerUrl.contains("test") || lowerUrl.contains("integration"),
-                "真实 MySQL 集成测试只允许连接库名包含 test 或 integration 的测试库");
-        Assumptions.assumeFalse(lowerUrl.matches(".*[/]saas_project([?].*)?$"),
-                "真实 MySQL 集成测试不能直接连接默认业务库 saas_project");
+        RealMysqlIntegrationSupport.requireExplicitTestDatabase();
     }
 
     /**
@@ -156,12 +142,10 @@ class RealMysqlMemberIsolationIntegrationTest {
     }
 
     /**
-     * 打开测试库连接，凭据只从 JVM 参数读取，避免在测试输出中泄露敏感信息。
+     * 打开测试库连接，凭据统一由真实 MySQL 测试支持工具读取，避免在测试输出中泄露敏感信息。
      */
     private Connection openConnection() throws SQLException {
-        return DriverManager.getConnection(requiredProperty(URL_PROPERTY),
-                requiredProperty(USER_PROPERTY),
-                System.getProperty(PASSWORD_PROPERTY, ""));
+        return RealMysqlIntegrationSupport.openConnection();
     }
 
     /**
@@ -330,17 +314,6 @@ class RealMysqlMemberIsolationIntegrationTest {
             }
         }
         return cleaned.toString();
-    }
-
-    /**
-     * 读取必填 JVM 参数，不在异常中输出敏感值。
-     */
-    private static String requiredProperty(String key) {
-        String value = System.getProperty(key);
-        if (value == null || value.trim().isEmpty()) {
-            throw new IllegalStateException("缺少必填测试参数：" + key);
-        }
-        return value.trim();
     }
 
     /**

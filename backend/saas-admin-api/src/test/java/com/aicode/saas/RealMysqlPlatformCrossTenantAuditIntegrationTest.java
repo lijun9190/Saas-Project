@@ -7,7 +7,6 @@ import com.aicode.saas.module.billing.model.Order;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
 import com.aicode.saas.module.tenant.model.Tenant;
 import com.aicode.saas.service.SaasConsoleQueryService;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -18,7 +17,6 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -38,24 +36,12 @@ import static org.mockito.Mockito.when;
  * 真实 MySQL 平台跨租户读取审计测试，验证平台查看租户和订单详情时会写入可追溯且脱敏的 audit_log。
  */
 class RealMysqlPlatformCrossTenantAuditIntegrationTest {
-    private static final String ENABLED_PROPERTY = "saas.mysql.integration.enabled";
-    private static final String URL_PROPERTY = "saas.mysql.integration.url";
-    private static final String USER_PROPERTY = "saas.mysql.integration.user";
-    private static final String PASSWORD_PROPERTY = "saas.mysql.integration.password";
-
     /**
      * 在真实 MySQL 测试前校验连接参数，避免默认执行时误连正式库或业务库。
      */
     @BeforeAll
     static void requireExplicitTestDatabase() {
-        Assumptions.assumeTrue(Boolean.parseBoolean(System.getProperty(ENABLED_PROPERTY)),
-                "真实 MySQL 集成测试默认跳过，请显式设置 -D" + ENABLED_PROPERTY + "=true");
-        String url = requiredProperty(URL_PROPERTY);
-        String lowerUrl = url.toLowerCase(Locale.ROOT);
-        Assumptions.assumeTrue(lowerUrl.contains("test") || lowerUrl.contains("integration"),
-                "真实 MySQL 集成测试只允许连接库名包含 test 或 integration 的测试库");
-        Assumptions.assumeFalse(lowerUrl.matches(".*[/]saas_project([?].*)?$"),
-                "真实 MySQL 集成测试不能直接连接默认业务库 saas_project");
+        RealMysqlIntegrationSupport.requireExplicitTestDatabase();
     }
 
     /**
@@ -234,12 +220,10 @@ class RealMysqlPlatformCrossTenantAuditIntegrationTest {
     }
 
     /**
-     * 打开测试库连接，凭据只从 JVM 参数读取，测试和日志不会输出明文密码。
+     * 打开测试库连接，凭据统一由真实 MySQL 测试支持工具读取，测试和日志不会输出明文密码。
      */
     private Connection openConnection() throws SQLException {
-        return DriverManager.getConnection(requiredProperty(URL_PROPERTY),
-                requiredProperty(USER_PROPERTY),
-                System.getProperty(PASSWORD_PROPERTY, ""));
+        return RealMysqlIntegrationSupport.openConnection();
     }
 
     /**
@@ -445,17 +429,6 @@ class RealMysqlPlatformCrossTenantAuditIntegrationTest {
             }
         }
         return cleaned.toString();
-    }
-
-    /**
-     * 读取必填 JVM 参数，不在异常中输出敏感值。
-     */
-    private static String requiredProperty(String key) {
-        String value = System.getProperty(key);
-        if (value == null || value.trim().isEmpty()) {
-            throw new IllegalStateException("缺少必填测试参数：" + key);
-        }
-        return value.trim();
     }
 
     /**
