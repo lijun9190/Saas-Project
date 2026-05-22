@@ -2098,11 +2098,23 @@ public class SaasConsoleQueryService {
                 .orderByDesc("is_primary")
                 .orderByDesc("created_at"));
         for (Contact contact : contacts) {
+            if (!isCurrentCustomerContact(contact, tenantId, customerId)) {
+                continue;
+            }
             String title = contact.getTitle() == null ? "" : "（" + contact.getTitle() + "）";
             events.add(timelineEvent("contact", "新增联系人",
                     "新增联系人 " + contact.getName() + title,
                     contact.getCreatedAt(), contact.getId(), "contact"));
         }
+    }
+
+    /**
+     * 对联系人查询结果做租户和客户防御校验，避免异常 Mapper 返回导致客户时间线串数。
+     */
+    private boolean isCurrentCustomerContact(Contact contact, Long tenantId, Long customerId) {
+        return contact != null
+                && tenantId.equals(contact.getTenantId())
+                && customerId.equals(contact.getCustomerId());
     }
 
     /**
@@ -2114,10 +2126,22 @@ public class SaasConsoleQueryService {
                 .eq("customer_id", customerId)
                 .orderByDesc("updated_at"));
         for (Opportunity opportunity : opportunities) {
+            if (!isCurrentCustomerOpportunity(opportunity, tenantId, customerId)) {
+                continue;
+            }
             events.add(timelineEvent("opportunity", "新增商机",
                     "商机 " + opportunity.getName() + "，阶段=" + opportunityStageName(opportunity.getStage()),
                     opportunity.getCreatedAt(), opportunity.getId(), "opportunity"));
         }
+    }
+
+    /**
+     * 对商机查询结果做租户和客户防御校验，确保客户时间线只展示当前客户过程。
+     */
+    private boolean isCurrentCustomerOpportunity(Opportunity opportunity, Long tenantId, Long customerId) {
+        return opportunity != null
+                && tenantId.equals(opportunity.getTenantId())
+                && customerId.equals(opportunity.getCustomerId());
     }
 
     /**

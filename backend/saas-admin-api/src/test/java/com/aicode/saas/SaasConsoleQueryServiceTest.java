@@ -1181,12 +1181,18 @@ class SaasConsoleQueryServiceTest {
         ContactMapper contactMapper = mock(ContactMapper.class);
         OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
         FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        CustomerOwnerHistoryMapper ownerHistoryMapper = mock(CustomerOwnerHistoryMapper.class);
+        CustomerNoteMapper noteMapper = mock(CustomerNoteMapper.class);
+        OpportunityStageHistoryMapper stageHistoryMapper = mock(OpportunityStageHistoryMapper.class);
         ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
         when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
         when(customerMapper.selectOne(any(QueryWrapper.class)))
                 .thenReturn(new Customer(501L, 88L, "未来客户", 20L, null, "陈总"));
         when(contactMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
         when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        when(ownerHistoryMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        when(noteMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        when(stageHistoryMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
         LocalDateTime completedAt = LocalDateTime.now().minusHours(2);
         FollowTask completedCustomerTask = new FollowTask(801L, 88L, 20L, "customer", 501L,
                 "回访未来客户", "已确认下次采购预算", LocalDateTime.now().minusDays(1));
@@ -1211,6 +1217,9 @@ class SaasConsoleQueryServiceTest {
         ReflectionTestUtils.setField(service, "contactMapper", contactMapper);
         ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
         ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+        ReflectionTestUtils.setField(service, "customerOwnerHistoryMapper", ownerHistoryMapper);
+        ReflectionTestUtils.setField(service, "customerNoteMapper", noteMapper);
+        ReflectionTestUtils.setField(service, "opportunityStageHistoryMapper", stageHistoryMapper);
 
         List<Map<String, Object>> timeline = service.tenantCustomerTimeline(88L, 501L, 20L, "member");
 
@@ -1312,6 +1321,8 @@ class SaasConsoleQueryServiceTest {
         OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
         FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
         CustomerOwnerHistoryMapper historyMapper = mock(CustomerOwnerHistoryMapper.class);
+        CustomerNoteMapper noteMapper = mock(CustomerNoteMapper.class);
+        OpportunityStageHistoryMapper stageHistoryMapper = mock(OpportunityStageHistoryMapper.class);
         ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
         when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
         when(customerMapper.selectOne(any(QueryWrapper.class)))
@@ -1319,6 +1330,8 @@ class SaasConsoleQueryServiceTest {
         when(contactMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
         when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
         when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        when(noteMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        when(stageHistoryMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
         CustomerOwnerHistory history = new CustomerOwnerHistory(901L, 88L, 501L, 20L, 21L, 10L);
         CustomerOwnerHistory otherCustomerHistory = new CustomerOwnerHistory(902L, 88L, 502L, 20L, 21L, 10L);
         CustomerOwnerHistory foreignTenantHistory = new CustomerOwnerHistory(903L, 99L, 501L, 20L, 21L, 10L);
@@ -1332,6 +1345,8 @@ class SaasConsoleQueryServiceTest {
         ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
         ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
         ReflectionTestUtils.setField(service, "customerOwnerHistoryMapper", historyMapper);
+        ReflectionTestUtils.setField(service, "customerNoteMapper", noteMapper);
+        ReflectionTestUtils.setField(service, "opportunityStageHistoryMapper", stageHistoryMapper);
 
         List<Map<String, Object>> timeline = service.tenantCustomerTimeline(88L, 501L, 21L, "member");
 
@@ -1422,6 +1437,7 @@ class SaasConsoleQueryServiceTest {
         FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
         CustomerOwnerHistoryMapper historyMapper = mock(CustomerOwnerHistoryMapper.class);
         CustomerNoteMapper noteMapper = mock(CustomerNoteMapper.class);
+        OpportunityStageHistoryMapper stageHistoryMapper = mock(OpportunityStageHistoryMapper.class);
         ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
         when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
         when(customerMapper.selectOne(any(QueryWrapper.class)))
@@ -1430,6 +1446,7 @@ class SaasConsoleQueryServiceTest {
         when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
         when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
         when(historyMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        when(stageHistoryMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
         CustomerNote note = new CustomerNote(701L, 88L, 501L, 20L, "客户需要法务确认合同条款");
         CustomerNote otherCustomerNote = new CustomerNote(702L, 88L, 502L, 20L, "其他客户备注");
         CustomerNote foreignTenantNote = new CustomerNote(703L, 99L, 501L, 20L, "其他租户备注");
@@ -1442,6 +1459,7 @@ class SaasConsoleQueryServiceTest {
         ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
         ReflectionTestUtils.setField(service, "customerOwnerHistoryMapper", historyMapper);
         ReflectionTestUtils.setField(service, "customerNoteMapper", noteMapper);
+        ReflectionTestUtils.setField(service, "opportunityStageHistoryMapper", stageHistoryMapper);
 
         List<Map<String, Object>> timeline = service.tenantCustomerTimeline(88L, 501L, 20L, "member");
 
@@ -1549,6 +1567,70 @@ class SaasConsoleQueryServiceTest {
         assertEquals(1L, timeline.stream()
                 .filter(event -> "opportunity_stage_changed".equals(event.get("type")))
                 .count());
+    }
+
+    /**
+     * 验证客户时间线会对联系人和商机查询结果做二次归属校验，避免异常 Mapper 返回导致跨客户或跨租户串数。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldFilterForeignContactsAndOpportunitiesInCustomerTimeline() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ContactMapper contactMapper = mock(ContactMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        CustomerOwnerHistoryMapper ownerHistoryMapper = mock(CustomerOwnerHistoryMapper.class);
+        CustomerNoteMapper noteMapper = mock(CustomerNoteMapper.class);
+        OpportunityStageHistoryMapper stageHistoryMapper = mock(OpportunityStageHistoryMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "未来客户", 20L, null, "陈总"));
+        Contact currentContact = new Contact(601L, 88L, 501L, "陈总", "采购负责人",
+                null, null, true);
+        Contact otherCustomerContact = new Contact(602L, 88L, 502L, "其他客户联系人", "法务",
+                null, null, false);
+        Contact foreignTenantContact = new Contact(603L, 99L, 501L, "其他租户联系人", "老板",
+                null, null, false);
+        when(contactMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                currentContact, otherCustomerContact, foreignTenantContact
+        ));
+        Opportunity currentOpportunity = new Opportunity(701L, 88L, 501L, "年度采购", 20L,
+                100000, "proposal", LocalDate.now().plusDays(20), null);
+        Opportunity otherCustomerOpportunity = new Opportunity(702L, 88L, 502L, "其他客户商机", 20L,
+                200000, "proposal", LocalDate.now().plusDays(30), null);
+        Opportunity foreignTenantOpportunity = new Opportunity(703L, 99L, 501L, "其他租户商机", 20L,
+                300000, "proposal", LocalDate.now().plusDays(40), null);
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                currentOpportunity, otherCustomerOpportunity, foreignTenantOpportunity
+        ));
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        when(ownerHistoryMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        when(noteMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        when(stageHistoryMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "contactMapper", contactMapper);
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+        ReflectionTestUtils.setField(service, "customerOwnerHistoryMapper", ownerHistoryMapper);
+        ReflectionTestUtils.setField(service, "customerNoteMapper", noteMapper);
+        ReflectionTestUtils.setField(service, "opportunityStageHistoryMapper", stageHistoryMapper);
+
+        List<Map<String, Object>> timeline = service.tenantCustomerTimeline(88L, 501L, 20L, "member");
+
+        assertEquals(1L, timeline.stream()
+                .filter(event -> "contact".equals(event.get("type")))
+                .count());
+        assertTrue(timeline.stream().anyMatch(event -> "新增联系人 陈总（采购负责人）".equals(event.get("detail"))));
+        assertFalse(timeline.stream().anyMatch(event -> String.valueOf(event.get("detail")).contains("其他客户")));
+        assertFalse(timeline.stream().anyMatch(event -> String.valueOf(event.get("detail")).contains("其他租户")));
+        assertEquals(1L, timeline.stream()
+                .filter(event -> "opportunity".equals(event.get("type")))
+                .count());
+        assertTrue(timeline.stream().anyMatch(event -> "商机 年度采购，阶段=报价方案".equals(event.get("detail"))));
     }
 
     /**
