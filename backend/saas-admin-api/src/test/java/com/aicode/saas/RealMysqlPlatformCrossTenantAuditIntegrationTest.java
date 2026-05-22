@@ -2,7 +2,9 @@ package com.aicode.saas;
 
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.billing.mapper.OrderHandlingRecordMapper;
 import com.aicode.saas.module.billing.mapper.OrderMapper;
+import com.aicode.saas.module.billing.model.OrderHandlingRecord;
 import com.aicode.saas.module.billing.model.Order;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
 import com.aicode.saas.module.tenant.model.Tenant;
@@ -10,6 +12,7 @@ import com.aicode.saas.service.SaasConsoleQueryService;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -22,8 +25,10 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -119,6 +124,52 @@ class RealMysqlPlatformCrossTenantAuditIntegrationTest {
     }
 
     /**
+     * 验证平台处理失败订单时会真实写入结构化处理历史，并能从订单详情时间线读取。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteAndReadMysqlOrderHandlingHistoryWhenPlatformHandlesFailedOrder() throws Exception {
+        initializeSchema();
+        String unique = uniqueSuffix();
+        long actorUserId = 930000L + System.nanoTime() % 100000L;
+        String orderNo = "HANDLING-ORDER-" + unique;
+        long tenantId;
+
+        try (Connection connection = openConnection()) {
+            tenantId = insertTenant(connection, "平台处理历史企业-" + unique);
+            insertFailedOrder(connection, tenantId, orderNo, "basic", "purchase");
+        }
+
+        SaasConsoleQueryService service = serviceWithMysqlMappers(orderNo);
+        OrderHandlingRecordMapper handlingMapper = mapperProxy(OrderHandlingRecordMapper.class, (proxy, method, args) -> {
+            if ("insert".equals(method.getName())) {
+                insertOrderHandlingRecord((OrderHandlingRecord) args[0]);
+                return 1;
+            }
+            if ("selectList".equals(method.getName())) {
+                return selectOrderHandlingRecords(orderNo);
+            }
+            return unsupportedMapperMethod(method.getName());
+        });
+        ReflectionTestUtils.setField(service, "orderHandlingRecordMapper", handlingMapper);
+
+        service.updatePlatformOrderHandlingStatus(actorUserId, orderNo, map(
+                "handlingStatus", "resolved",
+                "handlingNote", "已联系客户改用线下转账"
+        ));
+
+        Map<String, Object> detail = service.platformOrderDetail(orderNo);
+        List<Map<String, Object>> timeline = (List<Map<String, Object>>) detail.get("handlingTimeline");
+
+        assertEquals(1, timeline.size());
+        assertEquals(tenantId, timeline.get(0).get("tenantId"));
+        assertEquals(orderNo, timeline.get(0).get("orderNo"));
+        assertEquals("resolved", timeline.get(0).get("handlingStatus"));
+        assertEquals("已联系客户改用线下转账", timeline.get(0).get("handlingNote"));
+        assertEquals(actorUserId, timeline.get(0).get("operatorUserId"));
+    }
+
+    /**
      * 初始化项目真实建表脚本，仅创建缺失表，不删除、不清空、不覆盖已有测试数据。
      */
     private void initializeSchema() throws Exception {
@@ -163,6 +214,10 @@ class RealMysqlPlatformCrossTenantAuditIntegrationTest {
             if ("selectOne".equals(method.getName())) {
                 return selectOrder(orderNo);
             }
+            if ("updateById".equals(method.getName())) {
+                updateOrder((Order) args[0]);
+                return 1;
+            }
             if ("selectList".equals(method.getName())) {
                 return new ArrayList<Order>();
             }
@@ -189,7 +244,18 @@ class RealMysqlPlatformCrossTenantAuditIntegrationTest {
      */
     @SuppressWarnings("unchecked")
     private <T> T mapperProxy(Class<T> mapperType, InvocationHandler handler) {
-        return (T) Proxy.newProxyInstance(mapperType.getClassLoader(), new Class[]{mapperType}, handler);
+        return (T) Proxy.newProxyInstance(mapperType.getClassLoader(), new Class[]{mapperType}, (proxy, method, args) -> {
+            if ("toString".equals(method.getName())) {
+                return mapperType.getSimpleName() + "Proxy";
+            }
+            if ("hashCode".equals(method.getName())) {
+                return System.identityHashCode(proxy);
+            }
+            if ("equals".equals(method.getName())) {
+                return proxy == args[0];
+            }
+            return handler.invoke(proxy, method, args);
+        });
     }
 
     /**
@@ -256,6 +322,26 @@ class RealMysqlPlatformCrossTenantAuditIntegrationTest {
     }
 
     /**
+     * 插入失败订单，作为平台异常订单处理历史的真实库联调目标。
+     */
+    private long insertFailedOrder(Connection connection, long tenantId, String orderNo, String planCode, String orderType)
+            throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "INSERT INTO billing_order (tenant_id, order_no, plan_code, order_type, channel, amount_cent, status, provider_trade_no, failure_reason) "
+                        + "VALUES (?, ?, ?, ?, 'mock', 9900, 'failed', ?, ?)",
+                Statement.RETURN_GENERATED_KEYS)) {
+            statement.setLong(1, tenantId);
+            statement.setString(2, orderNo);
+            statement.setString(3, planCode);
+            statement.setString(4, orderType);
+            statement.setString(5, "mock-failed-" + orderNo);
+            statement.setString(6, "余额不足");
+            statement.executeUpdate();
+            return generatedId(statement);
+        }
+    }
+
+    /**
      * 按主键从真实租户表读取模型，验证服务层详情查询不是静态演示数据。
      */
     private Tenant selectTenant(Long tenantId) throws SQLException {
@@ -278,18 +364,93 @@ class RealMysqlPlatformCrossTenantAuditIntegrationTest {
     private Order selectOrder(String orderNo) throws SQLException {
         try (Connection connection = openConnection();
              PreparedStatement statement = connection.prepareStatement(
-                     "SELECT id, tenant_id, order_no, plan_code, order_type, channel, amount_cent FROM billing_order WHERE order_no = ?")) {
+                     "SELECT id, tenant_id, order_no, plan_code, order_type, channel, amount_cent, status, provider_trade_no, failure_reason, handling_status, handling_note, handled_by "
+                             + "FROM billing_order WHERE order_no = ?")) {
             statement.setString(1, orderNo);
             try (ResultSet resultSet = statement.executeQuery()) {
                 if (!resultSet.next()) {
                     return null;
                 }
-                return new Order(resultSet.getLong("id"), resultSet.getLong("tenant_id"),
+                Order order = new Order(resultSet.getLong("id"), resultSet.getLong("tenant_id"),
                         resultSet.getString("order_no"), resultSet.getString("plan_code"),
                         resultSet.getString("order_type"), resultSet.getString("channel"),
                         resultSet.getInt("amount_cent"));
+                if ("failed".equals(resultSet.getString("status"))) {
+                    order.markFailed(resultSet.getString("provider_trade_no"), resultSet.getString("failure_reason"));
+                } else if ("paid".equals(resultSet.getString("status"))) {
+                    order.markPaid(resultSet.getString("provider_trade_no"));
+                }
+                if (resultSet.getString("handling_status") != null
+                        && !"pending".equals(resultSet.getString("handling_status"))) {
+                    order.updateHandling(resultSet.getString("handling_status"),
+                            resultSet.getString("handling_note"),
+                            resultSet.getObject("handled_by") == null ? null : resultSet.getLong("handled_by"));
+                }
+                return order;
             }
         }
+    }
+
+    /**
+     * 将服务层更新后的订单主处理状态写回真实订单表。
+     */
+    private void updateOrder(Order order) throws SQLException {
+        try (Connection connection = openConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "UPDATE billing_order SET handling_status = ?, handling_note = ?, handled_by = ?, handled_at = ? WHERE order_no = ?")) {
+            statement.setString(1, order.getHandlingStatus());
+            statement.setString(2, order.getHandlingNote());
+            if (order.getHandledBy() == null) {
+                statement.setNull(3, java.sql.Types.BIGINT);
+            } else {
+                statement.setLong(3, order.getHandledBy());
+            }
+            statement.setObject(4, order.getHandledAt());
+            statement.setString(5, order.getOrderNo());
+            statement.executeUpdate();
+        }
+    }
+
+    /**
+     * 将服务层生成的结构化处理历史真实写入订单处理历史表。
+     */
+    private void insertOrderHandlingRecord(OrderHandlingRecord record) throws SQLException {
+        try (Connection connection = openConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "INSERT INTO billing_order_handling_record (tenant_id, order_no, handling_status, handling_note, operator_user_id, created_at) "
+                             + "VALUES (?, ?, ?, ?, ?, ?)")) {
+            statement.setLong(1, record.getTenantId());
+            statement.setString(2, record.getOrderNo());
+            statement.setString(3, record.getHandlingStatus());
+            statement.setString(4, record.getHandlingNote());
+            statement.setLong(5, record.getOperatorUserId());
+            statement.setObject(6, record.getCreatedAt());
+            statement.executeUpdate();
+        }
+    }
+
+    /**
+     * 从真实订单处理历史表按订单号倒序读取处理记录。
+     */
+    private List<OrderHandlingRecord> selectOrderHandlingRecords(String orderNo) throws SQLException {
+        List<OrderHandlingRecord> records = new ArrayList<>();
+        try (Connection connection = openConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT id, tenant_id, order_no, handling_status, handling_note, operator_user_id "
+                             + "FROM billing_order_handling_record WHERE order_no = ? ORDER BY created_at DESC")) {
+            statement.setString(1, orderNo);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    records.add(new OrderHandlingRecord(resultSet.getLong("id"),
+                            resultSet.getLong("tenant_id"),
+                            resultSet.getString("order_no"),
+                            resultSet.getString("handling_status"),
+                            resultSet.getString("handling_note"),
+                            resultSet.getLong("operator_user_id")));
+                }
+            }
+        }
+        return records;
     }
 
     /**
@@ -364,6 +525,17 @@ class RealMysqlPlatformCrossTenantAuditIntegrationTest {
                 "密码", "令牌", "密钥", "私钥", "证书", "支付流水"}) {
             assertFalse(lowerDetail.contains(keyword.toLowerCase(Locale.ROOT)));
         }
+    }
+
+    /**
+     * 构造测试入参 Map，保持 Java 8 兼容写法。
+     */
+    private Map<String, Object> map(Object... values) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        for (int index = 0; index < values.length; index += 2) {
+            data.put(String.valueOf(values[index]), values[index + 1]);
+        }
+        return data;
     }
 
     /**
