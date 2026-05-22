@@ -14,6 +14,7 @@ import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
+import com.aicode.saas.module.crm.mapper.AutomationRuleMapper;
 import com.aicode.saas.module.crm.mapper.CustomerNoteMapper;
 import com.aicode.saas.module.crm.mapper.CustomerOwnerHistoryMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
@@ -23,6 +24,7 @@ import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityStageHistoryMapper;
 import com.aicode.saas.module.crm.model.Contact;
+import com.aicode.saas.module.crm.model.AutomationRule;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.CustomerNote;
 import com.aicode.saas.module.crm.model.CustomerOwnerHistory;
@@ -397,6 +399,37 @@ class SaasConsoleQueryServiceTest {
         verify(entitlementService).ensureFeatureEnabled(88L, "export");
         verify(entitlementService).consumeMonthlyExportQuota(88L);
         verify(leadMapper, never()).selectList(any(QueryWrapper.class));
+    }
+
+    /**
+     * 验证用户可配置自动化规则达到套餐上限时不允许继续创建，系统内置任务不走该入口。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectAutomationRuleCreationWhenPlanLimitReached() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        AutomationRuleMapper automationRuleMapper = mock(AutomationRuleMapper.class);
+        PlanEntitlementService entitlementService = mock(PlanEntitlementService.class);
+        ObjectProvider<PlanEntitlementService> entitlementServiceProvider = mock(ObjectProvider.class);
+        when(entitlementServiceProvider.getIfAvailable()).thenReturn(entitlementService);
+        when(entitlementService.currentEntitlement(88L)).thenReturn(new PlanEntitlementService.PlanEntitlement(
+                88L, "basic", "基础版", 500, 10L, 2000, 30L, 20, 5L,
+                true, false, 20, 3, "basic"));
+        when(automationRuleMapper.selectCount(any(QueryWrapper.class))).thenReturn(3L);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), entitlementServiceProvider);
+        ReflectionTestUtils.setField(service, "automationRuleMapper", automationRuleMapper);
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> service.createTenantAutomationRule(88L, 10L, map(
+                        "name", "逾期线索提醒",
+                        "triggerType", "lead_overdue",
+                        "actionType", "create_follow_task"
+                )));
+
+        assertEquals("自动化规则数量已达套餐上限", exception.getMessage());
+        verify(automationRuleMapper, never()).insert(any(AutomationRule.class));
     }
 
     /**

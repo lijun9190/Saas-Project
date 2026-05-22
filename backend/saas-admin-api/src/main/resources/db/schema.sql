@@ -198,6 +198,18 @@ CREATE TABLE crm_follow_task (
   INDEX idx_tenant_source (tenant_id, source_type, source_id)
 ) COMMENT='CRM跟进任务表';
 
+CREATE TABLE crm_automation_rule (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '规则ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  name VARCHAR(128) NOT NULL COMMENT '规则名称',
+  trigger_type VARCHAR(64) NOT NULL COMMENT '触发类型',
+  action_type VARCHAR(64) NOT NULL COMMENT '动作类型',
+  status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
+  created_by BIGINT NOT NULL COMMENT '创建人用户ID',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_tenant_status (tenant_id, status)
+) COMMENT='租户自定义自动化规则表';
+
 CREATE TABLE billing_plan (
   code VARCHAR(32) PRIMARY KEY COMMENT '套餐编码',
   name VARCHAR(64) NOT NULL COMMENT '套餐名称',

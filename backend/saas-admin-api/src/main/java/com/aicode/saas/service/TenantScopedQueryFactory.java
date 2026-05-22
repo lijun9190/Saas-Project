@@ -2,6 +2,7 @@ package com.aicode.saas.service;
 
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Contact;
+import com.aicode.saas.module.crm.model.AutomationRule;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.CustomerNote;
 import com.aicode.saas.module.crm.model.CustomerOwnerHistory;
@@ -118,6 +119,13 @@ public class TenantScopedQueryFactory {
      */
     public QueryWrapper<FollowTask> followTaskQuery() {
         return new QueryWrapper<FollowTask>().eq("tenant_id", tenantId);
+    }
+
+    /**
+     * 创建自定义自动化规则查询条件，默认绑定当前租户，避免规则额度和规则列表跨企业串读。
+     */
+    public QueryWrapper<AutomationRule> automationRuleQuery() {
+        return new QueryWrapper<AutomationRule>().eq("tenant_id", tenantId);
     }
 
     /**

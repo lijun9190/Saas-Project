@@ -14,6 +14,7 @@ import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
+import com.aicode.saas.module.crm.mapper.AutomationRuleMapper;
 import com.aicode.saas.module.crm.mapper.CustomerNoteMapper;
 import com.aicode.saas.module.crm.mapper.CustomerOwnerHistoryMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
@@ -24,6 +25,7 @@ import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityStageHistoryMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Contact;
+import com.aicode.saas.module.crm.model.AutomationRule;
 import com.aicode.saas.module.crm.model.CustomerNote;
 import com.aicode.saas.module.crm.model.CustomerOwnerHistory;
 import com.aicode.saas.module.crm.model.FollowTask;
@@ -94,6 +96,8 @@ public class SaasConsoleQueryService {
     private OpportunityMapper opportunityMapper;
     @Autowired(required = false)
     private FollowTaskMapper followTaskMapper;
+    @Autowired(required = false)
+    private AutomationRuleMapper automationRuleMapper;
     @Autowired(required = false)
     private OpportunityStageHistoryMapper opportunityStageHistoryMapper;
     @Autowired(required = false)
@@ -732,6 +736,22 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 创建租户自定义自动化规则，写入前按套餐限制可配置规则数量。
+     */
+    public Map<String, Object> createTenantAutomationRule(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        String name = stringValue(body.get("name"), "自动化规则名称不能为空");
+        String triggerType = normalizeAutomationTriggerType(body.get("triggerType"));
+        String actionType = normalizeAutomationActionType(body.get("actionType"));
+        AutomationRuleMapper mapper = requireAutomationRuleMapper();
+        ensureAutomationRuleCapacity(tenantId, mapper);
+        AutomationRule rule = new AutomationRule(null, tenantId, name, triggerType, actionType, actorUserId);
+        mapper.insert(rule);
+        writeTenantAuditLog(tenantId, actorUserId, "automation_rule.created",
+                "创建自动化规则 " + name + "，触发=" + triggerType + "，动作=" + actionType);
+        return automationRuleRow(rule);
+    }
+
+    /**
      * 编辑当前租户线索基础信息，按租户与线索编号查询后真实更新 crm_lead。
      */
     public Map<String, Object> updateTenantLead(Long tenantId, Long actorUserId, Long leadId, Map<String, Object> body) {
@@ -1043,6 +1063,22 @@ public class SaasConsoleQueryService {
         PlanEntitlementService entitlementService = planEntitlementServiceProvider.getIfAvailable();
         if (entitlementService != null) {
             entitlementService.ensureLeadCapacity(tenantId, requestedCount);
+        }
+    }
+
+    /**
+     * 校验自定义自动化规则数量，系统内置跟进任务不通过该入口，因此不占用规则额度。
+     */
+    private void ensureAutomationRuleCapacity(Long tenantId, AutomationRuleMapper mapper) {
+        PlanEntitlementService entitlementService = planEntitlementServiceProvider.getIfAvailable();
+        if (entitlementService == null) {
+            return;
+        }
+        PlanEntitlementService.PlanEntitlement entitlement = entitlementService.currentEntitlement(tenantId);
+        Long currentCount = mapper.selectCount(tenantScope(tenantId).automationRuleQuery()
+                .eq("status", "active"));
+        if ((currentCount == null ? 0L : currentCount) >= entitlement.getAutomationRuleLimit()) {
+            throw new IllegalStateException("自动化规则数量已达套餐上限");
         }
     }
 
@@ -1842,6 +1878,22 @@ public class SaasConsoleQueryService {
         );
         data.putAll(leadFollowSummary(lead));
         return data;
+    }
+
+    /**
+     * 将自定义自动化规则转换为接口字段，只返回规则配置和状态，不暴露内部执行细节。
+     */
+    private Map<String, Object> automationRuleRow(AutomationRule rule) {
+        return row(
+                "id", rule.getId(),
+                "tenantId", rule.getTenantId(),
+                "name", rule.getName(),
+                "triggerType", rule.getTriggerType(),
+                "actionType", rule.getActionType(),
+                "status", rule.getStatus(),
+                "createdBy", rule.getCreatedBy(),
+                "createdAt", rule.getCreatedAt()
+        );
     }
 
     /**
@@ -3073,6 +3125,16 @@ public class SaasConsoleQueryService {
             throw new IllegalStateException("跟进任务组件不可用");
         }
         return followTaskMapper;
+    }
+
+    /**
+     * 获取自动化规则 Mapper，自定义规则必须真实落库并接受套餐数量限制。
+     */
+    private AutomationRuleMapper requireAutomationRuleMapper() {
+        if (automationRuleMapper == null) {
+            throw new IllegalStateException("自动化规则组件不可用");
+        }
+        return automationRuleMapper;
     }
 
     /**
@@ -6971,6 +7033,29 @@ public class SaasConsoleQueryService {
             return sourceType;
         }
         throw new IllegalArgumentException("跟进任务来源只能是 lead、customer、opportunity 或 manual");
+    }
+
+    /**
+     * 规范化自定义自动化触发类型，当前只开放可明确映射到销售流程的规则。
+     */
+    private String normalizeAutomationTriggerType(Object value) {
+        String triggerType = stringValue(value, "自动化触发类型不能为空");
+        if ("lead_overdue".equals(triggerType) || "customer_inactive".equals(triggerType)
+                || "opportunity_stage_changed".equals(triggerType)) {
+            return triggerType;
+        }
+        throw new IllegalArgumentException("自动化触发类型无效");
+    }
+
+    /**
+     * 规范化自定义自动化动作类型，避免前端传入未实现动作导致后台执行不可控。
+     */
+    private String normalizeAutomationActionType(Object value) {
+        String actionType = stringValue(value, "自动化动作类型不能为空");
+        if ("create_follow_task".equals(actionType) || "notify_owner".equals(actionType)) {
+            return actionType;
+        }
+        throw new IllegalArgumentException("自动化动作类型无效");
     }
 
     /**
