@@ -1732,6 +1732,25 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 查询专业版老板看板成员排行，owner/admin 看当前租户 active 成员，普通成员只看本人范围。
+     */
+    public List<Map<String, Object>> tenantBossDashboardMemberRanking(Long tenantId, Long currentUserId, String roleCode) {
+        ensureBossDashboardEnabled(tenantId);
+        Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, null);
+        Map<Long, Map<String, Object>> ownerRows = bossDashboardOwnerRows(tenantId, ownerScope);
+        List<Lead> leads = requireLeadMapper().selectList(tenantLeadQuery(tenantId, null, ownerScope));
+        List<Customer> customers = requireCustomerMapper().selectList(tenantCustomerQuery(tenantId, null, ownerScope));
+        List<FollowTask> tasks = requireFollowTaskMapper().selectList(bossDashboardFollowTaskQuery(tenantId, ownerScope));
+        List<Opportunity> opportunities = requireOpportunityMapper().selectList(tenantOpportunityQuery(tenantId,
+                null, null, ownerScope, null, null, null, null));
+        fillBossDashboardLeadCounts(ownerRows, leads, tenantId, ownerScope);
+        fillBossDashboardCustomerCounts(ownerRows, customers, tenantId, ownerScope);
+        fillBossDashboardFollowCounts(ownerRows, tasks, tenantId, ownerScope);
+        fillBossDashboardOpportunityAmounts(ownerRows, opportunities, tenantId, ownerScope);
+        return new ArrayList<>(ownerRows.values());
+    }
+
+    /**
      * 将线索实体转换为租户 CRM 列表字段，保留负责人编号用于后续权限和分配展示。
      */
     private Map<String, Object> leadRow(Lead lead) {
@@ -6459,6 +6478,137 @@ public class SaasConsoleQueryService {
         }
         LocalDate date = value.toLocalDate();
         return !date.isBefore(startInclusive) && date.isBefore(endExclusive);
+    }
+
+    /**
+     * 初始化老板看板成员排行行，普通成员只保留本人，避免通过排行接口扩大团队视图。
+     */
+    private Map<Long, Map<String, Object>> bossDashboardOwnerRows(Long tenantId, Long ownerScope) {
+        Map<Long, Map<String, Object>> rows = new LinkedHashMap<>();
+        List<TenantMember> members = requireTenantMemberMapper().selectList(tenantScope(tenantId).tenantMemberQuery()
+                .eq("status", "active"));
+        for (TenantMember member : members) {
+            if (member == null || !tenantId.equals(member.getTenantId()) || !"active".equals(member.getStatus())) {
+                continue;
+            }
+            Long userId = member.getUserId();
+            if (ownerScope != null && !ownerScope.equals(userId)) {
+                continue;
+            }
+            rows.put(userId, row(
+                    "ownerUserId", userId,
+                    "ownerName", actorName(userId),
+                    "roleCode", member.getRoleCode(),
+                    "leadCount", 0,
+                    "followCount", 0,
+                    "customerNewCount", 0,
+                    "opportunityAmountCent", 0L,
+                    "wonAmountCent", 0L,
+                    "overdueTaskCount", 0
+            ));
+        }
+        if (ownerScope != null && !rows.containsKey(ownerScope)) {
+            rows.put(ownerScope, row(
+                    "ownerUserId", ownerScope,
+                    "ownerName", actorName(ownerScope),
+                    "roleCode", "member",
+                    "leadCount", 0,
+                    "followCount", 0,
+                    "customerNewCount", 0,
+                    "opportunityAmountCent", 0L,
+                    "wonAmountCent", 0L,
+                    "overdueTaskCount", 0
+            ));
+        }
+        return rows;
+    }
+
+    /**
+     * 汇总成员负责线索数，异常 Mapper 返回的其他租户线索会被过滤。
+     */
+    private void fillBossDashboardLeadCounts(Map<Long, Map<String, Object>> ownerRows,
+                                             List<Lead> leads, Long tenantId, Long ownerScope) {
+        for (Lead lead : leads) {
+            if (!isCurrentOwnerLead(lead, tenantId, ownerScope)) {
+                continue;
+            }
+            Map<String, Object> row = ownerRows.get(lead.getOwnerUserId());
+            if (row != null) {
+                row.put("leadCount", (Integer) row.get("leadCount") + 1);
+            }
+        }
+    }
+
+    /**
+     * 汇总本月新增客户数，暂以客户创建时间作为成员新增客户口径。
+     */
+    private void fillBossDashboardCustomerCounts(Map<Long, Map<String, Object>> ownerRows,
+                                                 List<Customer> customers, Long tenantId, Long ownerScope) {
+        LocalDate monthStart = LocalDate.now().withDayOfMonth(1);
+        LocalDate nextMonthStart = monthStart.plusMonths(1);
+        for (Customer customer : customers) {
+            if (!isCurrentOwnerCustomer(customer, tenantId, ownerScope)
+                    || !isDateTimeInRange(customer.getCreatedAt(), monthStart, nextMonthStart)) {
+                continue;
+            }
+            Map<String, Object> row = ownerRows.get(customer.getOwnerUserId());
+            if (row != null) {
+                row.put("customerNewCount", (Integer) row.get("customerNewCount") + 1);
+            }
+        }
+    }
+
+    /**
+     * 汇总成员已完成跟进次数和逾期未完成任务数。
+     */
+    private void fillBossDashboardFollowCounts(Map<Long, Map<String, Object>> ownerRows,
+                                               List<FollowTask> tasks, Long tenantId, Long ownerScope) {
+        LocalDate today = LocalDate.now();
+        for (FollowTask task : tasks) {
+            if (!isCurrentOwnerFollowTask(task, tenantId, ownerScope)) {
+                continue;
+            }
+            Map<String, Object> row = ownerRows.get(task.getOwnerUserId());
+            if (row == null) {
+                continue;
+            }
+            if ("completed".equals(task.getStatus())) {
+                row.put("followCount", (Integer) row.get("followCount") + 1);
+            }
+            if ("pending".equals(task.getStatus()) && task.getDueAt() != null
+                    && task.getDueAt().toLocalDate().isBefore(today)) {
+                row.put("overdueTaskCount", (Integer) row.get("overdueTaskCount") + 1);
+            }
+        }
+    }
+
+    /**
+     * 汇总成员商机总金额和赢单金额，当前按商机负责人归属。
+     */
+    private void fillBossDashboardOpportunityAmounts(Map<Long, Map<String, Object>> ownerRows,
+                                                     List<Opportunity> opportunities, Long tenantId, Long ownerScope) {
+        for (Opportunity opportunity : opportunities) {
+            if (!isCurrentOwnerOpportunity(opportunity, tenantId, ownerScope)) {
+                continue;
+            }
+            Map<String, Object> row = ownerRows.get(opportunity.getOwnerUserId());
+            if (row == null) {
+                continue;
+            }
+            row.put("opportunityAmountCent", (Long) row.get("opportunityAmountCent") + safeAmountCent(opportunity));
+            if ("won".equals(opportunity.getStatus())) {
+                row.put("wonAmountCent", (Long) row.get("wonAmountCent") + safeAmountCent(opportunity));
+            }
+        }
+    }
+
+    /**
+     * 判断客户是否属于当前租户和当前可见负责人范围。
+     */
+    private boolean isCurrentOwnerCustomer(Customer customer, Long tenantId, Long ownerScope) {
+        return customer != null
+                && tenantId.equals(customer.getTenantId())
+                && (ownerScope == null || ownerScope.equals(customer.getOwnerUserId()));
     }
 
     /**

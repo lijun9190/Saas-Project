@@ -4897,6 +4897,153 @@ class SaasConsoleQueryServiceTest {
         assertEquals("当前套餐未开通老板看板", thrown.getMessage());
     }
 
+    /**
+     * 验证专业版老板看板成员排行按当前租户 active 成员聚合线索、跟进、客户、商机和逾期任务。
+     */
+    @Test
+    void shouldBuildProfessionalBossDashboardMemberRanking() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(tenantMemberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "professional", "payment"));
+        when(planMapper.selectById("professional"))
+                .thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        when(tenantMemberMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new TenantMember(701L, 88L, 20L, "owner"),
+                new TenantMember(702L, 88L, 21L, "member")
+        ));
+        when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售主管", "owner@example.com", "[REDACTED]"));
+        when(userAccountMapper.selectById(21L)).thenReturn(new UserAccount(21L, "销售成员", "member@example.com", "[REDACTED]"));
+        Lead ownerLead = new Lead(301L, 88L, "主管线索", "官网", 20L);
+        Lead memberLead = new Lead(302L, 88L, "成员线索", "展会", 21L);
+        Lead foreignTenantLead = new Lead(303L, 99L, "其他租户线索", "官网", 20L);
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(ownerLead, memberLead, foreignTenantLead));
+        Customer ownerCustomer = new Customer(501L, 88L, "主管客户", 20L, null, "陈总");
+        Customer memberCustomer = new Customer(502L, 88L, "成员客户", 21L, null, "王总");
+        Customer oldCustomer = new Customer(503L, 88L, "历史客户", 20L, null, "李总");
+        ReflectionTestUtils.setField(oldCustomer, "createdAt", LocalDate.now().minusMonths(1).atTime(9, 0));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(ownerCustomer, memberCustomer, oldCustomer));
+        FollowTask ownerCompleted = new FollowTask(801L, 88L, 20L, "lead", 301L,
+                "主管完成", "已跟进", LocalDate.now().minusDays(1).atTime(9, 0));
+        ownerCompleted.complete(LocalDate.now().atTime(10, 0));
+        FollowTask ownerOverdue = new FollowTask(802L, 88L, 20L, "customer", 501L,
+                "主管逾期", "待处理", LocalDate.now().minusDays(1).atTime(9, 0));
+        FollowTask memberCompleted = new FollowTask(803L, 88L, 21L, "lead", 302L,
+                "成员完成", "已跟进", LocalDate.now().minusDays(1).atTime(9, 0));
+        memberCompleted.complete(LocalDate.now().atTime(11, 0));
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                ownerCompleted, ownerOverdue, memberCompleted
+        ));
+        Opportunity ownerOpen = new Opportunity(901L, 88L, 501L, "主管商机", 20L,
+                100000, "proposal", LocalDate.now().plusDays(5), null);
+        Opportunity ownerWon = new Opportunity(902L, 88L, 501L, "主管赢单", 20L,
+                200000, "won", LocalDate.now(), null);
+        ownerWon.changeStage("won", "won");
+        Opportunity memberOpen = new Opportunity(903L, 88L, 502L, "成员商机", 21L,
+                300000, "proposal", LocalDate.now().plusDays(5), null);
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(ownerOpen, ownerWon, memberOpen));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), tenantMemberMapperProvider, subscriptionMapperProvider, customerMapperProvider,
+                leadMapperProvider, userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+
+        List<Map<String, Object>> ranking = service.tenantBossDashboardMemberRanking(88L, 10L, "owner");
+
+        assertEquals(2, ranking.size());
+        Map<String, Object> ownerRow = ranking.get(0);
+        assertEquals(20L, ownerRow.get("ownerUserId"));
+        assertEquals("销售主管", ownerRow.get("ownerName"));
+        assertEquals(1, ownerRow.get("leadCount"));
+        assertEquals(1, ownerRow.get("followCount"));
+        assertEquals(1, ownerRow.get("customerNewCount"));
+        assertEquals(300000L, ownerRow.get("opportunityAmountCent"));
+        assertEquals(200000L, ownerRow.get("wonAmountCent"));
+        assertEquals(1, ownerRow.get("overdueTaskCount"));
+        Map<String, Object> memberRow = ranking.get(1);
+        assertEquals(21L, memberRow.get("ownerUserId"));
+        assertEquals(1, memberRow.get("leadCount"));
+        assertEquals(1, memberRow.get("followCount"));
+        assertEquals(1, memberRow.get("customerNewCount"));
+        assertEquals(300000L, memberRow.get("opportunityAmountCent"));
+        assertEquals(0L, memberRow.get("wonAmountCent"));
+        assertEquals(0, memberRow.get("overdueTaskCount"));
+    }
+
+    /**
+     * 验证普通成员读取成员排行时只能看到本人范围，不能扩大到团队排行。
+     */
+    @Test
+    void shouldLimitBossDashboardMemberRankingForMemberRole() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(tenantMemberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "professional", "payment"));
+        when(planMapper.selectById("professional"))
+                .thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        when(tenantMemberMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new TenantMember(701L, 88L, 20L, "owner"),
+                new TenantMember(702L, 88L, 21L, "member")
+        ));
+        when(userAccountMapper.selectById(21L)).thenReturn(new UserAccount(21L, "销售成员", "member@example.com", "[REDACTED]"));
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Lead(301L, 88L, "主管线索", "官网", 20L),
+                new Lead(302L, 88L, "成员线索", "官网", 21L)
+        ));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), tenantMemberMapperProvider, subscriptionMapperProvider, customerMapperProvider,
+                leadMapperProvider, userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+
+        List<Map<String, Object>> ranking = service.tenantBossDashboardMemberRanking(88L, 21L, "member");
+
+        assertEquals(1, ranking.size());
+        assertEquals(21L, ranking.get(0).get("ownerUserId"));
+        assertEquals(1, ranking.get(0).get("leadCount"));
+    }
+
     @SuppressWarnings("unchecked")
     private <T> ObjectProvider<T> missingProvider() {
         ObjectProvider<T> provider = mock(ObjectProvider.class);
