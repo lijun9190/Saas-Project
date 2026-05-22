@@ -1,6 +1,12 @@
 package com.aicode.saas;
 
+import com.aicode.saas.module.billing.mapper.OrderMapper;
+import com.aicode.saas.module.billing.mapper.PaymentCallbackRecordMapper;
+import com.aicode.saas.module.billing.mapper.RefundRecordMapper;
 import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
+import com.aicode.saas.module.billing.model.Order;
+import com.aicode.saas.module.billing.model.PaymentCallbackRecord;
+import com.aicode.saas.module.billing.model.RefundRecord;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
@@ -24,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.lang.reflect.Field;
 import java.util.List;
@@ -218,6 +225,68 @@ class DemoTenantSeedServiceTest {
                 && opportunity.getLossReason() != null));
         assertTrue(taskCaptor.getAllValues().stream().anyMatch(task -> "completed".equals(task.getStatus())));
         assertTrue(taskCaptor.getAllValues().stream().anyMatch(task -> "pending".equals(task.getStatus())));
+    }
+
+    /**
+     * 验证三类演示企业会写入订单、支付回调和退款样例，支撑小范围付费试用阶段展示商业闭环。
+     */
+    @Test
+    void shouldSeedDemoBillingSamplesForAllPlanLevels() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        PaymentCallbackRecordMapper paymentCallbackRecordMapper = mock(PaymentCallbackRecordMapper.class);
+        RefundRecordMapper refundRecordMapper = mock(RefundRecordMapper.class);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new UserAccount(9L, "平台管理员", "platform-admin@example.com", passwordEncoder.encode("Demo@123456")),
+                new UserAccount(11L, "免费版用户", "tenant-free@example.com", passwordEncoder.encode("Demo@123456")),
+                new UserAccount(12L, "基础版用户", "tenant-basic@example.com", passwordEncoder.encode("Demo@123456")),
+                new UserAccount(13L, "专业版用户", "tenant-pro@example.com", passwordEncoder.encode("Demo@123456")));
+        when(tenantMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Tenant(21L, "星河科技"), new Tenant(22L, "北辰咨询"), new Tenant(23L, "云帆贸易"));
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new TenantMember(31L, 21L, 11L, "owner"),
+                new TenantMember(32L, 22L, 12L, "owner"),
+                new TenantMember(33L, 23L, 13L, "owner"));
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Subscription(41L, 21L, "free", "demo_seed"),
+                new Subscription(42L, 22L, "basic", "demo_seed"),
+                new Subscription(43L, 23L, "professional", "demo_seed"));
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(1L);
+        when(orderMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(paymentCallbackRecordMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(refundRecordMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        DemoTenantSeedService service = new DemoTenantSeedService(passwordEncoder, userAccountMapper,
+                tenantMapper, tenantMemberMapper, subscriptionMapper, leadMapper, mock(CustomerMapper.class),
+                mock(ContactMapper.class), mock(OpportunityMapper.class), mock(FollowTaskMapper.class),
+                true, "Demo@123456");
+        ReflectionTestUtils.setField(service, "orderMapper", orderMapper);
+        ReflectionTestUtils.setField(service, "paymentCallbackRecordMapper", paymentCallbackRecordMapper);
+        ReflectionTestUtils.setField(service, "refundRecordMapper", refundRecordMapper);
+
+        service.seedDemoTenants();
+
+        ArgumentCaptor<Order> orderCaptor = ArgumentCaptor.forClass(Order.class);
+        ArgumentCaptor<PaymentCallbackRecord> callbackCaptor = ArgumentCaptor.forClass(PaymentCallbackRecord.class);
+        ArgumentCaptor<RefundRecord> refundCaptor = ArgumentCaptor.forClass(RefundRecord.class);
+        verify(orderMapper, times(8)).insert(orderCaptor.capture());
+        verify(paymentCallbackRecordMapper, times(8)).insert(callbackCaptor.capture());
+        verify(refundRecordMapper).insert(refundCaptor.capture());
+        List<Order> orders = orderCaptor.getAllValues();
+        assertEquals(3, orders.stream().filter(order -> "failed".equals(order.getStatus())).count());
+        assertEquals(2, orders.stream().filter(order -> "renewal".equals(order.getOrderType())).count());
+        assertTrue(orders.stream().anyMatch(order -> "DEMO-professional-PURCHASE".equals(order.getOrderNo())
+                && "paid".equals(order.getStatus())));
+        assertTrue(callbackCaptor.getAllValues().stream()
+                .anyMatch(callback -> "conflict".equals(callback.getReconciliationStatus())
+                        || "matched".equals(callback.getReconciliationStatus())));
+        RefundRecord refund = refundCaptor.getValue();
+        assertEquals("DEMO-professional-PURCHASE", refund.getOrderNo());
+        assertEquals("succeeded", refund.getRefundStatus());
     }
 
     /**

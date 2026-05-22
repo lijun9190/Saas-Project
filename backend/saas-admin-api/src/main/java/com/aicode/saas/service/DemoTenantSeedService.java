@@ -1,6 +1,12 @@
 package com.aicode.saas.service;
 
+import com.aicode.saas.module.billing.mapper.OrderMapper;
+import com.aicode.saas.module.billing.mapper.PaymentCallbackRecordMapper;
+import com.aicode.saas.module.billing.mapper.RefundRecordMapper;
 import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
+import com.aicode.saas.module.billing.model.Order;
+import com.aicode.saas.module.billing.model.PaymentCallbackRecord;
+import com.aicode.saas.module.billing.model.RefundRecord;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
@@ -21,6 +27,7 @@ import com.aicode.saas.module.tenant.model.TenantMember;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
@@ -54,6 +61,12 @@ public class DemoTenantSeedService implements ApplicationRunner {
     private final ContactMapper contactMapper;
     private final OpportunityMapper opportunityMapper;
     private final FollowTaskMapper followTaskMapper;
+    @Autowired(required = false)
+    private OrderMapper orderMapper;
+    @Autowired(required = false)
+    private PaymentCallbackRecordMapper paymentCallbackRecordMapper;
+    @Autowired(required = false)
+    private RefundRecordMapper refundRecordMapper;
     private final boolean seedEnabled;
     private final String defaultPassword;
     private final String platformAdminEmail = "platform-admin@example.com";
@@ -124,6 +137,7 @@ public class DemoTenantSeedService implements ApplicationRunner {
             ensureSubscription(tenant.getId(), spec.planCode);
             ensureProfessionalLeads(spec, tenant.getId(), owner.getId());
             ensureDemoCrmSamples(spec, tenant.getId(), owner.getId());
+            ensureDemoBillingSamples(spec, tenant.getId());
         }
     }
 
@@ -392,6 +406,95 @@ public class DemoTenantSeedService implements ApplicationRunner {
             task.complete(LocalDateTime.now().minusHours(2));
         }
         followTaskMapper.insert(task);
+    }
+
+    /**
+     * 为演示企业写入订单、支付回调和退款样例，平台运营试用时可直接查看商业闭环轨迹。
+     */
+    private void ensureDemoBillingSamples(DemoTenantSpec spec, Long tenantId) {
+        if (orderMapper == null || paymentCallbackRecordMapper == null) {
+            return;
+        }
+        int amountCent = demoPlanAmountCent(spec.planCode);
+        String planKey = spec.planCode;
+        ensureDemoOrderWithCallback(tenantId, planKey, spec.planCode, "purchase", amountCent, "paid", null);
+        ensureDemoOrderWithCallback(tenantId, planKey, spec.planCode, "purchase", amountCent, "failed", "客户取消支付");
+        if (!"free".equals(spec.planCode)) {
+            ensureDemoOrderWithCallback(tenantId, planKey, spec.planCode, "renewal", amountCent, "paid", null);
+        }
+        if ("professional".equals(spec.planCode) && refundRecordMapper != null) {
+            ensureDemoRefund(tenantId, "DEMO-professional-PURCHASE", 9900);
+        }
+    }
+
+    /**
+     * 幂等写入演示订单并补充对应支付回调，订单号固定便于重复启动时识别已有样例。
+     */
+    private void ensureDemoOrderWithCallback(Long tenantId, String planKey, String planCode, String orderType,
+                                             int amountCent, String status, String failureReason) {
+        String orderNo = "DEMO-" + planKey + "-" + ("renewal".equals(orderType) ? "RENEWAL" : statusOrderSuffix(status));
+        Long existingCount = orderMapper.selectCount(new QueryWrapper<Order>().eq("order_no", orderNo));
+        if (existingCount != null && existingCount > 0) {
+            return;
+        }
+        Order order = new Order(null, tenantId, orderNo, planCode, orderType, "demo", amountCent);
+        String providerTradeNo = "demo-" + planKey + "-" + status + "-" + orderType;
+        if ("paid".equals(status)) {
+            order.markPaid(providerTradeNo);
+        } else {
+            order.markFailed(providerTradeNo, failureReason);
+            order.updateHandling("pending", "演示失败支付，待平台运营跟进", null);
+        }
+        orderMapper.insert(order);
+        ensureDemoPaymentCallback(order, status, providerTradeNo, failureReason);
+    }
+
+    /**
+     * 根据订单状态生成固定订单号后缀，避免随机值破坏种子幂等性。
+     */
+    private String statusOrderSuffix(String status) {
+        return "paid".equals(status) ? "PURCHASE" : "FAILED";
+    }
+
+    /**
+     * 写入演示支付回调，回调状态和对账状态由 PaymentCallbackRecord 统一推导。
+     */
+    private void ensureDemoPaymentCallback(Order order, String callbackStatus, String providerTradeNo, String failureReason) {
+        String handledResult = "state_changed";
+        Long existingCount = paymentCallbackRecordMapper.selectCount(new QueryWrapper<PaymentCallbackRecord>()
+                .eq("order_no", order.getOrderNo())
+                .eq("handled_result", handledResult));
+        if (existingCount != null && existingCount > 0) {
+            return;
+        }
+        paymentCallbackRecordMapper.insert(new PaymentCallbackRecord(null, order.getTenantId(), order.getOrderNo(),
+                order.getChannel(), callbackStatus, providerTradeNo, failureReason, "demo_seed", handledResult));
+    }
+
+    /**
+     * 为专业版演示订单写入人工退款样例，退款记录独立于订单备注，便于后续平台订单详情展示。
+     */
+    private void ensureDemoRefund(Long tenantId, String orderNo, int refundAmountCent) {
+        Long existingCount = refundRecordMapper.selectCount(new QueryWrapper<RefundRecord>()
+                .eq("order_no", orderNo));
+        if (existingCount != null && existingCount > 0) {
+            return;
+        }
+        refundRecordMapper.insert(new RefundRecord(null, tenantId, orderNo, refundAmountCent,
+                "succeeded", "演示客户线下协商退款", 0L));
+    }
+
+    /**
+     * 返回演示套餐金额，和当前产品套餐价格口径保持一致。
+     */
+    private int demoPlanAmountCent(String planCode) {
+        if ("professional".equals(planCode)) {
+            return 29900;
+        }
+        if ("basic".equals(planCode)) {
+            return 9900;
+        }
+        return 0;
     }
 
     /**
