@@ -211,6 +211,30 @@
             </el-table-column>
           </el-table>
         </el-card>
+
+        <el-card shadow="never" class="workbench-card stale-customer-card">
+          <div slot="header" class="card-head">
+            <strong>长期未跟进客户</strong>
+            <span>超过 30 天未完成客户跟进的客户会进入提醒列表。</span>
+          </div>
+          <div class="stale-summary">
+            <span>待重新推进</span>
+            <strong>{{ summary.staleCustomerCount || 0 }}</strong>
+          </div>
+          <el-table :data="summary.staleCustomers || []" size="small" empty-text="暂无长期未跟进客户">
+            <el-table-column prop="name" label="客户" min-width="130" />
+            <el-table-column prop="owner" label="负责人" width="110" />
+            <el-table-column label="未跟进" width="100">
+              <template slot-scope="{ row }">{{ row.unfollowedDays }} 天</template>
+            </el-table-column>
+            <el-table-column prop="activityStatusName" label="状态" width="110" />
+            <el-table-column label="操作" width="90">
+              <template slot-scope="{ row }">
+                <el-button type="text" size="mini" @click="openStaleCustomer(row)">查看</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-card>
       </div>
 
       <div v-if="summary.professionalAnalytics" class="workbench-grid">
@@ -733,6 +757,15 @@ export default {
       }
       await this.loadOpportunities()
     },
+    // 从长期未跟进提醒进入客户详情，帮助销售直接补联系人、备注或继续推进客户。
+    openStaleCustomer(row) {
+      this.$router.push({
+        path: '/tenant/crm/customers',
+        query: {
+          customerId: row.id
+        }
+      })
+    },
     // 打开新增商机弹窗前加载客户列表，客户范围仍由后端登录态限制。
     async openOpportunityDialog(preset = {}) {
       try {
@@ -1148,6 +1181,27 @@ export default {
 .risk-grid strong {
   display: block;
   margin-top: 8px;
+  font-size: 24px;
+}
+
+.stale-summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  padding: 12px;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  border-radius: 6px;
+}
+
+.stale-summary span {
+  color: #9a3412;
+  font-size: 13px;
+}
+
+.stale-summary strong {
+  color: #9a3412;
   font-size: 24px;
 }
 

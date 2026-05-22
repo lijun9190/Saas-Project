@@ -69,3 +69,15 @@ test('销售工作台展示老板看板并为非专业版保留升级引导', ()
   assert(source.includes('conversionStats'))
   assert(source.includes('lossReasonStats'))
 })
+
+test('销售工作台展示长期未跟进客户提醒入口', () => {
+  const source = readProjectFile('src/views/SalesWorkbench.vue')
+
+  assert(source.includes('长期未跟进客户'))
+  assert(source.includes('summary.staleCustomerCount'))
+  assert(source.includes('summary.staleCustomers'))
+  assert(source.includes('openStaleCustomer(row)'))
+  assert(source.includes("path: '/tenant/crm/customers'"))
+  assert(source.includes('activityStatusName'))
+  assert(source.includes('unfollowedDays'))
+})

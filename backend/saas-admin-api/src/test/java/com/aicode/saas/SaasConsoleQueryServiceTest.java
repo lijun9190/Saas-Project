@@ -60,6 +60,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -5477,6 +5478,53 @@ class SaasConsoleQueryServiceTest {
         assertEquals(1, result.get("overdueCount"));
         List<Map<String, Object>> ownerStats = (List<Map<String, Object>>) result.get("ownerStats");
         assertEquals("销售主管", ownerStats.get(0).get("ownerName"));
+    }
+
+    /**
+     * 验证销售工作台会按当前角色可见范围返回长期未跟进客户提醒，普通销售不能看到他人客户。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldReturnStaleCustomerRemindersInSalesWorkbench() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(opportunityMapper.selectList(any())).thenReturn(Collections.emptyList());
+        Customer mine = new Customer(901L, 88L, "我的沉默客户", 10L, null, "陈总");
+        Customer otherOwner = new Customer(902L, 88L, "他人客户", 11L, null, "李总");
+        ReflectionTestUtils.setField(mine, "createdAt", LocalDateTime.now().minusDays(60));
+        ReflectionTestUtils.setField(otherOwner, "createdAt", LocalDateTime.now().minusDays(70));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(mine, otherOwner));
+        FollowTask mineTask = new FollowTask(801L, 88L, 10L, "customer", 901L,
+                "跟进我的客户", "已沟通", LocalDateTime.now().minusDays(35));
+        mineTask.complete(LocalDateTime.now().minusDays(35));
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(mineTask));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, customerMapperProvider, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+
+        Map<String, Object> result = service.tenantSalesWorkbench(88L, 10L, "member");
+        List<Map<String, Object>> staleCustomers = (List<Map<String, Object>>) result.get("staleCustomers");
+
+        assertEquals(1, result.get("staleCustomerCount"));
+        assertEquals(1, staleCustomers.size());
+        assertEquals(901L, staleCustomers.get(0).get("id"));
+        assertEquals("我的沉默客户", staleCustomers.get(0).get("name"));
+        assertEquals("长期未跟进", staleCustomers.get(0).get("activityStatusName"));
+        assertEquals(35L, staleCustomers.get(0).get("unfollowedDays"));
     }
 
     /**

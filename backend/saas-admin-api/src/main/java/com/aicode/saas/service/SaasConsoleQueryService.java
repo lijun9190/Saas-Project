@@ -1766,6 +1766,7 @@ public class SaasConsoleQueryService {
         Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, null);
         List<Opportunity> opportunities = mapper.selectList(tenantOpportunityQuery(tenantId, null, null, ownerScope,
                 null, null, null, null));
+        List<Map<String, Object>> staleCustomers = workbenchStaleCustomerRows(tenantId, ownerScope);
         List<Map<String, Object>> stageRows = opportunityStageRows(opportunities);
         List<Map<String, Object>> followRows = workbenchFollowRows(tenantId, currentUserId, roleCode, opportunities);
         Map<String, Object> data = row(
@@ -1774,6 +1775,8 @@ public class SaasConsoleQueryService {
                 "professionalAnalytics", plan.isAnalyticsEnabled(),
                 "stageStats", stageRows,
                 "todayFollows", followRows,
+                "staleCustomerCount", staleCustomers.size(),
+                "staleCustomers", staleCustomers,
                 "openAmountCent", sumOpenOpportunityAmount(opportunities),
                 "openCount", countOpenOpportunities(opportunities)
         );
@@ -2237,6 +2240,32 @@ public class SaasConsoleQueryService {
             return "长期未跟进";
         }
         return "暂无跟进";
+    }
+
+    /**
+     * 构造销售工作台长期未跟进客户提醒，按当前角色可见负责人范围过滤，避免普通销售看到他人客户。
+     */
+    private List<Map<String, Object>> workbenchStaleCustomerRows(Long tenantId, Long ownerScope) {
+        CustomerMapper mapper = customerMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            return new ArrayList<>();
+        }
+        List<Customer> customers = filterCurrentOwnerCustomers(
+                mapper.selectList(tenantCustomerQuery(tenantId, null, ownerScope)), tenantId, ownerScope);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Customer customer : customers) {
+            Map<String, Object> row = customerRow(customer);
+            if ("stale".equals(row.get("activityStatus"))) {
+                rows.add(row);
+            }
+        }
+        rows.sort((left, right) -> Long.compare(
+                safeLong(right.get("unfollowedDays")),
+                safeLong(left.get("unfollowedDays"))));
+        if (rows.size() > 5) {
+            return new ArrayList<>(rows.subList(0, 5));
+        }
+        return rows;
     }
 
     /**
