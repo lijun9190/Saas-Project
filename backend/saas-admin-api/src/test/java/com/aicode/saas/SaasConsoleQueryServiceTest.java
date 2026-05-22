@@ -238,6 +238,104 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台预览套餐升级差价时按当前订阅剩余天数和服务端套餐价格计算补款金额。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldPreviewUpgradePlanChangeWithProratedDifference() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        Subscription subscription = new Subscription(601L, 88L, "basic", "payment");
+        ReflectionTestUtils.setField(subscription, "expiresAt", LocalDate.now().plusDays(10).atTime(23, 59));
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(subscription);
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(planMapper.selectById("professional")).thenReturn(new Plan("professional", "专业版",
+                29900, 100, 5000, true, true));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        Map<String, Object> preview = service.previewPlatformTenantPlanChange(88L, map(
+                "targetPlanCode", "professional",
+                "amountCent", 1
+        ));
+
+        assertEquals("upgrade", preview.get("changeType"));
+        assertEquals("basic", preview.get("currentPlanCode"));
+        assertEquals("professional", preview.get("targetPlanCode"));
+        assertEquals(10, preview.get("remainingDays"));
+        assertEquals(6667, preview.get("dueAmountCent"));
+        assertEquals(0, preview.get("refundAmountCent"));
+        assertEquals("immediate_after_payment", preview.get("effectivePolicy"));
+    }
+
+    /**
+     * 验证平台预览降级时不自动生成退款金额，只提示到期后生效，避免人工流程绕过退款审核。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldPreviewDowngradeWithoutAutomaticRefund() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        Subscription subscription = new Subscription(602L, 88L, "professional", "payment");
+        ReflectionTestUtils.setField(subscription, "expiresAt", LocalDate.now().plusDays(12).atTime(23, 59));
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(subscription);
+        when(planMapper.selectById("professional")).thenReturn(new Plan("professional", "专业版",
+                29900, 100, 5000, true, true));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        Map<String, Object> preview = service.previewPlatformTenantPlanChange(88L, map(
+                "targetPlanCode", "basic"
+        ));
+
+        assertEquals("downgrade", preview.get("changeType"));
+        assertEquals(12, preview.get("remainingDays"));
+        assertEquals(0, preview.get("dueAmountCent"));
+        assertEquals(0, preview.get("refundAmountCent"));
+        assertEquals("after_current_period", preview.get("effectivePolicy"));
+        assertEquals("降级不自动退款，如需退款必须走人工退款记录", preview.get("billingNote"));
+    }
+
+    /**
+     * 验证缺少有效订阅时不能预览差价，避免平台对未知套餐状态给出错误报价。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectPlanChangePreviewWithoutActiveSubscription() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> service.previewPlatformTenantPlanChange(88L, map(
+                        "targetPlanCode", "basic"
+                )));
+
+        assertEquals("当前租户暂无有效订阅", exception.getMessage());
+    }
+
+    /**
      * 验证客户导出会先校验套餐导出权益，再按当前租户导出客户 CSV 并写入审计日志。
      */
     @Test

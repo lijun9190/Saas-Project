@@ -23,6 +23,17 @@ function loadTenantApi(request) {
   return factory(request)
 }
 
+function loadPlatformApi(request) {
+  const sourcePath = path.resolve(__dirname, '../src/api/platform.js')
+  const source = fs.readFileSync(sourcePath, 'utf8')
+    .replace(/import request from '.\/request'\r?\n\r?\n/, '')
+    .replace(/export function /g, 'function ')
+
+  const exportedNames = Array.from(source.matchAll(/function\s+([A-Za-z0-9_]+)\s*\(/g)).map(match => match[1])
+  const factory = new Function('request', `${source}\nreturn { ${exportedNames.join(', ')} }`)
+  return factory(request)
+}
+
 test('创建续费订单调用租户续费订单接口且只提交支付渠道', () => {
   const calls = []
   const api = loadTenantApi({
@@ -70,4 +81,23 @@ test('平台订单详情展示退款轨迹且不展示敏感支付凭证', () =>
   assert(source.includes('prop="refundAmountCent" label="退款金额（分）"'))
   assert(!source.includes('refundProviderTradeNo'))
   assert(!source.includes('refundToken'))
+})
+
+test('平台套餐差价预览调用服务端计算接口且不传前端金额', () => {
+  const calls = []
+  const api = loadPlatformApi({
+    post(url, data) {
+      calls.push({ url, data })
+      return Promise.resolve({ data: { data: { dueAmountCent: 6667 } } })
+    }
+  })
+
+  api.previewPlatformTenantPlanChange(88, { targetPlanCode: 'professional' })
+
+  assert.deepStrictEqual(calls, [
+    {
+      url: '/api/platform/tenants/88/plan-change-preview',
+      data: { targetPlanCode: 'professional' }
+    }
+  ])
 })

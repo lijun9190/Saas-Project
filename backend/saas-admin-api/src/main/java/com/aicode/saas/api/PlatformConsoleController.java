@@ -120,6 +120,15 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 预览租户套餐升级或降级差价，金额由服务端套餐和订阅状态计算，不接收前端报价。
+     */
+    @PostMapping("/tenants/{tenantId}/plan-change-preview")
+    public ApiResponse<Map<String, Object>> previewTenantPlanChange(@PathVariable Long tenantId,
+                                                                    @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.previewPlatformTenantPlanChange(tenantId, body));
+    }
+
+    /**
      * 创建平台演示租户，后续会替换为写入 tenant、tenant_member 和 billing_subscription 表。
      */
     @PostMapping("/tenants")

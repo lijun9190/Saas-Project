@@ -40,6 +40,11 @@ export function fetchPlatformTenantDetail(tenantId) {
   return request.get(`/api/platform/tenants/${tenantId}`)
 }
 
+// 预览平台租户套餐升级或降级差价，金额由服务端套餐和订阅状态计算。
+export function previewPlatformTenantPlanChange(tenantId, data) {
+  return request.post(`/api/platform/tenants/${tenantId}/plan-change-preview`, data)
+}
+
 // 查询租户状态变更历史，后端仅返回动作、原因、操作者和时间等审计展示字段。
 export function fetchPlatformTenantStatusHistory(tenantId, params = {}) {
   return request.get(`/api/platform/tenants/${tenantId}/status-history`, { params })
