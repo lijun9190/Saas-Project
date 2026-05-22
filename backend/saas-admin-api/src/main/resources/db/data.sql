@@ -1,8 +1,9 @@
-INSERT INTO billing_plan (code, name, price_cent, member_limit, customer_limit, export_enabled, analytics_enabled)
+INSERT INTO billing_plan (code, name, price_cent, member_limit, customer_limit, lead_limit,
+                          export_enabled, analytics_enabled, monthly_export_limit, automation_rule_limit, report_level)
 VALUES
-  ('free', '免费版', 0, 3, 20, 0, 0),
-  ('basic', '基础版', 9900, 20, 500, 1, 0),
-  ('professional', '专业版', 29900, 100, 5000, 1, 1);
+  ('free', '免费版', 0, 3, 20, 50, 0, 0, 0, 0, 'none'),
+  ('basic', '基础版', 9900, 20, 500, 2000, 1, 0, 20, 3, 'basic'),
+  ('professional', '专业版', 29900, 100, 5000, 20000, 1, 1, 200, 20, 'advanced');
 
 INSERT INTO sys_role (role_code, role_name, role_scope, built_in, status)
 VALUES

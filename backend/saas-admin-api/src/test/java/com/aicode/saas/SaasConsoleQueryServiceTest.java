@@ -140,6 +140,10 @@ class SaasConsoleQueryServiceTest {
         assertEquals(12900, updatedPlan.get("priceCent"));
         assertEquals(30, updatedPlan.get("memberLimit"));
         assertEquals(800, updatedPlan.get("customerLimit"));
+        assertEquals(2000, updatedPlan.get("leadLimit"));
+        assertEquals(20, updatedPlan.get("monthlyExportLimit"));
+        assertEquals(3, updatedPlan.get("automationRuleLimit"));
+        assertEquals("basic", updatedPlan.get("reportLevel"));
         assertEquals(true, updatedPlan.get("exportEnabled"));
         assertEquals(true, updatedPlan.get("analyticsEnabled"));
         verify(planMapper).updateById(plan);
@@ -149,7 +153,7 @@ class SaasConsoleQueryServiceTest {
         assertEquals(null, auditLog.getTenantId());
         assertEquals(2L, auditLog.getActorUserId());
         assertEquals("plan.updated", auditLog.getAction());
-        assertEquals("套餐 basic 更新为名称=基础版 Plus，价格=12900，成员上限=30，客户上限=800，导出=true，看板=true",
+        assertEquals("套餐 basic 更新为名称=基础版 Plus，价格=12900，成员上限=30，客户上限=800，线索上限=2000，导出=true，看板=true，月导出上限=20，自动化规则上限=3，报表等级=basic",
                 auditLog.getDetail());
     }
 
@@ -405,6 +409,35 @@ class SaasConsoleQueryServiceTest {
         assertEquals(10L, auditLog.getActorUserId());
         assertEquals("lead.imported", auditLog.getAction());
         assertEquals("导入线索 2 条", auditLog.getDetail());
+    }
+
+    /**
+     * 验证线索导入在写入前先按本批新增数量校验套餐线索容量，容量不足时不落库。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectLeadImportWhenLeadCapacityIsReached() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        PlanEntitlementService entitlementService = mock(PlanEntitlementService.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<PlanEntitlementService> entitlementServiceProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(entitlementServiceProvider.getIfAvailable()).thenReturn(entitlementService);
+        doThrow(new IllegalStateException("线索容量已达套餐上限"))
+                .when(entitlementService).ensureLeadCapacity(88L, 2);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
+                missingProvider(), missingProvider(), missingProvider(), entitlementServiceProvider);
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> service.importTenantLeads(88L, 10L, map(
+                        "content", "name,source\n未来线索,官网表单\n北辰线索,展会\n"
+                )));
+
+        assertEquals("线索容量已达套餐上限", exception.getMessage());
+        verify(entitlementService).ensureLeadCapacity(88L, 2);
+        verify(leadMapper, never()).insert(any(Lead.class));
     }
 
     /**

@@ -7,7 +7,9 @@ import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
+import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -29,6 +31,7 @@ public class PlanEntitlementService {
     private final ObjectProvider<SubscriptionMapper> subscriptionMapperProvider;
     private final ObjectProvider<PlanMapper> planMapperProvider;
     private final ObjectProvider<CustomerMapper> customerMapperProvider;
+    private final ObjectProvider<LeadMapper> leadMapperProvider;
     private final ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
 
@@ -39,11 +42,13 @@ public class PlanEntitlementService {
     public PlanEntitlementService(ObjectProvider<SubscriptionMapper> subscriptionMapperProvider,
                                   ObjectProvider<PlanMapper> planMapperProvider,
                                   ObjectProvider<CustomerMapper> customerMapperProvider,
+                                  ObjectProvider<LeadMapper> leadMapperProvider,
                                   ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
                                   ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
         this.subscriptionMapperProvider = subscriptionMapperProvider;
         this.planMapperProvider = planMapperProvider;
         this.customerMapperProvider = customerMapperProvider;
+        this.leadMapperProvider = leadMapperProvider;
         this.tenantMemberMapperProvider = tenantMemberMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
     }
@@ -55,7 +60,19 @@ public class PlanEntitlementService {
                                   ObjectProvider<PlanMapper> planMapperProvider,
                                   ObjectProvider<CustomerMapper> customerMapperProvider,
                                   ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider) {
-        this(subscriptionMapperProvider, planMapperProvider, customerMapperProvider, tenantMemberMapperProvider, null);
+        this(subscriptionMapperProvider, planMapperProvider, customerMapperProvider, null, tenantMemberMapperProvider, null);
+    }
+
+    /**
+     * 兼容旧测试构造入口，未注入线索 Mapper 时只校验历史成员、客户和功能开关。
+     */
+    public PlanEntitlementService(ObjectProvider<SubscriptionMapper> subscriptionMapperProvider,
+                                  ObjectProvider<PlanMapper> planMapperProvider,
+                                  ObjectProvider<CustomerMapper> customerMapperProvider,
+                                  ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                                  ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
+        this(subscriptionMapperProvider, planMapperProvider, customerMapperProvider, null,
+                tenantMemberMapperProvider, auditLogMapperProvider);
     }
 
     /**
@@ -70,10 +87,15 @@ public class PlanEntitlementService {
                 plan.getName(),
                 plan.getCustomerLimit(),
                 countCustomers(tenantId),
+                plan.getLeadLimit(),
+                countLeads(tenantId),
                 plan.getMemberLimit(),
                 countMembers(tenantId),
                 plan.isExportEnabled(),
-                plan.isAnalyticsEnabled()
+                plan.isAnalyticsEnabled(),
+                plan.getMonthlyExportLimit(),
+                plan.getAutomationRuleLimit(),
+                plan.getReportLevel()
         );
     }
 
@@ -94,6 +116,17 @@ public class PlanEntitlementService {
         PlanEntitlement entitlement = currentEntitlement(tenantId);
         if (entitlement.getMemberUsage() >= entitlement.getMemberLimit()) {
             throw new IllegalStateException("成员数量已达套餐上限");
+        }
+    }
+
+    /**
+     * 校验当前租户是否还能新增指定数量的线索，导入场景会一次性传入本批新增数量。
+     */
+    public void ensureLeadCapacity(Long tenantId, int requestedCount) {
+        PlanEntitlement entitlement = currentEntitlement(tenantId);
+        int safeRequestedCount = Math.max(requestedCount, 1);
+        if (entitlement.getLeadUsage() + safeRequestedCount > entitlement.getLeadLimit()) {
+            throw new IllegalStateException("线索容量已达套餐上限");
         }
     }
 
@@ -231,6 +264,20 @@ public class PlanEntitlementService {
     }
 
     /**
+     * 按服务端租户编号统计线索数，线索容量不接受前端传入租户范围。
+     */
+    private Long countLeads(Long tenantId) {
+        if (leadMapperProvider == null) {
+            return 0L;
+        }
+        LeadMapper leadMapper = leadMapperProvider.getIfAvailable();
+        if (leadMapper == null) {
+            return 0L;
+        }
+        return leadMapper.selectCount(new QueryWrapper<Lead>().eq("tenant_id", tenantId));
+    }
+
+    /**
      * 获取必需 Mapper，核心权益校验不能在缺少真实数据来源时静默放行。
      */
     private <T> T requireMapper(ObjectProvider<T> provider, String message) {
@@ -275,25 +322,37 @@ public class PlanEntitlementService {
         private final String planName;
         private final int customerLimit;
         private final Long customerUsage;
+        private final int leadLimit;
+        private final Long leadUsage;
         private final int memberLimit;
         private final Long memberUsage;
         private final boolean exportEnabled;
         private final boolean analyticsEnabled;
+        private final int monthlyExportLimit;
+        private final int automationRuleLimit;
+        private final String reportLevel;
 
         /**
          * 创建不可变权益快照，调用方只读取结果，不直接修改套餐状态。
          */
         public PlanEntitlement(Long tenantId, String planCode, String planName, int customerLimit, Long customerUsage,
-                               int memberLimit, Long memberUsage, boolean exportEnabled, boolean analyticsEnabled) {
+                               int leadLimit, Long leadUsage, int memberLimit, Long memberUsage,
+                               boolean exportEnabled, boolean analyticsEnabled, int monthlyExportLimit,
+                               int automationRuleLimit, String reportLevel) {
             this.tenantId = tenantId;
             this.planCode = planCode;
             this.planName = planName;
             this.customerLimit = customerLimit;
             this.customerUsage = customerUsage;
+            this.leadLimit = leadLimit;
+            this.leadUsage = leadUsage;
             this.memberLimit = memberLimit;
             this.memberUsage = memberUsage;
             this.exportEnabled = exportEnabled;
             this.analyticsEnabled = analyticsEnabled;
+            this.monthlyExportLimit = monthlyExportLimit;
+            this.automationRuleLimit = automationRuleLimit;
+            this.reportLevel = reportLevel;
         }
 
         public Long getTenantId() { return tenantId; }
@@ -301,10 +360,15 @@ public class PlanEntitlementService {
         public String getPlanName() { return planName; }
         public int getCustomerLimit() { return customerLimit; }
         public Long getCustomerUsage() { return customerUsage; }
+        public int getLeadLimit() { return leadLimit; }
+        public Long getLeadUsage() { return leadUsage; }
         public int getMemberLimit() { return memberLimit; }
         public Long getMemberUsage() { return memberUsage; }
         public boolean isExportEnabled() { return exportEnabled; }
         public boolean isAnalyticsEnabled() { return analyticsEnabled; }
+        public int getMonthlyExportLimit() { return monthlyExportLimit; }
+        public int getAutomationRuleLimit() { return automationRuleLimit; }
+        public String getReportLevel() { return reportLevel; }
     }
 
     /**

@@ -7,6 +7,7 @@ import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
+import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.service.PlanEntitlementService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -43,13 +44,16 @@ class PlanEntitlementServiceTest {
         SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
         PlanMapper planMapper = mock(PlanMapper.class);
         CustomerMapper customerMapper = mock(CustomerMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
         TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
         when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(1L, 88L, "basic", "manual"));
-        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, 2000,
+                true, false, 20, 3, "basic"));
         when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(19L);
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(120L);
         when(tenantMemberMapper.selectCount(any(QueryWrapper.class))).thenReturn(3L);
         PlanEntitlementService service = new PlanEntitlementService(provider(subscriptionMapper), provider(planMapper),
-                provider(customerMapper), provider(tenantMemberMapper));
+                provider(customerMapper), provider(leadMapper), provider(tenantMemberMapper), null);
 
         PlanEntitlementService.PlanEntitlement entitlement = service.currentEntitlement(88L);
 
@@ -58,10 +62,41 @@ class PlanEntitlementServiceTest {
         assertEquals("基础版", entitlement.getPlanName());
         assertEquals(500, entitlement.getCustomerLimit());
         assertEquals(19L, entitlement.getCustomerUsage());
+        assertEquals(2000, entitlement.getLeadLimit());
+        assertEquals(120L, entitlement.getLeadUsage());
+        assertEquals(20, entitlement.getMonthlyExportLimit());
+        assertEquals(3, entitlement.getAutomationRuleLimit());
+        assertEquals("basic", entitlement.getReportLevel());
         assertEquals(20, entitlement.getMemberLimit());
         assertEquals(3L, entitlement.getMemberUsage());
         assertTrue(entitlement.isExportEnabled());
         assertFalse(entitlement.isAnalyticsEnabled());
+    }
+
+    /**
+     * 验证线索数量达到套餐上限时阻止新增或批量导入，避免线索池绕过套餐容量。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectLeadCreationWhenLeadLimitReached() {
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(12L, 66L, "free", "system_default"));
+        when(planMapper.selectById("free")).thenReturn(new Plan("free", "免费版", 0, 3, 20, 50,
+                false, false, 0, 0, "none"));
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(10L);
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(50L);
+        when(tenantMemberMapper.selectCount(any(QueryWrapper.class))).thenReturn(2L);
+        PlanEntitlementService service = new PlanEntitlementService(provider(subscriptionMapper), provider(planMapper),
+                provider(customerMapper), provider(leadMapper), provider(tenantMemberMapper), null);
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.ensureLeadCapacity(66L, 1));
+
+        assertEquals("线索容量已达套餐上限", error.getMessage());
     }
 
     /**

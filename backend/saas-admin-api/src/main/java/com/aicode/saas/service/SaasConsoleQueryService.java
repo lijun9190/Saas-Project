@@ -164,6 +164,7 @@ public class SaasConsoleQueryService {
         data.put("customerUsage", 18);
         data.put("customerLimit", 20);
         data.put("leadCount", 12);
+        data.put("leadLimit", 50);
         data.put("industry", null);
         data.put("companySize", null);
         data.put("contactName", null);
@@ -285,6 +286,7 @@ public class SaasConsoleQueryService {
         data.put("customerUsage", countCustomers(tenantId));
         data.put("customerLimit", plan == null ? 20 : plan.getCustomerLimit());
         data.put("leadCount", countLeads(tenantId));
+        data.put("leadLimit", plan == null ? 50 : plan.getLeadLimit());
         data.put("industry", tenant.getIndustry());
         data.put("companySize", tenant.getCompanySize());
         data.put("contactName", tenant.getContactName());
@@ -693,6 +695,7 @@ public class SaasConsoleQueryService {
         if (leads.isEmpty()) {
             throw new IllegalArgumentException("导入 CSV 至少需要一条线索数据");
         }
+        ensureLeadCapacity(tenantId, leads.size());
         List<Lead> existingLeads = leadMapper.selectList(tenantLeadQuery(tenantId, null));
         Map<String, Object> summary = leadImportSummary(leads, existingLeads, parseResult.getSkippedCount());
         try {
@@ -718,7 +721,7 @@ public class SaasConsoleQueryService {
     public Map<String, Object> createTenantLead(Long tenantId, Long actorUserId, Map<String, Object> body) {
         String name = stringValue(body.get("name"), "线索名称不能为空");
         String source = stringValue(body.get("source"), "线索来源不能为空");
-        ensureCustomerCapacity(tenantId);
+        ensureLeadCapacity(tenantId, 1);
         Lead lead = new Lead(null, tenantId, name, source, actorUserId);
         LeadMapper leadMapper = leadMapperProvider.getIfAvailable();
         if (leadMapper != null) {
@@ -1029,6 +1032,16 @@ public class SaasConsoleQueryService {
         PlanEntitlementService entitlementService = planEntitlementServiceProvider.getIfAvailable();
         if (entitlementService != null) {
             entitlementService.ensureMemberCapacity(tenantId);
+        }
+    }
+
+    /**
+     * 在线索新增或导入前执行套餐线索容量校验，批量导入按本批数量一次性判断。
+     */
+    private void ensureLeadCapacity(Long tenantId, int requestedCount) {
+        PlanEntitlementService entitlementService = planEntitlementServiceProvider.getIfAvailable();
+        if (entitlementService != null) {
+            entitlementService.ensureLeadCapacity(tenantId, requestedCount);
         }
     }
 
@@ -4017,8 +4030,12 @@ public class SaasConsoleQueryService {
                         (Integer) demoPlan.get("priceCent"),
                         (Integer) demoPlan.get("memberLimit"),
                         (Integer) demoPlan.get("customerLimit"),
+                        (Integer) demoPlan.get("leadLimit"),
                         Boolean.TRUE.equals(demoPlan.get("exportEnabled")),
-                        Boolean.TRUE.equals(demoPlan.get("analyticsEnabled"))
+                        Boolean.TRUE.equals(demoPlan.get("analyticsEnabled")),
+                        (Integer) demoPlan.get("monthlyExportLimit"),
+                        (Integer) demoPlan.get("automationRuleLimit"),
+                        String.valueOf(demoPlan.get("reportLevel"))
                 );
             }
         }
@@ -4038,11 +4055,14 @@ public class SaasConsoleQueryService {
     private List<Map<String, Object>> demoPlans() {
         List<Map<String, Object>> rows = new ArrayList<>();
         rows.add(row("code", "free", "name", "免费版", "priceCent", 0, "memberLimit", 3, "customerLimit", 20,
-                "exportEnabled", false, "analyticsEnabled", false));
+                "leadLimit", 50, "exportEnabled", false, "analyticsEnabled", false,
+                "monthlyExportLimit", 0, "automationRuleLimit", 0, "reportLevel", "none"));
         rows.add(row("code", "basic", "name", "基础版", "priceCent", 9900, "memberLimit", 20, "customerLimit", 500,
-                "exportEnabled", true, "analyticsEnabled", false));
+                "leadLimit", 2000, "exportEnabled", true, "analyticsEnabled", false,
+                "monthlyExportLimit", 20, "automationRuleLimit", 3, "reportLevel", "basic"));
         rows.add(row("code", "professional", "name", "专业版", "priceCent", 29900, "memberLimit", 100, "customerLimit", 5000,
-                "exportEnabled", true, "analyticsEnabled", true));
+                "leadLimit", 20000, "exportEnabled", true, "analyticsEnabled", true,
+                "monthlyExportLimit", 200, "automationRuleLimit", 20, "reportLevel", "advanced"));
         return rows;
     }
 
@@ -4056,8 +4076,12 @@ public class SaasConsoleQueryService {
                 "priceCent", plan.getPriceCent(),
                 "memberLimit", plan.getMemberLimit(),
                 "customerLimit", plan.getCustomerLimit(),
+                "leadLimit", plan.getLeadLimit(),
                 "exportEnabled", plan.isExportEnabled(),
-                "analyticsEnabled", plan.isAnalyticsEnabled()
+                "analyticsEnabled", plan.isAnalyticsEnabled(),
+                "monthlyExportLimit", plan.getMonthlyExportLimit(),
+                "automationRuleLimit", plan.getAutomationRuleLimit(),
+                "reportLevel", plan.getReportLevel()
         );
     }
 
@@ -4070,8 +4094,12 @@ public class SaasConsoleQueryService {
                 + "，价格=" + plan.getPriceCent()
                 + "，成员上限=" + plan.getMemberLimit()
                 + "，客户上限=" + plan.getCustomerLimit()
+                + "，线索上限=" + plan.getLeadLimit()
                 + "，导出=" + plan.isExportEnabled()
-                + "，看板=" + plan.isAnalyticsEnabled();
+                + "，看板=" + plan.isAnalyticsEnabled()
+                + "，月导出上限=" + plan.getMonthlyExportLimit()
+                + "，自动化规则上限=" + plan.getAutomationRuleLimit()
+                + "，报表等级=" + plan.getReportLevel();
     }
 
     /**

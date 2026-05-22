@@ -204,8 +204,12 @@ CREATE TABLE billing_plan (
   price_cent INT NOT NULL COMMENT '价格分',
   member_limit INT NOT NULL COMMENT '成员上限',
   customer_limit INT NOT NULL COMMENT '客户上限',
+  lead_limit INT NOT NULL DEFAULT 50 COMMENT '线索上限',
   export_enabled TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否允许导出',
-  analytics_enabled TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否允许看板'
+  analytics_enabled TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否允许看板',
+  monthly_export_limit INT NOT NULL DEFAULT 0 COMMENT '每月导出次数上限',
+  automation_rule_limit INT NOT NULL DEFAULT 0 COMMENT '可配置自动化规则上限',
+  report_level VARCHAR(32) NOT NULL DEFAULT 'none' COMMENT '报表访问等级：none无，basic基础，advanced高级'
 ) COMMENT='套餐定义表';
 
 CREATE TABLE billing_subscription (
