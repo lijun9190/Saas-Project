@@ -1710,6 +1710,28 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 查询专业版老板看板汇总，指标按当前登录态租户和最小负责人范围聚合，不接受前端传入租户编号。
+     */
+    public Map<String, Object> tenantBossDashboardSummary(Long tenantId, Long currentUserId, String roleCode) {
+        Plan plan = ensureBossDashboardEnabled(tenantId);
+        Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, null);
+        List<Lead> leads = requireLeadMapper().selectList(tenantLeadQuery(tenantId, null, ownerScope));
+        List<FollowTask> tasks = requireFollowTaskMapper().selectList(bossDashboardFollowTaskQuery(tenantId, ownerScope));
+        List<Opportunity> opportunities = requireOpportunityMapper().selectList(tenantOpportunityQuery(tenantId,
+                null, null, ownerScope, null, null, null, null));
+        return row(
+                "planCode", plan.getCode(),
+                "planName", plan.getName(),
+                "todayNewLeadCount", countTodayNewLeads(leads, tenantId, ownerScope),
+                "todayFollowedCount", countTodayCompletedFollowTasks(tasks, tenantId, ownerScope),
+                "overdueFollowCount", countOverdueFollowTasks(tasks, tenantId, ownerScope),
+                "monthWonAmountCent", sumMonthWonOpportunityAmount(opportunities, tenantId, ownerScope),
+                "monthExpectedAmountCent", sumMonthExpectedOpportunityAmount(opportunities, tenantId, ownerScope),
+                "highRiskOpportunityCount", countHighRiskOpportunities(opportunities, tenantId, ownerScope)
+        );
+    }
+
+    /**
      * 将线索实体转换为租户 CRM 列表字段，保留负责人编号用于后续权限和分配展示。
      */
     private Map<String, Object> leadRow(Lead lead) {
@@ -2876,6 +2898,17 @@ public class SaasConsoleQueryService {
             query.eq("owner_user_id", ownerUserId);
         }
         query.orderByAsc("due_at");
+        return query;
+    }
+
+    /**
+     * 构造老板看板任务查询条件，保留 completed 与 pending 任务用于同时统计今日完成和逾期风险。
+     */
+    private QueryWrapper<FollowTask> bossDashboardFollowTaskQuery(Long tenantId, Long ownerUserId) {
+        QueryWrapper<FollowTask> query = tenantScope(tenantId).followTaskQuery();
+        if (ownerUserId != null) {
+            query.eq("owner_user_id", ownerUserId);
+        }
         return query;
     }
 
@@ -6140,6 +6173,17 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 校验专业版老板看板权益，敏感团队统计必须由服务端套餐定义强制拦截。
+     */
+    private Plan ensureBossDashboardEnabled(Long tenantId) {
+        Plan plan = ensurePaidCrmFeatureEnabled(tenantId);
+        if (!plan.isAnalyticsEnabled()) {
+            throw new IllegalStateException("当前套餐未开通老板看板");
+        }
+        return plan;
+    }
+
+    /**
      * 按销售阶段聚合商机数量和金额，基础版和专业版都复用同一漏斗口径。
      */
     private List<Map<String, Object>> opportunityStageRows(List<Opportunity> opportunities) {
@@ -6274,6 +6318,147 @@ public class SaasConsoleQueryService {
      */
     private long safeAmountCent(Opportunity opportunity) {
         return opportunity.getAmountCent() == null ? 0L : opportunity.getAmountCent().longValue();
+    }
+
+    /**
+     * 统计今日新增线索，异常返回的其他租户或其他负责人线索会被二次过滤。
+     */
+    private int countTodayNewLeads(List<Lead> leads, Long tenantId, Long ownerScope) {
+        int count = 0;
+        LocalDate today = LocalDate.now();
+        for (Lead lead : leads) {
+            if (isCurrentOwnerLead(lead, tenantId, ownerScope)
+                    && lead.getCreatedAt() != null
+                    && today.equals(lead.getCreatedAt().toLocalDate())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * 统计今日已完成跟进任务，作为老板看板观察团队过程动作的基础口径。
+     */
+    private int countTodayCompletedFollowTasks(List<FollowTask> tasks, Long tenantId, Long ownerScope) {
+        int count = 0;
+        LocalDate today = LocalDate.now();
+        for (FollowTask task : tasks) {
+            if (isCurrentOwnerFollowTask(task, tenantId, ownerScope)
+                    && "completed".equals(task.getStatus())
+                    && task.getCompletedAt() != null
+                    && today.equals(task.getCompletedAt().toLocalDate())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * 统计逾期未跟进任务，pending 且截止时间早于今天才计入风险。
+     */
+    private int countOverdueFollowTasks(List<FollowTask> tasks, Long tenantId, Long ownerScope) {
+        int count = 0;
+        LocalDate today = LocalDate.now();
+        for (FollowTask task : tasks) {
+            if (isCurrentOwnerFollowTask(task, tenantId, ownerScope)
+                    && "pending".equals(task.getStatus())
+                    && task.getDueAt() != null
+                    && task.getDueAt().toLocalDate().isBefore(today)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * 汇总本月赢单金额，当前没有独立赢单时间字段，先使用商机 updatedAt 作为阶段进入赢单的统计时间。
+     */
+    private long sumMonthWonOpportunityAmount(List<Opportunity> opportunities, Long tenantId, Long ownerScope) {
+        long amountCent = 0L;
+        LocalDate monthStart = LocalDate.now().withDayOfMonth(1);
+        LocalDate nextMonthStart = monthStart.plusMonths(1);
+        for (Opportunity opportunity : opportunities) {
+            if (isCurrentOwnerOpportunity(opportunity, tenantId, ownerScope)
+                    && "won".equals(opportunity.getStatus())
+                    && isDateTimeInRange(opportunity.getUpdatedAt(), monthStart, nextMonthStart)) {
+                amountCent += safeAmountCent(opportunity);
+            }
+        }
+        return amountCent;
+    }
+
+    /**
+     * 汇总本月预计成交金额，只统计仍在推进中且预计成交日落在本月的商机。
+     */
+    private long sumMonthExpectedOpportunityAmount(List<Opportunity> opportunities, Long tenantId, Long ownerScope) {
+        long amountCent = 0L;
+        LocalDate monthStart = LocalDate.now().withDayOfMonth(1);
+        LocalDate nextMonthStart = monthStart.plusMonths(1);
+        for (Opportunity opportunity : opportunities) {
+            if (isCurrentOwnerOpportunity(opportunity, tenantId, ownerScope)
+                    && "open".equals(opportunity.getStatus())
+                    && opportunity.getExpectedCloseDate() != null
+                    && !opportunity.getExpectedCloseDate().isBefore(monthStart)
+                    && opportunity.getExpectedCloseDate().isBefore(nextMonthStart)) {
+                amountCent += safeAmountCent(opportunity);
+            }
+        }
+        return amountCent;
+    }
+
+    /**
+     * 统计高风险商机，当前以推进中且下次跟进已逾期作为最小风险口径。
+     */
+    private int countHighRiskOpportunities(List<Opportunity> opportunities, Long tenantId, Long ownerScope) {
+        int count = 0;
+        LocalDate today = LocalDate.now();
+        for (Opportunity opportunity : opportunities) {
+            if (isCurrentOwnerOpportunity(opportunity, tenantId, ownerScope)
+                    && "open".equals(opportunity.getStatus())
+                    && opportunity.getNextFollowAt() != null
+                    && opportunity.getNextFollowAt().toLocalDate().isBefore(today)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * 判断线索是否属于当前租户和当前可见负责人范围。
+     */
+    private boolean isCurrentOwnerLead(Lead lead, Long tenantId, Long ownerScope) {
+        return lead != null
+                && tenantId.equals(lead.getTenantId())
+                && (ownerScope == null || ownerScope.equals(lead.getOwnerUserId()));
+    }
+
+    /**
+     * 判断跟进任务是否属于当前租户和当前可见负责人范围。
+     */
+    private boolean isCurrentOwnerFollowTask(FollowTask task, Long tenantId, Long ownerScope) {
+        return task != null
+                && tenantId.equals(task.getTenantId())
+                && (ownerScope == null || ownerScope.equals(task.getOwnerUserId()));
+    }
+
+    /**
+     * 判断商机是否属于当前租户和当前可见负责人范围。
+     */
+    private boolean isCurrentOwnerOpportunity(Opportunity opportunity, Long tenantId, Long ownerScope) {
+        return opportunity != null
+                && tenantId.equals(opportunity.getTenantId())
+                && (ownerScope == null || ownerScope.equals(opportunity.getOwnerUserId()));
+    }
+
+    /**
+     * 判断日期时间是否落在左闭右开的日期区间内。
+     */
+    private boolean isDateTimeInRange(LocalDateTime value, LocalDate startInclusive, LocalDate endExclusive) {
+        if (value == null) {
+            return false;
+        }
+        LocalDate date = value.toLocalDate();
+        return !date.isBefore(startInclusive) && date.isBefore(endExclusive);
     }
 
     /**

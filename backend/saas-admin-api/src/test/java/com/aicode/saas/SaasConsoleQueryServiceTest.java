@@ -4795,6 +4795,108 @@ class SaasConsoleQueryServiceTest {
         assertEquals("当前套餐未开通销售工作台", thrown.getMessage());
     }
 
+    /**
+     * 验证专业版老板看板汇总今日线索、跟进风险和本月商机金额，且只统计当前租户与当前角色可见范围。
+     */
+    @Test
+    void shouldBuildProfessionalBossDashboardSummary() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "professional", "payment"));
+        when(planMapper.selectById("professional"))
+                .thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        Lead todayLead = new Lead(301L, 88L, "今日线索", "官网", 20L);
+        ReflectionTestUtils.setField(todayLead, "createdAt", LocalDate.now().atTime(9, 0));
+        Lead yesterdayLead = new Lead(302L, 88L, "昨日线索", "展会", 20L);
+        ReflectionTestUtils.setField(yesterdayLead, "createdAt", LocalDate.now().minusDays(1).atTime(18, 0));
+        Lead otherOwnerLead = new Lead(303L, 88L, "他人线索", "转介绍", 21L);
+        ReflectionTestUtils.setField(otherOwnerLead, "createdAt", LocalDate.now().atTime(10, 0));
+        Lead foreignTenantLead = new Lead(304L, 99L, "其他租户线索", "官网", 20L);
+        ReflectionTestUtils.setField(foreignTenantLead, "createdAt", LocalDate.now().atTime(11, 0));
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                todayLead, yesterdayLead, otherOwnerLead, foreignTenantLead
+        ));
+        FollowTask completedToday = new FollowTask(801L, 88L, 20L, "lead", 301L,
+                "今日完成", "已沟通", LocalDate.now().atTime(9, 0));
+        completedToday.complete(LocalDate.now().atTime(11, 0));
+        FollowTask overdueTask = new FollowTask(802L, 88L, 20L, "customer", 501L,
+                "逾期跟进", "待处理", LocalDate.now().minusDays(1).atTime(9, 0));
+        FollowTask otherOwnerTask = new FollowTask(803L, 88L, 21L, "customer", 502L,
+                "他人任务", "不应计入普通成员", LocalDate.now().minusDays(1).atTime(9, 0));
+        FollowTask foreignTenantTask = new FollowTask(804L, 99L, 20L, "customer", 501L,
+                "其他租户任务", "不应计入", LocalDate.now().minusDays(1).atTime(9, 0));
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                completedToday, overdueTask, otherOwnerTask, foreignTenantTask
+        ));
+        Opportunity wonThisMonth = new Opportunity(901L, 88L, 501L, "本月赢单", 20L,
+                100000, "won", LocalDate.now(), null);
+        wonThisMonth.changeStage("won", "won");
+        ReflectionTestUtils.setField(wonThisMonth, "updatedAt", LocalDate.now().atTime(12, 0));
+        Opportunity expectedThisMonth = new Opportunity(902L, 88L, 501L, "本月预计", 20L,
+                200000, "proposal", LocalDate.now().plusDays(5), LocalDate.now().minusDays(1).atTime(9, 0));
+        Opportunity nextMonth = new Opportunity(903L, 88L, 501L, "下月预计", 20L,
+                300000, "proposal", LocalDate.now().plusMonths(1), LocalDate.now().plusDays(1).atTime(9, 0));
+        Opportunity otherOwnerOpportunity = new Opportunity(904L, 88L, 502L, "他人商机", 21L,
+                400000, "proposal", LocalDate.now(), LocalDate.now().minusDays(1).atTime(9, 0));
+        Opportunity foreignTenantOpportunity = new Opportunity(905L, 99L, 501L, "其他租户商机", 20L,
+                500000, "proposal", LocalDate.now(), LocalDate.now().minusDays(1).atTime(9, 0));
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                wonThisMonth, expectedThisMonth, nextMonth, otherOwnerOpportunity, foreignTenantOpportunity
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), leadMapperProvider,
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+
+        Map<String, Object> summary = service.tenantBossDashboardSummary(88L, 20L, "member");
+
+        assertEquals("professional", summary.get("planCode"));
+        assertEquals(1, summary.get("todayNewLeadCount"));
+        assertEquals(1, summary.get("todayFollowedCount"));
+        assertEquals(1, summary.get("overdueFollowCount"));
+        assertEquals(100000L, summary.get("monthWonAmountCent"));
+        assertEquals(200000L, summary.get("monthExpectedAmountCent"));
+        assertEquals(1, summary.get("highRiskOpportunityCount"));
+    }
+
+    /**
+     * 验证基础版不能直接读取老板看板敏感统计，避免绕过前端升级提示。
+     */
+    @Test
+    void shouldRejectBossDashboardSummaryForNonProfessionalPlan() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic"))
+                .thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        IllegalStateException thrown = assertThrows(IllegalStateException.class,
+                () -> service.tenantBossDashboardSummary(88L, 10L, "owner"));
+
+        assertEquals("当前套餐未开通老板看板", thrown.getMessage());
+    }
+
     @SuppressWarnings("unchecked")
     private <T> ObjectProvider<T> missingProvider() {
         ObjectProvider<T> provider = mock(ObjectProvider.class);
