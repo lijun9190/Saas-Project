@@ -970,6 +970,51 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证专业版可通过老板看板接口读取汇总指标，接口租户和角色范围都来自登录态。
+     */
+    @Test
+    void shouldReturnBossDashboardSummaryWhenPlanAllowsAnalytics() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 1L, "professional", "payment"));
+        when(planMapper.selectById("professional")).thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        when(leadMapper.selectList(any())).thenReturn(Arrays.asList());
+        when(followTaskMapper.selectList(any())).thenReturn(Arrays.asList());
+        when(opportunityMapper.selectList(any())).thenReturn(Arrays.asList());
+
+        mockMvc.perform(get("/api/tenant/crm/boss-dashboard/summary")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.planCode").value("professional"))
+                .andExpect(jsonPath("$.data.todayNewLeadCount").value(0))
+                .andExpect(jsonPath("$.data.highRiskOpportunityCount").value(0));
+    }
+
+    /**
+     * 验证基础版直接调用老板看板敏感统计接口会被服务端套餐权益拦截，不能绕过前端升级引导。
+     */
+    @Test
+    void shouldRejectBossDashboardEndpointsWhenPlanDisablesAnalytics() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 1L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        String[] endpoints = new String[] {
+                "/api/tenant/crm/boss-dashboard/summary",
+                "/api/tenant/crm/boss-dashboard/member-ranking",
+                "/api/tenant/crm/boss-dashboard/conversion-stats",
+                "/api/tenant/crm/boss-dashboard/loss-reasons"
+        };
+
+        for (String endpoint : endpoints) {
+            mockMvc.perform(get(endpoint)
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value(400))
+                    .andExpect(jsonPath("$.message").value("当前套餐未开通老板看板"));
+        }
+    }
+
+    /**
      * 验证当前企业资料维护只使用登录态租户编号，前端伪造 tenantId 不能修改其他企业资料。
      */
     @Test
