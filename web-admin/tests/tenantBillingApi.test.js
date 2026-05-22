@@ -102,6 +102,15 @@ test('平台订单详情展示支付回调对账状态和回调唯一键', () =>
   assert(!source.includes('paymentSecret'))
 })
 
+test('平台订单详情展示结构化异常处理历史', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../src/views/PlatformOrders.vue'), 'utf8')
+
+  assert(source.includes('处理时间线'))
+  assert(source.includes('orderDetail ? orderDetail.handlingTimeline : []'))
+  assert(source.includes('handlingLabel(row.handlingStatus)'))
+  assert(source.includes('prop="handlingNote" label="处理说明"'))
+})
+
 test('平台套餐差价预览调用服务端计算接口且不传前端金额', () => {
   const calls = []
   const api = loadPlatformApi({

@@ -110,6 +110,33 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证异常订单处理历史独立成表，避免只在订单主表保留最后一次人工处理结果。
+     */
+    @Test
+    void shouldPersistBillingOrderHandlingRecordTable() throws IOException {
+        String handlingDefinition = tableDefinition("billing_order_handling_record", "订单处理历史表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(handlingDefinition)
+                .find());
+        assertTrue(Pattern.compile("order_no\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'订单号'", Pattern.CASE_INSENSITIVE)
+                .matcher(handlingDefinition)
+                .find());
+        assertTrue(Pattern.compile("handling_status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'处理结果：resolved已处理，ignored忽略'", Pattern.CASE_INSENSITIVE)
+                .matcher(handlingDefinition)
+                .find());
+        assertTrue(Pattern.compile("handling_note\\s+VARCHAR\\(255\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'处理说明'", Pattern.CASE_INSENSITIVE)
+                .matcher(handlingDefinition)
+                .find());
+        assertTrue(Pattern.compile("operator_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'操作人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(handlingDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_order_handling_order_no\\s+\\(order_no,\\s*created_at\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(handlingDefinition)
+                .find());
+    }
+
+    /**
      * 验证退款记录独立成表，人工退款必须绑定订单、租户、金额、原因、状态和操作人。
      */
     @Test

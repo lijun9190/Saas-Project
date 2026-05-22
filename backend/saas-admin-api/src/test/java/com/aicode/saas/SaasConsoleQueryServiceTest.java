@@ -5,11 +5,13 @@ import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.auth.mapper.LoginLogMapper;
 import com.aicode.saas.module.auth.model.LoginLog;
 import com.aicode.saas.module.billing.mapper.OrderMapper;
+import com.aicode.saas.module.billing.mapper.OrderHandlingRecordMapper;
 import com.aicode.saas.module.billing.mapper.PaymentCallbackRecordMapper;
 import com.aicode.saas.module.billing.mapper.PlanMapper;
 import com.aicode.saas.module.billing.mapper.RefundRecordMapper;
 import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
 import com.aicode.saas.module.billing.model.Order;
+import com.aicode.saas.module.billing.model.OrderHandlingRecord;
 import com.aicode.saas.module.billing.model.PaymentCallbackRecord;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.RefundRecord;
@@ -4307,6 +4309,7 @@ class SaasConsoleQueryServiceTest {
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
         PaymentCallbackRecordMapper paymentCallbackRecordMapper = mock(PaymentCallbackRecordMapper.class);
         RefundRecordMapper refundRecordMapper = mock(RefundRecordMapper.class);
+        OrderHandlingRecordMapper orderHandlingRecordMapper = mock(OrderHandlingRecordMapper.class);
         ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
         ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
         ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
@@ -4324,9 +4327,9 @@ class SaasConsoleQueryServiceTest {
         when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "真实企业"));
         when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
         when(userAccountMapper.selectById(2L)).thenReturn(new UserAccount(2L, "平台运营", "platform-admin@example.com", "[REDACTED]"));
-        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
-                new AuditLog(801L, null, 2L, "order.handling_updated",
-                        "订单 SO-FAIL-DETAIL 处理状态更新为 resolved，备注=已联系客户改用对公转账")
+        when(orderHandlingRecordMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new OrderHandlingRecord(801L, 88L, "SO-FAIL-DETAIL", "resolved",
+                        "已联系客户改用对公转账", 2L)
         ));
         when(paymentCallbackRecordMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
                 new PaymentCallbackRecord(901L, 88L, "SO-FAIL-DETAIL", "wechat",
@@ -4341,6 +4344,7 @@ class SaasConsoleQueryServiceTest {
                 userAccountMapperProvider, auditLogMapperProvider, orderMapperProvider, missingProvider());
         ReflectionTestUtils.setField(service, "paymentCallbackRecordMapper", paymentCallbackRecordMapper);
         ReflectionTestUtils.setField(service, "refundRecordMapper", refundRecordMapper);
+        ReflectionTestUtils.setField(service, "orderHandlingRecordMapper", orderHandlingRecordMapper);
 
         Map<String, Object> detail = service.platformOrderDetail("SO-FAIL-DETAIL");
 
@@ -4354,7 +4358,8 @@ class SaasConsoleQueryServiceTest {
         assertEquals(1, timeline.size());
         assertEquals(801L, timeline.get(0).get("id"));
         assertEquals("平台运营", timeline.get(0).get("actor"));
-        assertEquals("order.handling_updated", timeline.get(0).get("action"));
+        assertEquals("resolved", timeline.get(0).get("handlingStatus"));
+        assertEquals("已联系客户改用对公转账", timeline.get(0).get("handlingNote"));
         List<Map<String, Object>> callbacks = (List<Map<String, Object>>) detail.get("paymentCallbacks");
         assertEquals(1, callbacks.size());
         assertEquals(901L, callbacks.get(0).get("id"));
@@ -4709,6 +4714,7 @@ class SaasConsoleQueryServiceTest {
         SecurityUsers securityUsers = mock(SecurityUsers.class);
         OrderMapper orderMapper = mock(OrderMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        OrderHandlingRecordMapper orderHandlingRecordMapper = mock(OrderHandlingRecordMapper.class);
         ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
         ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
         Order failedOrder = new Order(603L, 88L, "SO-FAIL-HANDLE", "basic", "wechat", 9900);
@@ -4719,6 +4725,7 @@ class SaasConsoleQueryServiceTest {
         SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
                 missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
                 missingProvider(), auditLogMapperProvider, orderMapperProvider, missingProvider());
+        ReflectionTestUtils.setField(service, "orderHandlingRecordMapper", orderHandlingRecordMapper);
 
         Map<String, Object> result = service.updatePlatformOrderHandlingStatus(2L, "SO-FAIL-HANDLE", map(
                 "handlingStatus", "resolved",
@@ -4731,6 +4738,14 @@ class SaasConsoleQueryServiceTest {
         assertEquals("已联系客户改用对公转账", result.get("handlingNote"));
         assertEquals(2L, result.get("handledBy"));
         verify(orderMapper).updateById(failedOrder);
+        ArgumentCaptor<OrderHandlingRecord> recordCaptor = ArgumentCaptor.forClass(OrderHandlingRecord.class);
+        verify(orderHandlingRecordMapper).insert(recordCaptor.capture());
+        OrderHandlingRecord handlingRecord = recordCaptor.getValue();
+        assertEquals(88L, handlingRecord.getTenantId());
+        assertEquals("SO-FAIL-HANDLE", handlingRecord.getOrderNo());
+        assertEquals("resolved", handlingRecord.getHandlingStatus());
+        assertEquals("已联系客户改用对公转账", handlingRecord.getHandlingNote());
+        assertEquals(2L, handlingRecord.getOperatorUserId());
         ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
         verify(auditLogMapper).insert(auditLogCaptor.capture());
         AuditLog auditLog = auditLogCaptor.getValue();

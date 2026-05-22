@@ -263,6 +263,18 @@ CREATE TABLE billing_order (
   paid_at DATETIME NULL COMMENT '支付时间'
 ) COMMENT='套餐订单表';
 
+CREATE TABLE billing_order_handling_record (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '处理记录ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  order_no VARCHAR(64) NOT NULL COMMENT '订单号',
+  handling_status VARCHAR(32) NOT NULL COMMENT '处理结果：resolved已处理，ignored忽略',
+  handling_note VARCHAR(255) NOT NULL COMMENT '处理说明',
+  operator_user_id BIGINT NOT NULL COMMENT '操作人用户ID',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_order_handling_order_no (order_no, created_at),
+  INDEX idx_order_handling_tenant_created (tenant_id, created_at)
+) COMMENT='订单处理历史表';
+
 CREATE TABLE billing_payment_callback (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '回调记录ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',

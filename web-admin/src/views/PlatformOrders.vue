@@ -95,7 +95,14 @@
         >
           <el-table-column prop="createdAt" label="时间" min-width="150" />
           <el-table-column prop="actor" label="处理人" min-width="120" />
-          <el-table-column prop="detail" label="处理说明" min-width="260" />
+          <el-table-column label="处理结果" width="110">
+            <template slot-scope="{ row }">
+              <el-tag :type="handlingTagType(row.handlingStatus)" size="small">
+                {{ handlingLabel(row.handlingStatus) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="handlingNote" label="处理说明" min-width="220" />
         </el-table>
 
         <h3 class="detail-title">支付回调轨迹</h3>

@@ -5,11 +5,13 @@ import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.auth.mapper.LoginLogMapper;
 import com.aicode.saas.module.auth.model.LoginLog;
 import com.aicode.saas.module.billing.mapper.OrderMapper;
+import com.aicode.saas.module.billing.mapper.OrderHandlingRecordMapper;
 import com.aicode.saas.module.billing.mapper.PaymentCallbackRecordMapper;
 import com.aicode.saas.module.billing.mapper.PlanMapper;
 import com.aicode.saas.module.billing.mapper.RefundRecordMapper;
 import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
 import com.aicode.saas.module.billing.model.Order;
+import com.aicode.saas.module.billing.model.OrderHandlingRecord;
 import com.aicode.saas.module.billing.model.PaymentCallbackRecord;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.RefundRecord;
@@ -92,6 +94,8 @@ public class SaasConsoleQueryService {
     private PaymentCallbackRecordMapper paymentCallbackRecordMapper;
     @Autowired(required = false)
     private RefundRecordMapper refundRecordMapper;
+    @Autowired(required = false)
+    private OrderHandlingRecordMapper orderHandlingRecordMapper;
     @Autowired(required = false)
     private LeadFollowRecordMapper leadFollowRecordMapper;
     @Autowired(required = false)
@@ -5671,6 +5675,18 @@ public class SaasConsoleQueryService {
      */
     private List<Map<String, Object>> orderHandlingTimeline(String orderNo) {
         List<Map<String, Object>> rows = new ArrayList<>();
+        if (orderHandlingRecordMapper != null) {
+            List<OrderHandlingRecord> records = orderHandlingRecordMapper.selectList(
+                    new QueryWrapper<OrderHandlingRecord>()
+                            .eq("order_no", orderNo)
+                            .orderByDesc("created_at"));
+            if (records != null) {
+                for (OrderHandlingRecord record : records) {
+                    rows.add(orderHandlingRecordRow(record));
+                }
+            }
+            return rows;
+        }
         AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
         if (auditLogMapper == null) {
             return rows;
@@ -5698,6 +5714,8 @@ public class SaasConsoleQueryService {
                 "actor", nullableActorName(log.getActorUserId()),
                 "action", log.getAction(),
                 "detail", log.getDetail(),
+                "handlingStatus", null,
+                "handlingNote", log.getDetail(),
                 "createdAt", log.getCreatedAt()
         );
     }
@@ -5763,6 +5781,22 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 将结构化订单处理历史转换为前端详情时间线字段，保留处理结果、说明和操作人。
+     */
+    private Map<String, Object> orderHandlingRecordRow(OrderHandlingRecord record) {
+        return row(
+                "id", record.getId(),
+                "tenantId", record.getTenantId(),
+                "orderNo", record.getOrderNo(),
+                "handlingStatus", record.getHandlingStatus(),
+                "handlingNote", record.getHandlingNote(),
+                "operatorUserId", record.getOperatorUserId(),
+                "actor", nullableActorName(record.getOperatorUserId()),
+                "createdAt", record.getCreatedAt()
+        );
+    }
+
+    /**
      * 平台标记失败订单为已处理或忽略，记录人工处理结果并写入平台审计日志。
      */
     public Map<String, Object> updatePlatformOrderHandlingStatus(Long actorUserId, String orderNo, Map<String, Object> body) {
@@ -5778,9 +5812,21 @@ public class SaasConsoleQueryService {
         }
         order.updateHandling(handlingStatus, handlingNote, actorUserId);
         orderMapper.updateById(order);
+        insertOrderHandlingRecord(order, handlingStatus, handlingNote, actorUserId);
         writePlatformAuditLog(actorUserId, "order.handling_updated",
                 "订单 " + orderNo + " 处理状态更新为 " + handlingStatus + "，备注=" + handlingNote);
         return orderRow(order);
+    }
+
+    /**
+     * 写入结构化订单处理历史；Mapper 不可用时保留订单主表和审计日志路径，兼容无数据库测试场景。
+     */
+    private void insertOrderHandlingRecord(Order order, String handlingStatus, String handlingNote, Long actorUserId) {
+        if (orderHandlingRecordMapper == null) {
+            return;
+        }
+        orderHandlingRecordMapper.insert(new OrderHandlingRecord(null, order.getTenantId(), order.getOrderNo(),
+                handlingStatus, handlingNote, actorUserId));
     }
 
     /**
