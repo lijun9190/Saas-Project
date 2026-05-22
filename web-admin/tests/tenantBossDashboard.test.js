@@ -72,6 +72,36 @@ test('销售工作台 API 支持为长期未跟进客户生成跟进任务', () 
   ])
 })
 
+test('销售工作台 API 支持读取和保存 CRM 规则设置', () => {
+  const calls = []
+  const api = loadTenantApi({
+    get(url, options) {
+      calls.push({ method: 'get', url, options })
+      return Promise.resolve({ data: { data: {} } })
+    },
+    post() {},
+    patch(url, data) {
+      calls.push({ method: 'patch', url, data })
+      return Promise.resolve({ data: { data: {} } })
+    },
+    delete() {}
+  })
+
+  assert.strictEqual(typeof api.fetchTenantCrmSettings, 'function')
+  assert.strictEqual(typeof api.updateTenantCrmSettings, 'function')
+  api.fetchTenantCrmSettings()
+  api.updateTenantCrmSettings({ staleCustomerDays: 45, monthlySalesGoalCent: 1000000 })
+
+  assert.deepStrictEqual(calls, [
+    { method: 'get', url: '/api/tenant/crm/settings', options: undefined },
+    {
+      method: 'patch',
+      url: '/api/tenant/crm/settings',
+      data: { staleCustomerDays: 45, monthlySalesGoalCent: 1000000 }
+    }
+  ])
+})
+
 test('销售工作台展示老板看板并为非专业版保留升级引导', () => {
   const source = readProjectFile('src/views/SalesWorkbench.vue')
 
@@ -104,6 +134,9 @@ test('销售工作台展示长期未跟进客户提醒入口', () => {
   assert(source.includes("path: '/tenant/crm/customers'"))
   assert(source.includes('activityStatusName'))
   assert(source.includes('unfollowedDays'))
+  assert(source.includes('summary.staleCustomerThresholdDays'))
+  assert(source.includes('saveCrmSettings'))
+  assert(source.includes('crmSettingsForm.staleCustomerDays'))
 })
 
 test('销售工作台展示最近七天销售趋势摘要', () => {
@@ -126,6 +159,20 @@ test('销售工作台展示商机预计收入摘要', () => {
   assert(source.includes('weightedExpectedAmountCent'))
   assert(source.includes('overdueExpectedAmountCent'))
   assert(source.includes('overdueExpectedCount'))
+})
+
+test('销售工作台展示销售目标达成和 CRM 风险摘要', () => {
+  const source = readProjectFile('src/views/SalesWorkbench.vue')
+
+  assert(source.includes('目标达成'))
+  assert(source.includes('summary.salesGoal'))
+  assert(source.includes('monthlyGoalAmountCent'))
+  assert(source.includes('attainmentRate'))
+  assert(source.includes('CRM 风险摘要'))
+  assert(source.includes('summary.crmRiskSummary'))
+  assert(source.includes('noContactCustomerCount'))
+  assert(source.includes('overdueExpectedOpportunityCount'))
+  assert(source.includes('riskLevelText'))
 })
 
 test('老板看板成员排行展示最近七天成员贡献字段', () => {

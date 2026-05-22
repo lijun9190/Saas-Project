@@ -203,3 +203,17 @@ test('客户列表展示客户活跃度和未跟进天数', () => {
   assert(source.includes('暂无跟进'))
   assert(source.includes('row.unfollowedDays'))
 })
+
+test('客户列表支持展示和维护客户优先级', () => {
+  const source = readProjectFile('src/views/TenantCustomers.vue')
+
+  assert(source.includes('prop="priority"'))
+  assert(source.includes('customerPriorityOptions'))
+  assert(source.includes('customerForm.priority'))
+  assert(source.includes('priority: this.customerForm.priority'))
+  assert(source.includes('customerPriorityLabel'))
+  assert(source.includes('customerPriorityTagType'))
+  assert(source.includes('priorityName'))
+  assert(source.includes('高优先级'))
+  assert(source.includes('重点客户'))
+})

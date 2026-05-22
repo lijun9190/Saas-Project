@@ -582,6 +582,27 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询当前租户 CRM 工作台设置，长期未跟进阈值和销售目标都只读取登录态租户配置。
+     */
+    @GetMapping("/crm/settings")
+    public ApiResponse<Map<String, Object>> crmSettings(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(queryService.tenantCrmSettings(context.getTenantId()));
+    }
+
+    /**
+     * 更新当前租户 CRM 工作台设置，权限校验后由服务端按登录态租户写入。
+     */
+    @PatchMapping("/crm/settings")
+    public ApiResponse<Map<String, Object>> updateCrmSettings(Authentication authentication,
+                                                             @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(queryService.updateTenantCrmSettings(context.getTenantId(),
+                context.getUserId(), body));
+    }
+
+    /**
      * 为当前租户长期未跟进客户生成跟进任务，客户范围和负责人归属由服务端登录态收敛。
      */
     @PostMapping("/crm/sales-workbench/stale-customers/follow-tasks")

@@ -229,6 +229,19 @@ export function fetchTenantSalesWorkbench() {
   return request.get('/api/tenant/crm/sales-workbench')
 }
 
+// 查询当前租户 CRM 工作台设置，提醒阈值和月度销售目标由后端租户上下文决定。
+export function fetchTenantCrmSettings() {
+  return request.get('/api/tenant/crm/settings')
+}
+
+// 更新当前租户 CRM 工作台设置，前端只提交配置值，不传租户编号。
+export function updateTenantCrmSettings(data) {
+  return request.patch('/api/tenant/crm/settings', {
+    staleCustomerDays: data.staleCustomerDays,
+    monthlySalesGoalCent: data.monthlySalesGoalCent
+  })
+}
+
 // 为长期未跟进客户生成客户来源跟进任务，租户和可见客户范围由后端登录态决定。
 export function createStaleCustomerFollowTasks() {
   return request.post('/api/tenant/crm/sales-workbench/stale-customers/follow-tasks', {})

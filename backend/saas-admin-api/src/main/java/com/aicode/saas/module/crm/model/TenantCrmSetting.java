@@ -1,0 +1,56 @@
+package com.aicode.saas.module.crm.model;
+
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+
+import java.time.LocalDateTime;
+
+/**
+ * 租户 CRM 设置模型，保存销售提醒阈值和月度销售目标等企业级工作台配置。
+ */
+@TableName("crm_tenant_setting")
+public class TenantCrmSetting {
+    @TableId
+    private Long id;
+    private Long tenantId;
+    private Integer staleCustomerDays;
+    private Long monthlySalesGoalCent;
+    private Long updatedBy;
+    private LocalDateTime updatedAt;
+
+    /**
+     * 提供 MyBatis-Plus 反射实例化入口，查询 crm_tenant_setting 表时由框架填充字段。
+     */
+    public TenantCrmSetting() {
+    }
+
+    /**
+     * 创建租户 CRM 设置，缺省值由服务层传入，保证新租户不会破坏既有 30 天提醒口径。
+     */
+    public TenantCrmSetting(Long id, Long tenantId, Integer staleCustomerDays,
+                            Long monthlySalesGoalCent, Long updatedBy) {
+        this.id = id;
+        this.tenantId = tenantId;
+        this.staleCustomerDays = staleCustomerDays;
+        this.monthlySalesGoalCent = monthlySalesGoalCent;
+        this.updatedBy = updatedBy;
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    /**
+     * 更新工作台配置，阈值和目标金额都已经由服务层完成范围校验。
+     */
+    public void updateSettings(Integer staleCustomerDays, Long monthlySalesGoalCent, Long updatedBy) {
+        this.staleCustomerDays = staleCustomerDays;
+        this.monthlySalesGoalCent = monthlySalesGoalCent;
+        this.updatedBy = updatedBy;
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    public Long getId() { return id; }
+    public Long getTenantId() { return tenantId; }
+    public Integer getStaleCustomerDays() { return staleCustomerDays; }
+    public Long getMonthlySalesGoalCent() { return monthlySalesGoalCent; }
+    public Long getUpdatedBy() { return updatedBy; }
+    public LocalDateTime getUpdatedAt() { return updatedAt; }
+}

@@ -17,6 +17,7 @@ public class Customer {
     private Long ownerUserId;
     private Long sourceLeadId;
     private String contactName;
+    private String priority;
     private LocalDateTime createdAt;
 
     /**
@@ -35,6 +36,7 @@ public class Customer {
         this.ownerUserId = ownerUserId;
         this.sourceLeadId = sourceLeadId;
         this.contactName = contactName;
+        this.priority = "normal";
         this.createdAt = LocalDateTime.now();
     }
 
@@ -44,6 +46,13 @@ public class Customer {
     public void updateBasicInfo(String name, String contactName) {
         this.name = name;
         this.contactName = contactName;
+    }
+
+    /**
+     * 更新客户优先级，优先级用于销售工作台和客户列表识别重点跟进对象。
+     */
+    public void updatePriority(String priority) {
+        this.priority = priority;
     }
 
     /**
@@ -59,5 +68,6 @@ public class Customer {
     public Long getOwnerUserId() { return ownerUserId; }
     public Long getSourceLeadId() { return sourceLeadId; }
     public String getContactName() { return contactName; }
+    public String getPriority() { return priority; }
     public LocalDateTime getCreatedAt() { return createdAt; }
 }

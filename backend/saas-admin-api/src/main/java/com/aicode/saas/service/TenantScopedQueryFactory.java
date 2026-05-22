@@ -11,6 +11,7 @@ import com.aicode.saas.module.crm.model.LeadAssignmentHistory;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.OpportunityStageHistory;
+import com.aicode.saas.module.crm.model.TenantCrmSetting;
 import com.aicode.saas.module.billing.model.Order;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.tenant.model.TenantMember;
@@ -126,6 +127,13 @@ public class TenantScopedQueryFactory {
      */
     public QueryWrapper<AutomationRule> automationRuleQuery() {
         return new QueryWrapper<AutomationRule>().eq("tenant_id", tenantId);
+    }
+
+    /**
+     * 创建租户 CRM 设置查询条件，设置表按租户唯一记录读取，避免前端传入租户编号切换规则。
+     */
+    public QueryWrapper<TenantCrmSetting> tenantCrmSettingQuery() {
+        return new QueryWrapper<TenantCrmSetting>().eq("tenant_id", tenantId);
     }
 
     /**

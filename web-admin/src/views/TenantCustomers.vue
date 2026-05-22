@@ -30,6 +30,13 @@
       <el-table-column prop="name" label="客户名称" />
       <el-table-column prop="contactName" label="联系人" />
       <el-table-column prop="owner" label="负责人" />
+      <el-table-column label="优先级" width="110">
+        <template slot-scope="{ row }">
+          <el-tag size="mini" :type="customerPriorityTagType(row.priority)">
+            {{ row.priorityName || customerPriorityLabel(row.priority) }}
+          </el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="活跃度" min-width="120">
         <template slot-scope="{ row }">
           <el-tag size="mini" :type="customerActivityStatusTagType(row.activityStatus)">
@@ -82,6 +89,16 @@
         <el-form-item label="联系人" prop="contactName">
           <el-input v-model.trim="customerForm.contactName" maxlength="64" placeholder="请输入联系人姓名" />
         </el-form-item>
+        <el-form-item label="优先级" prop="priority">
+          <el-select v-model="customerForm.priority" class="full-field">
+            <el-option
+              v-for="option in customerPriorityOptions"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
+          </el-select>
+        </el-form-item>
         <el-form-item label="负责人ID" prop="ownerUserId">
           <el-input-number v-model="customerForm.ownerUserId" :min="1" controls-position="right" />
         </el-form-item>
@@ -96,6 +113,7 @@
       <el-descriptions v-if="customerDetail" :column="1" border>
         <el-descriptions-item label="客户名称">{{ customerDetail.name || '-' }}</el-descriptions-item>
         <el-descriptions-item label="联系人">{{ customerDetail.contactName || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="优先级">{{ customerDetail.priorityName || customerPriorityLabel(customerDetail.priority) }}</el-descriptions-item>
         <el-descriptions-item label="负责人ID">{{ customerDetail.ownerUserId || '-' }}</el-descriptions-item>
         <el-descriptions-item label="来源线索ID">{{ customerDetail.sourceLeadId || '-' }}</el-descriptions-item>
       </el-descriptions>
@@ -290,10 +308,16 @@ export default {
         { label: '负责人', value: 'owner' },
         { label: '备注', value: 'note' }
       ],
+      customerPriorityOptions: [
+        { label: '普通客户', value: 'normal' },
+        { label: '高优先级', value: 'high' },
+        { label: '重点客户', value: 'vip' }
+      ],
       contactImportError: '',
       customerForm: {
         name: '',
         contactName: '',
+        priority: 'normal',
         ownerUserId: null
       },
       contactForm: {
@@ -376,6 +400,7 @@ export default {
       this.customerForm = {
         name: '',
         contactName: '',
+        priority: 'normal',
         ownerUserId: null
       }
       this.customerDialogVisible = true
@@ -391,6 +416,7 @@ export default {
       this.customerForm = {
         name: customer.name || '',
         contactName: customer.contactName || '',
+        priority: customer.priority || 'normal',
         ownerUserId: customer.ownerUserId || null
       }
       this.customerDialogVisible = true
@@ -408,6 +434,7 @@ export default {
         const payload = {
           name: this.customerForm.name,
           contactName: this.customerForm.contactName || null,
+          priority: this.customerForm.priority || 'normal',
           ownerUserId: this.customerForm.ownerUserId
         }
         if (this.editingCustomerId) {
@@ -741,6 +768,23 @@ export default {
         return 'danger'
       }
       return 'info'
+    },
+    customerPriorityLabel(priority) {
+      const labels = {
+        normal: '普通客户',
+        high: '高优先级',
+        vip: '重点客户'
+      }
+      return labels[priority] || '普通客户'
+    },
+    customerPriorityTagType(priority) {
+      if (priority === 'vip') {
+        return 'danger'
+      }
+      if (priority === 'high') {
+        return 'warning'
+      }
+      return 'info'
     }
   },
   computed: {
@@ -815,6 +859,10 @@ export default {
 
 .contact-import-error {
   margin-bottom: 10px;
+}
+
+.full-field {
+  width: 100%;
 }
 
 .customer-timeline {

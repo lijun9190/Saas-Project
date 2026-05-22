@@ -379,6 +379,48 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证客户表具备优先级字段和租户内优先级索引，便于销售识别重点客户。
+     */
+    @Test
+    void shouldPersistCustomerPriorityField() throws IOException {
+        String customerDefinition = tableDefinition("crm_customer", "CRM客户表");
+
+        assertTrue(Pattern.compile("priority\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'normal'\\s+COMMENT\\s+'客户优先级：normal普通，high高，vip重点'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_priority\\s+\\(tenant_id,\\s*priority\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
+    }
+
+    /**
+     * 验证租户 CRM 设置表具备长期未跟进阈值和月度销售目标字段。
+     */
+    @Test
+    void shouldPersistTenantCrmSettingTable() throws IOException {
+        String settingDefinition = tableDefinition("crm_tenant_setting", "租户CRM设置表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(settingDefinition)
+                .find());
+        assertTrue(Pattern.compile("stale_customer_days\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+30\\s+COMMENT\\s+'长期未跟进客户天数阈值'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(settingDefinition)
+                .find());
+        assertTrue(Pattern.compile("monthly_sales_goal_cent\\s+BIGINT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'月度销售目标金额分'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(settingDefinition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_setting\\s+\\(tenant_id\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(settingDefinition)
+                .find());
+    }
+
+    /**
      * 验证线索负责人变更历史表具备租户、线索、原负责人、新负责人和操作者字段。
      */
     @Test

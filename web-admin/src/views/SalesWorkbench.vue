@@ -97,6 +97,52 @@
 
         <el-card shadow="never" class="workbench-card">
           <div slot="header" class="card-head">
+            <strong>目标达成</strong>
+            <span>按本月赢单金额和月度销售目标计算。</span>
+          </div>
+          <div class="goal-grid">
+            <div>
+              <span>月度目标</span>
+              <strong>{{ formatMoney((summary.salesGoal || {}).monthlyGoalAmountCent) }}</strong>
+            </div>
+            <div>
+              <span>本月赢单</span>
+              <strong>{{ formatMoney((summary.salesGoal || {}).monthWonAmountCent) }}</strong>
+            </div>
+            <div>
+              <span>达成率</span>
+              <strong>{{ formatRate((summary.salesGoal || {}).attainmentRate) }}</strong>
+            </div>
+          </div>
+        </el-card>
+
+        <el-card shadow="never" class="workbench-card">
+          <div slot="header" class="card-head">
+            <strong>CRM 风险摘要</strong>
+            <span>汇总沉默客户、资料缺口和逾期预计成交。</span>
+          </div>
+          <div class="risk-grid">
+            <div>
+              <span>风险等级</span>
+              <strong>{{ riskLevelText((summary.crmRiskSummary || {}).riskLevel) }}</strong>
+            </div>
+            <div>
+              <span>无联系人客户</span>
+              <strong>{{ (summary.crmRiskSummary || {}).noContactCustomerCount || 0 }}</strong>
+            </div>
+            <div>
+              <span>逾期预计商机</span>
+              <strong>{{ (summary.crmRiskSummary || {}).overdueExpectedOpportunityCount || 0 }}</strong>
+            </div>
+            <div>
+              <span>逾期预计金额</span>
+              <strong>{{ formatMoney((summary.crmRiskSummary || {}).overdueExpectedAmountCent) }}</strong>
+            </div>
+          </div>
+        </el-card>
+
+        <el-card shadow="never" class="workbench-card">
+          <div slot="header" class="card-head">
             <strong>今日跟进</strong>
             <span>包含今天应处理和已逾期的独立跟进任务。</span>
             <el-radio-group v-model="followTaskScope" size="mini" @change="loadFollowTasks">
@@ -242,7 +288,28 @@
         <el-card shadow="never" class="workbench-card stale-customer-card">
           <div slot="header" class="card-head">
             <strong>长期未跟进客户</strong>
-            <span>超过 30 天未完成客户跟进的客户会进入提醒列表。</span>
+            <span>超过 {{ summary.staleCustomerThresholdDays || 30 }} 天未完成客户跟进的客户会进入提醒列表。</span>
+            <div v-if="canUseTenantButton('crm.customer.manage')" class="setting-inline">
+              <el-input-number
+                v-model="crmSettingsForm.staleCustomerDays"
+                size="mini"
+                :min="7"
+                :max="180"
+                controls-position="right"
+              />
+              <el-input-number
+                v-model="crmSettingsForm.monthlySalesGoalYuan"
+                size="mini"
+                :min="0"
+                :step="1000"
+                controls-position="right"
+              />
+              <el-button
+                size="mini"
+                :loading="crmSettingsSaving"
+                @click="saveCrmSettings"
+              >保存规则</el-button>
+            </div>
             <el-button
               size="mini"
               type="primary"
@@ -507,9 +574,11 @@ import {
   fetchTenantFollowTasks,
   fetchTenantMembers,
   fetchTenantOpportunities,
+  fetchTenantCrmSettings,
   fetchTenantSalesWorkbench,
   postponeTenantFollowTask,
   reopenTenantFollowTask,
+  updateTenantCrmSettings,
   updateTenantOpportunity,
   updateTenantOpportunityStage
 } from '../api/tenant'
@@ -526,7 +595,14 @@ export default {
         stageStats: [],
         todayFollows: [],
         ownerStats: [],
-        expectedRevenue: {}
+        expectedRevenue: {},
+        salesGoal: {},
+        crmRiskSummary: {}
+      },
+      crmSettingsSaving: false,
+      crmSettingsForm: {
+        staleCustomerDays: 30,
+        monthlySalesGoalYuan: 0
       },
       staleCustomerTaskCreating: false,
       bossDashboard: {
@@ -642,6 +718,7 @@ export default {
       try {
         const summaryResponse = await fetchTenantSalesWorkbench()
         this.summary = summaryResponse.data.data || {}
+        this.syncCrmSettingsForm(this.summary)
         if (this.summary.professionalAnalytics) {
           await this.loadBossDashboard()
         } else {
@@ -659,6 +736,42 @@ export default {
         this.showPlanLimitError(error, '销售工作台加载失败')
       } finally {
         this.loading = false
+      }
+    },
+    // 用工作台返回值同步规则表单，避免额外请求阻塞首屏展示。
+    syncCrmSettingsForm(summary) {
+      const salesGoal = summary.salesGoal || {}
+      this.crmSettingsForm = {
+        staleCustomerDays: summary.staleCustomerThresholdDays || 30,
+        monthlySalesGoalYuan: Number(salesGoal.monthlyGoalAmountCent || 0) / 100
+      }
+    },
+    // 保存 CRM 提醒阈值和月度销售目标，租户范围由后端登录态决定。
+    async saveCrmSettings() {
+      this.crmSettingsSaving = true
+      try {
+        const response = await updateTenantCrmSettings({
+          staleCustomerDays: this.crmSettingsForm.staleCustomerDays,
+          monthlySalesGoalCent: Math.round(Number(this.crmSettingsForm.monthlySalesGoalYuan || 0) * 100)
+        })
+        const settings = response.data.data || {}
+        this.crmSettingsForm.staleCustomerDays = settings.staleCustomerDays || 30
+        this.crmSettingsForm.monthlySalesGoalYuan = Number(settings.monthlySalesGoalCent || 0) / 100
+        this.$message.success('CRM 规则已保存')
+        await this.loadWorkbench()
+      } catch (error) {
+        this.showPlanLimitError(error, 'CRM 规则保存失败')
+      } finally {
+        this.crmSettingsSaving = false
+      }
+    },
+    // 独立读取 CRM 设置，给后续设置页复用；当前工作台首屏优先使用摘要内的设置值。
+    async loadCrmSettings() {
+      const response = await fetchTenantCrmSettings()
+      const settings = response.data.data || {}
+      this.crmSettingsForm = {
+        staleCustomerDays: settings.staleCustomerDays || 30,
+        monthlySalesGoalYuan: Number(settings.monthlySalesGoalCent || 0) / 100
       }
     },
     // 仅专业版加载老板看板敏感统计，基础版和免费版只展示升级引导，不主动请求明细接口。
@@ -1102,6 +1215,14 @@ export default {
     formatRate(value) {
       return `${Number(value || 0)}%`
     },
+    riskLevelText(value) {
+      const labels = {
+        high: '高',
+        medium: '中',
+        low: '低'
+      }
+      return labels[value] || '低'
+    },
     // 展示套餐限制或普通业务错误，高级报表触达时提示升级到专业版。
     showPlanLimitError(error, fallback) {
       this.$message.error(buildPlanLimitMessageFromError(error, fallback))
@@ -1204,6 +1325,12 @@ export default {
   gap: 12px;
 }
 
+.goal-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
 .expected-revenue-grid div {
   padding: 12px;
   background: #f8fafc;
@@ -1211,15 +1338,24 @@ export default {
   border-radius: 6px;
 }
 
+.goal-grid div {
+  padding: 12px;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
 .expected-revenue-grid span,
-.expected-revenue-grid em {
+.expected-revenue-grid em,
+.goal-grid span {
   display: block;
   color: #64748b;
   font-size: 12px;
   font-style: normal;
 }
 
-.expected-revenue-grid strong {
+.expected-revenue-grid strong,
+.goal-grid strong {
   display: block;
   margin: 6px 0;
   color: #111827;
@@ -1300,6 +1436,13 @@ export default {
   font-size: 24px;
 }
 
+.setting-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
 .full-field {
   width: 100%;
 }
@@ -1311,7 +1454,8 @@ export default {
 
   .boss-metrics,
   .conversion-strip,
-  .expected-revenue-grid {
+  .expected-revenue-grid,
+  .goal-grid {
     grid-template-columns: 1fr 1fr;
   }
 }

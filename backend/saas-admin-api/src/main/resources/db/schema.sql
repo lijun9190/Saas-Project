@@ -90,9 +90,21 @@ CREATE TABLE crm_customer (
   owner_user_id BIGINT NOT NULL COMMENT '负责人用户ID',
   source_lead_id BIGINT NULL COMMENT '来源线索ID',
   contact_name VARCHAR(64) NULL COMMENT '联系人姓名',
+  priority VARCHAR(32) NOT NULL DEFAULT 'normal' COMMENT '客户优先级：normal普通，high高，vip重点',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-  INDEX idx_tenant_owner (tenant_id, owner_user_id)
+  INDEX idx_tenant_owner (tenant_id, owner_user_id),
+  INDEX idx_tenant_priority (tenant_id, priority)
 ) COMMENT='CRM客户表';
+
+CREATE TABLE crm_tenant_setting (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '设置ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  stale_customer_days INT NOT NULL DEFAULT 30 COMMENT '长期未跟进客户天数阈值',
+  monthly_sales_goal_cent BIGINT NOT NULL DEFAULT 0 COMMENT '月度销售目标金额分',
+  updated_by BIGINT NULL COMMENT '最后更新人用户ID',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_tenant_setting (tenant_id)
+) COMMENT='租户CRM设置表';
 
 CREATE TABLE crm_customer_owner_history (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '历史ID',

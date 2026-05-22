@@ -4,6 +4,7 @@ import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.auth.mapper.LoginLogMapper;
 import com.aicode.saas.module.auth.model.LoginLog;
+import com.aicode.saas.module.billing.mapper.EntitlementUsageMapper;
 import com.aicode.saas.module.billing.mapper.OrderMapper;
 import com.aicode.saas.module.billing.mapper.PaymentCallbackRecordMapper;
 import com.aicode.saas.module.billing.mapper.PlanMapper;
@@ -120,6 +121,9 @@ class SaasApiSecurityTest {
     private SubscriptionMapper subscriptionMapper;
 
     @MockBean
+    private EntitlementUsageMapper entitlementUsageMapper;
+
+    @MockBean
     private PaymentCallbackRecordMapper paymentCallbackRecordMapper;
 
     @MockBean
@@ -189,6 +193,8 @@ class SaasApiSecurityTest {
                 passwordEncoder.encode("12345678"));
         when(userAccountMapper.selectOne(any())).thenReturn(tenantAdmin);
         when(tenantMemberMapper.selectOne(any())).thenReturn(new TenantMember(1L, 1L, 1L, "owner"));
+        when(entitlementUsageMapper.selectOne(any())).thenReturn(null);
+        doAnswer(invocation -> 1).when(entitlementUsageMapper).insert(any());
     }
 
     /**
@@ -863,6 +869,9 @@ class SaasApiSecurityTest {
     void shouldAllowContactExportButtonPermissionToExportContacts() throws Exception {
         String token = tenantToken("contact_exporter");
         stubTenantRolePermissions("contact_exporter", "contact.export");
+        stubCustomerCapacity(1L, 500, 1L);
+        when(planMapper.selectById("free")).thenReturn(new Plan("free", "免费版", 0, 3, 500, 50,
+                true, false, 20, 0, "none"));
         when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "客户", 10L, null, "李总"));
         when(contactMapper.selectList(any())).thenReturn(Arrays.asList(
                 new Contact(3012L, 1L, 901L, "李总", "采购", null, null, true)
@@ -2964,12 +2973,15 @@ class SaasApiSecurityTest {
     }
 
     /**
-     * 验证新增线索前会执行套餐客户容量校验，容量已满时不能继续写入 CRM 数据。
+     * 验证新增线索前会执行套餐线索容量校验，容量已满时不能继续写入 CRM 数据。
      */
     @Test
-    void shouldRejectLeadCreationWhenCustomerLimitReached() throws Exception {
+    void shouldRejectLeadCreationWhenLeadLimitReached() throws Exception {
         String token = login("tenant-admin@example.com");
-        stubCustomerCapacity(1L, 20, 20L);
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 1L, "free", "register"));
+        when(planMapper.selectById("free")).thenReturn(new Plan("free", "免费版", 0, 3, 20, 20,
+                false, false, 0, 0, "none"));
+        when(leadMapper.selectCount(any())).thenReturn(20L);
 
         mockMvc.perform(post("/api/tenant/crm/leads")
                         .header("Authorization", "Bearer " + token)
@@ -2977,7 +2989,7 @@ class SaasApiSecurityTest {
                         .content("{\"name\":\"超额线索\",\"source\":\"官网表单\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(400))
-                .andExpect(jsonPath("$.message").value("客户容量已达套餐上限"));
+                .andExpect(jsonPath("$.message").value("线索容量已达套餐上限"));
 
         verify(leadMapper, never()).insert(any(Lead.class));
     }
@@ -3427,7 +3439,8 @@ class SaasApiSecurityTest {
     void shouldExportCustomersWhenPlanAllowsExport() throws Exception {
         String token = login("tenant-admin@example.com");
         stubCustomerCapacity(1L, 500, 1L);
-        when(planMapper.selectById("free")).thenReturn(new Plan("free", "免费版", 0, 3, 500, true, false));
+        when(planMapper.selectById("free")).thenReturn(new Plan("free", "免费版", 0, 3, 500, 50,
+                true, false, 20, 0, "none"));
         when(customerMapper.selectList(any())).thenReturn(Arrays.asList(
                 new Customer(901L, 1L, "真实客户", 1L, 301L, "陈总")
         ));
@@ -3465,7 +3478,8 @@ class SaasApiSecurityTest {
     void shouldExportLeadsWhenPlanAllowsExport() throws Exception {
         String token = login("tenant-admin@example.com");
         stubCustomerCapacity(1L, 500, 1L);
-        when(planMapper.selectById("free")).thenReturn(new Plan("free", "免费版", 0, 3, 500, true, false));
+        when(planMapper.selectById("free")).thenReturn(new Plan("free", "免费版", 0, 3, 500, 50,
+                true, false, 20, 0, "none"));
         when(leadMapper.selectList(any())).thenReturn(Arrays.asList(
                 new Lead(301L, 1L, "真实线索", "官网表单", 1L)
         ));
@@ -3485,6 +3499,8 @@ class SaasApiSecurityTest {
     @Test
     void shouldImportLeadsWithinCurrentTenant() throws Exception {
         String token = login("tenant-admin@example.com");
+        stubCustomerCapacity(1L, 500, 1L);
+        when(leadMapper.selectCount(any())).thenReturn(0L);
         when(leadMapper.selectList(any())).thenReturn(Arrays.asList(
                 new Lead(301L, 1L, "导入线索", "历史导入", 1L)
         ));
@@ -3998,6 +4014,9 @@ class SaasApiSecurityTest {
     @Test
     void shouldExportCustomerContactsWithinCurrentTenantAndWriteAuditLog() throws Exception {
         String token = login("tenant-admin@example.com");
+        stubCustomerCapacity(1L, 500, 1L);
+        when(planMapper.selectById("free")).thenReturn(new Plan("free", "免费版", 0, 3, 500, 50,
+                true, false, 20, 0, "none"));
         when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "真实客户", 1L, 301L, "陈总"));
         when(contactMapper.selectList(argThat(wrapper -> {
             String sqlSegment = ((QueryWrapper<Contact>) wrapper).getSqlSegment();
@@ -4210,7 +4229,7 @@ class SaasApiSecurityTest {
         Assertions.assertEquals(1L, auditLog.getTenantId());
         Assertions.assertEquals(1L, auditLog.getActorUserId());
         Assertions.assertEquals("customer.created", auditLog.getAction());
-        Assertions.assertEquals("新增客户 902，名称=直增客户，联系人=李总，负责人=20", auditLog.getDetail());
+        Assertions.assertEquals("新增客户 902，名称=直增客户，联系人=李总，负责人=20，优先级=normal", auditLog.getDetail());
     }
 
     /**
@@ -4333,7 +4352,7 @@ class SaasApiSecurityTest {
         Assertions.assertEquals(1L, auditLog.getTenantId());
         Assertions.assertEquals(1L, auditLog.getActorUserId());
         Assertions.assertEquals("customer.updated", auditLog.getAction());
-        Assertions.assertEquals("客户 901 更新为名称=新客户，联系人=王总，负责人=20", auditLog.getDetail());
+        Assertions.assertEquals("客户 901 更新为名称=新客户，联系人=王总，负责人=20，优先级=normal", auditLog.getDetail());
     }
 
     /**

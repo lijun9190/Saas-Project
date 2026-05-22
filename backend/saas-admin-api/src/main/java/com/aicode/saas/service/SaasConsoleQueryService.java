@@ -27,6 +27,7 @@ import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityStageHistoryMapper;
+import com.aicode.saas.module.crm.mapper.TenantCrmSettingMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.AutomationRule;
@@ -38,6 +39,7 @@ import com.aicode.saas.module.crm.model.LeadAssignmentHistory;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.OpportunityStageHistory;
+import com.aicode.saas.module.crm.model.TenantCrmSetting;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
@@ -79,6 +81,7 @@ import java.util.stream.Collectors;
 public class SaasConsoleQueryService {
     private static final Logger log = LoggerFactory.getLogger(SaasConsoleQueryService.class);
     private static final int MOCK_PAYMENT_EXPIRE_MINUTES = 30;
+    private static final int DEFAULT_STALE_CUSTOMER_DAYS = 30;
 
     private final SecurityUsers securityUsers;
     private final ObjectProvider<PlanMapper> planMapperProvider;
@@ -115,6 +118,8 @@ public class SaasConsoleQueryService {
     private CustomerOwnerHistoryMapper customerOwnerHistoryMapper;
     @Autowired(required = false)
     private CustomerNoteMapper customerNoteMapper;
+    @Autowired(required = false)
+    private TenantCrmSettingMapper tenantCrmSettingMapper;
     @Autowired(required = false)
     private LoginLogMapper loginLogMapper;
     @Autowired(required = false)
@@ -742,8 +747,8 @@ public class SaasConsoleQueryService {
     public Map<String, Object> createTenantLead(Long tenantId, Long actorUserId, Map<String, Object> body) {
         String name = stringValue(body.get("name"), "线索名称不能为空");
         String source = stringValue(body.get("source"), "线索来源不能为空");
-        String phone = optionalString(body.get("phone"));
-        String email = optionalString(body.get("email"));
+        String phone = normalizeLeadPhone(body.get("phone"));
+        String email = normalizeLeadEmail(body.get("email"));
         ensureLeadCapacity(tenantId, 1);
         Lead lead = new Lead(null, tenantId, name, source, actorUserId);
         lead.updateContactInfo(phone, email);
@@ -776,8 +781,8 @@ public class SaasConsoleQueryService {
     public Map<String, Object> updateTenantLead(Long tenantId, Long actorUserId, Long leadId, Map<String, Object> body) {
         String name = stringValue(body.get("name"), "线索名称不能为空");
         String source = stringValue(body.get("source"), "线索来源不能为空");
-        String phone = optionalString(body.get("phone"));
-        String email = optionalString(body.get("email"));
+        String phone = normalizeLeadPhone(body.get("phone"));
+        String email = normalizeLeadEmail(body.get("email"));
         LeadMapper leadMapper = requireLeadMapper();
         Lead lead = loadTenantLeadForUpdate(leadMapper, tenantId, leadId);
         lead.updateBasicInfo(name, source);
@@ -786,6 +791,33 @@ public class SaasConsoleQueryService {
         writeTenantAuditLog(tenantId, actorUserId, "lead.updated",
                 "线索 " + leadId + " 更新为名称=" + name + "，来源=" + source);
         return leadRow(lead);
+    }
+
+    /**
+     * 查询当前租户 CRM 设置，缺少配置表或配置行时返回兼容默认值，避免影响已有企业使用。
+     */
+    public Map<String, Object> tenantCrmSettings(Long tenantId) {
+        return tenantCrmSettingRow(loadTenantCrmSetting(tenantId));
+    }
+
+    /**
+     * 更新当前租户 CRM 设置，租户编号来自登录态，阈值和目标金额统一由服务端校验。
+     */
+    public Map<String, Object> updateTenantCrmSettings(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        TenantCrmSettingMapper mapper = requireTenantCrmSettingMapper();
+        TenantCrmSetting setting = mapper.selectOne(tenantScope(tenantId).tenantCrmSettingQuery());
+        int staleCustomerDays = normalizeStaleCustomerDays(body.get("staleCustomerDays"));
+        Long monthlySalesGoalCent = normalizeMonthlySalesGoalCent(body.get("monthlySalesGoalCent"));
+        if (setting == null) {
+            setting = new TenantCrmSetting(null, tenantId, staleCustomerDays, monthlySalesGoalCent, actorUserId);
+            mapper.insert(setting);
+        } else {
+            setting.updateSettings(staleCustomerDays, monthlySalesGoalCent, actorUserId);
+            mapper.updateById(setting);
+        }
+        writeTenantAuditLog(tenantId, actorUserId, "crm_setting.updated",
+                "更新CRM设置，长期未跟进阈值=" + staleCustomerDays + "天，月销售目标=" + monthlySalesGoalCent);
+        return tenantCrmSettingRow(setting);
     }
 
     /**
@@ -1327,10 +1359,11 @@ public class SaasConsoleQueryService {
      */
     public Map<String, Object> exportTenantCustomerContacts(Long tenantId, Long actorUserId,
                                                             Long customerId, String roleCode) {
+        CustomerMapper customerMapper = requireCustomerMapper();
+        // 联系人导出先确认客户归属与负责人范围，避免套餐错误遮蔽跨负责人读取拦截结果。
+        loadTenantCustomerForRead(customerMapper, tenantId, customerId, actorUserId, roleCode);
         ensureExportFeatureEnabled(tenantId);
         consumeMonthlyExportQuota(tenantId);
-        CustomerMapper customerMapper = requireCustomerMapper();
-        loadTenantCustomerForRead(customerMapper, tenantId, customerId, actorUserId, roleCode);
         List<Contact> contacts = requireContactMapper().selectList(tenantScope(tenantId)
                 .contactQuery(customerId)
                 .orderByDesc("is_primary")
@@ -1458,14 +1491,17 @@ public class SaasConsoleQueryService {
     public Map<String, Object> createTenantCustomer(Long tenantId, Long actorUserId, Map<String, Object> body) {
         String name = stringValue(body.get("name"), "客户名称不能为空");
         String contactName = optionalString(body.get("contactName"));
+        String priority = normalizeCustomerPriority(body.get("priority"));
         Long ownerUserId = optionalLongValue(body.get("ownerUserId"), actorUserId);
         ensureCustomerCapacity(tenantId);
         ensureAssignableTenantMember(tenantId, ownerUserId);
         CustomerMapper customerMapper = requireCustomerMapper();
         Customer customer = new Customer(null, tenantId, name, ownerUserId, null, contactName);
+        customer.updatePriority(priority);
         customerMapper.insert(customer);
         writeTenantAuditLog(tenantId, actorUserId, "customer.created",
-                "新增客户 " + customer.getId() + "，名称=" + name + "，联系人=" + contactName + "，负责人=" + ownerUserId);
+                "新增客户 " + customer.getId() + "，名称=" + name + "，联系人=" + contactName
+                        + "，负责人=" + ownerUserId + "，优先级=" + priority);
         return customerRow(customer);
     }
 
@@ -1475,17 +1511,20 @@ public class SaasConsoleQueryService {
     public Map<String, Object> updateTenantCustomer(Long tenantId, Long actorUserId, Long customerId, Map<String, Object> body) {
         String name = stringValue(body.get("name"), "客户名称不能为空");
         String contactName = optionalString(body.get("contactName"));
+        String priority = normalizeCustomerPriority(body.get("priority"));
         Long ownerUserId = longValue(body.get("ownerUserId"), "负责人不能为空");
         CustomerMapper customerMapper = requireCustomerMapper();
         Customer customer = loadTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
         ensureAssignableTenantMember(tenantId, ownerUserId);
         Long previousOwnerUserId = customer.getOwnerUserId();
         customer.updateBasicInfo(name, contactName);
+        customer.updatePriority(priority);
         customer.assignOwner(ownerUserId);
         customerMapper.updateById(customer);
         recordCustomerOwnerHistoryIfChanged(tenantId, actorUserId, customerId, previousOwnerUserId, ownerUserId);
         writeTenantAuditLog(tenantId, actorUserId, "customer.updated",
-                "客户 " + customerId + " 更新为名称=" + name + "，联系人=" + contactName + "，负责人=" + ownerUserId);
+                "客户 " + customerId + " 更新为名称=" + name + "，联系人=" + contactName
+                        + "，负责人=" + ownerUserId + "，优先级=" + priority);
         return customerRow(customer);
     }
 
@@ -1699,11 +1738,12 @@ public class SaasConsoleQueryService {
         Long ownerScope = effectiveCrmOwnerScope(actorUserId, roleCode, null);
         List<Customer> customers = filterCurrentOwnerCustomers(
                 customerMapper.selectList(tenantCustomerQuery(tenantId, null, ownerScope)), tenantId, ownerScope);
+        int staleCustomerThresholdDays = staleCustomerThresholdDays(tenantId);
         int createdCount = 0;
         int skippedCount = 0;
         List<Long> createdCustomerIds = new ArrayList<>();
         for (Customer customer : customers) {
-            Map<String, Object> activity = customerActivitySummary(customer);
+            Map<String, Object> activity = customerActivitySummary(customer, staleCustomerThresholdDays);
             if (!"stale".equals(activity.get("activityStatus"))) {
                 continue;
             }
@@ -1725,6 +1765,7 @@ public class SaasConsoleQueryService {
                     "为长期未跟进客户生成跟进任务 " + createdCount + " 条");
         }
         return row("createdCount", createdCount, "skippedCount", skippedCount,
+                "staleCustomerThresholdDays", staleCustomerThresholdDays,
                 "createdCustomerIds", createdCustomerIds);
     }
 
@@ -1817,7 +1858,8 @@ public class SaasConsoleQueryService {
         Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, null);
         List<Opportunity> opportunities = mapper.selectList(tenantOpportunityQuery(tenantId, null, null, ownerScope,
                 null, null, null, null));
-        List<Map<String, Object>> staleCustomers = workbenchStaleCustomerRows(tenantId, ownerScope);
+        int staleCustomerThresholdDays = staleCustomerThresholdDays(tenantId);
+        List<Map<String, Object>> staleCustomers = workbenchStaleCustomerRows(tenantId, ownerScope, staleCustomerThresholdDays);
         List<Map<String, Object>> salesTrend = workbenchSalesTrendRows(tenantId, ownerScope);
         List<Map<String, Object>> stageRows = opportunityStageRows(opportunities);
         List<Map<String, Object>> followRows = workbenchFollowRows(tenantId, currentUserId, roleCode, opportunities);
@@ -1828,8 +1870,12 @@ public class SaasConsoleQueryService {
                 "stageStats", stageRows,
                 "todayFollows", followRows,
                 "staleCustomerCount", staleCustomers.size(),
+                "staleCustomerThresholdDays", staleCustomerThresholdDays,
                 "staleCustomers", staleCustomers,
                 "salesTrend", salesTrend,
+                "salesGoal", workbenchSalesGoalSummary(tenantId, opportunities, ownerScope),
+                "crmRiskSummary", workbenchCrmRiskSummary(tenantId, ownerScope, opportunities,
+                        staleCustomers, staleCustomerThresholdDays),
                 "expectedRevenue", workbenchExpectedRevenueSummary(opportunities, tenantId, ownerScope),
                 "openAmountCent", sumOpenOpportunityAmount(opportunities),
                 "openCount", countOpenOpportunities(opportunities)
@@ -2102,12 +2148,11 @@ public class SaasConsoleQueryService {
     private List<Map<String, Object>> duplicateLeadGroupsByContact(List<Lead> leads, String duplicateType) {
         Map<String, List<Lead>> contactToLeads = new LinkedHashMap<>();
         for (Lead lead : leads) {
-            String contact = "email".equals(duplicateType) ? optionalString(lead.getEmail()) : optionalString(lead.getPhone());
+            String contact = duplicateLeadValue(lead, duplicateType);
             if (contact == null) {
                 continue;
             }
-            String duplicateKey = "email".equals(duplicateType) ? contact.toLowerCase() : contact;
-            contactToLeads.computeIfAbsent(duplicateKey, key -> new ArrayList<>()).add(lead);
+            contactToLeads.computeIfAbsent(contact, key -> new ArrayList<>()).add(lead);
         }
         List<Map<String, Object>> groups = new ArrayList<>();
         contactToLeads.entrySet().stream()
@@ -2148,13 +2193,22 @@ public class SaasConsoleQueryService {
     }
 
     /**
-     * 构造线索导入清洗摘要，在正式写入前对比当前租户已有线索和本批线索，提示可能需要人工去重的名称。
+     * 构造线索导入清洗摘要，在正式写入前对比当前租户已有线索和本批线索，提示名称和联系方式冲突。
      */
     private Map<String, Object> leadImportSummary(List<Lead> importedLeads, List<Lead> existingLeads, int skippedCount) {
-        List<Map<String, Object>> duplicateGroups = leadImportDuplicateGroupsByName(importedLeads, existingLeads);
+        List<Map<String, Object>> nameGroups = leadImportDuplicateGroupsByType(importedLeads, existingLeads, "name");
+        List<Map<String, Object>> phoneGroups = leadImportDuplicateGroupsByType(importedLeads, existingLeads, "phone");
+        List<Map<String, Object>> emailGroups = leadImportDuplicateGroupsByType(importedLeads, existingLeads, "email");
+        List<Map<String, Object>> duplicateGroups = new ArrayList<>();
+        duplicateGroups.addAll(nameGroups);
+        duplicateGroups.addAll(phoneGroups);
+        duplicateGroups.addAll(emailGroups);
         return row(
                 "createdCount", importedLeads.size(),
-                "duplicateNameCount", duplicateGroups.size(),
+                "duplicateNameCount", nameGroups.size(),
+                "duplicatePhoneCount", phoneGroups.size(),
+                "duplicateEmailCount", emailGroups.size(),
+                "contactDuplicateCount", phoneGroups.size() + emailGroups.size(),
                 "skippedCount", skippedCount,
                 "errorCount", 0,
                 "duplicateGroups", duplicateGroups
@@ -2162,18 +2216,29 @@ public class SaasConsoleQueryService {
     }
 
     /**
-     * 按线索名称汇总导入重复风险，分别标出历史存量和本批导入数量，便于前端展示重复来源。
+     * 按线索名称汇总导入重复风险，保持旧调用路径兼容名称维度摘要。
      */
     private List<Map<String, Object>> leadImportDuplicateGroupsByName(List<Lead> importedLeads, List<Lead> existingLeads) {
-        Map<String, Integer> existingCounts = leadNameCounts(existingLeads);
-        Map<String, Integer> importedCounts = leadNameCounts(importedLeads);
+        return leadImportDuplicateGroupsByType(importedLeads, existingLeads, "name");
+    }
+
+    /**
+     * 按指定维度汇总导入重复风险，分别标出历史存量和本批导入数量，便于前端展示冲突来源。
+     */
+    private List<Map<String, Object>> leadImportDuplicateGroupsByType(List<Lead> importedLeads,
+                                                                      List<Lead> existingLeads,
+                                                                      String duplicateType) {
+        Map<String, Integer> existingCounts = leadValueCounts(existingLeads, duplicateType);
+        Map<String, Integer> importedCounts = leadValueCounts(importedLeads, duplicateType);
         Map<String, Map<String, Object>> groupsByName = new LinkedHashMap<>();
         for (Map.Entry<String, Integer> entry : existingCounts.entrySet()) {
-            appendLeadImportDuplicateGroup(groupsByName, entry.getKey(), entry.getValue(), importedCounts.get(entry.getKey()));
+            appendLeadImportDuplicateGroup(groupsByName, duplicateType, entry.getKey(),
+                    entry.getValue(), importedCounts.get(entry.getKey()));
         }
         for (Map.Entry<String, Integer> entry : importedCounts.entrySet()) {
             if (!groupsByName.containsKey(entry.getKey())) {
-                appendLeadImportDuplicateGroup(groupsByName, entry.getKey(), existingCounts.get(entry.getKey()), entry.getValue());
+                appendLeadImportDuplicateGroup(groupsByName, duplicateType, entry.getKey(),
+                        existingCounts.get(entry.getKey()), entry.getValue());
             }
         }
         List<Map<String, Object>> groups = new ArrayList<>(groupsByName.values());
@@ -2187,16 +2252,23 @@ public class SaasConsoleQueryService {
      * 统计标准化后的线索名称数量，忽略空名称以避免把脏数据误报为重复候选。
      */
     private Map<String, Integer> leadNameCounts(List<Lead> leads) {
+        return leadValueCounts(leads, "name");
+    }
+
+    /**
+     * 统计指定重复维度的标准化值数量，手机号和邮箱使用与落库一致的清洗口径。
+     */
+    private Map<String, Integer> leadValueCounts(List<Lead> leads, String duplicateType) {
         Map<String, Integer> counts = new LinkedHashMap<>();
         if (leads == null) {
             return counts;
         }
         for (Lead lead : leads) {
-            String name = optionalString(lead.getName());
-            if (name == null) {
+            String value = duplicateLeadValue(lead, duplicateType);
+            if (value == null) {
                 continue;
             }
-            counts.put(name, counts.getOrDefault(name, 0) + 1);
+            counts.put(value, counts.getOrDefault(value, 0) + 1);
         }
         return counts;
     }
@@ -2204,7 +2276,7 @@ public class SaasConsoleQueryService {
     /**
      * 只保留总数大于 1 的名称分组，避免正常导入行被前端误判为重复提醒。
      */
-    private void appendLeadImportDuplicateGroup(Map<String, Map<String, Object>> groupsByName, String name,
+    private void appendLeadImportDuplicateGroup(Map<String, Map<String, Object>> groupsByName, String duplicateType, String name,
                                                 Integer existingCount, Integer importedCount) {
         int safeExistingCount = existingCount == null ? 0 : existingCount;
         int safeImportedCount = importedCount == null ? 0 : importedCount;
@@ -2214,7 +2286,7 @@ public class SaasConsoleQueryService {
         }
         groupsByName.put(name, row(
                 "duplicateKey", name,
-                "duplicateType", "name",
+                "duplicateType", duplicateType,
                 "count", count,
                 "existingCount", safeExistingCount,
                 "importedCount", safeImportedCount
@@ -2244,8 +2316,15 @@ public class SaasConsoleQueryService {
      * 将客户实体转换为租户 CRM 列表字段，保留来源线索用于追溯销售转化链路。
      */
     private Map<String, Object> customerRow(Customer customer) {
+        return customerRow(customer, staleCustomerThresholdDays(customer.getTenantId()));
+    }
+
+    /**
+     * 将客户实体转换为租户 CRM 列表字段，使用传入阈值避免工作台批量读取时重复查询设置表。
+     */
+    private Map<String, Object> customerRow(Customer customer, int staleCustomerThresholdDays) {
         UserAccount ownerAccount = loadUserAccount(customer.getOwnerUserId());
-        Map<String, Object> activity = customerActivitySummary(customer);
+        Map<String, Object> activity = customerActivitySummary(customer, staleCustomerThresholdDays);
         return row(
                 "id", customer.getId(),
                 "tenantId", customer.getTenantId(),
@@ -2254,6 +2333,8 @@ public class SaasConsoleQueryService {
                 "owner", ownerAccount == null ? "用户-" + customer.getOwnerUserId() : ownerAccount.getName(),
                 "sourceLeadId", customer.getSourceLeadId(),
                 "contactName", customer.getContactName(),
+                "priority", customerPriority(customer),
+                "priorityName", customerPriorityName(customerPriority(customer)),
                 "createdAt", customer.getCreatedAt(),
                 "lastFollowAt", activity.get("lastFollowAt"),
                 "unfollowedDays", activity.get("unfollowedDays"),
@@ -2266,10 +2347,17 @@ public class SaasConsoleQueryService {
      * 汇总客户最近跟进状态，先复用已完成的客户来源跟进任务作为过程数据，后续可替换为独立客户跟进表。
      */
     private Map<String, Object> customerActivitySummary(Customer customer) {
+        return customerActivitySummary(customer, staleCustomerThresholdDays(customer.getTenantId()));
+    }
+
+    /**
+     * 汇总客户最近跟进状态，长期未跟进阈值由租户设置决定，避免所有企业固定 30 天口径。
+     */
+    private Map<String, Object> customerActivitySummary(Customer customer, int staleCustomerThresholdDays) {
         LocalDateTime lastFollowAt = latestCompletedCustomerFollowAt(customer);
         LocalDateTime baseline = lastFollowAt == null ? customer.getCreatedAt() : lastFollowAt;
         Long unfollowedDays = baseline == null ? null : ChronoUnit.DAYS.between(baseline.toLocalDate(), LocalDate.now());
-        String status = customerActivityStatus(lastFollowAt, unfollowedDays);
+        String status = customerActivityStatus(lastFollowAt, unfollowedDays, staleCustomerThresholdDays);
         return row(
                 "lastFollowAt", lastFollowAt,
                 "unfollowedDays", unfollowedDays,
@@ -2318,13 +2406,20 @@ public class SaasConsoleQueryService {
     }
 
     /**
-     * 按最近跟进天数归类客户活跃度，30 天以上视为长期未跟进，无跟进记录单独暴露录入缺口。
+     * 按最近跟进天数归类客户活跃度，阈值来自租户设置，无跟进记录单独暴露录入缺口。
      */
     private String customerActivityStatus(LocalDateTime lastFollowAt, Long unfollowedDays) {
+        return customerActivityStatus(lastFollowAt, unfollowedDays, DEFAULT_STALE_CUSTOMER_DAYS);
+    }
+
+    /**
+     * 按指定阈值判断长期未跟进，缺省仍保持 30 天以兼容历史客户列表。
+     */
+    private String customerActivityStatus(LocalDateTime lastFollowAt, Long unfollowedDays, int staleCustomerThresholdDays) {
         if (lastFollowAt == null) {
             return "none";
         }
-        if (unfollowedDays != null && unfollowedDays >= 30) {
+        if (unfollowedDays != null && unfollowedDays >= staleCustomerThresholdDays) {
             return "stale";
         }
         return "recent";
@@ -2347,6 +2442,14 @@ public class SaasConsoleQueryService {
      * 构造销售工作台长期未跟进客户提醒，按当前角色可见负责人范围过滤，避免普通销售看到他人客户。
      */
     private List<Map<String, Object>> workbenchStaleCustomerRows(Long tenantId, Long ownerScope) {
+        return workbenchStaleCustomerRows(tenantId, ownerScope, staleCustomerThresholdDays(tenantId));
+    }
+
+    /**
+     * 构造销售工作台长期未跟进客户提醒，阈值来自当前租户配置并按可见负责人范围过滤。
+     */
+    private List<Map<String, Object>> workbenchStaleCustomerRows(Long tenantId, Long ownerScope,
+                                                                 int staleCustomerThresholdDays) {
         CustomerMapper mapper = customerMapperProvider.getIfAvailable();
         if (mapper == null) {
             return new ArrayList<>();
@@ -2355,7 +2458,7 @@ public class SaasConsoleQueryService {
                 mapper.selectList(tenantCustomerQuery(tenantId, null, ownerScope)), tenantId, ownerScope);
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Customer customer : customers) {
-            Map<String, Object> row = customerRow(customer);
+            Map<String, Object> row = customerRow(customer, staleCustomerThresholdDays);
             if ("stale".equals(row.get("activityStatus"))) {
                 rows.add(row);
             }
@@ -2440,6 +2543,117 @@ public class SaasConsoleQueryService {
                 "weightedExpectedAmountCent", weightedExpectedAmountCent,
                 "overdueExpectedAmountCent", overdueExpectedAmountCent,
                 "overdueExpectedCount", overdueExpectedCount
+        );
+    }
+
+    /**
+     * 汇总销售目标达成率，目标来自租户设置，赢单金额仍按当前登录用户可见负责人范围计算。
+     */
+    private Map<String, Object> workbenchSalesGoalSummary(Long tenantId, List<Opportunity> opportunities, Long ownerScope) {
+        Long monthlyGoalAmountCent = monthlySalesGoalCent(tenantId);
+        long monthWonAmountCent = sumMonthWonOpportunityAmount(opportunities, tenantId, ownerScope);
+        return row(
+                "monthlyGoalAmountCent", monthlyGoalAmountCent,
+                "monthWonAmountCent", monthWonAmountCent,
+                "attainmentRate", monthlyGoalAmountCent == null || monthlyGoalAmountCent <= 0
+                        ? 0 : percent(monthWonAmountCent, monthlyGoalAmountCent)
+        );
+    }
+
+    /**
+     * 汇总试用运营视角的 CRM 风险，帮助企业快速看到沉默客户、资料缺口和逾期预计成交。
+     */
+    private Map<String, Object> workbenchCrmRiskSummary(Long tenantId, Long ownerScope, List<Opportunity> opportunities,
+                                                        List<Map<String, Object>> staleCustomers,
+                                                        int staleCustomerThresholdDays) {
+        int noContactCustomerCount = countNoContactCustomers(tenantId, ownerScope);
+        Map<String, Object> expectedRevenue = workbenchExpectedRevenueSummary(opportunities, tenantId, ownerScope);
+        int overdueExpectedCount = (Integer) expectedRevenue.get("overdueExpectedCount");
+        int staleCount = staleCustomers.size();
+        String riskLevel = staleCount + noContactCustomerCount + overdueExpectedCount >= 3 ? "high"
+                : staleCount + noContactCustomerCount + overdueExpectedCount > 0 ? "medium" : "low";
+        return row(
+                "riskLevel", riskLevel,
+                "staleCustomerCount", staleCount,
+                "staleCustomerThresholdDays", staleCustomerThresholdDays,
+                "noContactCustomerCount", noContactCustomerCount,
+                "overdueExpectedOpportunityCount", overdueExpectedCount,
+                "overdueExpectedAmountCent", expectedRevenue.get("overdueExpectedAmountCent")
+        );
+    }
+
+    /**
+     * 统计缺少联系人姓名的客户，作为小团队试用时最容易阻断跟进的资料风险。
+     */
+    private int countNoContactCustomers(Long tenantId, Long ownerScope) {
+        CustomerMapper mapper = customerMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            return 0;
+        }
+        int count = 0;
+        List<Customer> customers = filterCurrentOwnerCustomers(
+                mapper.selectList(tenantCustomerQuery(tenantId, null, ownerScope)), tenantId, ownerScope);
+        for (Customer customer : customers) {
+            if (optionalString(customer.getContactName()) == null) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * 读取长期未跟进客户阈值，设置缺失或 Mapper 不可用时保持 30 天默认口径。
+     */
+    private int staleCustomerThresholdDays(Long tenantId) {
+        TenantCrmSetting setting = loadTenantCrmSetting(tenantId);
+        Integer staleCustomerDays = setting.getStaleCustomerDays();
+        return staleCustomerDays == null ? DEFAULT_STALE_CUSTOMER_DAYS : staleCustomerDays;
+    }
+
+    /**
+     * 读取月度销售目标金额，设置缺失时返回 0，表示暂未启用目标达成率。
+     */
+    private Long monthlySalesGoalCent(Long tenantId) {
+        TenantCrmSetting setting = loadTenantCrmSetting(tenantId);
+        return setting.getMonthlySalesGoalCent() == null ? 0L : setting.getMonthlySalesGoalCent();
+    }
+
+    /**
+     * 读取租户 CRM 设置，数据库不可用时返回内存默认对象，避免工作台因配置表缺失中断。
+     */
+    private TenantCrmSetting loadTenantCrmSetting(Long tenantId) {
+        TenantCrmSettingMapper mapper = tenantCrmSettingMapper;
+        if (mapper == null) {
+            return defaultTenantCrmSetting(tenantId);
+        }
+        try {
+            TenantCrmSetting setting = mapper.selectOne(tenantScope(tenantId).tenantCrmSettingQuery());
+            return setting == null ? defaultTenantCrmSetting(tenantId) : setting;
+        } catch (RuntimeException ex) {
+            // CRM 设置不能阻断销售工作台主流程，异常时保留默认阈值并记录脱敏错误类型。
+            log.warn("租户CRM设置读取失败，已回落默认配置: tenantId={}, errorType={}",
+                    tenantId, ex.getClass().getSimpleName());
+            return defaultTenantCrmSetting(tenantId);
+        }
+    }
+
+    /**
+     * 构造租户 CRM 设置默认值，长期未跟进阈值保持历史 30 天，销售目标默认为未配置。
+     */
+    private TenantCrmSetting defaultTenantCrmSetting(Long tenantId) {
+        return new TenantCrmSetting(null, tenantId, DEFAULT_STALE_CUSTOMER_DAYS, 0L, null);
+    }
+
+    /**
+     * 将 CRM 设置转换为接口字段，前端只展示规则值和更新时间，不暴露内部 SQL 或环境信息。
+     */
+    private Map<String, Object> tenantCrmSettingRow(TenantCrmSetting setting) {
+        return row(
+                "tenantId", setting.getTenantId(),
+                "staleCustomerDays", setting.getStaleCustomerDays(),
+                "monthlySalesGoalCent", setting.getMonthlySalesGoalCent(),
+                "updatedBy", setting.getUpdatedBy(),
+                "updatedAt", setting.getUpdatedAt()
         );
     }
 
@@ -2933,8 +3147,8 @@ public class SaasConsoleQueryService {
             }
             String name = requiredCsvColumn(columns, headerIndexes.get("name"), lineNumber, "线索名称不能为空");
             String source = requiredCsvColumn(columns, headerIndexes.get("source"), lineNumber, "线索来源不能为空");
-            String phone = optionalCsvColumn(columns, headerIndexes.get("phone"));
-            String email = optionalCsvColumn(columns, headerIndexes.get("email"));
+            String phone = normalizeLeadPhone(optionalCsvColumn(columns, headerIndexes.get("phone")));
+            String email = normalizeLeadEmail(optionalCsvColumn(columns, headerIndexes.get("email")));
             Lead lead = new Lead(null, tenantId, name, source, actorUserId);
             lead.updateContactInfo(phone, email);
             leads.add(lead);
@@ -3489,6 +3703,16 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 获取租户 CRM 设置 Mapper，提醒规则和销售目标必须真实落库后才能被工作台复用。
+     */
+    private TenantCrmSettingMapper requireTenantCrmSettingMapper() {
+        if (tenantCrmSettingMapper == null) {
+            throw new IllegalStateException("CRM设置组件不可用");
+        }
+        return tenantCrmSettingMapper;
+    }
+
+    /**
      * 获取客户负责人历史 Mapper，客户负责人变更必须结构化留痕以支撑客户时间线。
      */
     private CustomerOwnerHistoryMapper requireCustomerOwnerHistoryMapper() {
@@ -3573,11 +3797,10 @@ public class SaasConsoleQueryService {
      */
     private String duplicateLeadValue(Lead lead, String duplicateType) {
         if ("phone".equals(duplicateType)) {
-            return optionalString(lead.getPhone());
+            return normalizeLeadPhoneForCompare(lead.getPhone());
         }
         if ("email".equals(duplicateType)) {
-            String email = optionalString(lead.getEmail());
-            return email == null ? null : email.toLowerCase();
+            return normalizeLeadEmailForCompare(lead.getEmail());
         }
         return optionalString(lead.getName());
     }
@@ -4170,6 +4393,16 @@ public class SaasConsoleQueryService {
         } catch (NumberFormatException ex) {
             throw new IllegalArgumentException(message);
         }
+    }
+
+    /**
+     * 读取可选整数参数，未传值时使用服务端默认值，避免旧前端必须立即补齐新配置字段。
+     */
+    private Integer optionalIntValue(Object value, Integer defaultValue) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return defaultValue;
+        }
+        return intValue(value, "数字格式无效");
     }
 
     /**
@@ -7912,6 +8145,16 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 计算金额类百分比，使用 long 口径避免销售目标金额超过 int 范围时被截断。
+     */
+    private int percent(long numerator, long denominator) {
+        if (denominator <= 0) {
+            return 0;
+        }
+        return Math.round(numerator * 100.0f / denominator);
+    }
+
+    /**
      * 按线索来源聚合转化率，空来源统一归为未标注。
      */
     private List<Map<String, Object>> leadSourceConversionRows(List<Lead> leads) {
@@ -7963,6 +8206,111 @@ public class SaasConsoleQueryService {
             ));
         }
         return rows;
+    }
+
+    /**
+     * 规范化线索手机号，去掉常见分隔符后只接受 6 到 20 位数字或前导加号，避免重复检测口径漂移。
+     */
+    private String normalizeLeadPhone(Object value) {
+        String phone = normalizeLeadPhoneForCompare(value);
+        if (phone == null) {
+            return null;
+        }
+        if (!phone.matches("^\\+?\\d{6,20}$")) {
+            throw new IllegalArgumentException("线索电话格式不正确");
+        }
+        return phone;
+    }
+
+    /**
+     * 按重复比较口径清洗手机号，历史脏数据只做分隔符归一，不在读取路径抛出异常。
+     */
+    private String normalizeLeadPhoneForCompare(Object value) {
+        String phone = optionalString(value);
+        if (phone == null) {
+            return null;
+        }
+        String normalized = phone.replaceAll("[\\s\\-()]", "");
+        return normalized.isEmpty() ? null : normalized;
+    }
+
+    /**
+     * 规范化线索邮箱，统一小写并做基础格式校验，避免同一邮箱因大小写被拆成多条线索。
+     */
+    private String normalizeLeadEmail(Object value) {
+        String email = normalizeLeadEmailForCompare(value);
+        if (email == null) {
+            return null;
+        }
+        if (!email.matches("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")) {
+            throw new IllegalArgumentException("线索邮箱格式不正确");
+        }
+        return email;
+    }
+
+    /**
+     * 按重复比较口径清洗邮箱，读取历史数据时只做小写归一，避免脏数据影响整个列表。
+     */
+    private String normalizeLeadEmailForCompare(Object value) {
+        String email = optionalString(value);
+        return email == null ? null : email.toLowerCase();
+    }
+
+    /**
+     * 规范化客户优先级，空值默认普通，避免旧前端未传字段导致客户创建失败。
+     */
+    private String normalizeCustomerPriority(Object value) {
+        String priority = optionalString(value);
+        if (priority == null) {
+            return "normal";
+        }
+        if ("normal".equals(priority) || "high".equals(priority) || "vip".equals(priority)) {
+            return priority;
+        }
+        throw new IllegalArgumentException("客户优先级只能是 normal、high 或 vip");
+    }
+
+    /**
+     * 返回客户当前优先级，历史数据为空时按普通客户处理。
+     */
+    private String customerPriority(Customer customer) {
+        String priority = optionalString(customer.getPriority());
+        return priority == null ? "normal" : priority;
+    }
+
+    /**
+     * 将客户优先级转换为中文展示名，列表和详情复用同一口径。
+     */
+    private String customerPriorityName(String priority) {
+        if ("vip".equals(priority)) {
+            return "重点客户";
+        }
+        if ("high".equals(priority)) {
+            return "高优先级";
+        }
+        return "普通客户";
+    }
+
+    /**
+     * 规范化长期未跟进阈值，限制在 7 到 180 天，防止过小或过大配置让提醒失真。
+     */
+    private int normalizeStaleCustomerDays(Object value) {
+        Integer days = optionalIntValue(value, DEFAULT_STALE_CUSTOMER_DAYS);
+        if (days < 7 || days > 180) {
+            throw new IllegalArgumentException("长期未跟进阈值必须在 7 到 180 天之间");
+        }
+        return days;
+    }
+
+    /**
+     * 规范化月度销售目标金额，0 表示暂不启用目标达成率。
+     */
+    private Long normalizeMonthlySalesGoalCent(Object value) {
+        Long amount = optionalLongValue(value, 0L);
+        if (amount < 0) {
+            throw new IllegalArgumentException("月度销售目标不能小于 0");
+        }
+        return amount;
     }
 
     /**
