@@ -14,6 +14,7 @@ import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
+import com.aicode.saas.module.crm.mapper.CustomerNoteMapper;
 import com.aicode.saas.module.crm.mapper.CustomerOwnerHistoryMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadAssignmentHistoryMapper;
@@ -22,6 +23,7 @@ import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Contact;
+import com.aicode.saas.module.crm.model.CustomerNote;
 import com.aicode.saas.module.crm.model.CustomerOwnerHistory;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
@@ -92,6 +94,8 @@ public class SaasConsoleQueryService {
     private LeadAssignmentHistoryMapper leadAssignmentHistoryMapper;
     @Autowired(required = false)
     private CustomerOwnerHistoryMapper customerOwnerHistoryMapper;
+    @Autowired(required = false)
+    private CustomerNoteMapper customerNoteMapper;
     @Autowired(required = false)
     private LoginLogMapper loginLogMapper;
     @Autowired(required = false)
@@ -1191,6 +1195,7 @@ public class SaasConsoleQueryService {
         addOpportunityTimelineEvents(events, tenantId, customerId);
         addCustomerFollowTaskTimelineEvents(events, tenantId, customerId);
         addCustomerOwnerTimelineEvents(events, tenantId, customerId);
+        addCustomerNoteTimelineEvents(events, tenantId, customerId);
         events.sort(Comparator.comparing(this::timelineOccurredAtForSort).reversed());
         return events;
     }
@@ -1390,6 +1395,22 @@ public class SaasConsoleQueryService {
         writeTenantAuditLog(tenantId, actorUserId, "customer.updated",
                 "客户 " + customerId + " 更新为名称=" + name + "，联系人=" + contactName + "，负责人=" + ownerUserId);
         return customerRow(customer);
+    }
+
+    /**
+     * 新增客户内部备注，先复用客户读取权限守卫，确保只有 owner/admin 或客户负责人能沉淀协作内容。
+     */
+    public Map<String, Object> createTenantCustomerNote(Long tenantId, Long actorUserId,
+                                                        String roleCode, Long customerId,
+                                                        Map<String, Object> body) {
+        CustomerMapper customerMapper = requireCustomerMapper();
+        loadTenantCustomerForRead(customerMapper, tenantId, customerId, actorUserId, roleCode);
+        String content = stringValue(body.get("content"), "备注内容不能为空");
+        CustomerNote note = new CustomerNote(null, tenantId, customerId, actorUserId, content);
+        requireCustomerNoteMapper().insert(note);
+        writeTenantAuditLog(tenantId, actorUserId, "customer.note_created",
+                "客户 " + customerId + " 新增内部备注");
+        return customerNoteRow(note);
     }
 
     /**
@@ -2020,6 +2041,20 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 将客户内部备注转换为接口字段，只返回协作内容和操作者编号，不暴露任何账号凭证信息。
+     */
+    private Map<String, Object> customerNoteRow(CustomerNote note) {
+        return row(
+                "id", note.getId(),
+                "tenantId", note.getTenantId(),
+                "customerId", note.getCustomerId(),
+                "actorUserId", note.getActorUserId(),
+                "content", note.getContent(),
+                "createdAt", note.getCreatedAt()
+        );
+    }
+
+    /**
      * 记录客户创建事件，作为时间线最基础的客户资产沉淀节点。
      */
     private void addCustomerCreatedTimelineEvent(List<Map<String, Object>> events, Customer customer) {
@@ -2149,6 +2184,32 @@ public class SaasConsoleQueryService {
         return history != null
                 && tenantId.equals(history.getTenantId())
                 && customerId.equals(history.getCustomerId());
+    }
+
+    /**
+     * 记录客户内部备注事件，备注只从当前租户和当前客户编号范围读取。
+     */
+    private void addCustomerNoteTimelineEvents(List<Map<String, Object>> events, Long tenantId, Long customerId) {
+        List<CustomerNote> notes = requireCustomerNoteMapper().selectList(tenantScope(tenantId)
+                .customerNoteQuery(customerId)
+                .orderByDesc("created_at"));
+        for (CustomerNote note : notes) {
+            if (!isCurrentCustomerNote(note, tenantId, customerId)) {
+                continue;
+            }
+            events.add(timelineEvent("customer_note", "内部备注",
+                    note.getContent() + "，操作人=用户" + note.getActorUserId(),
+                    note.getCreatedAt(), note.getId(), "customer_note"));
+        }
+    }
+
+    /**
+     * 对客户备注查询结果做租户和客户防御校验，避免异常 Mapper 返回导致协作内容串数。
+     */
+    private boolean isCurrentCustomerNote(CustomerNote note, Long tenantId, Long customerId) {
+        return note != null
+                && tenantId.equals(note.getTenantId())
+                && customerId.equals(note.getCustomerId());
     }
 
     /**
@@ -2807,6 +2868,16 @@ public class SaasConsoleQueryService {
             throw new IllegalStateException("客户负责人历史组件不可用");
         }
         return customerOwnerHistoryMapper;
+    }
+
+    /**
+     * 获取客户内部备注 Mapper，客户协作备注必须真实落库并进入时间线。
+     */
+    private CustomerNoteMapper requireCustomerNoteMapper() {
+        if (customerNoteMapper == null) {
+            throw new IllegalStateException("客户备注组件不可用");
+        }
+        return customerNoteMapper;
     }
 
     /**

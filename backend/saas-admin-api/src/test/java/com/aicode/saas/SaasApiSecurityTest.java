@@ -14,6 +14,8 @@ import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
+import com.aicode.saas.module.crm.mapper.CustomerNoteMapper;
+import com.aicode.saas.module.crm.mapper.CustomerOwnerHistoryMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadAssignmentHistoryMapper;
 import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
@@ -135,6 +137,12 @@ class SaasApiSecurityTest {
 
     @MockBean
     private LeadAssignmentHistoryMapper leadAssignmentHistoryMapper;
+
+    @MockBean
+    private CustomerOwnerHistoryMapper customerOwnerHistoryMapper;
+
+    @MockBean
+    private CustomerNoteMapper customerNoteMapper;
 
     @MockBean
     private TenantMapper tenantMapper;

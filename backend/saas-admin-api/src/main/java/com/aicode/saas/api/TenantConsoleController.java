@@ -431,6 +431,18 @@ public class TenantConsoleController {
     }
 
     /**
+     * 新增客户内部备注，服务层按当前租户、角色和客户负责人范围校验写入权限。
+     */
+    @PostMapping("/crm/customers/{customerId}/notes")
+    public ApiResponse<Map<String, Object>> createCustomerNote(Authentication authentication,
+                                                               @PathVariable Long customerId,
+                                                               @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(queryService.createTenantCustomerNote(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), customerId, body));
+    }
+
+    /**
      * 查询当前租户销售商机列表，商机属于付费 CRM 能力，读取范围仍按当前角色的数据权限控制。
      */
     @GetMapping("/crm/opportunities")

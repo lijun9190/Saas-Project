@@ -205,6 +205,30 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证客户内部备注独立成表，协作内容必须绑定租户、客户和操作人。
+     */
+    @Test
+    void shouldPersistCrmCustomerNoteTable() throws IOException {
+        String noteDefinition = tableDefinition("crm_customer_note", "客户内部备注表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(noteDefinition)
+                .find());
+        assertTrue(Pattern.compile("customer_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'客户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(noteDefinition)
+                .find());
+        assertTrue(Pattern.compile("actor_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'操作人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(noteDefinition)
+                .find());
+        assertTrue(Pattern.compile("content\\s+VARCHAR\\(1000\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'备注内容'", Pattern.CASE_INSENSITIVE)
+                .matcher(noteDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_customer_created\\s+\\(tenant_id,\\s*customer_id,\\s*created_at\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(noteDefinition)
+                .find());
+    }
+
+    /**
      * 验证线索负责人变更历史表具备租户、线索、原负责人、新负责人和操作者字段。
      */
     @Test

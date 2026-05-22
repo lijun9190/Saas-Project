@@ -14,6 +14,7 @@ import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
+import com.aicode.saas.module.crm.mapper.CustomerNoteMapper;
 import com.aicode.saas.module.crm.mapper.CustomerOwnerHistoryMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadAssignmentHistoryMapper;
@@ -22,6 +23,7 @@ import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.CustomerNote;
 import com.aicode.saas.module.crm.model.CustomerOwnerHistory;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
@@ -1342,6 +1344,116 @@ class SaasConsoleQueryServiceTest {
         assertEquals("customer_owner_history", ownerEvent.get("sourceType"));
         assertEquals(1L, timeline.stream()
                 .filter(event -> "customer_owner_changed".equals(event.get("type")))
+                .count());
+    }
+
+    /**
+     * 验证客户负责人可以为本人客户添加内部备注，租户、客户和操作人都由服务端决定。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCreateCustomerNoteForReadableCustomer() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        CustomerNoteMapper noteMapper = mock(CustomerNoteMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "未来客户", 20L, null, "陈总"));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "customerNoteMapper", noteMapper);
+
+        Map<String, Object> result = service.createTenantCustomerNote(88L, 20L, "member", 501L, map(
+                "tenantId", 999L,
+                "customerId", 999L,
+                "actorUserId", 999L,
+                "content", "客户需要法务确认合同条款"
+        ));
+
+        ArgumentCaptor<CustomerNote> noteCaptor = ArgumentCaptor.forClass(CustomerNote.class);
+        verify(noteMapper).insert(noteCaptor.capture());
+        CustomerNote note = noteCaptor.getValue();
+        assertEquals(88L, note.getTenantId());
+        assertEquals(501L, note.getCustomerId());
+        assertEquals(20L, note.getActorUserId());
+        assertEquals("客户需要法务确认合同条款", note.getContent());
+        assertEquals("客户需要法务确认合同条款", result.get("content"));
+    }
+
+    /**
+     * 验证普通销售不能给他人负责客户添加内部备注。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectCustomerNoteForUnauthorizedOwner() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        CustomerNoteMapper noteMapper = mock(CustomerNoteMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "未来客户", 21L, null, "陈总"));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "customerNoteMapper", noteMapper);
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> service.createTenantCustomerNote(88L, 20L, "member", 501L, map("content", "越权备注")));
+
+        assertEquals("无权读取该 CRM 数据", exception.getMessage());
+        verify(noteMapper, never()).insert(any(CustomerNote.class));
+    }
+
+    /**
+     * 验证客户时间线展示当前客户内部备注，并过滤其他客户或其他租户备注。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldIncludeCustomerNotesInCustomerTimeline() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ContactMapper contactMapper = mock(ContactMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        CustomerOwnerHistoryMapper historyMapper = mock(CustomerOwnerHistoryMapper.class);
+        CustomerNoteMapper noteMapper = mock(CustomerNoteMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "未来客户", 20L, null, "陈总"));
+        when(contactMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        when(historyMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        CustomerNote note = new CustomerNote(701L, 88L, 501L, 20L, "客户需要法务确认合同条款");
+        CustomerNote otherCustomerNote = new CustomerNote(702L, 88L, 502L, 20L, "其他客户备注");
+        CustomerNote foreignTenantNote = new CustomerNote(703L, 99L, 501L, 20L, "其他租户备注");
+        when(noteMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(note, otherCustomerNote, foreignTenantNote));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "contactMapper", contactMapper);
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+        ReflectionTestUtils.setField(service, "customerOwnerHistoryMapper", historyMapper);
+        ReflectionTestUtils.setField(service, "customerNoteMapper", noteMapper);
+
+        List<Map<String, Object>> timeline = service.tenantCustomerTimeline(88L, 501L, 20L, "member");
+
+        Map<String, Object> noteEvent = timeline.stream()
+                .filter(event -> "customer_note".equals(event.get("type")))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("客户时间线缺少内部备注事件"));
+        assertEquals("内部备注", noteEvent.get("title"));
+        assertEquals("客户需要法务确认合同条款，操作人=用户20", noteEvent.get("detail"));
+        assertEquals(note.getCreatedAt(), noteEvent.get("occurredAt"));
+        assertEquals(701L, noteEvent.get("sourceId"));
+        assertEquals("customer_note", noteEvent.get("sourceType"));
+        assertEquals(1L, timeline.stream()
+                .filter(event -> "customer_note".equals(event.get("type")))
                 .count());
     }
 
