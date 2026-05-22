@@ -15,6 +15,20 @@
           @clear="searchCustomers"
           @keyup.enter.native="searchCustomers"
         />
+        <el-select
+          v-model="filters.priority"
+          class="search-input"
+          clearable
+          placeholder="客户优先级"
+          @change="searchCustomers"
+        >
+          <el-option
+            v-for="option in customerPriorityOptions"
+            :key="option.value"
+            :label="option.label"
+            :value="option.value"
+          />
+        </el-select>
         <el-button type="primary" icon="el-icon-search" @click="searchCustomers">搜索</el-button>
         <el-button
           v-if="canUseTenantButton('crm.customer.create')"
@@ -274,7 +288,8 @@ export default {
     return {
       customers: [],
       filters: {
-        keyword: ''
+        keyword: '',
+        priority: ''
       },
       pagination: {
         page: 1,
@@ -357,6 +372,7 @@ export default {
         const keyword = this.filters.keyword.trim()
         const response = await fetchTenantCustomersPage({
           keyword: keyword || undefined,
+          priority: this.filters.priority || undefined,
           page: this.pagination.page,
           pageSize: this.pagination.pageSize
         })

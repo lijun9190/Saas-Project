@@ -421,6 +421,43 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证自动化执行日志独立成表，自动生成跟进任务等规则必须可追踪执行结果。
+     */
+    @Test
+    void shouldPersistAutomationExecutionLogTable() throws IOException {
+        String logDefinition = tableDefinition("crm_automation_execution_log", "CRM自动化执行日志表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(logDefinition)
+                .find());
+        assertTrue(Pattern.compile("rule_code\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'规则编码'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(logDefinition)
+                .find());
+        assertTrue(Pattern.compile("status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'执行状态：success成功，failed失败'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(logDefinition)
+                .find());
+        assertTrue(Pattern.compile("created_count\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'创建数量'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(logDefinition)
+                .find());
+        assertTrue(Pattern.compile("skipped_count\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'跳过数量'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(logDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_executed_at\\s+\\(tenant_id,\\s*executed_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(logDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_rule\\s+\\(tenant_id,\\s*rule_code\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(logDefinition)
+                .find());
+    }
+
+    /**
      * 验证线索负责人变更历史表具备租户、线索、原负责人、新负责人和操作者字段。
      */
     @Test

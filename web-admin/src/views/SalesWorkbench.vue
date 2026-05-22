@@ -97,6 +97,20 @@
 
         <el-card shadow="never" class="workbench-card">
           <div slot="header" class="card-head">
+            <strong>预计收入趋势</strong>
+            <span>按未来 7 天预计成交日期汇总推进中商机。</span>
+          </div>
+          <el-table :data="summary.expectedRevenueTrend || []" size="small" empty-text="暂无预计收入趋势">
+            <el-table-column prop="date" label="日期" min-width="120" />
+            <el-table-column label="预计金额" min-width="120">
+              <template slot-scope="{ row }">{{ formatMoney(row.amountCent) }}</template>
+            </el-table-column>
+            <el-table-column prop="count" label="商机数" width="90" />
+          </el-table>
+        </el-card>
+
+        <el-card shadow="never" class="workbench-card">
+          <div slot="header" class="card-head">
             <strong>目标达成</strong>
             <span>按本月赢单金额和月度销售目标计算。</span>
           </div>
@@ -113,7 +127,38 @@
               <span>达成率</span>
               <strong>{{ formatRate((summary.salesGoal || {}).attainmentRate) }}</strong>
             </div>
+            <div>
+              <span>目标缺口</span>
+              <strong>{{ formatMoney((summary.salesGoal || {}).gapAmountCent) }}</strong>
+              <em>{{ goalStatusText((summary.salesGoal || {}).goalStatus) }}</em>
+            </div>
           </div>
+        </el-card>
+
+        <el-card shadow="never" class="workbench-card">
+          <div slot="header" class="card-head">
+            <strong>重点客户摘要</strong>
+            <span>按客户优先级识别应优先推进的客户。</span>
+          </div>
+          <div class="priority-summary">
+            <div>
+              <span>重点客户</span>
+              <strong>{{ (summary.priorityCustomerSummary || {}).vipCount || 0 }}</strong>
+            </div>
+            <div>
+              <span>高优先级</span>
+              <strong>{{ (summary.priorityCustomerSummary || {}).highCount || 0 }}</strong>
+            </div>
+            <div>
+              <span>待优先推进</span>
+              <strong>{{ (summary.priorityCustomerSummary || {}).priorityCount || 0 }}</strong>
+            </div>
+          </div>
+          <el-table :data="(summary.priorityCustomerSummary || {}).vipCustomers || []" size="small" empty-text="暂无重点客户">
+            <el-table-column prop="name" label="客户" min-width="130" />
+            <el-table-column prop="owner" label="负责人" width="110" />
+            <el-table-column prop="activityStatusName" label="活跃度" width="110" />
+          </el-table>
         </el-card>
 
         <el-card shadow="never" class="workbench-card">
@@ -596,7 +641,9 @@ export default {
         todayFollows: [],
         ownerStats: [],
         expectedRevenue: {},
+        expectedRevenueTrend: [],
         salesGoal: {},
+        priorityCustomerSummary: {},
         crmRiskSummary: {}
       },
       crmSettingsSaving: false,
@@ -1223,6 +1270,15 @@ export default {
       }
       return labels[value] || '低'
     },
+    goalStatusText(value) {
+      const labels = {
+        achieved: '已达成',
+        near: '接近达成',
+        behind: '低于目标',
+        notConfigured: '未配置目标'
+      }
+      return labels[value] || '未配置目标'
+    },
     // 展示套餐限制或普通业务错误，高级报表触达时提示升级到专业版。
     showPlanLimitError(error, fallback) {
       this.$message.error(buildPlanLimitMessageFromError(error, fallback))
@@ -1327,7 +1383,7 @@ export default {
 
 .goal-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -1347,7 +1403,8 @@ export default {
 
 .expected-revenue-grid span,
 .expected-revenue-grid em,
-.goal-grid span {
+.goal-grid span,
+.goal-grid em {
   display: block;
   color: #64748b;
   font-size: 12px;
@@ -1366,6 +1423,33 @@ export default {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 14px;
+}
+
+.priority-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.priority-summary div {
+  padding: 12px;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.priority-summary span {
+  display: block;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.priority-summary strong {
+  display: block;
+  margin-top: 6px;
+  color: #111827;
+  font-size: 20px;
 }
 
 .boss-metrics,

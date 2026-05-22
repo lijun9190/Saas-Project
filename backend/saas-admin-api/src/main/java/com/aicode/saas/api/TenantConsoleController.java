@@ -378,12 +378,13 @@ public class TenantConsoleController {
      */
     @GetMapping("/crm/customers/page")
     public ApiResponse<Map<String, Object>> customersPage(Authentication authentication,
-                                                          @RequestParam(required = false) String keyword,
-                                                          @RequestParam(defaultValue = "1") long page,
-                                                          @RequestParam(defaultValue = "10") long pageSize) {
+                                                           @RequestParam(required = false) String keyword,
+                                                           @RequestParam(required = false) String priority,
+                                                           @RequestParam(defaultValue = "1") long page,
+                                                           @RequestParam(defaultValue = "10") long pageSize) {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(queryService.tenantCustomersPage(context.getTenantId(),
-                keyword, page, pageSize, context.getUserId(), context.getRoleCode()));
+                keyword, priority, page, pageSize, context.getUserId(), context.getRoleCode()));
     }
 
     /**

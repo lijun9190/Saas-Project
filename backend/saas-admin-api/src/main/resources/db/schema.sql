@@ -226,6 +226,21 @@ CREATE TABLE crm_automation_rule (
   INDEX idx_tenant_status (tenant_id, status)
 ) COMMENT='租户自定义自动化规则表';
 
+CREATE TABLE crm_automation_execution_log (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '执行日志ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  rule_code VARCHAR(64) NOT NULL COMMENT '规则编码',
+  rule_name VARCHAR(128) NOT NULL COMMENT '规则名称',
+  trigger_type VARCHAR(64) NOT NULL COMMENT '触发类型',
+  status VARCHAR(32) NOT NULL COMMENT '执行状态：success成功，failed失败',
+  created_count INT NOT NULL DEFAULT 0 COMMENT '创建数量',
+  skipped_count INT NOT NULL DEFAULT 0 COMMENT '跳过数量',
+  detail VARCHAR(500) NULL COMMENT '执行说明',
+  executed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '执行时间',
+  INDEX idx_tenant_executed_at (tenant_id, executed_at),
+  INDEX idx_tenant_rule (tenant_id, rule_code)
+) COMMENT='CRM自动化执行日志表';
+
 CREATE TABLE billing_plan (
   code VARCHAR(32) PRIMARY KEY COMMENT '套餐编码',
   name VARCHAR(64) NOT NULL COMMENT '套餐名称',

@@ -217,3 +217,12 @@ test('客户列表支持展示和维护客户优先级', () => {
   assert(source.includes('高优先级'))
   assert(source.includes('重点客户'))
 })
+
+test('客户列表支持按客户优先级筛选', () => {
+  const source = readProjectFile('src/views/TenantCustomers.vue')
+
+  assert(source.includes('filters.priority'))
+  assert(source.includes('placeholder="客户优先级"'))
+  assert(source.includes('@change="searchCustomers"'))
+  assert(source.includes('priority: this.filters.priority || undefined'))
+})

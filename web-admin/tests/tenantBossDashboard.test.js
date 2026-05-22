@@ -159,6 +159,9 @@ test('销售工作台展示商机预计收入摘要', () => {
   assert(source.includes('weightedExpectedAmountCent'))
   assert(source.includes('overdueExpectedAmountCent'))
   assert(source.includes('overdueExpectedCount'))
+  assert(source.includes('预计收入趋势'))
+  assert(source.includes('summary.expectedRevenueTrend'))
+  assert(source.includes('amountCent'))
 })
 
 test('销售工作台展示销售目标达成和 CRM 风险摘要', () => {
@@ -168,11 +171,23 @@ test('销售工作台展示销售目标达成和 CRM 风险摘要', () => {
   assert(source.includes('summary.salesGoal'))
   assert(source.includes('monthlyGoalAmountCent'))
   assert(source.includes('attainmentRate'))
+  assert(source.includes('gapAmountCent'))
+  assert(source.includes('goalStatusText'))
   assert(source.includes('CRM 风险摘要'))
   assert(source.includes('summary.crmRiskSummary'))
   assert(source.includes('noContactCustomerCount'))
   assert(source.includes('overdueExpectedOpportunityCount'))
   assert(source.includes('riskLevelText'))
+})
+
+test('销售工作台展示重点客户摘要', () => {
+  const source = readProjectFile('src/views/SalesWorkbench.vue')
+
+  assert(source.includes('重点客户摘要'))
+  assert(source.includes('summary.priorityCustomerSummary'))
+  assert(source.includes('vipCount'))
+  assert(source.includes('highCount'))
+  assert(source.includes('vipCustomers'))
 })
 
 test('老板看板成员排行展示最近七天成员贡献字段', () => {
