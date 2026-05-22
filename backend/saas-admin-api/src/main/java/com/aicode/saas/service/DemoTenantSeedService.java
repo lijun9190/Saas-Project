@@ -2,8 +2,16 @@ package com.aicode.saas.service;
 
 import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
 import com.aicode.saas.module.billing.model.Subscription;
+import com.aicode.saas.module.crm.mapper.ContactMapper;
+import com.aicode.saas.module.crm.mapper.CustomerMapper;
+import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
+import com.aicode.saas.module.crm.mapper.OpportunityMapper;
+import com.aicode.saas.module.crm.model.Contact;
+import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
+import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
@@ -20,6 +28,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -40,6 +50,10 @@ public class DemoTenantSeedService implements ApplicationRunner {
     private final TenantMemberMapper tenantMemberMapper;
     private final SubscriptionMapper subscriptionMapper;
     private final LeadMapper leadMapper;
+    private final CustomerMapper customerMapper;
+    private final ContactMapper contactMapper;
+    private final OpportunityMapper opportunityMapper;
+    private final FollowTaskMapper followTaskMapper;
     private final boolean seedEnabled;
     private final String defaultPassword;
     private final String platformAdminEmail = "platform-admin@example.com";
@@ -58,6 +72,10 @@ public class DemoTenantSeedService implements ApplicationRunner {
                                  TenantMemberMapper tenantMemberMapper,
                                  SubscriptionMapper subscriptionMapper,
                                  LeadMapper leadMapper,
+                                 CustomerMapper customerMapper,
+                                 ContactMapper contactMapper,
+                                 OpportunityMapper opportunityMapper,
+                                 FollowTaskMapper followTaskMapper,
                                  @Value("${saas.demo.seed.enabled:false}") boolean seedEnabled,
                                  @Value("${saas.demo.seed.default-password:Demo@123456}") String defaultPassword) {
         this.passwordEncoder = passwordEncoder;
@@ -66,6 +84,10 @@ public class DemoTenantSeedService implements ApplicationRunner {
         this.tenantMemberMapper = tenantMemberMapper;
         this.subscriptionMapper = subscriptionMapper;
         this.leadMapper = leadMapper;
+        this.customerMapper = customerMapper;
+        this.contactMapper = contactMapper;
+        this.opportunityMapper = opportunityMapper;
+        this.followTaskMapper = followTaskMapper;
         this.seedEnabled = seedEnabled;
         this.defaultPassword = defaultPassword;
     }
@@ -101,6 +123,7 @@ public class DemoTenantSeedService implements ApplicationRunner {
             ensureOwnerMember(tenant.getId(), owner.getId());
             ensureSubscription(tenant.getId(), spec.planCode);
             ensureProfessionalLeads(spec, tenant.getId(), owner.getId());
+            ensureDemoCrmSamples(spec, tenant.getId(), owner.getId());
         }
     }
 
@@ -280,6 +303,132 @@ public class DemoTenantSeedService implements ApplicationRunner {
     }
 
     /**
+     * 为每个演示企业写入客户、联系人、商机和跟进任务样例，确保不同套餐登录后不是空业务页面。
+     */
+    private void ensureDemoCrmSamples(DemoTenantSpec spec, Long tenantId, Long ownerUserId) {
+        for (DemoCustomerSpec customerSpec : demoCustomerSpecs(spec.planCode)) {
+            Customer customer = ensureCustomer(tenantId, ownerUserId, customerSpec);
+            if (customer.getId() == null) {
+                continue;
+            }
+            ensureContact(tenantId, customer.getId(), customerSpec);
+            ensureOpportunity(tenantId, customer.getId(), ownerUserId, customerSpec);
+            ensureFollowTask(tenantId, customer.getId(), ownerUserId, customerSpec);
+        }
+    }
+
+    /**
+     * 按租户和客户名称幂等写入演示客户，客户编号用于后续联系人、商机和任务绑定。
+     */
+    private Customer ensureCustomer(Long tenantId, Long ownerUserId, DemoCustomerSpec spec) {
+        Long existingCount = customerMapper.selectCount(new QueryWrapper<Customer>()
+                .eq("tenant_id", tenantId)
+                .eq("name", spec.customerName));
+        if (existingCount != null && existingCount > 0) {
+            Customer existing = customerMapper.selectOne(new QueryWrapper<Customer>()
+                    .eq("tenant_id", tenantId)
+                    .eq("name", spec.customerName));
+            if (existing != null) {
+                return existing;
+            }
+        }
+        Customer created = new Customer(null, tenantId, spec.customerName, ownerUserId, null, spec.contactName);
+        customerMapper.insert(created);
+        return created;
+    }
+
+    /**
+     * 为演示客户写入主要联系人，幂等条件绑定租户、客户和联系人姓名。
+     */
+    private void ensureContact(Long tenantId, Long customerId, DemoCustomerSpec spec) {
+        Long existingCount = contactMapper.selectCount(new QueryWrapper<Contact>()
+                .eq("tenant_id", tenantId)
+                .eq("customer_id", customerId)
+                .eq("name", spec.contactName));
+        if (existingCount != null && existingCount > 0) {
+            return;
+        }
+        contactMapper.insert(new Contact(null, tenantId, customerId, spec.contactName,
+                spec.contactTitle, spec.contactPhone, spec.contactEmail, true));
+    }
+
+    /**
+     * 为演示客户写入销售商机，专业版包含赢单和输单以支撑老板看板统计。
+     */
+    private void ensureOpportunity(Long tenantId, Long customerId, Long ownerUserId, DemoCustomerSpec spec) {
+        Long existingCount = opportunityMapper.selectCount(new QueryWrapper<Opportunity>()
+                .eq("tenant_id", tenantId)
+                .eq("customer_id", customerId)
+                .eq("name", spec.opportunityName));
+        if (existingCount != null && existingCount > 0) {
+            return;
+        }
+        Opportunity opportunity = new Opportunity(null, tenantId, customerId, spec.opportunityName, ownerUserId,
+                spec.amountCent, spec.stage, LocalDate.now().plusDays(spec.expectedCloseDays),
+                LocalDateTime.now().plusDays(spec.followDueDays));
+        if ("won".equals(spec.status)) {
+            opportunity.changeStage("won", "won");
+        } else if ("lost".equals(spec.status)) {
+            opportunity.changeStage("lost", "lost", spec.lossReason);
+        }
+        opportunityMapper.insert(opportunity);
+    }
+
+    /**
+     * 为演示客户写入跟进任务，包含待处理和已完成任务以支撑今日待办与老板看板过程指标。
+     */
+    private void ensureFollowTask(Long tenantId, Long customerId, Long ownerUserId, DemoCustomerSpec spec) {
+        Long existingCount = followTaskMapper.selectCount(new QueryWrapper<FollowTask>()
+                .eq("tenant_id", tenantId)
+                .eq("source_type", "customer")
+                .eq("source_id", customerId)
+                .eq("title", spec.taskTitle));
+        if (existingCount != null && existingCount > 0) {
+            return;
+        }
+        FollowTask task = new FollowTask(null, tenantId, ownerUserId, "customer", customerId,
+                spec.taskTitle, spec.taskContent, LocalDateTime.now().plusDays(spec.followDueDays));
+        if (spec.completedTask) {
+            task.complete(LocalDateTime.now().minusHours(2));
+        }
+        followTaskMapper.insert(task);
+    }
+
+    /**
+     * 根据套餐返回演示客户组合，专业版样例覆盖赢单、输单和逾期风险场景。
+     */
+    private List<DemoCustomerSpec> demoCustomerSpecs(String planCode) {
+        if ("professional".equals(planCode)) {
+            return Arrays.asList(
+                    new DemoCustomerSpec("云帆贸易年度大客户", "许晴", "采购总监", "13800000001",
+                            "xuqing@example.com", "年度跨境采购续约", 8600000, "proposal", "open",
+                            null, 18, 1, "跟进年度框架报价", "确认关税和交付周期", false),
+                    new DemoCustomerSpec("云帆贸易流失风险客户", "唐越", "总经理", "13800000002",
+                            "tangyue@example.com", "华南渠道补货项目", 3200000, "lost", "lost",
+                            "预算冻结", 7, -2, "复盘输单原因", "记录预算冻结后的二次触达窗口", true)
+            );
+        }
+        if ("basic".equals(planCode)) {
+            return Arrays.asList(
+                    new DemoCustomerSpec("北辰咨询长期服务客户", "陆晨", "运营负责人", "13800000011",
+                            "luchen@example.com", "季度顾问服务续约", 1200000, "qualified", "open",
+                            null, 14, 0, "确认续约范围", "整理本季度服务清单", false),
+                    new DemoCustomerSpec("北辰咨询培训客户", "何佳", "人力总监", "13800000012",
+                            "hejia@example.com", "销售培训二期", 680000, "won", "won",
+                            null, 3, -1, "回访培训满意度", "收集课程反馈和转介绍线索", true)
+            );
+        }
+        return Arrays.asList(
+                new DemoCustomerSpec("星河科技试用客户", "马宁", "创始人", "13800000021",
+                        "maning@example.com", "轻量 CRM 试用", 98000, "new", "open",
+                        null, 21, 1, "提醒完成试用配置", "协助客户导入第一批联系人", false),
+                new DemoCustomerSpec("星河科技潜在客户", "赵琳", "销售经理", "13800000022",
+                        "zhaolin@example.com", "小团队协作试点", 128000, "qualified", "open",
+                        null, 10, 2, "确认试点成员名单", "跟进成员容量和升级意向", false)
+        );
+    }
+
+    /**
      * 校验 MyBatis-Plus 已回填自增主键，后续成员和订阅关系依赖该编号绑定租户边界。
      */
     private void requireGeneratedId(Long id, String message) {
@@ -337,6 +486,51 @@ public class DemoTenantSeedService implements ApplicationRunner {
         private DemoLeadSpec(String name, String source) {
             this.name = name;
             this.source = source;
+        }
+    }
+
+    /**
+     * 演示客户样例定义，集中维护客户、联系人、商机和跟进任务所需字段。
+     */
+    private static class DemoCustomerSpec {
+        private final String customerName;
+        private final String contactName;
+        private final String contactTitle;
+        private final String contactPhone;
+        private final String contactEmail;
+        private final String opportunityName;
+        private final Integer amountCent;
+        private final String stage;
+        private final String status;
+        private final String lossReason;
+        private final int expectedCloseDays;
+        private final int followDueDays;
+        private final String taskTitle;
+        private final String taskContent;
+        private final boolean completedTask;
+
+        /**
+         * 创建演示客户样例，商机和任务字段用于支撑销售工作台与老板看板展示。
+         */
+        private DemoCustomerSpec(String customerName, String contactName, String contactTitle, String contactPhone,
+                                 String contactEmail, String opportunityName, Integer amountCent, String stage,
+                                 String status, String lossReason, int expectedCloseDays, int followDueDays,
+                                 String taskTitle, String taskContent, boolean completedTask) {
+            this.customerName = customerName;
+            this.contactName = contactName;
+            this.contactTitle = contactTitle;
+            this.contactPhone = contactPhone;
+            this.contactEmail = contactEmail;
+            this.opportunityName = opportunityName;
+            this.amountCent = amountCent;
+            this.stage = stage;
+            this.status = status;
+            this.lossReason = lossReason;
+            this.expectedCloseDays = expectedCloseDays;
+            this.followDueDays = followDueDays;
+            this.taskTitle = taskTitle;
+            this.taskContent = taskContent;
+            this.completedTask = completedTask;
         }
     }
 }

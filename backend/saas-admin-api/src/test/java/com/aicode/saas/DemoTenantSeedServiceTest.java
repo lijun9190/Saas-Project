@@ -2,8 +2,16 @@ package com.aicode.saas;
 
 import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
 import com.aicode.saas.module.billing.model.Subscription;
+import com.aicode.saas.module.crm.mapper.ContactMapper;
+import com.aicode.saas.module.crm.mapper.CustomerMapper;
+import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
+import com.aicode.saas.module.crm.mapper.OpportunityMapper;
+import com.aicode.saas.module.crm.model.Contact;
+import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
+import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
@@ -69,7 +77,9 @@ class DemoTenantSeedServiceTest {
             return 1;
         }).when(tenantMapper).insert(any(Tenant.class));
         DemoTenantSeedService service = new DemoTenantSeedService(passwordEncoder, userAccountMapper,
-                tenantMapper, tenantMemberMapper, subscriptionMapper, leadMapper, true, "Demo@123456");
+                tenantMapper, tenantMemberMapper, subscriptionMapper, leadMapper, mock(CustomerMapper.class),
+                mock(ContactMapper.class), mock(OpportunityMapper.class), mock(FollowTaskMapper.class),
+                true, "Demo@123456");
 
         service.seedDemoTenants();
 
@@ -132,7 +142,9 @@ class DemoTenantSeedServiceTest {
                         new Subscription(43L, 23L, "professional", "demo_seed"));
         when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
         DemoTenantSeedService service = new DemoTenantSeedService(passwordEncoder, userAccountMapper,
-                tenantMapper, tenantMemberMapper, subscriptionMapper, leadMapper, true, "Demo@123456");
+                tenantMapper, tenantMemberMapper, subscriptionMapper, leadMapper, mock(CustomerMapper.class),
+                mock(ContactMapper.class), mock(OpportunityMapper.class), mock(FollowTaskMapper.class),
+                true, "Demo@123456");
 
         service.seedDemoTenants();
 
@@ -143,6 +155,69 @@ class DemoTenantSeedServiceTest {
         assertTrue(leads.stream().allMatch(lead -> Long.valueOf(13L).equals(lead.getOwnerUserId())));
         assertEquals(15, leads.stream().map(Lead::getName).distinct().count());
         assertTrue(leads.stream().map(Lead::getSource).collect(Collectors.toSet()).size() >= 5);
+    }
+
+    /**
+     * 验证三类演示企业会写入真实 CRM 样例数据，避免免费版和基础版进入系统后仍是空页面。
+     */
+    @Test
+    void shouldSeedDemoCrmSamplesForAllPlanLevels() throws Exception {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ContactMapper contactMapper = mock(ContactMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new UserAccount(9L, "平台管理员", "platform-admin@example.com", passwordEncoder.encode("Demo@123456")),
+                new UserAccount(11L, "免费版用户", "tenant-free@example.com", passwordEncoder.encode("Demo@123456")),
+                new UserAccount(12L, "基础版用户", "tenant-basic@example.com", passwordEncoder.encode("Demo@123456")),
+                new UserAccount(13L, "专业版用户", "tenant-pro@example.com", passwordEncoder.encode("Demo@123456")));
+        when(tenantMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Tenant(21L, "星河科技"), new Tenant(22L, "北辰咨询"), new Tenant(23L, "云帆贸易"));
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new TenantMember(31L, 21L, 11L, "owner"),
+                new TenantMember(32L, 22L, 12L, "owner"),
+                new TenantMember(33L, 23L, 13L, "owner"));
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Subscription(41L, 21L, "free", "demo_seed"),
+                new Subscription(42L, 22L, "basic", "demo_seed"),
+                new Subscription(43L, 23L, "professional", "demo_seed"));
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(contactMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(opportunityMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(followTaskMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        long[] customerId = {100L};
+        doAnswer(invocation -> {
+            assignId(invocation.getArgument(0), "id", customerId[0]++);
+            return 1;
+        }).when(customerMapper).insert(any(Customer.class));
+        DemoTenantSeedService service = new DemoTenantSeedService(passwordEncoder, userAccountMapper,
+                tenantMapper, tenantMemberMapper, subscriptionMapper, leadMapper, customerMapper, contactMapper,
+                opportunityMapper, followTaskMapper, true, "Demo@123456");
+
+        service.seedDemoTenants();
+
+        ArgumentCaptor<Customer> customerCaptor = ArgumentCaptor.forClass(Customer.class);
+        ArgumentCaptor<Contact> contactCaptor = ArgumentCaptor.forClass(Contact.class);
+        ArgumentCaptor<Opportunity> opportunityCaptor = ArgumentCaptor.forClass(Opportunity.class);
+        ArgumentCaptor<FollowTask> taskCaptor = ArgumentCaptor.forClass(FollowTask.class);
+        verify(customerMapper, times(6)).insert(customerCaptor.capture());
+        verify(contactMapper, times(6)).insert(contactCaptor.capture());
+        verify(opportunityMapper, times(6)).insert(opportunityCaptor.capture());
+        verify(followTaskMapper, times(6)).insert(taskCaptor.capture());
+        assertEquals("21,21,22,22,23,23", customerCaptor.getAllValues().stream()
+                .map(Customer::getTenantId).map(String::valueOf).collect(Collectors.joining(",")));
+        assertTrue(opportunityCaptor.getAllValues().stream().anyMatch(opportunity -> "won".equals(opportunity.getStatus())));
+        assertTrue(opportunityCaptor.getAllValues().stream().anyMatch(opportunity -> "lost".equals(opportunity.getStatus())
+                && opportunity.getLossReason() != null));
+        assertTrue(taskCaptor.getAllValues().stream().anyMatch(task -> "completed".equals(task.getStatus())));
+        assertTrue(taskCaptor.getAllValues().stream().anyMatch(task -> "pending".equals(task.getStatus())));
     }
 
     /**
@@ -173,7 +248,9 @@ class DemoTenantSeedServiceTest {
                 new Subscription(43L, 23L, "professional", "demo_seed"));
         when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(1L);
         DemoTenantSeedService service = new DemoTenantSeedService(passwordEncoder, userAccountMapper,
-                tenantMapper, tenantMemberMapper, subscriptionMapper, leadMapper, true, "Demo@123456");
+                tenantMapper, tenantMemberMapper, subscriptionMapper, leadMapper, mock(CustomerMapper.class),
+                mock(ContactMapper.class), mock(OpportunityMapper.class), mock(FollowTaskMapper.class),
+                true, "Demo@123456");
 
         service.seedDemoTenants();
 
@@ -199,7 +276,9 @@ class DemoTenantSeedServiceTest {
         when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(41L, 21L, "free", "demo_seed"));
         when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(1L);
         DemoTenantSeedService service = new DemoTenantSeedService(passwordEncoder, userAccountMapper,
-                tenantMapper, tenantMemberMapper, subscriptionMapper, leadMapper, true, "Demo@123456");
+                tenantMapper, tenantMemberMapper, subscriptionMapper, leadMapper, mock(CustomerMapper.class),
+                mock(ContactMapper.class), mock(OpportunityMapper.class), mock(FollowTaskMapper.class),
+                true, "Demo@123456");
 
         service.seedDemoTenants();
 
@@ -248,7 +327,9 @@ class DemoTenantSeedServiceTest {
                         new Subscription(43L, 23L, "professional", "demo_seed"));
         when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(1L);
         DemoTenantSeedService service = new DemoTenantSeedService(passwordEncoder, userAccountMapper,
-                tenantMapper, tenantMemberMapper, subscriptionMapper, leadMapper, true, "Demo@123456");
+                tenantMapper, tenantMemberMapper, subscriptionMapper, leadMapper, mock(CustomerMapper.class),
+                mock(ContactMapper.class), mock(OpportunityMapper.class), mock(FollowTaskMapper.class),
+                true, "Demo@123456");
 
         service.seedDemoTenants();
 
