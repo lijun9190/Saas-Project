@@ -5761,6 +5761,63 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 汇总平台支付回调对账状态，先提供状态扫描和异常清单，后续再接入真实支付渠道账单文件。
+     */
+    public Map<String, Object> platformPaymentReconciliationSummary() {
+        Map<String, Object> statusCounts = row("matched", 0, "duplicate", 0, "conflict", 0, "pending", 0);
+        List<Map<String, Object>> issueCallbacks = new ArrayList<>();
+        if (paymentCallbackRecordMapper == null) {
+            return row("totalCallbackCount", 0,
+                    "issueCallbackCount", 0,
+                    "statusCounts", statusCounts,
+                    "issueCallbacks", issueCallbacks);
+        }
+        List<PaymentCallbackRecord> callbacks = paymentCallbackRecordMapper.selectList(
+                new QueryWrapper<PaymentCallbackRecord>().orderByDesc("created_at"));
+        if (callbacks == null) {
+            callbacks = new ArrayList<>();
+        }
+        for (PaymentCallbackRecord callback : callbacks) {
+            String status = normalizedReconciliationStatus(callback.getReconciliationStatus());
+            statusCounts.put(status, ((Number) statusCounts.get(status)).intValue() + 1);
+            if (!"matched".equals(status)) {
+                issueCallbacks.add(paymentReconciliationIssueRow(callback, status));
+            }
+        }
+        return row("totalCallbackCount", callbacks.size(),
+                "issueCallbackCount", issueCallbacks.size(),
+                "statusCounts", statusCounts,
+                "issueCallbacks", issueCallbacks);
+    }
+
+    /**
+     * 将对账状态收敛到平台支持的四类，未知状态按待核对处理。
+     */
+    private String normalizedReconciliationStatus(String status) {
+        if ("matched".equals(status) || "duplicate".equals(status) || "conflict".equals(status) || "pending".equals(status)) {
+            return status;
+        }
+        return "pending";
+    }
+
+    /**
+     * 构造需要运营关注的回调摘要，不返回支付流水和原始回调来源，避免摘要页暴露过多排障细节。
+     */
+    private Map<String, Object> paymentReconciliationIssueRow(PaymentCallbackRecord callback, String status) {
+        return row(
+                "id", callback.getId(),
+                "tenantId", callback.getTenantId(),
+                "orderNo", callback.getOrderNo(),
+                "channel", callback.getChannel(),
+                "callbackStatus", callback.getCallbackStatus(),
+                "failureReason", callback.getFailureReason(),
+                "handledResult", callback.getHandledResult(),
+                "reconciliationStatus", status,
+                "createdAt", callback.getCreatedAt()
+        );
+    }
+
+    /**
      * 读取订单退款轨迹，退款表不可用时返回空列表，避免影响订单详情主信息和支付回调排查。
      */
     private List<Map<String, Object>> refundRecordRows(String orderNo) {

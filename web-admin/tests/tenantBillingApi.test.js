@@ -111,6 +111,25 @@ test('平台订单详情展示结构化异常处理历史', () => {
   assert(source.includes('prop="handlingNote" label="处理说明"'))
 })
 
+test('平台支付回调对账摘要调用平台对账接口', () => {
+  const calls = []
+  const api = loadPlatformApi({
+    get(url, options) {
+      calls.push({ url, options })
+      return Promise.resolve({ data: { data: { issueCallbackCount: 3 } } })
+    }
+  })
+
+  api.fetchPlatformPaymentReconciliationSummary()
+
+  assert.deepStrictEqual(calls, [
+    {
+      url: '/api/platform/payment-reconciliation/summary',
+      options: undefined
+    }
+  ])
+})
+
 test('平台套餐差价预览调用服务端计算接口且不传前端金额', () => {
   const calls = []
   const api = loadPlatformApi({

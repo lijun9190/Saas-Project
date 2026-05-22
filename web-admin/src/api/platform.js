@@ -155,6 +155,11 @@ export function fetchPlatformOrderDetail(orderNo) {
   return request.get(`/api/platform/orders/${encodeURIComponent(orderNo)}`)
 }
 
+// 查询支付回调对账摘要，用于平台运营快速定位待核对、重复和冲突回调。
+export function fetchPlatformPaymentReconciliationSummary() {
+  return request.get('/api/platform/payment-reconciliation/summary')
+}
+
 // 标记平台异常订单的人工处理状态。
 export function updatePlatformOrderHandling(orderNo, data) {
   return request.patch(`/api/platform/orders/${orderNo}/handling`, data)

@@ -4706,6 +4706,46 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台支付回调对账摘要按状态统计，并只列出需要运营关注的异常回调。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildPlatformPaymentReconciliationSummary() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PaymentCallbackRecordMapper paymentCallbackRecordMapper = mock(PaymentCallbackRecordMapper.class);
+        when(paymentCallbackRecordMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new PaymentCallbackRecord(701L, 88L, "SO-MATCHED", "wechat",
+                        "paid", "wx-matched", null, "tenant_mock_success", "state_changed"),
+                new PaymentCallbackRecord(702L, 88L, "SO-DUPLICATE", "wechat",
+                        "paid", "wx-duplicate", null, "tenant_mock_success", "idempotent_ignored"),
+                new PaymentCallbackRecord(703L, 88L, "SO-CONFLICT", "wechat",
+                        "failed", "wx-conflict", "支付超时", "tenant_mock_failed", "rejected_paid_terminal"),
+                new PaymentCallbackRecord(704L, 88L, "SO-PENDING", "manual",
+                        "failed", null, "待人工确认", "manual_import", "manual_pending")
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "paymentCallbackRecordMapper", paymentCallbackRecordMapper);
+
+        Map<String, Object> summary = service.platformPaymentReconciliationSummary();
+
+        Map<String, Object> statusCounts = (Map<String, Object>) summary.get("statusCounts");
+        assertEquals(4, summary.get("totalCallbackCount"));
+        assertEquals(3, summary.get("issueCallbackCount"));
+        assertEquals(1, statusCounts.get("matched"));
+        assertEquals(1, statusCounts.get("duplicate"));
+        assertEquals(1, statusCounts.get("conflict"));
+        assertEquals(1, statusCounts.get("pending"));
+        List<Map<String, Object>> issueCallbacks = (List<Map<String, Object>>) summary.get("issueCallbacks");
+        assertEquals(3, issueCallbacks.size());
+        assertEquals("SO-DUPLICATE", issueCallbacks.get(0).get("orderNo"));
+        assertEquals("duplicate", issueCallbacks.get(0).get("reconciliationStatus"));
+        assertFalse(issueCallbacks.get(0).containsKey("providerTradeNo"));
+        assertFalse(issueCallbacks.get(0).containsKey("rawSource"));
+    }
+
+    /**
      * 验证平台可将失败订单标记为已处理，并写入平台审计日志。
      */
     @Test

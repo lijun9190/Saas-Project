@@ -351,6 +351,14 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 查询支付回调对账摘要，帮助平台运营快速定位待核对、重复和冲突回调。
+     */
+    @GetMapping("/payment-reconciliation/summary")
+    public ApiResponse<Map<String, Object>> paymentReconciliationSummary() {
+        return ApiResponse.success(queryService.platformPaymentReconciliationSummary());
+    }
+
+    /**
      * 标记失败订单为已处理或忽略，平台运营必须填写处理备注。
      */
     @PatchMapping("/orders/{orderNo}/handling")

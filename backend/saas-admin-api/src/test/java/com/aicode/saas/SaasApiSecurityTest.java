@@ -1100,6 +1100,44 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台账号可以读取支付回调对账摘要，用于小范围付费试用期间快速发现异常支付回调。
+     */
+    @Test
+    void shouldAllowPlatformUserToViewPaymentReconciliationSummary() throws Exception {
+        String token = login("platform-admin@example.com");
+        when(paymentCallbackRecordMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new PaymentCallbackRecord(701L, 88L, "SO-MATCHED", "wechat",
+                        "paid", "wx-matched", null, "tenant_mock_success", "state_changed"),
+                new PaymentCallbackRecord(702L, 88L, "SO-CONFLICT", "wechat",
+                        "failed", "wx-conflict", "支付超时", "tenant_mock_failed", "rejected_paid_terminal")
+        ));
+
+        mockMvc.perform(get("/api/platform/payment-reconciliation/summary")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.totalCallbackCount").value(2))
+                .andExpect(jsonPath("$.data.issueCallbackCount").value(1))
+                .andExpect(jsonPath("$.data.statusCounts.matched").value(1))
+                .andExpect(jsonPath("$.data.statusCounts.conflict").value(1))
+                .andExpect(jsonPath("$.data.issueCallbacks[0].orderNo").value("SO-CONFLICT"))
+                .andExpect(jsonPath("$.data.issueCallbacks[0].providerTradeNo").doesNotExist())
+                .andExpect(jsonPath("$.data.issueCallbacks[0].rawSource").doesNotExist());
+    }
+
+    /**
+     * 验证租户账号不能读取平台支付回调对账摘要，避免运营级支付信息跨后台暴露。
+     */
+    @Test
+    void shouldRejectTenantUserFromPaymentReconciliationSummary() throws Exception {
+        String token = login("tenant-admin@example.com");
+
+        mockMvc.perform(get("/api/platform/payment-reconciliation/summary")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+    }
+
+    /**
      * 验证平台账号可以查询平台角色权限摘要，授权维护入口必须基于真实 RBAC 表返回当前关系。
      */
     @Test
