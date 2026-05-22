@@ -4,6 +4,8 @@ import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.billing.mapper.PlanMapper;
 import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
+import com.aicode.saas.module.billing.mapper.EntitlementUsageMapper;
+import com.aicode.saas.module.billing.model.EntitlementUsage;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
@@ -97,6 +99,63 @@ class PlanEntitlementServiceTest {
                 () -> service.ensureLeadCapacity(66L, 1));
 
         assertEquals("线索容量已达套餐上限", error.getMessage());
+    }
+
+    /**
+     * 验证月导出次数达到套餐上限时阻止继续导出，并且不改写使用记录。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectMonthlyExportWhenExportLimitReached() {
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        EntitlementUsageMapper usageMapper = mock(EntitlementUsageMapper.class);
+        EntitlementUsage usage = new EntitlementUsage(null, 88L, "export", "2026-05", 20);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(13L, 88L, "basic", "manual"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, 2000,
+                true, false, 20, 3, "basic"));
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(18L);
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(120L);
+        when(tenantMemberMapper.selectCount(any(QueryWrapper.class))).thenReturn(4L);
+        when(usageMapper.selectOne(any(QueryWrapper.class))).thenReturn(usage);
+        PlanEntitlementService service = new PlanEntitlementService(provider(subscriptionMapper), provider(planMapper),
+                provider(customerMapper), provider(leadMapper), provider(tenantMemberMapper), null, provider(usageMapper));
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.consumeMonthlyExportQuota(88L));
+
+        assertEquals("本月导出次数已用完", error.getMessage());
+        verify(usageMapper, never()).updateById(any(EntitlementUsage.class));
+        verify(usageMapper, never()).insert(any(EntitlementUsage.class));
+    }
+
+    /**
+     * 验证基础报表套餐不能访问高级报表，老板看板等团队敏感统计必须要求高级等级。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectAdvancedReportWhenReportLevelIsBasic() {
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(14L, 88L, "basic", "manual"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, 2000,
+                true, true, 20, 3, "basic"));
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(18L);
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(120L);
+        when(tenantMemberMapper.selectCount(any(QueryWrapper.class))).thenReturn(4L);
+        PlanEntitlementService service = new PlanEntitlementService(provider(subscriptionMapper), provider(planMapper),
+                provider(customerMapper), provider(leadMapper), provider(tenantMemberMapper), null, null);
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.ensureReportAccess(88L, "advanced"));
+
+        assertEquals("当前套餐未开通高级报表", error.getMessage());
     }
 
     /**

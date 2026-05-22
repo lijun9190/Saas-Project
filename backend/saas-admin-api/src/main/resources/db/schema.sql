@@ -222,6 +222,16 @@ CREATE TABLE billing_subscription (
   expires_at DATETIME NULL COMMENT '正式到期时间，历史数据为空时由服务端按 started_at 加 30 天过渡判断'
 ) COMMENT='企业订阅表';
 
+CREATE TABLE billing_entitlement_usage (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '使用记录ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  feature_code VARCHAR(64) NOT NULL COMMENT '权益编码',
+  period_month VARCHAR(7) NOT NULL COMMENT '统计月份，格式 yyyy-MM',
+  used_count INT NOT NULL DEFAULT 0 COMMENT '已使用次数',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_tenant_feature_month (tenant_id, feature_code, period_month)
+) COMMENT='套餐权益使用记录表';
+
 CREATE TABLE billing_order (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '订单ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',

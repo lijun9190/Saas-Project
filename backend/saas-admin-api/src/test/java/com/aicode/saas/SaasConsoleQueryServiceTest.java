@@ -372,6 +372,34 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证月导出次数耗尽时导出入口在读取明细前被服务端拦截。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectLeadExportWhenMonthlyExportQuotaIsUsedUp() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        PlanEntitlementService entitlementService = mock(PlanEntitlementService.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<PlanEntitlementService> entitlementServiceProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(entitlementServiceProvider.getIfAvailable()).thenReturn(entitlementService);
+        doThrow(new IllegalStateException("本月导出次数已用完"))
+                .when(entitlementService).consumeMonthlyExportQuota(88L);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
+                missingProvider(), missingProvider(), missingProvider(), entitlementServiceProvider);
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> service.exportTenantLeads(88L, 10L));
+
+        assertEquals("本月导出次数已用完", exception.getMessage());
+        verify(entitlementService).ensureFeatureEnabled(88L, "export");
+        verify(entitlementService).consumeMonthlyExportQuota(88L);
+        verify(leadMapper, never()).selectList(any(QueryWrapper.class));
+    }
+
+    /**
      * 验证线索 CSV 导入会按服务端当前租户写入 crm_lead，并在全部成功后写入审计日志。
      */
     @Test

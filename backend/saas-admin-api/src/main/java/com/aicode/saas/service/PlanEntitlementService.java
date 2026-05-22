@@ -2,8 +2,10 @@ package com.aicode.saas.service;
 
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.billing.mapper.EntitlementUsageMapper;
 import com.aicode.saas.module.billing.mapper.PlanMapper;
 import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
+import com.aicode.saas.module.billing.model.EntitlementUsage;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
@@ -18,6 +20,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.util.List;
 
 /**
@@ -27,6 +30,7 @@ import java.util.List;
 public class PlanEntitlementService {
     private static final long DEMO_SUBSCRIPTION_DAYS = 30L;
     private static final String FREE_PLAN_CODE = "free";
+    private static final String EXPORT_FEATURE_CODE = "export";
 
     private final ObjectProvider<SubscriptionMapper> subscriptionMapperProvider;
     private final ObjectProvider<PlanMapper> planMapperProvider;
@@ -34,6 +38,7 @@ public class PlanEntitlementService {
     private final ObjectProvider<LeadMapper> leadMapperProvider;
     private final ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private final ObjectProvider<EntitlementUsageMapper> entitlementUsageMapperProvider;
 
     /**
      * 注入订阅、套餐和用量 Mapper，业务接口只需要传入服务端可信租户编号。
@@ -44,13 +49,28 @@ public class PlanEntitlementService {
                                   ObjectProvider<CustomerMapper> customerMapperProvider,
                                   ObjectProvider<LeadMapper> leadMapperProvider,
                                   ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
-                                  ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
+                                  ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                  ObjectProvider<EntitlementUsageMapper> entitlementUsageMapperProvider) {
         this.subscriptionMapperProvider = subscriptionMapperProvider;
         this.planMapperProvider = planMapperProvider;
         this.customerMapperProvider = customerMapperProvider;
         this.leadMapperProvider = leadMapperProvider;
         this.tenantMemberMapperProvider = tenantMemberMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
+        this.entitlementUsageMapperProvider = entitlementUsageMapperProvider;
+    }
+
+    /**
+     * 注入订阅、套餐和用量 Mapper，业务接口只需要传入服务端可信租户编号。
+     */
+    public PlanEntitlementService(ObjectProvider<SubscriptionMapper> subscriptionMapperProvider,
+                                  ObjectProvider<PlanMapper> planMapperProvider,
+                                  ObjectProvider<CustomerMapper> customerMapperProvider,
+                                  ObjectProvider<LeadMapper> leadMapperProvider,
+                                  ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                                  ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
+        this(subscriptionMapperProvider, planMapperProvider, customerMapperProvider, leadMapperProvider,
+                tenantMemberMapperProvider, auditLogMapperProvider, null);
     }
 
     /**
@@ -60,7 +80,7 @@ public class PlanEntitlementService {
                                   ObjectProvider<PlanMapper> planMapperProvider,
                                   ObjectProvider<CustomerMapper> customerMapperProvider,
                                   ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider) {
-        this(subscriptionMapperProvider, planMapperProvider, customerMapperProvider, null, tenantMemberMapperProvider, null);
+        this(subscriptionMapperProvider, planMapperProvider, customerMapperProvider, null, tenantMemberMapperProvider, null, null);
     }
 
     /**
@@ -72,7 +92,7 @@ public class PlanEntitlementService {
                                   ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
                                   ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
         this(subscriptionMapperProvider, planMapperProvider, customerMapperProvider, null,
-                tenantMemberMapperProvider, auditLogMapperProvider);
+                tenantMemberMapperProvider, auditLogMapperProvider, null);
     }
 
     /**
@@ -127,6 +147,46 @@ public class PlanEntitlementService {
         int safeRequestedCount = Math.max(requestedCount, 1);
         if (entitlement.getLeadUsage() + safeRequestedCount > entitlement.getLeadLimit()) {
             throw new IllegalStateException("线索容量已达套餐上限");
+        }
+    }
+
+    /**
+     * 消费一次月度导出额度，线索、客户和联系人导出共用同一自然月额度。
+     */
+    public void consumeMonthlyExportQuota(Long tenantId) {
+        PlanEntitlement entitlement = currentEntitlement(tenantId);
+        if (!entitlement.isExportEnabled() || entitlement.getMonthlyExportLimit() <= 0) {
+            throw new IllegalStateException("当前套餐未开通该功能");
+        }
+        EntitlementUsageMapper usageMapper = requireMapper(entitlementUsageMapperProvider, "权益使用记录组件不可用");
+        String periodMonth = YearMonth.now().toString();
+        EntitlementUsage usage = usageMapper.selectOne(new QueryWrapper<EntitlementUsage>()
+                .eq("tenant_id", tenantId)
+                .eq("feature_code", EXPORT_FEATURE_CODE)
+                .eq("period_month", periodMonth));
+        if (usage != null && usage.getUsedCount() >= entitlement.getMonthlyExportLimit()) {
+            throw new IllegalStateException("本月导出次数已用完");
+        }
+        if (usage == null) {
+            usageMapper.insert(new EntitlementUsage(null, tenantId, EXPORT_FEATURE_CODE, periodMonth, 1));
+            return;
+        }
+        usage.increase(1);
+        usageMapper.updateById(usage);
+    }
+
+    /**
+     * 校验报表访问等级，高级报表包含老板看板、成员排行和团队转化分析等敏感团队统计。
+     */
+    public void ensureReportAccess(Long tenantId, String requiredLevel) {
+        PlanEntitlement entitlement = currentEntitlement(tenantId);
+        int currentLevel = reportLevelRank(entitlement.getReportLevel());
+        int requiredRank = reportLevelRank(requiredLevel);
+        if (currentLevel < requiredRank) {
+            if ("advanced".equals(requiredLevel)) {
+                throw new IllegalStateException("当前套餐未开通高级报表");
+            }
+            throw new IllegalStateException("当前套餐未开通基础报表");
         }
     }
 
@@ -369,6 +429,19 @@ public class PlanEntitlementService {
         public int getMonthlyExportLimit() { return monthlyExportLimit; }
         public int getAutomationRuleLimit() { return automationRuleLimit; }
         public String getReportLevel() { return reportLevel; }
+    }
+
+    /**
+     * 将报表等级转换为可比较的顺序，未知等级按无报表处理。
+     */
+    private int reportLevelRank(String reportLevel) {
+        if ("advanced".equals(reportLevel)) {
+            return 2;
+        }
+        if ("basic".equals(reportLevel)) {
+            return 1;
+        }
+        return 0;
     }
 
     /**

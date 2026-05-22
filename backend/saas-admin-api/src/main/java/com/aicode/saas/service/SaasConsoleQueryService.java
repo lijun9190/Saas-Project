@@ -669,6 +669,7 @@ public class SaasConsoleQueryService {
      */
     public Map<String, Object> exportTenantLeads(Long tenantId, Long actorUserId, String roleCode) {
         ensureExportFeatureEnabled(tenantId);
+        consumeMonthlyExportQuota(tenantId);
         LeadMapper leadMapper = requireLeadMapper();
         List<Lead> leads = leadMapper.selectList(tenantLeadQuery(tenantId, null,
                 effectiveCrmOwnerScope(actorUserId, roleCode, null))
@@ -1056,6 +1057,16 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 消费月度导出额度，线索、客户和联系人导出共享同一套餐次数。
+     */
+    private void consumeMonthlyExportQuota(Long tenantId) {
+        PlanEntitlementService entitlementService = planEntitlementServiceProvider.getIfAvailable();
+        if (entitlementService != null) {
+            entitlementService.consumeMonthlyExportQuota(tenantId);
+        }
+    }
+
+    /**
      * 校验当前套餐是否允许访问经营看板，避免未开通套餐继续读取看板数据。
      */
     private void ensureAnalyticsFeatureEnabled(Long tenantId) {
@@ -1143,6 +1154,7 @@ public class SaasConsoleQueryService {
      */
     public Map<String, Object> exportTenantCustomers(Long tenantId, Long actorUserId, String roleCode) {
         ensureExportFeatureEnabled(tenantId);
+        consumeMonthlyExportQuota(tenantId);
         CustomerMapper customerMapper = requireCustomerMapper();
         List<Customer> customers = customerMapper.selectList(tenantCustomerQuery(tenantId, null,
                 effectiveCrmOwnerScope(actorUserId, roleCode, null))
@@ -1257,6 +1269,8 @@ public class SaasConsoleQueryService {
      */
     public Map<String, Object> exportTenantCustomerContacts(Long tenantId, Long actorUserId,
                                                             Long customerId, String roleCode) {
+        ensureExportFeatureEnabled(tenantId);
+        consumeMonthlyExportQuota(tenantId);
         CustomerMapper customerMapper = requireCustomerMapper();
         loadTenantCustomerForRead(customerMapper, tenantId, customerId, actorUserId, roleCode);
         List<Contact> contacts = requireContactMapper().selectList(tenantScope(tenantId)
@@ -6273,8 +6287,12 @@ public class SaasConsoleQueryService {
      */
     private Plan ensureBossDashboardEnabled(Long tenantId) {
         Plan plan = ensurePaidCrmFeatureEnabled(tenantId);
-        if (!plan.isAnalyticsEnabled()) {
+        if (!plan.isAnalyticsEnabled() || !"advanced".equals(plan.getReportLevel())) {
             throw new IllegalStateException("当前套餐未开通老板看板");
+        }
+        PlanEntitlementService entitlementService = planEntitlementServiceProvider.getIfAvailable();
+        if (entitlementService != null) {
+            entitlementService.ensureReportAccess(tenantId, "advanced");
         }
         return plan;
     }
