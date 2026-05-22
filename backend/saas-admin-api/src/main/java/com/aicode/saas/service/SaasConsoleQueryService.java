@@ -581,7 +581,7 @@ public class SaasConsoleQueryService {
     }
 
     /**
-     * 检测当前登录用户可见范围内的重复线索，本轮仅基于标准化名称分组，后续联系方式字段补齐后再扩展类型。
+     * 检测当前登录用户可见范围内的重复线索，按名称、手机号和邮箱分别分组，租户和负责人范围只取服务端上下文。
      */
     public Map<String, Object> tenantLeadDuplicates(Long tenantId, Long currentUserId, String roleCode) {
         LeadMapper leadMapper = requireLeadMapper();
@@ -591,9 +591,15 @@ public class SaasConsoleQueryService {
         List<Lead> safeLeads = leads == null ? new ArrayList<>() : leads;
         List<String> supportedTypes = new ArrayList<>();
         supportedTypes.add("name");
+        supportedTypes.add("phone");
+        supportedTypes.add("email");
+        List<Map<String, Object>> duplicateGroups = new ArrayList<>();
+        duplicateGroups.addAll(duplicateLeadGroupsByName(safeLeads));
+        duplicateGroups.addAll(duplicateLeadGroupsByContact(safeLeads, "phone"));
+        duplicateGroups.addAll(duplicateLeadGroupsByContact(safeLeads, "email"));
         return row(
                 "supportedTypes", supportedTypes,
-                "duplicateGroups", duplicateLeadGroupsByName(safeLeads)
+                "duplicateGroups", duplicateGroups
         );
     }
 
@@ -608,6 +614,7 @@ public class SaasConsoleQueryService {
         }
         Long masterLeadId = longValue(body.get("masterLeadId"), "主线索不能为空");
         List<Long> mergedLeadIds = mergeLeadIdsValue(body.get("mergedLeadIds"), masterLeadId);
+        String duplicateType = normalizeLeadDuplicateType(body.get("duplicateType"));
         LeadMapper leadMapper = requireLeadMapper();
         Lead masterLead = loadTenantLeadForRead(leadMapper, tenantId, masterLeadId, actorUserId, roleCode);
         ensureMergeableLead(masterLead, "主线索已转化，不能合并");
@@ -615,7 +622,7 @@ public class SaasConsoleQueryService {
         for (Long mergedLeadId : mergedLeadIds) {
             Lead mergedLead = loadTenantLeadForRead(leadMapper, tenantId, mergedLeadId, actorUserId, roleCode);
             ensureMergeableLead(mergedLead, "被合并线索已转化，不能合并");
-            ensureDuplicateLeadName(masterLead, mergedLead);
+            ensureDuplicateLeadValue(masterLead, mergedLead, duplicateType);
             mergedLeads.add(mergedLead);
         }
         fillMasterLeadFromMergedLeads(leadMapper, masterLead, mergedLeads);
@@ -623,13 +630,13 @@ public class SaasConsoleQueryService {
         leadMapper.delete(tenantScope(tenantId).leadQuery().in("id", mergedLeadIds));
         writeTenantAuditLog(tenantId, actorUserId, "lead.merged",
                 "合并重复线索，主线索=" + masterLeadId + "，被合并线索=" + mergedLeadIds
-                        + "，重复原因=name，操作人=" + actorUserId);
+                        + "，重复原因=" + duplicateType + "，操作人=" + actorUserId);
         return row(
                 "tenantId", tenantId,
                 "masterLeadId", masterLeadId,
                 "mergedLeadIds", mergedLeadIds,
                 "mergedCount", mergedLeadIds.size(),
-                "duplicateReason", "name"
+                "duplicateReason", duplicateType
         );
     }
 
@@ -735,8 +742,11 @@ public class SaasConsoleQueryService {
     public Map<String, Object> createTenantLead(Long tenantId, Long actorUserId, Map<String, Object> body) {
         String name = stringValue(body.get("name"), "线索名称不能为空");
         String source = stringValue(body.get("source"), "线索来源不能为空");
+        String phone = optionalString(body.get("phone"));
+        String email = optionalString(body.get("email"));
         ensureLeadCapacity(tenantId, 1);
         Lead lead = new Lead(null, tenantId, name, source, actorUserId);
+        lead.updateContactInfo(phone, email);
         LeadMapper leadMapper = leadMapperProvider.getIfAvailable();
         if (leadMapper != null) {
             leadMapper.insert(lead);
@@ -766,9 +776,12 @@ public class SaasConsoleQueryService {
     public Map<String, Object> updateTenantLead(Long tenantId, Long actorUserId, Long leadId, Map<String, Object> body) {
         String name = stringValue(body.get("name"), "线索名称不能为空");
         String source = stringValue(body.get("source"), "线索来源不能为空");
+        String phone = optionalString(body.get("phone"));
+        String email = optionalString(body.get("email"));
         LeadMapper leadMapper = requireLeadMapper();
         Lead lead = loadTenantLeadForUpdate(leadMapper, tenantId, leadId);
         lead.updateBasicInfo(name, source);
+        lead.updateContactInfo(phone, email);
         leadMapper.updateById(lead);
         writeTenantAuditLog(tenantId, actorUserId, "lead.updated",
                 "线索 " + leadId + " 更新为名称=" + name + "，来源=" + source);
@@ -1678,6 +1691,44 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 为长期未跟进客户批量生成客户来源跟进任务，按当前角色可见范围处理并跳过已有待办的客户。
+     */
+    public Map<String, Object> createStaleCustomerFollowTasks(Long tenantId, Long actorUserId, String roleCode) {
+        CustomerMapper customerMapper = requireCustomerMapper();
+        FollowTaskMapper followTaskMapper = requireFollowTaskMapper();
+        Long ownerScope = effectiveCrmOwnerScope(actorUserId, roleCode, null);
+        List<Customer> customers = filterCurrentOwnerCustomers(
+                customerMapper.selectList(tenantCustomerQuery(tenantId, null, ownerScope)), tenantId, ownerScope);
+        int createdCount = 0;
+        int skippedCount = 0;
+        List<Long> createdCustomerIds = new ArrayList<>();
+        for (Customer customer : customers) {
+            Map<String, Object> activity = customerActivitySummary(customer);
+            if (!"stale".equals(activity.get("activityStatus"))) {
+                continue;
+            }
+            if (customer.getOwnerUserId() == null || hasPendingCustomerFollowTask(tenantId, customer.getId())) {
+                // 已有未完成客户任务时不再重复生成，避免销售工作台出现多条同客户待办。
+                skippedCount++;
+                continue;
+            }
+            FollowTask task = new FollowTask(null, tenantId, customer.getOwnerUserId(), "customer", customer.getId(),
+                    "跟进长期未跟进客户：" + customer.getName(),
+                    "系统根据长期未跟进客户提醒自动生成，请尽快重新推进客户关系。",
+                    LocalDateTime.now().plusDays(1));
+            followTaskMapper.insert(task);
+            createdCount++;
+            createdCustomerIds.add(customer.getId());
+        }
+        if (createdCount > 0) {
+            writeTenantAuditLog(tenantId, actorUserId, "follow_task.stale_customer_created",
+                    "为长期未跟进客户生成跟进任务 " + createdCount + " 条");
+        }
+        return row("createdCount", createdCount, "skippedCount", skippedCount,
+                "createdCustomerIds", createdCustomerIds);
+    }
+
+    /**
      * 查询当前租户跟进任务，普通销售只能读取本人任务，owner/admin 可按负责人筛选团队任务。
      */
     public List<Map<String, Object>> tenantFollowTasks(Long tenantId, Long currentUserId, String roleCode,
@@ -1779,6 +1830,7 @@ public class SaasConsoleQueryService {
                 "staleCustomerCount", staleCustomers.size(),
                 "staleCustomers", staleCustomers,
                 "salesTrend", salesTrend,
+                "expectedRevenue", workbenchExpectedRevenueSummary(opportunities, tenantId, ownerScope),
                 "openAmountCent", sumOpenOpportunityAmount(opportunities),
                 "openCount", countOpenOpportunities(opportunities)
         );
@@ -1884,6 +1936,8 @@ public class SaasConsoleQueryService {
                 "tenantId", lead.getTenantId(),
                 "name", lead.getName(),
                 "source", lead.getSource(),
+                "phone", lead.getPhone(),
+                "email", lead.getEmail(),
                 "ownerUserId", lead.getOwnerUserId(),
                 "status", lead.getStatus(),
                 "convertedCustomerId", lead.getConvertedCustomerId(),
@@ -2043,6 +2097,35 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 按联系方式构造重复线索分组，忽略空值，邮箱统一小写后比较，避免大小写差异造成漏检。
+     */
+    private List<Map<String, Object>> duplicateLeadGroupsByContact(List<Lead> leads, String duplicateType) {
+        Map<String, List<Lead>> contactToLeads = new LinkedHashMap<>();
+        for (Lead lead : leads) {
+            String contact = "email".equals(duplicateType) ? optionalString(lead.getEmail()) : optionalString(lead.getPhone());
+            if (contact == null) {
+                continue;
+            }
+            String duplicateKey = "email".equals(duplicateType) ? contact.toLowerCase() : contact;
+            contactToLeads.computeIfAbsent(duplicateKey, key -> new ArrayList<>()).add(lead);
+        }
+        List<Map<String, Object>> groups = new ArrayList<>();
+        contactToLeads.entrySet().stream()
+                .filter(entry -> entry.getValue().size() > 1)
+                .sorted(Comparator.<Map.Entry<String, List<Lead>>>comparingInt(entry -> entry.getValue().size())
+                        .reversed()
+                        .thenComparing(Map.Entry::getKey))
+                .forEach(entry -> groups.add(row(
+                        "duplicateKey", entry.getKey(),
+                        "duplicateType", duplicateType,
+                        "count", entry.getValue().size(),
+                        "leadIds", duplicateLeadIds(entry.getValue()),
+                        "leads", duplicateLeadRows(entry.getValue())
+                )));
+        return groups;
+    }
+
+    /**
      * 提取重复组内线索编号，供后续前端列表和合并接口直接定位候选线索。
      */
     private List<Long> duplicateLeadIds(List<Lead> leads) {
@@ -2147,6 +2230,8 @@ public class SaasConsoleQueryService {
                 "id", lead.getId(),
                 "name", lead.getName(),
                 "source", lead.getSource(),
+                "phone", lead.getPhone(),
+                "email", lead.getEmail(),
                 "ownerUserId", lead.getOwnerUserId(),
                 "status", lead.getStatus(),
                 "createdAt", lead.getCreatedAt(),
@@ -2216,6 +2301,20 @@ public class SaasConsoleQueryService {
             }
         }
         return null;
+    }
+
+    /**
+     * 判断客户是否已经存在未完成跟进任务，自动生成提醒时必须去重避免重复待办打扰销售。
+     */
+    private boolean hasPendingCustomerFollowTask(Long tenantId, Long customerId) {
+        if (customerId == null) {
+            return false;
+        }
+        Long count = requireFollowTaskMapper().selectCount(tenantScope(tenantId).followTaskQuery()
+                .eq("source_type", "customer")
+                .eq("source_id", customerId)
+                .eq("status", "pending"));
+        return count != null && count > 0;
     }
 
     /**
@@ -2302,6 +2401,62 @@ public class SaasConsoleQueryService {
             }
         }
         return new ArrayList<>(rowsByDate.values());
+    }
+
+    /**
+     * 汇总销售工作台预计收入，按当前租户和负责人范围统计本月预计、加权预计和逾期预计成交。
+     */
+    private Map<String, Object> workbenchExpectedRevenueSummary(List<Opportunity> opportunities,
+                                                               Long tenantId, Long ownerScope) {
+        LocalDate today = LocalDate.now();
+        LocalDate monthStart = today.withDayOfMonth(1);
+        LocalDate nextMonthStart = monthStart.plusMonths(1);
+        long monthExpectedAmountCent = 0L;
+        long weightedExpectedAmountCent = 0L;
+        long overdueExpectedAmountCent = 0L;
+        int monthExpectedCount = 0;
+        int overdueExpectedCount = 0;
+        for (Opportunity opportunity : opportunities) {
+            if (!isCurrentOwnerOpportunity(opportunity, tenantId, ownerScope)
+                    || !"open".equals(opportunity.getStatus())
+                    || opportunity.getExpectedCloseDate() == null) {
+                continue;
+            }
+            long amountCent = safeAmountCent(opportunity);
+            weightedExpectedAmountCent += amountCent * opportunityExpectedProbability(opportunity.getStage()) / 100;
+            if (!opportunity.getExpectedCloseDate().isBefore(monthStart)
+                    && opportunity.getExpectedCloseDate().isBefore(nextMonthStart)) {
+                monthExpectedAmountCent += amountCent;
+                monthExpectedCount++;
+            }
+            if (opportunity.getExpectedCloseDate().isBefore(today)) {
+                overdueExpectedAmountCent += amountCent;
+                overdueExpectedCount++;
+            }
+        }
+        return row(
+                "monthExpectedAmountCent", monthExpectedAmountCent,
+                "monthExpectedCount", monthExpectedCount,
+                "weightedExpectedAmountCent", weightedExpectedAmountCent,
+                "overdueExpectedAmountCent", overdueExpectedAmountCent,
+                "overdueExpectedCount", overdueExpectedCount
+        );
+    }
+
+    /**
+     * 按当前销售阶段给出最小加权概率，用于基础版工作台粗略判断预计收入质量。
+     */
+    private int opportunityExpectedProbability(String stage) {
+        if ("negotiation".equals(stage)) {
+            return 80;
+        }
+        if ("proposal".equals(stage)) {
+            return 50;
+        }
+        if ("qualified".equals(stage)) {
+            return 20;
+        }
+        return 0;
     }
 
     /**
@@ -2697,11 +2852,13 @@ public class SaasConsoleQueryService {
      * 生成线索导出 CSV，只包含 CRM 线索基础字段，避免输出账号、Token 等敏感信息。
      */
     private String leadExportCsv(List<Lead> leads) {
-        StringBuilder content = new StringBuilder("线索ID,线索名称,来源,负责人ID,状态,转化客户ID\n");
+        StringBuilder content = new StringBuilder("线索ID,线索名称,来源,电话,邮箱,负责人ID,状态,转化客户ID\n");
         for (Lead lead : leads) {
             content.append(csvValue(lead.getId())).append(',')
                     .append(csvValue(lead.getName())).append(',')
                     .append(csvValue(lead.getSource())).append(',')
+                    .append(csvValue(lead.getPhone())).append(',')
+                    .append(csvValue(lead.getEmail())).append(',')
                     .append(csvValue(lead.getOwnerUserId())).append(',')
                     .append(csvValue(lead.getStatus())).append(',')
                     .append(csvValue(lead.getConvertedCustomerId())).append('\n');
@@ -2776,7 +2933,11 @@ public class SaasConsoleQueryService {
             }
             String name = requiredCsvColumn(columns, headerIndexes.get("name"), lineNumber, "线索名称不能为空");
             String source = requiredCsvColumn(columns, headerIndexes.get("source"), lineNumber, "线索来源不能为空");
-            leads.add(new Lead(null, tenantId, name, source, actorUserId));
+            String phone = optionalCsvColumn(columns, headerIndexes.get("phone"));
+            String email = optionalCsvColumn(columns, headerIndexes.get("email"));
+            Lead lead = new Lead(null, tenantId, name, source, actorUserId);
+            lead.updateContactInfo(phone, email);
+            leads.add(lead);
         }
         return new LeadImportParseResult(leads, skippedCount);
     }
@@ -2843,6 +3004,12 @@ public class SaasConsoleQueryService {
             }
             if ("source".equalsIgnoreCase(header) || "来源".equals(header) || "线索来源".equals(header)) {
                 indexes.put("source", i);
+            }
+            if ("phone".equalsIgnoreCase(header) || "电话".equals(header) || "手机号".equals(header)) {
+                indexes.put("phone", i);
+            }
+            if ("email".equalsIgnoreCase(header) || "邮箱".equals(header) || "联系邮箱".equals(header)) {
+                indexes.put("email", i);
             }
         }
         if (!indexes.containsKey("name")) {
@@ -3391,22 +3558,38 @@ public class SaasConsoleQueryService {
     }
 
     /**
-     * 当前重复合并仅支持名称维度，合并前强制校验标准化名称一致，避免误删非重复线索。
+     * 按指定重复维度校验两条线索确实可合并，避免前端伪造类型导致误删非重复线索。
      */
-    private void ensureDuplicateLeadName(Lead masterLead, Lead mergedLead) {
-        String masterName = optionalString(masterLead.getName());
-        String mergedName = optionalString(mergedLead.getName());
-        if (masterName == null || mergedName == null || !masterName.equals(mergedName)) {
-            throw new IllegalArgumentException("只能合并同名重复线索");
+    private void ensureDuplicateLeadValue(Lead masterLead, Lead mergedLead, String duplicateType) {
+        String masterValue = duplicateLeadValue(masterLead, duplicateType);
+        String mergedValue = duplicateLeadValue(mergedLead, duplicateType);
+        if (masterValue == null || mergedValue == null || !masterValue.equals(mergedValue)) {
+            throw new IllegalArgumentException("只能合并相同重复维度的线索");
         }
     }
 
     /**
-     * 主线索缺少来源或负责人时，从被合并线索继承已有信息；状态字段当前不伪造迁移。
+     * 读取线索重复维度值，邮箱统一小写比较，名称和电话复用去空白后的展示值。
+     */
+    private String duplicateLeadValue(Lead lead, String duplicateType) {
+        if ("phone".equals(duplicateType)) {
+            return optionalString(lead.getPhone());
+        }
+        if ("email".equals(duplicateType)) {
+            String email = optionalString(lead.getEmail());
+            return email == null ? null : email.toLowerCase();
+        }
+        return optionalString(lead.getName());
+    }
+
+    /**
+     * 主线索缺少来源、负责人或联系方式时，从被合并线索继承已有信息；状态字段当前不伪造迁移。
      */
     private void fillMasterLeadFromMergedLeads(LeadMapper leadMapper, Lead masterLead, List<Lead> mergedLeads) {
         boolean changed = false;
         String source = optionalString(masterLead.getSource());
+        String phone = optionalString(masterLead.getPhone());
+        String email = optionalString(masterLead.getEmail());
         Long ownerUserId = masterLead.getOwnerUserId();
         for (Lead mergedLead : mergedLeads) {
             if (source == null) {
@@ -3420,9 +3603,24 @@ public class SaasConsoleQueryService {
                 ownerUserId = mergedLead.getOwnerUserId();
                 changed = true;
             }
+            if (phone == null) {
+                String mergedPhone = optionalString(mergedLead.getPhone());
+                if (mergedPhone != null) {
+                    phone = mergedPhone;
+                    changed = true;
+                }
+            }
+            if (email == null) {
+                String mergedEmail = optionalString(mergedLead.getEmail());
+                if (mergedEmail != null) {
+                    email = mergedEmail;
+                    changed = true;
+                }
+            }
         }
         if (changed) {
             masterLead.updateBasicInfo(masterLead.getName(), source);
+            masterLead.updateContactInfo(phone, email);
             if (masterLead.getOwnerUserId() == null && ownerUserId != null) {
                 masterLead.assignOwner(ownerUserId);
             }
@@ -7793,6 +7991,20 @@ public class SaasConsoleQueryService {
             return scope;
         }
         throw new IllegalArgumentException("线索视图只能是 team、mine 或 unassigned");
+    }
+
+    /**
+     * 规范化重复线索合并维度，缺省保持名称维度兼容旧前端。
+     */
+    private String normalizeLeadDuplicateType(Object value) {
+        String duplicateType = optionalString(value);
+        if (duplicateType == null) {
+            return "name";
+        }
+        if ("name".equals(duplicateType) || "phone".equals(duplicateType) || "email".equals(duplicateType)) {
+            return duplicateType;
+        }
+        throw new IllegalArgumentException("重复线索合并维度只能是 name、phone 或 email");
     }
 
     /**

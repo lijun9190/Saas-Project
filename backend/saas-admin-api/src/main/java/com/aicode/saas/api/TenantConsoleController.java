@@ -582,6 +582,17 @@ public class TenantConsoleController {
     }
 
     /**
+     * 为当前租户长期未跟进客户生成跟进任务，客户范围和负责人归属由服务端登录态收敛。
+     */
+    @PostMapping("/crm/sales-workbench/stale-customers/follow-tasks")
+    public ApiResponse<Map<String, Object>> createStaleCustomerFollowTasks(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        return ApiResponse.success(queryService.createStaleCustomerFollowTasks(context.getTenantId(),
+                context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
      * 查询专业版老板看板汇总指标，服务层会校验套餐权益并按当前角色收敛数据范围。
      */
     @GetMapping("/crm/boss-dashboard/summary")

@@ -15,6 +15,8 @@ public class Lead {
     private Long tenantId;
     private String name;
     private String source;
+    private String phone;
+    private String email;
     private Long ownerUserId;
     private String status;
     private Long convertedCustomerId;
@@ -56,6 +58,14 @@ public class Lead {
     }
 
     /**
+     * 更新线索联系方式，手机号和邮箱允许为空，后续重复识别会基于这些结构化字段展开。
+     */
+    public void updateContactInfo(String phone, String email) {
+        this.phone = phone;
+        this.email = email;
+    }
+
+    /**
      * 重新分配线索负责人，后续数据权限会基于新的负责人重新计算可见范围。
      */
     public void assignOwner(Long ownerUserId) {
@@ -66,6 +76,8 @@ public class Lead {
     public Long getTenantId() { return tenantId; }
     public String getName() { return name; }
     public String getSource() { return source; }
+    public String getPhone() { return phone; }
+    public String getEmail() { return email; }
     public Long getOwnerUserId() { return ownerUserId; }
     public String getStatus() { return status; }
     public Long getConvertedCustomerId() { return convertedCustomerId; }

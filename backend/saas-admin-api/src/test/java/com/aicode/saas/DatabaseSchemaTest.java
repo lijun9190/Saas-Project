@@ -358,6 +358,27 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证线索表具备电话和邮箱字段，为后续联系方式维度重复识别提供结构化基础。
+     */
+    @Test
+    void shouldPersistLeadPhoneAndEmailFields() throws IOException {
+        String leadDefinition = tableDefinition("crm_lead", "CRM线索表");
+
+        assertTrue(Pattern.compile("phone\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'联系电话'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition)
+                .find());
+        assertTrue(Pattern.compile("email\\s+VARCHAR\\(128\\)\\s+NULL\\s+COMMENT\\s+'联系邮箱'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_phone\\s+\\(tenant_id,\\s*phone\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_email\\s+\\(tenant_id,\\s*email\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition)
+                .find());
+    }
+
+    /**
      * 验证线索负责人变更历史表具备租户、线索、原负责人、新负责人和操作者字段。
      */
     @Test

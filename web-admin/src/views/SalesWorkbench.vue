@@ -73,6 +73,30 @@
 
         <el-card shadow="never" class="workbench-card">
           <div slot="header" class="card-head">
+            <strong>预计收入摘要</strong>
+            <span>按本月预计成交、阶段加权和逾期预计成交评估收入质量。</span>
+          </div>
+          <div class="expected-revenue-grid">
+            <div>
+              <span>本月预计</span>
+              <strong>{{ formatMoney((summary.expectedRevenue || {}).monthExpectedAmountCent) }}</strong>
+              <em>{{ (summary.expectedRevenue || {}).monthExpectedCount || 0 }} 个商机</em>
+            </div>
+            <div>
+              <span>阶段加权</span>
+              <strong>{{ formatMoney((summary.expectedRevenue || {}).weightedExpectedAmountCent) }}</strong>
+              <em>按阶段概率粗算</em>
+            </div>
+            <div>
+              <span>逾期预计</span>
+              <strong>{{ formatMoney((summary.expectedRevenue || {}).overdueExpectedAmountCent) }}</strong>
+              <em>{{ (summary.expectedRevenue || {}).overdueExpectedCount || 0 }} 个逾期</em>
+            </div>
+          </div>
+        </el-card>
+
+        <el-card shadow="never" class="workbench-card">
+          <div slot="header" class="card-head">
             <strong>今日跟进</strong>
             <span>包含今天应处理和已逾期的独立跟进任务。</span>
             <el-radio-group v-model="followTaskScope" size="mini" @change="loadFollowTasks">
@@ -219,6 +243,15 @@
           <div slot="header" class="card-head">
             <strong>长期未跟进客户</strong>
             <span>超过 30 天未完成客户跟进的客户会进入提醒列表。</span>
+            <el-button
+              size="mini"
+              type="primary"
+              :loading="staleCustomerTaskCreating"
+              :disabled="!(summary.staleCustomerCount > 0)"
+              @click="createStaleCustomerTasks"
+            >
+              生成跟进任务
+            </el-button>
           </div>
           <div class="stale-summary">
             <span>待重新推进</span>
@@ -463,6 +496,7 @@
 import {
   closeTenantFollowTask,
   completeTenantFollowTask,
+  createStaleCustomerFollowTasks,
   createTenantFollowTask,
   createTenantOpportunity,
   fetchTenantBossDashboardConversionStats,
@@ -491,8 +525,10 @@ export default {
       summary: {
         stageStats: [],
         todayFollows: [],
-        ownerStats: []
+        ownerStats: [],
+        expectedRevenue: {}
       },
+      staleCustomerTaskCreating: false,
       bossDashboard: {
         summary: {},
         memberRanking: [],
@@ -781,6 +817,21 @@ export default {
           customerId: row.id
         }
       })
+    },
+    // 基于服务端长期未跟进客户提醒生成待办，前端不传客户编号，避免绕过租户和负责人范围。
+    async createStaleCustomerTasks() {
+      this.staleCustomerTaskCreating = true
+      try {
+        const response = await createStaleCustomerFollowTasks()
+        const result = response.data.data || {}
+        this.$message.success(`已生成 ${result.createdCount || 0} 条跟进任务`)
+        this.followTaskScope = 'pending'
+        await this.loadWorkbench()
+      } catch (error) {
+        this.showPlanLimitError(error, '长期未跟进客户任务生成失败')
+      } finally {
+        this.staleCustomerTaskCreating = false
+      }
     },
     // 打开新增商机弹窗前加载客户列表，客户范围仍由后端登录态限制。
     async openOpportunityDialog(preset = {}) {
@@ -1147,6 +1198,34 @@ export default {
   font-weight: 600;
 }
 
+.expected-revenue-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.expected-revenue-grid div {
+  padding: 12px;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.expected-revenue-grid span,
+.expected-revenue-grid em {
+  display: block;
+  color: #64748b;
+  font-size: 12px;
+  font-style: normal;
+}
+
+.expected-revenue-grid strong {
+  display: block;
+  margin: 6px 0;
+  color: #111827;
+  font-size: 18px;
+}
+
 .risk-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1231,7 +1310,8 @@ export default {
   }
 
   .boss-metrics,
-  .conversion-strip {
+  .conversion-strip,
+  .expected-revenue-grid {
     grid-template-columns: 1fr 1fr;
   }
 }

@@ -555,8 +555,10 @@ class SaasConsoleQueryServiceTest {
         when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
         when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
         when(entitlementServiceProvider.getIfAvailable()).thenReturn(entitlementService);
+        Lead websiteLead = new Lead(301L, 88L, "未来线索", "官网表单", 10L);
+        websiteLead.updateContactInfo("13800000001", "lead@example.com");
         when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
-                new Lead(301L, 88L, "未来线索", "官网表单", 10L),
+                websiteLead,
                 new Lead(302L, 88L, "北辰线索", "展会", 11L)
         ));
         SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
@@ -568,9 +570,9 @@ class SaasConsoleQueryServiceTest {
         assertEquals("leads-88.csv", exportResult.get("filename"));
         assertEquals(2, exportResult.get("count"));
         String content = String.valueOf(exportResult.get("content"));
-        assertTrue(content.contains("线索ID,线索名称,来源,负责人ID,状态,转化客户ID"));
-        assertTrue(content.contains("301,未来线索,官网表单,10,new,"));
-        assertTrue(content.contains("302,北辰线索,展会,11,new,"));
+        assertTrue(content.contains("线索ID,线索名称,来源,电话,邮箱,负责人ID,状态,转化客户ID"));
+        assertTrue(content.contains("301,未来线索,官网表单,13800000001,lead@example.com,10,new,"));
+        assertTrue(content.contains("302,北辰线索,展会,,,11,new,"));
         verify(entitlementService).ensureFeatureEnabled(88L, "export");
         ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
         verify(leadMapper).selectList(queryCaptor.capture());
@@ -688,7 +690,7 @@ class SaasConsoleQueryServiceTest {
 
         Map<String, Object> result = service.importTenantLeads(88L, 10L, map(
                 "tenantId", 999,
-                "content", "name,source\n未来线索,官网表单\n北辰线索,展会\n"
+                "content", "name,source,phone,email\n未来线索,官网表单,13800000001,lead@example.com\n北辰线索,展会,,\n"
         ));
 
         assertEquals(2, result.get("count"));
@@ -698,8 +700,12 @@ class SaasConsoleQueryServiceTest {
         assertEquals(88L, leads.get(0).getTenantId());
         assertEquals("未来线索", leads.get(0).getName());
         assertEquals("官网表单", leads.get(0).getSource());
+        assertEquals("13800000001", leads.get(0).getPhone());
+        assertEquals("lead@example.com", leads.get(0).getEmail());
         assertEquals(10L, leads.get(0).getOwnerUserId());
         assertEquals(88L, leads.get(1).getTenantId());
+        assertEquals(null, leads.get(1).getPhone());
+        assertEquals(null, leads.get(1).getEmail());
         ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
         verify(auditLogMapper).insert(auditLogCaptor.capture());
         AuditLog auditLog = auditLogCaptor.getValue();
@@ -1004,10 +1010,16 @@ class SaasConsoleQueryServiceTest {
         LeadMapper leadMapper = mock(LeadMapper.class);
         ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
         when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        Lead websiteLead = new Lead(301L, 88L, "未来科技", "官网表单", 10L);
+        websiteLead.updateContactInfo("13800000001", "same@example.com");
+        Lead exhibitionLead = new Lead(302L, 88L, " 未来科技 ", "展会", 11L);
+        exhibitionLead.updateContactInfo("13800000002", "same@example.com");
+        Lead phoneLead = new Lead(303L, 88L, "北辰制造", "官网表单", 10L);
+        phoneLead.updateContactInfo("13800000001", "beichen@example.com");
         when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
-                new Lead(301L, 88L, "未来科技", "官网表单", 10L),
-                new Lead(302L, 88L, " 未来科技 ", "展会", 11L),
-                new Lead(303L, 88L, "北辰制造", "官网表单", 10L)
+                websiteLead,
+                exhibitionLead,
+                phoneLead
         ));
         SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
                 missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
@@ -1015,16 +1027,17 @@ class SaasConsoleQueryServiceTest {
 
         Map<String, Object> result = service.tenantLeadDuplicates(88L, 10L, "admin");
 
-        assertEquals(Arrays.asList("name"), result.get("supportedTypes"));
+        assertEquals(Arrays.asList("name", "phone", "email"), result.get("supportedTypes"));
         List<Map<String, Object>> groups = (List<Map<String, Object>>) result.get("duplicateGroups");
-        assertEquals(1, groups.size());
-        assertEquals("未来科技", groups.get(0).get("duplicateKey"));
-        assertEquals("name", groups.get(0).get("duplicateType"));
-        assertEquals(2, groups.get(0).get("count"));
-        assertEquals(Arrays.asList(301L, 302L), groups.get(0).get("leadIds"));
+        assertEquals(3, groups.size());
+        assertTrue(hasDuplicateLeadGroup(groups, "name", "未来科技", Arrays.asList(301L, 302L)));
+        assertTrue(hasDuplicateLeadGroup(groups, "phone", "13800000001", Arrays.asList(301L, 303L)));
+        assertTrue(hasDuplicateLeadGroup(groups, "email", "same@example.com", Arrays.asList(301L, 302L)));
         List<Map<String, Object>> leads = (List<Map<String, Object>>) groups.get(0).get("leads");
         assertEquals(301L, leads.get(0).get("id"));
         assertEquals("官网表单", leads.get(0).get("source"));
+        assertEquals("13800000001", leads.get(0).get("phone"));
+        assertEquals("same@example.com", leads.get(0).get("email"));
         assertTrue(leads.get(0).containsKey("createdAt"));
         assertTrue(leads.get(0).containsKey("lastFollowAt"));
         assertTrue(leads.get(0).containsKey("unfollowedDays"));
@@ -1127,6 +1140,92 @@ class SaasConsoleQueryServiceTest {
         assertEquals("lead.merged", auditLogCaptor.getValue().getAction());
         assertTrue(auditLogCaptor.getValue().getDetail().contains("301"));
         assertTrue(auditLogCaptor.getValue().getDetail().contains("302"));
+    }
+
+    /**
+     * 验证手机号或邮箱重复的线索也可以在当前租户可见范围内合并，并补齐主线索缺失联系方式。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldMergeTenantDuplicateLeadsByEmailAndFillMissingContactInfo() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        LeadFollowRecordMapper leadFollowRecordMapper = mock(LeadFollowRecordMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        Lead masterLead = new Lead(301L, 88L, "未来科技", null, null);
+        masterLead.updateContactInfo(null, "same@example.com");
+        Lead mergedLead = new Lead(302L, 88L, "未来科技华东", "展会", 10L);
+        mergedLead.updateContactInfo("13800000002", "same@example.com");
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(masterLead, mergedLead);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "leadFollowRecordMapper", leadFollowRecordMapper);
+
+        Map<String, Object> result = service.mergeTenantLeads(88L, 10L, "admin", map(
+                "masterLeadId", 301L,
+                "mergedLeadIds", Arrays.asList(302L),
+                "duplicateType", "email"
+        ));
+
+        assertEquals("email", result.get("duplicateReason"));
+        ArgumentCaptor<Lead> leadCaptor = ArgumentCaptor.forClass(Lead.class);
+        verify(leadMapper).updateById(leadCaptor.capture());
+        assertEquals("展会", leadCaptor.getValue().getSource());
+        assertEquals(10L, leadCaptor.getValue().getOwnerUserId());
+        assertEquals("13800000002", leadCaptor.getValue().getPhone());
+        assertEquals("same@example.com", leadCaptor.getValue().getEmail());
+        ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditCaptor.capture());
+        assertTrue(auditCaptor.getValue().getDetail().contains("重复原因=email"));
+    }
+
+    /**
+     * 验证长期未跟进客户可批量生成客户来源跟进任务，并跳过已有未完成任务的客户避免重复待办。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCreateFollowTasksForStaleCustomersWithoutDuplicatePendingTasks() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        Customer staleCustomer = new Customer(501L, 88L, "沉默客户", 10L, null, "陈总");
+        FollowTask completedTask = new FollowTask(701L, 88L, 10L, "customer", 501L,
+                "历史跟进", "已沟通", LocalDateTime.now().minusDays(45));
+        completedTask.complete(LocalDateTime.now().minusDays(45));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(staleCustomer));
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(completedTask));
+        when(followTaskMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider, missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+
+        Map<String, Object> result = service.createStaleCustomerFollowTasks(88L, 10L, "admin");
+
+        assertEquals(1, result.get("createdCount"));
+        assertEquals(0, result.get("skippedCount"));
+        ArgumentCaptor<FollowTask> taskCaptor = ArgumentCaptor.forClass(FollowTask.class);
+        verify(followTaskMapper).insert(taskCaptor.capture());
+        FollowTask task = taskCaptor.getValue();
+        assertEquals(88L, task.getTenantId());
+        assertEquals(10L, task.getOwnerUserId());
+        assertEquals("customer", task.getSourceType());
+        assertEquals(501L, task.getSourceId());
+        assertTrue(task.getTitle().contains("沉默客户"));
+        assertEquals("pending", task.getStatus());
+        ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditCaptor.capture());
+        assertEquals("follow_task.stale_customer_created", auditCaptor.getValue().getAction());
     }
 
     /**
@@ -5586,6 +5685,52 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证销售工作台返回商机预计收入摘要，基础版也能按当前可见范围判断本月收入和逾期风险。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldReturnExpectedRevenueSummaryInSalesWorkbench() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        Opportunity overdueExpected = new Opportunity(901L, 88L, 501L, "逾期预计", 10L,
+                100000, "qualified", LocalDate.now().minusDays(2), null);
+        Opportunity monthExpected = new Opportunity(902L, 88L, 502L, "本月预计", 10L,
+                200000, "proposal", LocalDate.now().plusDays(5), null);
+        Opportunity nextMonthExpected = new Opportunity(903L, 88L, 503L, "下月预计", 10L,
+                300000, "negotiation", LocalDate.now().plusMonths(1), null);
+        Opportunity lost = new Opportunity(904L, 88L, 504L, "已输单", 10L,
+                400000, "lost", LocalDate.now(), null);
+        lost.changeStage("lost", "lost", "价格不匹配");
+        Opportunity otherOwner = new Opportunity(905L, 88L, 505L, "他人商机", 11L,
+                500000, "proposal", LocalDate.now(), null);
+        when(opportunityMapper.selectList(any())).thenReturn(Arrays.asList(
+                overdueExpected, monthExpected, nextMonthExpected, lost, otherOwner
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+
+        Map<String, Object> result = service.tenantSalesWorkbench(88L, 10L, "member");
+        Map<String, Object> expectedRevenue = (Map<String, Object>) result.get("expectedRevenue");
+
+        assertEquals(300000L, expectedRevenue.get("monthExpectedAmountCent"));
+        assertEquals(100000L, expectedRevenue.get("overdueExpectedAmountCent"));
+        assertEquals(100000L * 20 / 100 + 200000L * 50 / 100 + 300000L * 80 / 100,
+                expectedRevenue.get("weightedExpectedAmountCent"));
+        assertEquals(2, expectedRevenue.get("monthExpectedCount"));
+        assertEquals(1, expectedRevenue.get("overdueExpectedCount"));
+    }
+
+    /**
      * 验证免费版不能打开销售工作台，商机和漏斗只作为付费 CRM 能力开放。
      */
     @Test
@@ -6187,6 +6332,18 @@ class SaasConsoleQueryServiceTest {
                     && Integer.valueOf(count).equals(group.get("count"))
                     && Integer.valueOf(existingCount).equals(group.get("existingCount"))
                     && Integer.valueOf(importedCount).equals(group.get("importedCount"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasDuplicateLeadGroup(List<Map<String, Object>> groups, String duplicateType,
+                                          String duplicateKey, List<Long> leadIds) {
+        for (Map<String, Object> group : groups) {
+            if (duplicateType.equals(group.get("duplicateType"))
+                    && duplicateKey.equals(group.get("duplicateKey"))
+                    && leadIds.equals(group.get("leadIds"))) {
                 return true;
             }
         }

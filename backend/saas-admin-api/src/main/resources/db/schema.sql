@@ -72,11 +72,15 @@ CREATE TABLE crm_lead (
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
   name VARCHAR(128) NOT NULL COMMENT '线索名称',
   source VARCHAR(64) NOT NULL COMMENT '来源',
+  phone VARCHAR(32) NULL COMMENT '联系电话',
+  email VARCHAR(128) NULL COMMENT '联系邮箱',
   owner_user_id BIGINT NOT NULL COMMENT '负责人用户ID',
   status VARCHAR(32) NOT NULL DEFAULT 'new' COMMENT '状态',
   converted_customer_id BIGINT NULL COMMENT '转化客户ID',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-  INDEX idx_tenant_owner (tenant_id, owner_user_id)
+  INDEX idx_tenant_owner (tenant_id, owner_user_id),
+  INDEX idx_tenant_phone (tenant_id, phone),
+  INDEX idx_tenant_email (tenant_id, email)
 ) COMMENT='CRM线索表';
 
 CREATE TABLE crm_customer (

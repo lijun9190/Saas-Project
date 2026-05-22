@@ -156,6 +156,12 @@
       <el-table-column type="selection" width="48" />
       <el-table-column prop="name" label="线索名称" />
       <el-table-column prop="source" label="来源" />
+      <el-table-column prop="phone" label="电话" min-width="120">
+        <template slot-scope="scope">{{ scope.row.phone || '-' }}</template>
+      </el-table-column>
+      <el-table-column prop="email" label="邮箱" min-width="160">
+        <template slot-scope="scope">{{ scope.row.email || '-' }}</template>
+      </el-table-column>
       <el-table-column prop="owner" label="负责人" />
       <el-table-column prop="status" label="状态" />
       <el-table-column prop="lastFollowAt" label="最近跟进" min-width="150">
@@ -205,6 +211,12 @@
             <el-option label="活动" value="活动" />
           </el-select>
         </el-form-item>
+        <el-form-item label="手机号" prop="phone">
+          <el-input v-model.trim="leadDialog.form.phone" maxlength="32" placeholder="选填，用于后续重复识别" />
+        </el-form-item>
+        <el-form-item label="邮箱" prop="email">
+          <el-input v-model.trim="leadDialog.form.email" maxlength="128" placeholder="选填，用于后续重复识别" />
+        </el-form-item>
       </el-form>
       <span slot="footer">
         <el-button @click="leadDialog.visible = false">取消</el-button>
@@ -217,14 +229,14 @@
         type="info"
         :closable="false"
         show-icon
-        title="CSV 表头支持 name,source 或 线索名称,来源；租户和负责人由后端登录态决定。"
+        title="CSV 表头支持 name,source,phone,email 或 线索名称,来源,手机号,邮箱；phone/email 可选，旧 name,source 文件仍可导入。"
       />
       <el-input
         v-model="importDialog.content"
         class="import-textarea"
         type="textarea"
         :rows="8"
-        placeholder="name,source&#10;上海样例客户,官网表单"
+        placeholder="name,source,phone,email&#10;上海样例客户,官网表单,13800000000,lead@example.com"
       />
       <div v-if="importDialog.summary" class="import-summary">
         <div class="import-summary__title">导入清洗摘要</div>
@@ -256,7 +268,7 @@
         type="warning"
         :closable="false"
         show-icon
-        title="当前仅支持按线索名称识别重复，不展示手机号/邮箱维度。"
+        title="系统会按线索名称、手机号和邮箱识别疑似重复；租户和负责人范围由后端登录态决定。"
       />
       <div v-loading="duplicateDialog.loading">
         <el-alert
@@ -269,14 +281,14 @@
         />
         <el-empty v-else-if="!duplicateDialog.groups.length" description="暂无疑似重复线索" />
         <div v-else class="duplicate-groups">
-          <div v-for="group in duplicateDialog.groups" :key="group.duplicateKey" class="duplicate-group">
+          <div v-for="group in duplicateDialog.groups" :key="`${group.duplicateType}-${group.duplicateKey}`" class="duplicate-group">
             <div class="duplicate-group__header">
               <div>
                 <strong>{{ group.duplicateKey }}</strong>
                 <span>共 {{ group.count }} 条</span>
               </div>
               <div class="duplicate-merge-actions">
-                <el-tag type="warning" size="small">重复原因：名称重复</el-tag>
+                <el-tag type="warning" size="small">重复原因：{{ duplicateReasonLabel(group.duplicateType) }}</el-tag>
                 <el-button
                   v-if="canUseTenantButton('crm.lead.create')"
                   type="primary"
@@ -296,6 +308,12 @@
               <el-table-column prop="id" label="线索编号" width="90" />
               <el-table-column prop="name" label="线索名称" min-width="130" />
               <el-table-column prop="source" label="来源" min-width="110" />
+              <el-table-column prop="phone" label="电话" min-width="120">
+                <template slot-scope="scope">{{ scope.row.phone || '-' }}</template>
+              </el-table-column>
+              <el-table-column prop="email" label="邮箱" min-width="160">
+                <template slot-scope="scope">{{ scope.row.email || '-' }}</template>
+              </el-table-column>
               <el-table-column prop="ownerUserId" label="负责人" width="90" />
               <el-table-column prop="status" label="状态" width="90" />
               <el-table-column prop="lastFollowAt" label="最近跟进" min-width="150">
@@ -763,6 +781,16 @@ export default {
         }
       })
     },
+    // 按后端返回的重复类型展示中文原因，避免手机号/邮箱重复仍显示为名称重复。
+    duplicateReasonLabel(type) {
+      if (type === 'phone') {
+        return '手机号重复'
+      }
+      if (type === 'email') {
+        return '邮箱重复'
+      }
+      return '名称重复'
+    },
     // 合并前二次确认，前端只提交线索编号，租户、负责人和审计均由后端控制。
     async submitMergeDuplicateLeads(group) {
       if (!group || !group.masterLeadId) {
@@ -778,7 +806,7 @@ export default {
       }
       try {
         await this.$confirm(
-          `当前仅支持按名称维度合并，系统会保留主线索 ${group.masterLeadId}，迁移跟进记录并移除 ${mergedLeadIds.length} 条被合并线索。`,
+          `系统会按${this.duplicateReasonLabel(group.duplicateType)}合并，保留主线索 ${group.masterLeadId}，迁移跟进记录并移除 ${mergedLeadIds.length} 条被合并线索。`,
           '确认合并重复线索',
           {
             type: 'warning',
@@ -794,7 +822,8 @@ export default {
       try {
         const response = await mergeTenantLeads({
           masterLeadId: group.masterLeadId,
-          mergedLeadIds
+          mergedLeadIds,
+          duplicateType: group.duplicateType || 'name'
         })
         const data = response.data.data || {}
         this.$message.success(`已合并 ${data.mergedCount || mergedLeadIds.length} 条重复线索`)
@@ -821,7 +850,9 @@ export default {
       this.leadDialog.visible = true
       this.leadDialog.form = {
         name: '',
-        source: '手动录入'
+        source: '手动录入',
+        phone: '',
+        email: ''
       }
       this.$nextTick(() => {
         if (this.$refs.leadForm) {
@@ -829,7 +860,7 @@ export default {
         }
       })
     },
-    // 保存新线索时只提交名称和来源，不允许前端指定租户或负责人。
+    // 保存新线索时只提交业务字段，不允许前端指定租户或负责人。
     async saveLead() {
       const valid = await this.validateForm('leadForm')
       if (!valid) {
@@ -839,7 +870,9 @@ export default {
       try {
         await createTenantLead({
           name: this.leadDialog.form.name,
-          source: this.leadDialog.form.source
+          source: this.leadDialog.form.source,
+          phone: this.leadDialog.form.phone,
+          email: this.leadDialog.form.email
         })
         this.$message.success('线索已新增')
         this.leadDialog.visible = false

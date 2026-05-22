@@ -56,14 +56,21 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
 
   api.fetchTenantLeadQualitySummary({ tenantId: 99 })
   api.fetchTenantLeadDuplicates({ tenantId: 99, ownerUserId: 88 })
-  api.mergeTenantLeads({ masterLeadId: 301, mergedLeadIds: [302], tenantId: 99 })
+  api.mergeTenantLeads({ masterLeadId: 301, mergedLeadIds: [302], duplicateType: 'phone', tenantId: 99 })
   api.fetchTenantLeadsPage({
     viewScope: 'unassigned',
     followScope: 'overdue',
     createdStart: '2026-05-01',
     createdEnd: '2026-05-21'
   })
-  api.createTenantLead({ name: '官网线索', source: '官网表单', tenantId: 99, ownerUserId: 88 })
+  api.createTenantLead({
+    name: '官网线索',
+    source: '官网表单',
+    phone: '13800000001',
+    email: 'lead@example.com',
+    tenantId: 99,
+    ownerUserId: 88
+  })
   api.assignTenantLead(301, { ownerUserId: 20, tenantId: 99 })
   api.batchAssignTenantLeads({ leadIds: [301, 302], ownerUserId: 20, tenantId: 99 })
   api.autoAssignTenantLeads({ leadIds: [301, 302], tenantId: 99 })
@@ -88,7 +95,8 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
       url: '/api/tenant/crm/leads/merge',
       data: {
         masterLeadId: 301,
-        mergedLeadIds: [302]
+        mergedLeadIds: [302],
+        duplicateType: 'phone'
       }
     },
     {
@@ -106,7 +114,9 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
       url: '/api/tenant/crm/leads',
       data: {
         name: '官网线索',
-        source: '官网表单'
+        source: '官网表单',
+        phone: '13800000001',
+        email: 'lead@example.com'
       }
     },
     {
@@ -179,15 +189,19 @@ test('线索管理页面提供新增、分配和转客户真实操作闭环', ()
   assert(source.includes('masterLeadId'))
   assert(source.includes('mergeTenantLeads'))
   assert(source.includes('submitMergeDuplicateLeads'))
-  assert(source.includes('当前仅支持按名称维度合并'))
+  assert(source.includes('duplicateReasonLabel'))
+  assert(source.includes('手机号重复'))
+  assert(source.includes('邮箱重复'))
   assert(source.includes('loadLeadDuplicates'))
   assert(source.includes('openDuplicateDialog'))
   assert(source.includes('重复原因'))
-  assert(source.includes('当前仅支持按线索名称识别重复'))
+  assert(source.includes('系统会按线索名称、手机号和邮箱识别疑似重复'))
   assert(source.includes('导入清洗摘要'))
   assert(source.includes('importDialog.visible'))
   assert(source.includes('importDialog.summary'))
   assert(source.includes('submitImportLeads'))
+  assert(source.includes('CSV 表头支持 name,source,phone,email'))
+  assert(source.includes('placeholder="name,source,phone,email'))
   assert(source.includes('createdCount'))
   assert(source.includes('duplicateNameCount'))
   assert(source.includes('skippedCount'))
@@ -220,6 +234,8 @@ test('线索管理页面提供新增、分配和转客户真实操作闭环', ()
   assert(source.includes('批量分配'))
   assert(source.includes('convertDialog.visible'))
   assert(source.includes('saveLead'))
+  assert(source.includes('leadDialog.form.phone'))
+  assert(source.includes('leadDialog.form.email'))
   assert(source.includes('submitAssignLead'))
   assert(source.includes('submitBatchAssignLeads'))
   assert(source.includes('submitAutoAssignLeads'))

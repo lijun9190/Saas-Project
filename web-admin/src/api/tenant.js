@@ -49,7 +49,8 @@ export function fetchTenantLeadDuplicates() {
 export function mergeTenantLeads(data) {
   return request.post('/api/tenant/crm/leads/merge', {
     masterLeadId: data.masterLeadId,
-    mergedLeadIds: data.mergedLeadIds
+    mergedLeadIds: data.mergedLeadIds,
+    duplicateType: data.duplicateType || 'name'
   })
 }
 
@@ -62,7 +63,9 @@ export function fetchTenantLeadOwnerLoads() {
 export function createTenantLead(data) {
   return request.post('/api/tenant/crm/leads', {
     name: data.name,
-    source: data.source
+    source: data.source,
+    phone: data.phone || null,
+    email: data.email || null
   })
 }
 
@@ -224,6 +227,11 @@ export function updateTenantOpportunityStage(opportunityId, data) {
 // 查询销售工作台摘要，基础版返回漏斗和待办，专业版额外返回团队分析。
 export function fetchTenantSalesWorkbench() {
   return request.get('/api/tenant/crm/sales-workbench')
+}
+
+// 为长期未跟进客户生成客户来源跟进任务，租户和可见客户范围由后端登录态决定。
+export function createStaleCustomerFollowTasks() {
+  return request.post('/api/tenant/crm/sales-workbench/stale-customers/follow-tasks', {})
 }
 
 // 查询专业版老板看板汇总指标，后端会强制校验专业版看板权益。

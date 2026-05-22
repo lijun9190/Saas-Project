@@ -52,6 +52,26 @@ test('租户老板看板 API 封装只访问专业版统计端点', () => {
   ])
 })
 
+test('销售工作台 API 支持为长期未跟进客户生成跟进任务', () => {
+  const calls = []
+  const api = loadTenantApi({
+    get() {},
+    post(url, data) {
+      calls.push({ method: 'post', url, data })
+      return Promise.resolve({ data: { data: {} } })
+    },
+    patch() {},
+    delete() {}
+  })
+
+  assert.strictEqual(typeof api.createStaleCustomerFollowTasks, 'function')
+  api.createStaleCustomerFollowTasks()
+
+  assert.deepStrictEqual(calls, [
+    { method: 'post', url: '/api/tenant/crm/sales-workbench/stale-customers/follow-tasks', data: {} }
+  ])
+})
+
 test('销售工作台展示老板看板并为非专业版保留升级引导', () => {
   const source = readProjectFile('src/views/SalesWorkbench.vue')
 
@@ -77,6 +97,10 @@ test('销售工作台展示长期未跟进客户提醒入口', () => {
   assert(source.includes('summary.staleCustomerCount'))
   assert(source.includes('summary.staleCustomers'))
   assert(source.includes('openStaleCustomer(row)'))
+  assert(source.includes('createStaleCustomerFollowTasks'))
+  assert(source.includes('createStaleCustomerTasks'))
+  assert(source.includes('生成跟进任务'))
+  assert(source.includes('staleCustomerTaskCreating'))
   assert(source.includes("path: '/tenant/crm/customers'"))
   assert(source.includes('activityStatusName'))
   assert(source.includes('unfollowedDays'))
@@ -91,6 +115,17 @@ test('销售工作台展示最近七天销售趋势摘要', () => {
   assert(source.includes('completedFollowCount'))
   assert(source.includes('newCustomerCount'))
   assert(source.includes('暂无趋势数据'))
+})
+
+test('销售工作台展示商机预计收入摘要', () => {
+  const source = readProjectFile('src/views/SalesWorkbench.vue')
+
+  assert(source.includes('预计收入摘要'))
+  assert(source.includes('summary.expectedRevenue'))
+  assert(source.includes('monthExpectedAmountCent'))
+  assert(source.includes('weightedExpectedAmountCent'))
+  assert(source.includes('overdueExpectedAmountCent'))
+  assert(source.includes('overdueExpectedCount'))
 })
 
 test('老板看板成员排行展示最近七天成员贡献字段', () => {
