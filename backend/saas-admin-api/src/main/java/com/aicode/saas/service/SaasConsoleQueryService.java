@@ -2155,6 +2155,7 @@ public class SaasConsoleQueryService {
      */
     private Map<String, Object> customerRow(Customer customer) {
         UserAccount ownerAccount = loadUserAccount(customer.getOwnerUserId());
+        Map<String, Object> activity = customerActivitySummary(customer);
         return row(
                 "id", customer.getId(),
                 "tenantId", customer.getTenantId(),
@@ -2162,8 +2163,80 @@ public class SaasConsoleQueryService {
                 "ownerUserId", customer.getOwnerUserId(),
                 "owner", ownerAccount == null ? "用户-" + customer.getOwnerUserId() : ownerAccount.getName(),
                 "sourceLeadId", customer.getSourceLeadId(),
-                "contactName", customer.getContactName()
+                "contactName", customer.getContactName(),
+                "createdAt", customer.getCreatedAt(),
+                "lastFollowAt", activity.get("lastFollowAt"),
+                "unfollowedDays", activity.get("unfollowedDays"),
+                "activityStatus", activity.get("activityStatus"),
+                "activityStatusName", activity.get("activityStatusName")
         );
+    }
+
+    /**
+     * 汇总客户最近跟进状态，先复用已完成的客户来源跟进任务作为过程数据，后续可替换为独立客户跟进表。
+     */
+    private Map<String, Object> customerActivitySummary(Customer customer) {
+        LocalDateTime lastFollowAt = latestCompletedCustomerFollowAt(customer);
+        LocalDateTime baseline = lastFollowAt == null ? customer.getCreatedAt() : lastFollowAt;
+        Long unfollowedDays = baseline == null ? null : ChronoUnit.DAYS.between(baseline.toLocalDate(), LocalDate.now());
+        String status = customerActivityStatus(lastFollowAt, unfollowedDays);
+        return row(
+                "lastFollowAt", lastFollowAt,
+                "unfollowedDays", unfollowedDays,
+                "activityStatus", status,
+                "activityStatusName", customerActivityStatusName(status)
+        );
+    }
+
+    /**
+     * 查询当前客户最近一次已完成跟进，所有条件都绑定租户和客户编号，避免跨租户或跨客户数据混入列表。
+     */
+    private LocalDateTime latestCompletedCustomerFollowAt(Customer customer) {
+        FollowTaskMapper mapper = followTaskMapper;
+        if (mapper == null || customer.getId() == null) {
+            return null;
+        }
+        List<FollowTask> tasks = mapper.selectList(tenantScope(customer.getTenantId())
+                .followTaskQuery()
+                .eq("source_type", "customer")
+                .eq("source_id", customer.getId())
+                .eq("status", "completed")
+                .orderByDesc("completed_at"));
+        if (tasks == null) {
+            return null;
+        }
+        for (FollowTask task : tasks) {
+            if (isCompletedCurrentCustomerFollowTask(task, customer.getTenantId(), customer.getId())) {
+                return task.getCompletedAt();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 按最近跟进天数归类客户活跃度，30 天以上视为长期未跟进，无跟进记录单独暴露录入缺口。
+     */
+    private String customerActivityStatus(LocalDateTime lastFollowAt, Long unfollowedDays) {
+        if (lastFollowAt == null) {
+            return "none";
+        }
+        if (unfollowedDays != null && unfollowedDays >= 30) {
+            return "stale";
+        }
+        return "recent";
+    }
+
+    /**
+     * 将客户活跃度状态转换为前端可直接展示的中文文案。
+     */
+    private String customerActivityStatusName(String status) {
+        if ("recent".equals(status)) {
+            return "近期跟进";
+        }
+        if ("stale".equals(status)) {
+            return "长期未跟进";
+        }
+        return "暂无跟进";
     }
 
     /**

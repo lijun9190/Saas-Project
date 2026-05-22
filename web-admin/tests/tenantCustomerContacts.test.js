@@ -190,3 +190,16 @@ test('客户详情时间线支持事件类型筛选并覆盖新增事件类型',
   assert(source.includes('customer_note'))
   assert(source.includes('opportunity_stage_changed'))
 })
+
+test('客户列表展示客户活跃度和未跟进天数', () => {
+  const source = readProjectFile('src/views/TenantCustomers.vue')
+
+  assert(source.includes('label="活跃度"'))
+  assert(source.includes('label="未跟进天数"'))
+  assert(source.includes('customerActivityStatusLabel'))
+  assert(source.includes('customerActivityStatusTagType'))
+  assert(source.includes('近期跟进'))
+  assert(source.includes('长期未跟进'))
+  assert(source.includes('暂无跟进'))
+  assert(source.includes('row.unfollowedDays'))
+})

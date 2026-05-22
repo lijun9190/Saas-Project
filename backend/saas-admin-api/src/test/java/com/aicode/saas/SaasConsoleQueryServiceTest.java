@@ -467,6 +467,52 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证客户分页列表会返回客户活跃度字段，便于销售直接识别近期跟进和长期未跟进客户。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldReturnCustomerActivityFieldsInTenantCustomerPage() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        Customer recentCustomer = new Customer(901L, 88L, "近期客户", 10L, null, "陈总");
+        Customer staleCustomer = new Customer(902L, 88L, "沉默客户", 10L, null, "李总");
+        ReflectionTestUtils.setField(recentCustomer, "createdAt", LocalDateTime.now().minusDays(2));
+        ReflectionTestUtils.setField(staleCustomer, "createdAt", LocalDateTime.now().minusDays(45));
+        Page<Customer> pageResult = new Page<>(1, 10, 2);
+        pageResult.setRecords(Arrays.asList(recentCustomer, staleCustomer));
+        when(customerMapper.selectPage(any(Page.class), any(QueryWrapper.class))).thenReturn(pageResult);
+        FollowTask recentTask = new FollowTask(801L, 88L, 10L, "customer", 901L,
+                "跟进近期客户", "已沟通", LocalDateTime.now().minusDays(1));
+        recentTask.complete(LocalDateTime.now().minusDays(1));
+        FollowTask staleTask = new FollowTask(802L, 88L, 10L, "customer", 902L,
+                "跟进沉默客户", "已沟通", LocalDateTime.now().minusDays(31));
+        staleTask.complete(LocalDateTime.now().minusDays(31));
+        when(followTaskMapper.selectList(any(QueryWrapper.class)))
+                .thenReturn(Arrays.asList(recentTask))
+                .thenReturn(Arrays.asList(staleTask));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+
+        Map<String, Object> result = service.tenantCustomersPage(88L, null, 1, 10, 10L, "member");
+        List<Map<String, Object>> records = (List<Map<String, Object>>) result.get("records");
+
+        assertEquals(2, records.size());
+        assertNotNull(records.get(0).get("createdAt"));
+        assertNotNull(records.get(0).get("lastFollowAt"));
+        assertEquals(1L, records.get(0).get("unfollowedDays"));
+        assertEquals("recent", records.get(0).get("activityStatus"));
+        assertEquals("近期跟进", records.get(0).get("activityStatusName"));
+        assertEquals(31L, records.get(1).get("unfollowedDays"));
+        assertEquals("stale", records.get(1).get("activityStatus"));
+        assertEquals("长期未跟进", records.get(1).get("activityStatusName"));
+    }
+
+    /**
      * 验证套餐未开通导出时会直接拒绝，不继续读取客户列表。
      */
     @Test

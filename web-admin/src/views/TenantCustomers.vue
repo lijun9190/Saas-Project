@@ -30,6 +30,18 @@
       <el-table-column prop="name" label="客户名称" />
       <el-table-column prop="contactName" label="联系人" />
       <el-table-column prop="owner" label="负责人" />
+      <el-table-column label="活跃度" min-width="120">
+        <template slot-scope="{ row }">
+          <el-tag size="mini" :type="customerActivityStatusTagType(row.activityStatus)">
+            {{ customerActivityStatusLabel(row) }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="未跟进天数" min-width="120">
+        <template slot-scope="{ row }">
+          <span>{{ row.unfollowedDays === null || row.unfollowedDays === undefined ? '-' : `${row.unfollowedDays} 天` }}</span>
+        </template>
+      </el-table-column>
       <el-table-column label="操作" width="230">
         <template slot-scope="scope">
           <el-button type="text" size="small" @click="showCustomerDetail(scope.row)">详情</el-button>
@@ -706,6 +718,29 @@ export default {
     // 展示套餐限制或普通业务错误，容量和导出次数触达时给出升级方向。
     showPlanLimitError(error, fallback) {
       this.$message.error(buildPlanLimitMessageFromError(error, fallback))
+    },
+    // 将客户活跃度状态转为业务文案，后端已返回文案时优先使用后端口径。
+    customerActivityStatusLabel(row) {
+      if (row.activityStatusName) {
+        return row.activityStatusName
+      }
+      if (row.activityStatus === 'recent') {
+        return '近期跟进'
+      }
+      if (row.activityStatus === 'stale') {
+        return '长期未跟进'
+      }
+      return '暂无跟进'
+    },
+    // 按客户活跃度返回标签样式，让长期未跟进客户在列表中更容易被销售识别。
+    customerActivityStatusTagType(status) {
+      if (status === 'recent') {
+        return 'success'
+      }
+      if (status === 'stale') {
+        return 'danger'
+      }
+      return 'info'
     }
   },
   computed: {
