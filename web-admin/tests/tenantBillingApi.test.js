@@ -129,6 +129,7 @@ test('平台订单页展示订单类型文案', () => {
 test('平台订单页展示自动关单状态文案', () => {
   const source = fs.readFileSync(path.resolve(__dirname, '../src/views/PlatformOrders.vue'), 'utf8')
 
+  assert(source.includes('<el-option label="已关单" value="closed" />'))
   assert(source.includes("status === 'closed'"))
   assert(source.includes("return '已关单'"))
   assert(source.includes("return 'info'"))

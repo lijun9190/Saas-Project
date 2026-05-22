@@ -15,6 +15,7 @@
             <el-option label="待支付" value="pending" />
             <el-option label="支付成功" value="paid" />
             <el-option label="支付失败" value="failed" />
+            <el-option label="已关单" value="closed" />
           </el-select>
           <el-select v-model="filters.handlingStatus" clearable placeholder="处理状态" class="filter-item">
             <el-option label="全部处理状态" value="" />
