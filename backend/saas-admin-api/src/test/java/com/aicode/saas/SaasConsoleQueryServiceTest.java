@@ -21,6 +21,7 @@ import com.aicode.saas.module.crm.mapper.LeadAssignmentHistoryMapper;
 import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
+import com.aicode.saas.module.crm.mapper.OpportunityStageHistoryMapper;
 import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.CustomerNote;
@@ -28,6 +29,7 @@ import com.aicode.saas.module.crm.model.CustomerOwnerHistory;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.Opportunity;
+import com.aicode.saas.module.crm.model.OpportunityStageHistory;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
@@ -1454,6 +1456,98 @@ class SaasConsoleQueryServiceTest {
         assertEquals("customer_note", noteEvent.get("sourceType"));
         assertEquals(1L, timeline.stream()
                 .filter(event -> "customer_note".equals(event.get("type")))
+                .count());
+    }
+
+    /**
+     * 验证商机阶段变化时记录结构化阶段历史，客户和原阶段来自服务端已加载商机。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRecordOpportunityStageHistoryWhenStageChanges() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        OpportunityStageHistoryMapper historyMapper = mock(OpportunityStageHistoryMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(1L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(opportunityMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Opportunity(901L, 88L, 501L,
+                "年度采购", 20L, 100000, "proposal", LocalDate.now().plusDays(20), null));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+        ReflectionTestUtils.setField(service, "opportunityStageHistoryMapper", historyMapper);
+        ReflectionTestUtils.setField(service, "followTaskMapper", mock(FollowTaskMapper.class));
+
+        service.updateTenantOpportunityStage(88L, 20L, "member", 901L, map("stage", "won", "customerId", 999L));
+
+        ArgumentCaptor<OpportunityStageHistory> historyCaptor = ArgumentCaptor.forClass(OpportunityStageHistory.class);
+        verify(historyMapper).insert(historyCaptor.capture());
+        OpportunityStageHistory history = historyCaptor.getValue();
+        assertEquals(88L, history.getTenantId());
+        assertEquals(501L, history.getCustomerId());
+        assertEquals(901L, history.getOpportunityId());
+        assertEquals("proposal", history.getFromStage());
+        assertEquals("won", history.getToStage());
+        assertEquals(20L, history.getActorUserId());
+    }
+
+    /**
+     * 验证客户时间线展示当前客户商机阶段历史，并过滤其他客户或其他租户历史。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldIncludeOpportunityStageHistoryInCustomerTimeline() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ContactMapper contactMapper = mock(ContactMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        CustomerOwnerHistoryMapper ownerHistoryMapper = mock(CustomerOwnerHistoryMapper.class);
+        CustomerNoteMapper noteMapper = mock(CustomerNoteMapper.class);
+        OpportunityStageHistoryMapper stageHistoryMapper = mock(OpportunityStageHistoryMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "未来客户", 20L, null, "陈总"));
+        when(contactMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        when(ownerHistoryMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        when(noteMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        OpportunityStageHistory won = new OpportunityStageHistory(801L, 88L, 501L, 901L, "proposal", "won", 10L);
+        OpportunityStageHistory lostOtherCustomer = new OpportunityStageHistory(802L, 88L, 502L, 902L, "proposal", "lost", 10L);
+        OpportunityStageHistory foreignTenant = new OpportunityStageHistory(803L, 99L, 501L, 903L, "proposal", "won", 10L);
+        when(stageHistoryMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(won, lostOtherCustomer, foreignTenant));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "contactMapper", contactMapper);
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+        ReflectionTestUtils.setField(service, "customerOwnerHistoryMapper", ownerHistoryMapper);
+        ReflectionTestUtils.setField(service, "customerNoteMapper", noteMapper);
+        ReflectionTestUtils.setField(service, "opportunityStageHistoryMapper", stageHistoryMapper);
+
+        List<Map<String, Object>> timeline = service.tenantCustomerTimeline(88L, 501L, 20L, "member");
+
+        Map<String, Object> stageEvent = timeline.stream()
+                .filter(event -> "opportunity_stage_changed".equals(event.get("type")))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("客户时间线缺少商机阶段变更事件"));
+        assertEquals("商机赢单", stageEvent.get("title"));
+        assertEquals("商机 901 阶段由报价方案变更为赢单，操作人=用户10", stageEvent.get("detail"));
+        assertEquals(won.getChangedAt(), stageEvent.get("occurredAt"));
+        assertEquals(801L, stageEvent.get("sourceId"));
+        assertEquals("opportunity_stage_history", stageEvent.get("sourceType"));
+        assertEquals(1L, timeline.stream()
+                .filter(event -> "opportunity_stage_changed".equals(event.get("type")))
                 .count());
     }
 

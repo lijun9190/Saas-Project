@@ -21,6 +21,7 @@ import com.aicode.saas.module.crm.mapper.LeadAssignmentHistoryMapper;
 import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
+import com.aicode.saas.module.crm.mapper.OpportunityStageHistoryMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.CustomerNote;
@@ -30,6 +31,7 @@ import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadAssignmentHistory;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
 import com.aicode.saas.module.crm.model.Opportunity;
+import com.aicode.saas.module.crm.model.OpportunityStageHistory;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
@@ -90,6 +92,8 @@ public class SaasConsoleQueryService {
     private OpportunityMapper opportunityMapper;
     @Autowired(required = false)
     private FollowTaskMapper followTaskMapper;
+    @Autowired(required = false)
+    private OpportunityStageHistoryMapper opportunityStageHistoryMapper;
     @Autowired(required = false)
     private LeadAssignmentHistoryMapper leadAssignmentHistoryMapper;
     @Autowired(required = false)
@@ -1196,6 +1200,7 @@ public class SaasConsoleQueryService {
         addCustomerFollowTaskTimelineEvents(events, tenantId, customerId);
         addCustomerOwnerTimelineEvents(events, tenantId, customerId);
         addCustomerNoteTimelineEvents(events, tenantId, customerId);
+        addOpportunityStageTimelineEvents(events, tenantId, customerId);
         events.sort(Comparator.comparing(this::timelineOccurredAtForSort).reversed());
         return events;
     }
@@ -1536,8 +1541,10 @@ public class SaasConsoleQueryService {
                 opportunityId, actorUserId, roleCode);
         String stage = normalizeOpportunityStage(body.get("stage"));
         String status = opportunityStatusForStage(stage);
+        String previousStage = opportunity.getStage();
         opportunity.changeStage(stage, status);
         requireOpportunityMapper().updateById(opportunity);
+        recordOpportunityStageHistoryIfChanged(tenantId, actorUserId, opportunity, previousStage, stage);
         syncOpportunityFollowTask(opportunity);
         writeTenantAuditLog(tenantId, actorUserId, "opportunity.stage_changed",
                 "商机 " + opportunityId + " 阶段更新为 " + stage);
@@ -1558,8 +1565,10 @@ public class SaasConsoleQueryService {
         String status = opportunityStatusForStage(stage);
         LocalDate expectedCloseDate = optionalLocalDate(body.get("expectedCloseDate"), "预计成交日期格式必须是 yyyy-MM-dd");
         LocalDateTime nextFollowAt = optionalLocalDateTime(body.get("nextFollowAt"), "下次跟进时间格式无效");
+        String previousStage = opportunity.getStage();
         opportunity.updateBasicInfo(name, amountCent, stage, status, expectedCloseDate, nextFollowAt);
         requireOpportunityMapper().updateById(opportunity);
+        recordOpportunityStageHistoryIfChanged(tenantId, actorUserId, opportunity, previousStage, stage);
         syncOpportunityFollowTask(opportunity);
         writeTenantAuditLog(tenantId, actorUserId, "opportunity.updated",
                 "编辑商机 " + opportunityId + "，阶段=" + stage);
@@ -2210,6 +2219,60 @@ public class SaasConsoleQueryService {
         return note != null
                 && tenantId.equals(note.getTenantId())
                 && customerId.equals(note.getCustomerId());
+    }
+
+    /**
+     * 记录商机阶段变化历史，只有阶段实际变化时才写入，避免重复保存污染客户时间线。
+     */
+    private void recordOpportunityStageHistoryIfChanged(Long tenantId, Long actorUserId,
+                                                        Opportunity opportunity, String fromStage, String toStage) {
+        if (fromStage == null ? toStage == null : fromStage.equals(toStage)) {
+            return;
+        }
+        OpportunityStageHistory history = new OpportunityStageHistory(null, tenantId, opportunity.getCustomerId(),
+                opportunity.getId(), fromStage, toStage, actorUserId);
+        requireOpportunityStageHistoryMapper().insert(history);
+    }
+
+    /**
+     * 记录客户下商机阶段变化事件，赢单和输单仍以阶段历史形式进入同一条客户时间线。
+     */
+    private void addOpportunityStageTimelineEvents(List<Map<String, Object>> events, Long tenantId, Long customerId) {
+        List<OpportunityStageHistory> histories = requireOpportunityStageHistoryMapper().selectList(tenantScope(tenantId)
+                .opportunityStageHistoryQuery(customerId)
+                .orderByDesc("changed_at"));
+        for (OpportunityStageHistory history : histories) {
+            if (!isCurrentOpportunityStageHistory(history, tenantId, customerId)) {
+                continue;
+            }
+            events.add(timelineEvent("opportunity_stage_changed", opportunityStageTimelineTitle(history.getToStage()),
+                    "商机 " + history.getOpportunityId() + " 阶段由" + opportunityStageName(history.getFromStage())
+                            + "变更为" + opportunityStageName(history.getToStage())
+                            + "，操作人=用户" + history.getActorUserId(),
+                    history.getChangedAt(), history.getId(), "opportunity_stage_history"));
+        }
+    }
+
+    /**
+     * 对商机阶段历史查询结果做租户和客户防御校验，避免异常 Mapper 返回导致客户过程串数。
+     */
+    private boolean isCurrentOpportunityStageHistory(OpportunityStageHistory history, Long tenantId, Long customerId) {
+        return history != null
+                && tenantId.equals(history.getTenantId())
+                && customerId.equals(history.getCustomerId());
+    }
+
+    /**
+     * 根据目标阶段生成客户时间线标题，突出赢单和输单等关键销售结果。
+     */
+    private String opportunityStageTimelineTitle(String stage) {
+        if ("won".equals(stage)) {
+            return "商机赢单";
+        }
+        if ("lost".equals(stage)) {
+            return "商机输单";
+        }
+        return "商机阶段变更";
     }
 
     /**
@@ -2878,6 +2941,16 @@ public class SaasConsoleQueryService {
             throw new IllegalStateException("客户备注组件不可用");
         }
         return customerNoteMapper;
+    }
+
+    /**
+     * 获取商机阶段历史 Mapper，商机推进过程必须结构化留痕以支撑客户时间线。
+     */
+    private OpportunityStageHistoryMapper requireOpportunityStageHistoryMapper() {
+        if (opportunityStageHistoryMapper == null) {
+            throw new IllegalStateException("商机阶段历史组件不可用");
+        }
+        return opportunityStageHistoryMapper;
     }
 
     /**

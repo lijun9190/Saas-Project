@@ -9,6 +9,7 @@ import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadAssignmentHistory;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
 import com.aicode.saas.module.crm.model.Opportunity;
+import com.aicode.saas.module.crm.model.OpportunityStageHistory;
 import com.aicode.saas.module.billing.model.Order;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.tenant.model.TenantMember;
@@ -101,6 +102,15 @@ public class TenantScopedQueryFactory {
      */
     public QueryWrapper<Opportunity> opportunityQuery() {
         return new QueryWrapper<Opportunity>().eq("tenant_id", tenantId);
+    }
+
+    /**
+     * 创建商机阶段历史查询条件，同时绑定当前租户和客户编号，避免客户时间线跨租户读取商机过程。
+     */
+    public QueryWrapper<OpportunityStageHistory> opportunityStageHistoryQuery(Long customerId) {
+        return new QueryWrapper<OpportunityStageHistory>()
+                .eq("tenant_id", tenantId)
+                .eq("customer_id", customerId);
     }
 
     /**

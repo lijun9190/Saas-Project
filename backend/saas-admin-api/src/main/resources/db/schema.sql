@@ -167,6 +167,19 @@ CREATE TABLE crm_opportunity (
   INDEX idx_tenant_next_follow (tenant_id, next_follow_at)
 ) COMMENT='CRM销售商机表';
 
+CREATE TABLE crm_opportunity_stage_history (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '历史ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  customer_id BIGINT NOT NULL COMMENT '客户ID',
+  opportunity_id BIGINT NOT NULL COMMENT '商机ID',
+  from_stage VARCHAR(32) NULL COMMENT '原阶段',
+  to_stage VARCHAR(32) NOT NULL COMMENT '新阶段',
+  actor_user_id BIGINT NOT NULL COMMENT '操作人用户ID',
+  changed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '变更时间',
+  INDEX idx_tenant_customer_changed (tenant_id, customer_id, changed_at),
+  INDEX idx_tenant_opportunity_changed (tenant_id, opportunity_id, changed_at)
+) COMMENT='商机阶段变更历史表';
+
 CREATE TABLE crm_follow_task (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '跟进任务ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',

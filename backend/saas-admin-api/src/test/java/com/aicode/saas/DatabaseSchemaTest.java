@@ -229,6 +229,39 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证商机阶段历史独立成表，客户时间线可展示商机推进、赢单和输单过程。
+     */
+    @Test
+    void shouldPersistCrmOpportunityStageHistoryTable() throws IOException {
+        String historyDefinition = tableDefinition("crm_opportunity_stage_history", "商机阶段变更历史表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("customer_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'客户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("opportunity_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'商机ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("from_stage\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'原阶段'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("to_stage\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'新阶段'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("actor_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'操作人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("changed_at\\s+DATETIME\\s+NOT\\s+NULL\\s+DEFAULT\\s+CURRENT_TIMESTAMP\\s+COMMENT\\s+'变更时间'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_customer_changed\\s+\\(tenant_id,\\s*customer_id,\\s*changed_at\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+    }
+
+    /**
      * 验证线索负责人变更历史表具备租户、线索、原负责人、新负责人和操作者字段。
      */
     @Test
