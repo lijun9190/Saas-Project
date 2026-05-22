@@ -461,6 +461,7 @@ import {
   mergeTenantLeads
 } from '../api/tenant'
 import buttonPermissionHelper from '../utils/buttonPermissions'
+import { buildPlanLimitMessageFromError } from '../utils/planLimitMessages'
 
 export default {
   name: 'TenantLeads',
@@ -669,6 +670,8 @@ export default {
         link.click()
         window.URL.revokeObjectURL(url)
         this.$message.success(`已导出 ${data.count} 条线索`)
+      } catch (error) {
+        this.showPlanLimitError(error, '线索导出失败')
       } finally {
         this.exporting = false
       }
@@ -712,7 +715,7 @@ export default {
         await this.loadOwnerLoads()
         await this.searchLeads()
       } catch (error) {
-        this.$message.error('线索导入失败，请检查 CSV 内容')
+        this.showPlanLimitError(error, '线索导入失败，请检查 CSV 内容')
       } finally {
         this.importDialog.importing = false
       }
@@ -843,6 +846,8 @@ export default {
         await this.loadLeadQualitySummary()
         await this.loadOwnerLoads()
         await this.searchLeads()
+      } catch (error) {
+        this.showPlanLimitError(error, '线索新增失败')
       } finally {
         this.leadDialog.saving = false
       }
@@ -987,6 +992,8 @@ export default {
         }
         await this.loadLeadQualitySummary()
         await this.loadLeads()
+      } catch (error) {
+        this.showPlanLimitError(error, '线索转客户失败')
       } finally {
         this.convertDialog.saving = false
       }
@@ -1029,6 +1036,10 @@ export default {
         }
         form.validate(valid => resolve(valid))
       })
+    },
+    // 展示套餐限制或普通业务错误，容量和高级权益触达时给出升级方向。
+    showPlanLimitError(error, fallback) {
+      this.$message.error(buildPlanLimitMessageFromError(error, fallback))
     },
     // 打开线索跟进弹窗时实时读取当前线索记录，避免列表页携带过多历史数据。
     async openFollowDialog(lead) {

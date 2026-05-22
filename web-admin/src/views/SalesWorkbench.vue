@@ -440,6 +440,7 @@ import {
   updateTenantOpportunityStage
 } from '../api/tenant'
 import buttonPermissionHelper from '../utils/buttonPermissions'
+import { buildPlanLimitMessageFromError } from '../utils/planLimitMessages'
 
 export default {
   name: 'SalesWorkbench',
@@ -579,7 +580,7 @@ export default {
           this.featureLocked = true
           return
         }
-        this.$message.error(message || '销售工作台加载失败')
+        this.showPlanLimitError(error, '销售工作台加载失败')
       } finally {
         this.loading = false
       }
@@ -601,8 +602,7 @@ export default {
         }
       } catch (error) {
         this.resetBossDashboard()
-        const message = error.response && error.response.data && error.response.data.message
-        this.$message.error(message || '老板看板加载失败')
+        this.showPlanLimitError(error, '老板看板加载失败')
       }
     },
     // 清理老板看板明细，避免从专业版切换到低套餐时继续显示旧敏感统计。
@@ -682,6 +682,8 @@ export default {
         this.followTaskScope = 'pending'
         this.followTaskOwnerFilter = form.ownerUserId
         await this.loadWorkbench()
+      } catch (error) {
+        this.showPlanLimitError(error, '跟进任务创建失败')
       } finally {
         this.followTaskDialog.submitting = false
       }
@@ -820,6 +822,8 @@ export default {
         this.$message.success('商机已创建')
         this.opportunityDialog.visible = false
         await this.loadWorkbench()
+      } catch (error) {
+        this.showPlanLimitError(error, '商机创建失败')
       } finally {
         this.opportunityDialog.submitting = false
       }
@@ -997,6 +1001,10 @@ export default {
     },
     formatRate(value) {
       return `${Number(value || 0)}%`
+    },
+    // 展示套餐限制或普通业务错误，高级报表触达时提示升级到专业版。
+    showPlanLimitError(error, fallback) {
+      this.$message.error(buildPlanLimitMessageFromError(error, fallback))
     }
   }
 }

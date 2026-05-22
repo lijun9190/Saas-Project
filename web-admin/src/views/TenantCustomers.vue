@@ -236,6 +236,7 @@ import {
   updateTenantCustomer
 } from '../api/tenant'
 import buttonPermissionHelper from '../utils/buttonPermissions'
+import { buildPlanLimitMessageFromError } from '../utils/planLimitMessages'
 
 export default {
   name: 'TenantCustomers',
@@ -351,6 +352,8 @@ export default {
         link.click()
         window.URL.revokeObjectURL(url)
         this.$message.success(`已导出 ${data.count} 条客户`)
+      } catch (error) {
+        this.showPlanLimitError(error, '客户导出失败')
       } finally {
         this.exporting = false
       }
@@ -404,6 +407,8 @@ export default {
         }
         this.customerDialogVisible = false
         await this.loadCustomers()
+      } catch (error) {
+        this.showPlanLimitError(error, this.editingCustomerId ? '客户更新失败' : '客户新增失败')
       } finally {
         this.savingCustomer = false
       }
@@ -512,7 +517,7 @@ export default {
         window.URL.revokeObjectURL(url)
         this.$message.success(`已导出 ${data.count} 条联系人`)
       } catch (error) {
-        this.$message.error('联系人导出失败')
+        this.showPlanLimitError(error, '联系人导出失败')
       } finally {
         this.exportingContacts = false
       }
@@ -620,7 +625,7 @@ export default {
         this.resetContactForm()
         await this.loadCustomerContacts()
       } catch (error) {
-        this.$message.error(this.editingContactId ? '联系人更新失败' : '联系人新增失败')
+        this.showPlanLimitError(error, this.editingContactId ? '联系人更新失败' : '联系人新增失败')
       } finally {
         this.savingContact = false
       }
@@ -697,6 +702,10 @@ export default {
         customer_note: 'warning'
       }
       return types[type] || 'info'
+    },
+    // 展示套餐限制或普通业务错误，容量和导出次数触达时给出升级方向。
+    showPlanLimitError(error, fallback) {
+      this.$message.error(buildPlanLimitMessageFromError(error, fallback))
     }
   },
   computed: {
