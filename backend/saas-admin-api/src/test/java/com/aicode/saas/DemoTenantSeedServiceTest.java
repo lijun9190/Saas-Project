@@ -93,23 +93,80 @@ class DemoTenantSeedServiceTest {
         ArgumentCaptor<UserAccount> userCaptor = ArgumentCaptor.forClass(UserAccount.class);
         ArgumentCaptor<TenantMember> memberCaptor = ArgumentCaptor.forClass(TenantMember.class);
         ArgumentCaptor<Subscription> subscriptionCaptor = ArgumentCaptor.forClass(Subscription.class);
-        verify(userAccountMapper, org.mockito.Mockito.times(4)).insert(userCaptor.capture());
-        verify(tenantMemberMapper, org.mockito.Mockito.times(3)).insert(memberCaptor.capture());
+        verify(userAccountMapper, org.mockito.Mockito.times(13)).insert(userCaptor.capture());
+        verify(tenantMemberMapper, org.mockito.Mockito.times(12)).insert(memberCaptor.capture());
         verify(subscriptionMapper, org.mockito.Mockito.times(3)).insert(subscriptionCaptor.capture());
-        List<UserAccount> accounts = userCaptor.getAllValues();
+        List<UserAccount> ownerAccounts = userCaptor.getAllValues().stream()
+                .filter(account -> account.getEmail().equals("platform-admin@example.com")
+                        || account.getEmail().startsWith("tenant-"))
+                .collect(Collectors.toList());
         List<Subscription> subscriptions = subscriptionCaptor.getAllValues();
         assertEquals("platform-admin@example.com,tenant-free@example.com,tenant-basic@example.com,tenant-pro@example.com",
-                accounts.stream().map(UserAccount::getEmail).collect(Collectors.joining(",")));
+                ownerAccounts.stream().map(UserAccount::getEmail).collect(Collectors.joining(",")));
         assertEquals("platform_admin,owner,owner,owner",
-                accounts.stream().map(UserAccount::getRoleCode).collect(Collectors.joining(",")));
-        assertTrue(accounts.stream().allMatch(account -> passwordEncoder.matches("Demo@123456", account.getPasswordHash())));
+                ownerAccounts.stream().map(UserAccount::getRoleCode).collect(Collectors.joining(",")));
+        assertTrue(ownerAccounts.stream().allMatch(account -> passwordEncoder.matches("Demo@123456", account.getPasswordHash())));
         assertEquals("free,basic,professional",
                 subscriptions.stream().map(Subscription::getPlanCode).collect(Collectors.joining(",")));
         assertEquals("demo_seed,demo_seed,demo_seed",
                 subscriptions.stream().map(Subscription::getSource).collect(Collectors.joining(",")));
         assertEquals("1,2,3",
-                memberCaptor.getAllValues().stream().map(TenantMember::getTenantId)
+                memberCaptor.getAllValues().stream().filter(member -> "owner".equals(member.getRoleCode()))
+                        .map(TenantMember::getTenantId)
                         .map(String::valueOf).collect(Collectors.joining(",")));
+    }
+
+    /**
+     * 验证演示企业会按套餐写入多名真实团队成员，成员管理页面读取的是 sys_user 和 tenant_member。
+     */
+    @Test
+    void shouldSeedDemoTenantTeamMembersIntoDatabase() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        when(tenantMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Tenant(21L, "星河科技"), new Tenant(22L, "北辰咨询"), new Tenant(23L, "云帆贸易"));
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Subscription(41L, 21L, "free", "demo_seed"),
+                new Subscription(42L, 22L, "basic", "demo_seed"),
+                new Subscription(43L, 23L, "professional", "demo_seed"));
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(1L);
+        long[] userId = {100L};
+        doAnswer(invocation -> {
+            assignId(invocation.getArgument(0), "id", userId[0]++);
+            return 1;
+        }).when(userAccountMapper).insert(any(UserAccount.class));
+        DemoTenantSeedService service = new DemoTenantSeedService(passwordEncoder, userAccountMapper,
+                tenantMapper, tenantMemberMapper, subscriptionMapper, leadMapper, mock(CustomerMapper.class),
+                mock(ContactMapper.class), mock(OpportunityMapper.class), mock(FollowTaskMapper.class),
+                true, "Demo@123456");
+
+        service.seedDemoTenants();
+
+        ArgumentCaptor<UserAccount> userCaptor = ArgumentCaptor.forClass(UserAccount.class);
+        ArgumentCaptor<TenantMember> memberCaptor = ArgumentCaptor.forClass(TenantMember.class);
+        verify(userAccountMapper, times(13)).insert(userCaptor.capture());
+        verify(tenantMemberMapper, times(12)).insert(memberCaptor.capture());
+        List<UserAccount> teamAccounts = userCaptor.getAllValues().stream()
+                .filter(account -> account.getEmail().startsWith("demo-"))
+                .collect(Collectors.toList());
+        List<TenantMember> teamMembers = memberCaptor.getAllValues().stream()
+                .filter(member -> !"owner".equals(member.getRoleCode()))
+                .collect(Collectors.toList());
+        assertEquals(9, teamAccounts.size());
+        assertEquals(9, teamMembers.size());
+        assertEquals(2, teamMembers.stream().filter(member -> Long.valueOf(21L).equals(member.getTenantId())).count());
+        assertEquals(3, teamMembers.stream().filter(member -> Long.valueOf(22L).equals(member.getTenantId())).count());
+        assertEquals(4, teamMembers.stream().filter(member -> Long.valueOf(23L).equals(member.getTenantId())).count());
+        assertTrue(teamAccounts.stream().allMatch(account -> "tenant".equals(account.getUserType())));
+        assertTrue(teamAccounts.stream().allMatch(account -> passwordEncoder.matches("Demo@123456", account.getPasswordHash())));
+        assertTrue(teamMembers.stream().anyMatch(member -> "admin".equals(member.getRoleCode())));
+        assertTrue(teamMembers.stream().anyMatch(member -> "member".equals(member.getRoleCode())));
     }
 
     /**
@@ -136,7 +193,27 @@ class DemoTenantSeedServiceTest {
         Tenant basicTenant = new Tenant(22L, "北辰咨询");
         Tenant proTenant = new Tenant(23L, "云帆贸易");
         when(userAccountMapper.selectOne(any(QueryWrapper.class)))
-                .thenReturn(platformAccount, freeAccount, basicAccount, proAccount);
+                .thenReturn(platformAccount, freeAccount,
+                        new UserAccount(101L, "星河销售主管", "demo-free-admin@example.com",
+                                passwordEncoder.encode("Demo@123456")),
+                        new UserAccount(102L, "星河客户经理", "demo-free-sales@example.com",
+                                passwordEncoder.encode("Demo@123456")),
+                        basicAccount,
+                        new UserAccount(103L, "北辰销售主管", "demo-basic-admin@example.com",
+                                passwordEncoder.encode("Demo@123456")),
+                        new UserAccount(104L, "北辰客户经理", "demo-basic-sales@example.com",
+                                passwordEncoder.encode("Demo@123456")),
+                        new UserAccount(105L, "北辰交付顾问", "demo-basic-consultant@example.com",
+                                passwordEncoder.encode("Demo@123456")),
+                        proAccount,
+                        new UserAccount(106L, "云帆销售主管", "demo-pro-admin@example.com",
+                                passwordEncoder.encode("Demo@123456")),
+                        new UserAccount(107L, "云帆华东销售", "demo-pro-east@example.com",
+                                passwordEncoder.encode("Demo@123456")),
+                        new UserAccount(108L, "云帆华南销售", "demo-pro-south@example.com",
+                                passwordEncoder.encode("Demo@123456")),
+                        new UserAccount(109L, "云帆售前顾问", "demo-pro-presales@example.com",
+                                passwordEncoder.encode("Demo@123456")));
         when(tenantMapper.selectOne(any(QueryWrapper.class)))
                 .thenReturn(freeTenant, basicTenant, proTenant);
         when(tenantMemberMapper.selectOne(any(QueryWrapper.class)))
@@ -384,12 +461,42 @@ class DemoTenantSeedServiceTest {
         TenantMember inactiveMember = new TenantMember(31L, 21L, 11L, "member");
         inactiveMember.changeStatus("inactive");
         when(userAccountMapper.selectOne(any(QueryWrapper.class)))
-                .thenReturn(platformAccount, freeAccount, basicAccount, proAccount);
+                .thenReturn(platformAccount, freeAccount,
+                        new UserAccount(101L, "星河销售主管", "demo-free-admin@example.com",
+                                passwordEncoder.encode("Demo@123456")),
+                        new UserAccount(102L, "星河客户经理", "demo-free-sales@example.com",
+                                passwordEncoder.encode("Demo@123456")),
+                        basicAccount,
+                        new UserAccount(103L, "北辰销售主管", "demo-basic-admin@example.com",
+                                passwordEncoder.encode("Demo@123456")),
+                        new UserAccount(104L, "北辰客户经理", "demo-basic-sales@example.com",
+                                passwordEncoder.encode("Demo@123456")),
+                        new UserAccount(105L, "北辰交付顾问", "demo-basic-consultant@example.com",
+                                passwordEncoder.encode("Demo@123456")),
+                        proAccount,
+                        new UserAccount(106L, "云帆销售主管", "demo-pro-admin@example.com",
+                                passwordEncoder.encode("Demo@123456")),
+                        new UserAccount(107L, "云帆华东销售", "demo-pro-east@example.com",
+                                passwordEncoder.encode("Demo@123456")),
+                        new UserAccount(108L, "云帆华南销售", "demo-pro-south@example.com",
+                                passwordEncoder.encode("Demo@123456")),
+                        new UserAccount(109L, "云帆售前顾问", "demo-pro-presales@example.com",
+                                passwordEncoder.encode("Demo@123456")));
         when(tenantMapper.selectOne(any(QueryWrapper.class)))
                 .thenReturn(freeTenant, basicTenant, proTenant);
         when(tenantMemberMapper.selectOne(any(QueryWrapper.class)))
-                .thenReturn(inactiveMember, new TenantMember(32L, 22L, 12L, "owner"),
-                        new TenantMember(33L, 23L, 13L, "owner"));
+                .thenReturn(inactiveMember,
+                        new TenantMember(101L, 21L, 101L, "admin"),
+                        new TenantMember(102L, 21L, 102L, "member"),
+                        new TenantMember(32L, 22L, 12L, "owner"),
+                        new TenantMember(103L, 22L, 103L, "admin"),
+                        new TenantMember(104L, 22L, 104L, "member"),
+                        new TenantMember(105L, 22L, 105L, "member"),
+                        new TenantMember(33L, 23L, 13L, "owner"),
+                        new TenantMember(106L, 23L, 106L, "admin"),
+                        new TenantMember(107L, 23L, 107L, "member"),
+                        new TenantMember(108L, 23L, 108L, "member"),
+                        new TenantMember(109L, 23L, 109L, "member"));
         when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
                 .thenReturn(new Subscription(41L, 21L, "free", "demo_seed"),
                         new Subscription(42L, 22L, "basic", "demo_seed"),
@@ -414,7 +521,7 @@ class DemoTenantSeedServiceTest {
         assertEquals("owner", proAccount.getRoleCode());
         assertEquals("active", inactiveMember.getStatus());
         assertEquals("owner", inactiveMember.getRoleCode());
-        verify(userAccountMapper, org.mockito.Mockito.times(4)).updateById(any(UserAccount.class));
+        verify(userAccountMapper, org.mockito.Mockito.times(7)).updateById(any(UserAccount.class));
         verify(tenantMemberMapper).updateById(inactiveMember);
     }
 

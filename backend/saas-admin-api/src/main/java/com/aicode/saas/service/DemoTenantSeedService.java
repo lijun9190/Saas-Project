@@ -134,6 +134,7 @@ public class DemoTenantSeedService implements ApplicationRunner {
             UserAccount owner = ensureOwnerAccount(spec);
             Tenant tenant = ensureTenant(spec);
             ensureOwnerMember(tenant.getId(), owner.getId());
+            ensureDemoTeamMembers(spec, tenant.getId());
             ensureSubscription(tenant.getId(), spec.planCode);
             ensureProfessionalLeads(spec, tenant.getId(), owner.getId());
             ensureDemoCrmSamples(spec, tenant.getId(), owner.getId());
@@ -207,6 +208,47 @@ public class DemoTenantSeedService implements ApplicationRunner {
     }
 
     /**
+     * 按套餐初始化演示团队成员，成员管理页面必须来自 sys_user 和 tenant_member 的真实记录。
+     */
+    private void ensureDemoTeamMembers(DemoTenantSpec spec, Long tenantId) {
+        for (DemoTeamMemberSpec memberSpec : demoTeamMemberSpecs(spec.planCode)) {
+            UserAccount account = ensureDemoMemberAccount(memberSpec);
+            ensureDemoMemberRelation(tenantId, account.getId(), memberSpec.roleCode);
+        }
+    }
+
+    /**
+     * 按邮箱幂等创建演示成员账号，账号身份和密码摘要统一修复到可登录的租户用户。
+     */
+    private UserAccount ensureDemoMemberAccount(DemoTeamMemberSpec spec) {
+        UserAccount account = userAccountMapper.selectOne(new QueryWrapper<UserAccount>()
+                .eq("email", spec.email));
+        if (account != null) {
+            repairDemoAccount(account, "tenant", spec.roleCode);
+            return account;
+        }
+        UserAccount created = new UserAccount(null, spec.name, spec.email, passwordEncoder.encode(defaultPassword));
+        created.changeIdentity("tenant", spec.roleCode);
+        userAccountMapper.insert(created);
+        requireGeneratedId(created.getId(), "演示团队成员账号ID未回填");
+        return created;
+    }
+
+    /**
+     * 按租户和用户幂等创建成员关系，保证重复启动不会制造重复团队成员。
+     */
+    private void ensureDemoMemberRelation(Long tenantId, Long userId, String roleCode) {
+        TenantMember member = tenantMemberMapper.selectOne(new QueryWrapper<TenantMember>()
+                .eq("tenant_id", tenantId)
+                .eq("user_id", userId));
+        if (member != null) {
+            repairDemoMember(member, roleCode);
+            return;
+        }
+        tenantMemberMapper.insert(new TenantMember(null, tenantId, userId, roleCode));
+    }
+
+    /**
      * 修复旧库中已存在的演示账号关键登录字段，避免 DB-only 认证被旧密码、停用状态或旧身份阻断。
      */
     private void repairDemoAccount(UserAccount account, String userType, String roleCode) {
@@ -257,6 +299,24 @@ public class DemoTenantSeedService implements ApplicationRunner {
     }
 
     /**
+     * 修复演示普通成员关系，保留其业务角色并恢复 active 状态，避免成员管理页缺少可操作样例。
+     */
+    private void repairDemoMember(TenantMember member, String roleCode) {
+        boolean changed = false;
+        if (!Objects.equals(roleCode, member.getRoleCode())) {
+            member.changeRole(roleCode);
+            changed = true;
+        }
+        if (!"active".equals(member.getStatus())) {
+            member.changeStatus("active");
+            changed = true;
+        }
+        if (changed) {
+            tenantMemberMapper.updateById(member);
+        }
+    }
+
+    /**
      * 确保演示企业拥有当前订阅；已有订阅不覆盖，避免启动时改写人工演示状态。
      */
     private void ensureSubscription(Long tenantId, String planCode) {
@@ -266,6 +326,31 @@ public class DemoTenantSeedService implements ApplicationRunner {
             return;
         }
         subscriptionMapper.insert(new Subscription(null, tenantId, planCode, "demo_seed"));
+    }
+
+    /**
+     * 根据套餐返回演示团队成员组合，免费版控制在 owner 加两名成员的容量范围内。
+     */
+    private List<DemoTeamMemberSpec> demoTeamMemberSpecs(String planCode) {
+        if ("professional".equals(planCode)) {
+            return Arrays.asList(
+                    new DemoTeamMemberSpec("云帆销售主管", "demo-pro-admin@example.com", "admin"),
+                    new DemoTeamMemberSpec("云帆华东销售", "demo-pro-east@example.com", "member"),
+                    new DemoTeamMemberSpec("云帆华南销售", "demo-pro-south@example.com", "member"),
+                    new DemoTeamMemberSpec("云帆售前顾问", "demo-pro-presales@example.com", "member")
+            );
+        }
+        if ("basic".equals(planCode)) {
+            return Arrays.asList(
+                    new DemoTeamMemberSpec("北辰销售主管", "demo-basic-admin@example.com", "admin"),
+                    new DemoTeamMemberSpec("北辰客户经理", "demo-basic-sales@example.com", "member"),
+                    new DemoTeamMemberSpec("北辰交付顾问", "demo-basic-consultant@example.com", "member")
+            );
+        }
+        return Arrays.asList(
+                new DemoTeamMemberSpec("星河销售主管", "demo-free-admin@example.com", "admin"),
+                new DemoTeamMemberSpec("星河客户经理", "demo-free-sales@example.com", "member")
+        );
     }
 
     /**
@@ -573,6 +658,24 @@ public class DemoTenantSeedService implements ApplicationRunner {
             this.ownerName = ownerName;
             this.email = email;
             this.planCode = planCode;
+        }
+    }
+
+    /**
+     * 演示团队成员定义，用于真实写入 sys_user 和 tenant_member 供成员管理页面展示。
+     */
+    private static class DemoTeamMemberSpec {
+        private final String name;
+        private final String email;
+        private final String roleCode;
+
+        /**
+         * 创建演示成员定义，邮箱用于账号幂等判断，角色用于企业内权限展示。
+         */
+        private DemoTeamMemberSpec(String name, String email, String roleCode) {
+            this.name = name;
+            this.email = email;
+            this.roleCode = roleCode;
         }
     }
 

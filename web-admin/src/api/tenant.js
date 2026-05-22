@@ -346,3 +346,25 @@ export function markTenantOrderPaid(orderNo, data) {
 export function markTenantOrderFailed(orderNo, data) {
   return request.post(`/api/tenant/billing/orders/${orderNo}/pay-failed`, data)
 }
+
+// 邀请已存在账号加入当前租户，租户边界、成员容量和审计由后端统一处理。
+export function inviteTenantMember(data) {
+  return request.post('/api/tenant/members', {
+    email: data.email,
+    roleCode: data.roleCode
+  })
+}
+
+// 启用或停用当前租户内成员，成员归属由后端按登录态和路径编号联合校验。
+export function updateTenantMemberStatus(memberId, data) {
+  return request.patch(`/api/tenant/members/${memberId}/status`, {
+    status: data.status
+  })
+}
+
+// 调整当前租户内成员角色，后端会校验角色白名单并写入审计日志。
+export function updateTenantMemberRole(memberId, data) {
+  return request.patch(`/api/tenant/members/${memberId}/role`, {
+    roleCode: data.roleCode
+  })
+}
