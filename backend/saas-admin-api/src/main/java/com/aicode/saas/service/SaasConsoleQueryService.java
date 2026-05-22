@@ -14,6 +14,7 @@ import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
+import com.aicode.saas.module.crm.mapper.CustomerOwnerHistoryMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadAssignmentHistoryMapper;
 import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
@@ -21,6 +22,7 @@ import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Contact;
+import com.aicode.saas.module.crm.model.CustomerOwnerHistory;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadAssignmentHistory;
@@ -88,6 +90,8 @@ public class SaasConsoleQueryService {
     private FollowTaskMapper followTaskMapper;
     @Autowired(required = false)
     private LeadAssignmentHistoryMapper leadAssignmentHistoryMapper;
+    @Autowired(required = false)
+    private CustomerOwnerHistoryMapper customerOwnerHistoryMapper;
     @Autowired(required = false)
     private LoginLogMapper loginLogMapper;
     @Autowired(required = false)
@@ -1186,6 +1190,7 @@ public class SaasConsoleQueryService {
         addContactTimelineEvents(events, tenantId, customerId);
         addOpportunityTimelineEvents(events, tenantId, customerId);
         addCustomerFollowTaskTimelineEvents(events, tenantId, customerId);
+        addCustomerOwnerTimelineEvents(events, tenantId, customerId);
         events.sort(Comparator.comparing(this::timelineOccurredAtForSort).reversed());
         return events;
     }
@@ -1377,9 +1382,11 @@ public class SaasConsoleQueryService {
         CustomerMapper customerMapper = requireCustomerMapper();
         Customer customer = loadTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
         ensureAssignableTenantMember(tenantId, ownerUserId);
+        Long previousOwnerUserId = customer.getOwnerUserId();
         customer.updateBasicInfo(name, contactName);
         customer.assignOwner(ownerUserId);
         customerMapper.updateById(customer);
+        recordCustomerOwnerHistoryIfChanged(tenantId, actorUserId, customerId, previousOwnerUserId, ownerUserId);
         writeTenantAuditLog(tenantId, actorUserId, "customer.updated",
                 "客户 " + customerId + " 更新为名称=" + name + "，联系人=" + contactName + "，负责人=" + ownerUserId);
         return customerRow(customer);
@@ -2105,6 +2112,46 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 记录客户负责人变更历史，只有负责人实际变化时才写入，避免普通资料编辑污染时间线。
+     */
+    private void recordCustomerOwnerHistoryIfChanged(Long tenantId, Long actorUserId, Long customerId,
+                                                     Long fromOwnerUserId, Long toOwnerUserId) {
+        if (fromOwnerUserId == null ? toOwnerUserId == null : fromOwnerUserId.equals(toOwnerUserId)) {
+            return;
+        }
+        CustomerOwnerHistory history = new CustomerOwnerHistory(null, tenantId, customerId,
+                fromOwnerUserId, toOwnerUserId, actorUserId);
+        requireCustomerOwnerHistoryMapper().insert(history);
+    }
+
+    /**
+     * 记录客户负责人交接事件，负责人历史只从当前租户和当前客户编号范围读取。
+     */
+    private void addCustomerOwnerTimelineEvents(List<Map<String, Object>> events, Long tenantId, Long customerId) {
+        List<CustomerOwnerHistory> histories = requireCustomerOwnerHistoryMapper().selectList(tenantScope(tenantId)
+                .customerOwnerHistoryQuery(customerId)
+                .orderByDesc("changed_at"));
+        for (CustomerOwnerHistory history : histories) {
+            if (!isCurrentCustomerOwnerHistory(history, tenantId, customerId)) {
+                continue;
+            }
+            events.add(timelineEvent("customer_owner_changed", "客户负责人变更",
+                    "负责人由用户" + history.getFromOwnerUserId() + "变更为用户" + history.getToOwnerUserId()
+                            + "，操作人=用户" + history.getActorUserId(),
+                    history.getChangedAt(), history.getId(), "customer_owner_history"));
+        }
+    }
+
+    /**
+     * 对负责人历史查询结果做租户和客户防御校验，避免异常 Mapper 返回导致时间线串数。
+     */
+    private boolean isCurrentCustomerOwnerHistory(CustomerOwnerHistory history, Long tenantId, Long customerId) {
+        return history != null
+                && tenantId.equals(history.getTenantId())
+                && customerId.equals(history.getCustomerId());
+    }
+
+    /**
      * 组装统一时间线事件结构，字段名面向后续前端时间线组件稳定展示。
      */
     private Map<String, Object> timelineEvent(String type, String title, String detail,
@@ -2750,6 +2797,16 @@ public class SaasConsoleQueryService {
             throw new IllegalStateException("跟进任务组件不可用");
         }
         return followTaskMapper;
+    }
+
+    /**
+     * 获取客户负责人历史 Mapper，客户负责人变更必须结构化留痕以支撑客户时间线。
+     */
+    private CustomerOwnerHistoryMapper requireCustomerOwnerHistoryMapper() {
+        if (customerOwnerHistoryMapper == null) {
+            throw new IllegalStateException("客户负责人历史组件不可用");
+        }
+        return customerOwnerHistoryMapper;
     }
 
     /**

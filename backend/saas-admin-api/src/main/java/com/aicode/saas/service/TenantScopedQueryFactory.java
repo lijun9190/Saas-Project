@@ -3,6 +3,7 @@ package com.aicode.saas.service;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.FollowTask;
+import com.aicode.saas.module.crm.model.CustomerOwnerHistory;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadAssignmentHistory;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
@@ -54,6 +55,15 @@ public class TenantScopedQueryFactory {
      */
     public QueryWrapper<Contact> contactQuery(Long customerId) {
         return new QueryWrapper<Contact>()
+                .eq("tenant_id", tenantId)
+                .eq("customer_id", customerId);
+    }
+
+    /**
+     * 创建客户负责人历史查询条件，同时绑定当前租户和客户编号，避免负责人交接轨迹跨租户串读。
+     */
+    public QueryWrapper<CustomerOwnerHistory> customerOwnerHistoryQuery(Long customerId) {
+        return new QueryWrapper<CustomerOwnerHistory>()
                 .eq("tenant_id", tenantId)
                 .eq("customer_id", customerId);
     }

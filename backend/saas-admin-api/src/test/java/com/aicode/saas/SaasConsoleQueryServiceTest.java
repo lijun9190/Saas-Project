@@ -14,6 +14,7 @@ import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
+import com.aicode.saas.module.crm.mapper.CustomerOwnerHistoryMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadAssignmentHistoryMapper;
 import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
@@ -21,6 +22,7 @@ import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.CustomerOwnerHistory;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.Opportunity;
@@ -1245,6 +1247,102 @@ class SaasConsoleQueryServiceTest {
 
         assertEquals("无权读取该 CRM 数据", exception.getMessage());
         verify(followTaskMapper, never()).selectList(any(QueryWrapper.class));
+    }
+
+    /**
+     * 验证客户负责人实际变化时写入结构化负责人历史，原负责人来自服务端客户记录而不是前端参数。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRecordCustomerOwnerHistoryWhenOwnerChanges() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        CustomerOwnerHistoryMapper historyMapper = mock(CustomerOwnerHistoryMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(tenantMemberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "未来客户", 20L, null, "陈总"));
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new TenantMember(1L, 88L, 21L, "member"));
+        when(userAccountMapper.selectById(21L))
+                .thenReturn(new UserAccount(21L, "销售B", "sales-b@example.com", "hash"));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), tenantMemberMapperProvider, missingProvider(), customerMapperProvider,
+                missingProvider(), userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "customerOwnerHistoryMapper", historyMapper);
+
+        service.updateTenantCustomer(88L, 10L, 501L, map(
+                "name", "未来客户",
+                "contactName", "陈总",
+                "ownerUserId", 21L,
+                "fromOwnerUserId", 999L,
+                "tenantId", 999L
+        ));
+
+        ArgumentCaptor<CustomerOwnerHistory> historyCaptor = ArgumentCaptor.forClass(CustomerOwnerHistory.class);
+        verify(historyMapper).insert(historyCaptor.capture());
+        CustomerOwnerHistory history = historyCaptor.getValue();
+        assertEquals(88L, history.getTenantId());
+        assertEquals(501L, history.getCustomerId());
+        assertEquals(20L, history.getFromOwnerUserId());
+        assertEquals(21L, history.getToOwnerUserId());
+        assertEquals(10L, history.getActorUserId());
+        assertNotNull(history.getChangedAt());
+    }
+
+    /**
+     * 验证客户时间线展示负责人变更事件，并只读取当前租户当前客户的历史。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldIncludeCustomerOwnerHistoryInCustomerTimeline() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ContactMapper contactMapper = mock(ContactMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        CustomerOwnerHistoryMapper historyMapper = mock(CustomerOwnerHistoryMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "未来客户", 21L, null, "陈总"));
+        when(contactMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList());
+        CustomerOwnerHistory history = new CustomerOwnerHistory(901L, 88L, 501L, 20L, 21L, 10L);
+        CustomerOwnerHistory otherCustomerHistory = new CustomerOwnerHistory(902L, 88L, 502L, 20L, 21L, 10L);
+        CustomerOwnerHistory foreignTenantHistory = new CustomerOwnerHistory(903L, 99L, 501L, 20L, 21L, 10L);
+        when(historyMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                history, otherCustomerHistory, foreignTenantHistory
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "contactMapper", contactMapper);
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+        ReflectionTestUtils.setField(service, "customerOwnerHistoryMapper", historyMapper);
+
+        List<Map<String, Object>> timeline = service.tenantCustomerTimeline(88L, 501L, 21L, "member");
+
+        Map<String, Object> ownerEvent = timeline.stream()
+                .filter(event -> "customer_owner_changed".equals(event.get("type")))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("客户时间线缺少负责人变更事件"));
+        assertEquals("客户负责人变更", ownerEvent.get("title"));
+        assertEquals("负责人由用户20变更为用户21，操作人=用户10", ownerEvent.get("detail"));
+        assertEquals(history.getChangedAt(), ownerEvent.get("occurredAt"));
+        assertEquals(901L, ownerEvent.get("sourceId"));
+        assertEquals("customer_owner_history", ownerEvent.get("sourceType"));
+        assertEquals(1L, timeline.stream()
+                .filter(event -> "customer_owner_changed".equals(event.get("type")))
+                .count());
     }
 
     /**

@@ -175,6 +175,36 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证客户负责人变更历史独立成表，客户时间线可稳定展示负责人交接过程。
+     */
+    @Test
+    void shouldPersistCrmCustomerOwnerHistoryTable() throws IOException {
+        String historyDefinition = tableDefinition("crm_customer_owner_history", "客户负责人变更历史表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("customer_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'客户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("from_owner_user_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'原负责人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("to_owner_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'新负责人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("actor_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'操作人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("changed_at\\s+DATETIME\\s+NOT\\s+NULL\\s+DEFAULT\\s+CURRENT_TIMESTAMP\\s+COMMENT\\s+'变更时间'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_customer_changed\\s+\\(tenant_id,\\s*customer_id,\\s*changed_at\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+    }
+
+    /**
      * 验证线索负责人变更历史表具备租户、线索、原负责人、新负责人和操作者字段。
      */
     @Test

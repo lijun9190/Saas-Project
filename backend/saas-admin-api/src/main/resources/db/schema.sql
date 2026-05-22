@@ -90,6 +90,18 @@ CREATE TABLE crm_customer (
   INDEX idx_tenant_owner (tenant_id, owner_user_id)
 ) COMMENT='CRM客户表';
 
+CREATE TABLE crm_customer_owner_history (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '历史ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  customer_id BIGINT NOT NULL COMMENT '客户ID',
+  from_owner_user_id BIGINT NULL COMMENT '原负责人用户ID',
+  to_owner_user_id BIGINT NOT NULL COMMENT '新负责人用户ID',
+  actor_user_id BIGINT NOT NULL COMMENT '操作人用户ID',
+  changed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '变更时间',
+  INDEX idx_tenant_customer_changed (tenant_id, customer_id, changed_at),
+  INDEX idx_tenant_to_owner (tenant_id, to_owner_user_id)
+) COMMENT='客户负责人变更历史表';
+
 CREATE TABLE crm_contact (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '联系人ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
