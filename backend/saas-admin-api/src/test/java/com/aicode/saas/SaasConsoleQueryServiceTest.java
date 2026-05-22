@@ -5528,6 +5528,64 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证销售工作台会返回最近 7 天过程趋势，且普通销售只统计本人范围内的线索、客户和跟进。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldReturnSevenDaySalesTrendInSalesWorkbench() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(opportunityMapper.selectList(any())).thenReturn(Collections.emptyList());
+        Lead mineLead = new Lead(301L, 88L, "我的线索", "官网", 10L);
+        Lead otherLead = new Lead(302L, 88L, "他人线索", "官网", 11L);
+        ReflectionTestUtils.setField(mineLead, "createdAt", LocalDate.now().minusDays(1).atTime(9, 0));
+        ReflectionTestUtils.setField(otherLead, "createdAt", LocalDate.now().minusDays(1).atTime(10, 0));
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(mineLead, otherLead));
+        Customer mineCustomer = new Customer(901L, 88L, "我的客户", 10L, null, "陈总");
+        Customer otherCustomer = new Customer(902L, 88L, "他人客户", 11L, null, "李总");
+        ReflectionTestUtils.setField(mineCustomer, "createdAt", LocalDate.now().minusDays(1).atTime(11, 0));
+        ReflectionTestUtils.setField(otherCustomer, "createdAt", LocalDate.now().minusDays(1).atTime(12, 0));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(mineCustomer, otherCustomer));
+        FollowTask mineFollow = new FollowTask(801L, 88L, 10L, "customer", 901L,
+                "我的跟进", "已沟通", LocalDate.now().minusDays(1).atTime(18, 0));
+        mineFollow.complete(LocalDate.now().minusDays(1).atTime(18, 0));
+        FollowTask otherFollow = new FollowTask(802L, 88L, 11L, "customer", 902L,
+                "他人跟进", "已沟通", LocalDate.now().minusDays(1).atTime(18, 0));
+        otherFollow.complete(LocalDate.now().minusDays(1).atTime(18, 0));
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(mineFollow, otherFollow));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, customerMapperProvider, leadMapperProvider,
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+
+        Map<String, Object> result = service.tenantSalesWorkbench(88L, 10L, "member");
+        List<Map<String, Object>> trend = (List<Map<String, Object>>) result.get("salesTrend");
+        Map<String, Object> yesterday = trend.get(5);
+
+        assertEquals(7, trend.size());
+        assertEquals(LocalDate.now().minusDays(1).toString(), yesterday.get("date"));
+        assertEquals(1, yesterday.get("newLeadCount"));
+        assertEquals(1, yesterday.get("newCustomerCount"));
+        assertEquals(1, yesterday.get("completedFollowCount"));
+    }
+
+    /**
      * 验证免费版不能打开销售工作台，商机和漏斗只作为付费 CRM 能力开放。
      */
     @Test

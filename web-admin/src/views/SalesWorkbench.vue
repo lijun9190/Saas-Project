@@ -237,6 +237,19 @@
         </el-card>
       </div>
 
+      <el-card shadow="never" class="workbench-card">
+        <div slot="header" class="card-head">
+          <strong>最近 7 天销售趋势</strong>
+          <span>按天汇总新增线索、完成跟进和新增客户。</span>
+        </div>
+        <el-table :data="summary.salesTrend || []" size="small" empty-text="暂无趋势数据">
+          <el-table-column prop="date" label="日期" min-width="120" />
+          <el-table-column prop="newLeadCount" label="新增线索" width="110" />
+          <el-table-column prop="completedFollowCount" label="完成跟进" width="110" />
+          <el-table-column prop="newCustomerCount" label="新增客户" width="110" />
+        </el-table>
+      </el-card>
+
       <div v-if="summary.professionalAnalytics" class="workbench-grid">
         <el-card shadow="never" class="workbench-card">
           <div slot="header" class="card-head">

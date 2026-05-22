@@ -81,3 +81,14 @@ test('销售工作台展示长期未跟进客户提醒入口', () => {
   assert(source.includes('activityStatusName'))
   assert(source.includes('unfollowedDays'))
 })
+
+test('销售工作台展示最近七天销售趋势摘要', () => {
+  const source = readProjectFile('src/views/SalesWorkbench.vue')
+
+  assert(source.includes('最近 7 天销售趋势'))
+  assert(source.includes('summary.salesTrend'))
+  assert(source.includes('newLeadCount'))
+  assert(source.includes('completedFollowCount'))
+  assert(source.includes('newCustomerCount'))
+  assert(source.includes('暂无趋势数据'))
+})

@@ -1767,6 +1767,7 @@ public class SaasConsoleQueryService {
         List<Opportunity> opportunities = mapper.selectList(tenantOpportunityQuery(tenantId, null, null, ownerScope,
                 null, null, null, null));
         List<Map<String, Object>> staleCustomers = workbenchStaleCustomerRows(tenantId, ownerScope);
+        List<Map<String, Object>> salesTrend = workbenchSalesTrendRows(tenantId, ownerScope);
         List<Map<String, Object>> stageRows = opportunityStageRows(opportunities);
         List<Map<String, Object>> followRows = workbenchFollowRows(tenantId, currentUserId, roleCode, opportunities);
         Map<String, Object> data = row(
@@ -1777,6 +1778,7 @@ public class SaasConsoleQueryService {
                 "todayFollows", followRows,
                 "staleCustomerCount", staleCustomers.size(),
                 "staleCustomers", staleCustomers,
+                "salesTrend", salesTrend,
                 "openAmountCent", sumOpenOpportunityAmount(opportunities),
                 "openCount", countOpenOpportunities(opportunities)
         );
@@ -2266,6 +2268,75 @@ public class SaasConsoleQueryService {
             return new ArrayList<>(rows.subList(0, 5));
         }
         return rows;
+    }
+
+    /**
+     * 汇总最近 7 天销售过程趋势，按当前角色可见范围统计新增线索、完成跟进和新增客户。
+     */
+    private List<Map<String, Object>> workbenchSalesTrendRows(Long tenantId, Long ownerScope) {
+        LocalDate start = LocalDate.now().minusDays(6);
+        LocalDate end = LocalDate.now().plusDays(1);
+        Map<LocalDate, Map<String, Object>> rowsByDate = emptyTrendRows(start);
+        LeadMapper leadMapper = leadMapperProvider.getIfAvailable();
+        if (leadMapper != null) {
+            List<Lead> leads = filterCurrentOwnerLeads(leadMapper.selectList(
+                    tenantLeadQuery(tenantId, null, ownerScope)), tenantId, ownerScope);
+            for (Lead lead : leads) {
+                incrementTrendCount(rowsByDate, lead.getCreatedAt(), start, end, "newLeadCount");
+            }
+        }
+        CustomerMapper customerMapper = customerMapperProvider.getIfAvailable();
+        if (customerMapper != null) {
+            List<Customer> customers = filterCurrentOwnerCustomers(customerMapper.selectList(
+                    tenantCustomerQuery(tenantId, null, ownerScope)), tenantId, ownerScope);
+            for (Customer customer : customers) {
+                incrementTrendCount(rowsByDate, customer.getCreatedAt(), start, end, "newCustomerCount");
+            }
+        }
+        if (followTaskMapper != null) {
+            List<FollowTask> tasks = followTaskMapper.selectList(tenantScope(tenantId).followTaskQuery());
+            for (FollowTask task : tasks) {
+                if (isCurrentOwnerFollowTask(task, tenantId, ownerScope) && "completed".equals(task.getStatus())) {
+                    incrementTrendCount(rowsByDate, task.getCompletedAt(), start, end, "completedFollowCount");
+                }
+            }
+        }
+        return new ArrayList<>(rowsByDate.values());
+    }
+
+    /**
+     * 初始化 7 天趋势空行，保证前端无数据时仍能展示连续日期。
+     */
+    private Map<LocalDate, Map<String, Object>> emptyTrendRows(LocalDate start) {
+        Map<LocalDate, Map<String, Object>> rows = new LinkedHashMap<>();
+        for (int index = 0; index < 7; index++) {
+            LocalDate date = start.plusDays(index);
+            rows.put(date, row(
+                    "date", date.toString(),
+                    "newLeadCount", 0,
+                    "completedFollowCount", 0,
+                    "newCustomerCount", 0
+            ));
+        }
+        return rows;
+    }
+
+    /**
+     * 将指定日期时间归入趋势行，超出 7 天窗口的数据不参与当前工作台摘要。
+     */
+    private void incrementTrendCount(Map<LocalDate, Map<String, Object>> rowsByDate, LocalDateTime value,
+                                     LocalDate startInclusive, LocalDate endExclusive, String key) {
+        if (value == null) {
+            return;
+        }
+        LocalDate date = value.toLocalDate();
+        if (date.isBefore(startInclusive) || !date.isBefore(endExclusive)) {
+            return;
+        }
+        Map<String, Object> row = rowsByDate.get(date);
+        if (row != null) {
+            row.put(key, (Integer) row.get(key) + 1);
+        }
     }
 
     /**
