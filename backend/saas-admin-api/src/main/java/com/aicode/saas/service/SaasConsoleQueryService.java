@@ -5514,7 +5514,7 @@ public class SaasConsoleQueryService {
     }
 
     /**
-     * 查询平台订单详情，聚合订单主信息和支付回调轨迹，支撑异常订单排查和人工处理。
+     * 查询平台订单详情，聚合订单主信息、支付回调轨迹和退款记录，支撑异常订单排查和人工处理。
      */
     public Map<String, Object> platformOrderDetail(String orderNo) {
         String normalizedOrderNo = stringValue(orderNo, "订单号不能为空");
@@ -5526,6 +5526,7 @@ public class SaasConsoleQueryService {
         Map<String, Object> detail = orderRow(order);
         detail.put("paymentCallbacks", paymentCallbackRows(normalizedOrderNo));
         detail.put("handlingTimeline", orderHandlingTimeline(normalizedOrderNo));
+        detail.put("refundRecords", refundRecordRows(normalizedOrderNo));
         return detail;
     }
 
@@ -5611,6 +5612,26 @@ public class SaasConsoleQueryService {
                 "rawSource", callback.getRawSource(),
                 "handledResult", callback.getHandledResult()
         );
+    }
+
+    /**
+     * 读取订单退款轨迹，退款表不可用时返回空列表，避免影响订单详情主信息和支付回调排查。
+     */
+    private List<Map<String, Object>> refundRecordRows(String orderNo) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (refundRecordMapper == null) {
+            return rows;
+        }
+        List<RefundRecord> records = refundRecordMapper.selectList(new QueryWrapper<RefundRecord>()
+                .eq("order_no", orderNo)
+                .orderByDesc("created_at"));
+        if (records == null) {
+            return rows;
+        }
+        for (RefundRecord record : records) {
+            rows.add(refundRecordRow(record));
+        }
+        return rows;
     }
 
     /**

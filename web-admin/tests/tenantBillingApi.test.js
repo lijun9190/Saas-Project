@@ -59,3 +59,15 @@ test('平台订单页展示订单类型文案', () => {
   assert(source.includes("return '续费'"))
   assert(source.includes("return '新购'"))
 })
+
+test('平台订单详情展示退款轨迹且不展示敏感支付凭证', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../src/views/PlatformOrders.vue'), 'utf8')
+
+  assert(source.includes('退款轨迹'))
+  assert(source.includes('orderDetail ? orderDetail.refundRecords : []'))
+  assert(source.includes('empty-text="暂无退款记录"'))
+  assert(source.includes('refundStatusLabel(row.refundStatus)'))
+  assert(source.includes('prop="refundAmountCent" label="退款金额（分）"'))
+  assert(!source.includes('refundProviderTradeNo'))
+  assert(!source.includes('refundToken'))
+})

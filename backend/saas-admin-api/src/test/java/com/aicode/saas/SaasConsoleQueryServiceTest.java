@@ -4120,6 +4120,7 @@ class SaasConsoleQueryServiceTest {
         UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
         PaymentCallbackRecordMapper paymentCallbackRecordMapper = mock(PaymentCallbackRecordMapper.class);
+        RefundRecordMapper refundRecordMapper = mock(RefundRecordMapper.class);
         ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
         ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
         ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
@@ -4145,10 +4146,15 @@ class SaasConsoleQueryServiceTest {
                 new PaymentCallbackRecord(901L, 88L, "SO-FAIL-DETAIL", "wechat",
                         "failed", "wx-fail-detail", "余额不足", "tenant_mock_failed", "state_changed")
         ));
+        when(refundRecordMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new RefundRecord(1001L, 88L, "SO-FAIL-DETAIL", 9900,
+                        "failed", "支付渠道拒绝退款", 2L)
+        ));
         SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
                 tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
                 userAccountMapperProvider, auditLogMapperProvider, orderMapperProvider, missingProvider());
         ReflectionTestUtils.setField(service, "paymentCallbackRecordMapper", paymentCallbackRecordMapper);
+        ReflectionTestUtils.setField(service, "refundRecordMapper", refundRecordMapper);
 
         Map<String, Object> detail = service.platformOrderDetail("SO-FAIL-DETAIL");
 
@@ -4168,6 +4174,15 @@ class SaasConsoleQueryServiceTest {
         assertEquals(901L, callbacks.get(0).get("id"));
         assertEquals("failed", callbacks.get(0).get("callbackStatus"));
         assertEquals("state_changed", callbacks.get(0).get("handledResult"));
+        List<Map<String, Object>> refundRecords = (List<Map<String, Object>>) detail.get("refundRecords");
+        assertEquals(1, refundRecords.size());
+        assertEquals(1001L, refundRecords.get(0).get("id"));
+        assertEquals(9900, refundRecords.get(0).get("refundAmountCent"));
+        assertEquals("failed", refundRecords.get(0).get("refundStatus"));
+        assertEquals("支付渠道拒绝退款", refundRecords.get(0).get("reason"));
+        assertEquals(2L, refundRecords.get(0).get("operatorUserId"));
+        assertFalse(refundRecords.get(0).containsKey("providerTradeNo"));
+        assertFalse(refundRecords.get(0).containsKey("token"));
     }
 
     /**

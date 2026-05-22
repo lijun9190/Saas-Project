@@ -110,6 +110,25 @@
           <el-table-column prop="rawSource" label="来源" min-width="130" />
           <el-table-column prop="handledResult" label="处理结果" min-width="150" />
         </el-table>
+
+        <h3 class="detail-title">退款轨迹</h3>
+        <el-table
+          :data="orderDetail ? orderDetail.refundRecords : []"
+          size="small"
+          empty-text="暂无退款记录"
+        >
+          <el-table-column prop="createdAt" label="时间" min-width="150" />
+          <el-table-column prop="refundAmountCent" label="退款金额（分）" min-width="130" />
+          <el-table-column label="退款状态" width="110">
+            <template slot-scope="{ row }">
+              <el-tag :type="refundStatusTagType(row.refundStatus)" size="small">
+                {{ refundStatusLabel(row.refundStatus) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="reason" label="退款原因" min-width="180" />
+          <el-table-column prop="operatorUserId" label="操作人ID" width="110" />
+        </el-table>
       </div>
       <span slot="footer">
         <el-button @click="detailDialogVisible = false">关闭</el-button>
@@ -228,7 +247,7 @@ export default {
         }
       })
     },
-    // 打开订单详情弹窗，详情包含支付回调轨迹，用于排查重复回调和失败原因。
+    // 打开订单详情弹窗，详情包含支付回调和退款轨迹，用于排查异常订单与人工退款结果。
     async openDetailDialog(row) {
       this.detailDialogVisible = true
       this.detailLoading = true
@@ -313,6 +332,26 @@ export default {
         return 'info'
       }
       return 'warning'
+    },
+    // 将退款记录状态转换为运营可读文案。
+    refundStatusLabel(status) {
+      if (status === 'succeeded') {
+        return '退款成功'
+      }
+      if (status === 'failed') {
+        return '退款失败'
+      }
+      return status || '-'
+    },
+    // 根据退款记录状态返回标签样式，失败退款需要运营继续排查。
+    refundStatusTagType(status) {
+      if (status === 'succeeded') {
+        return 'success'
+      }
+      if (status === 'failed') {
+        return 'danger'
+      }
+      return 'info'
     }
   }
 }
