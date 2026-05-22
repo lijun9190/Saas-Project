@@ -113,3 +113,36 @@ test('平台租户状态历史按状态和时间范围传参并使用后端内�
   assert(source.includes('link.download = filename ||'))
   assert(source.includes('已导出'))
 })
+
+test('平台租户详情提供套餐变更预览入口并展示服务端计算结果', () => {
+  const source = readProjectFile('src/views/PlatformTenants.vue')
+
+  assert(source.includes('previewPlatformTenantPlanChange'))
+  assert(source.includes('planChangeForm'))
+  assert(source.includes('planChangePreview'))
+  assert(source.includes('previewPlanChange'))
+  assert(source.includes('套餐变更预览'))
+  assert(source.includes('目标套餐'))
+  assert(source.includes('支付渠道'))
+  assert(source.includes('planChangePreview.currentPlanName'))
+  assert(source.includes('planChangePreview.targetPlanName'))
+  assert(source.includes('planChangePreview.remainingDays'))
+  assert(source.includes('formatCent(planChangePreview.dueAmountCent)'))
+  assert(source.includes('planChangePreview.effectivePolicy'))
+  assert(source.includes('planChangePreview.accountingNote'))
+})
+
+test('平台租户详情只在升级且应补金额大于 0 时创建升级差价订单', () => {
+  const source = readProjectFile('src/views/PlatformTenants.vue')
+
+  assert(source.includes('createPlatformTenantUpgradeOrder'))
+  assert(source.includes('canCreateUpgradeOrder'))
+  assert(source.includes("planChangePreview.changeType === 'upgrade'"))
+  assert(source.includes('Number(this.planChangePreview.dueAmountCent || 0) > 0'))
+  assert(source.includes('createUpgradeOrder'))
+  assert(source.includes('targetPlanCode: this.planChangeForm.targetPlanCode'))
+  assert(source.includes('channel: this.planChangeForm.channel'))
+  assert(!source.includes('amountCent: this.planChangePreview.dueAmountCent'))
+  assert(source.includes('升级且需补差价时可创建订单'))
+  assert(source.includes('升级差价订单已创建'))
+})

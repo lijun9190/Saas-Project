@@ -75,6 +75,65 @@
           <el-descriptions-item label="地址">{{ tenantDetail.address || '-' }}</el-descriptions-item>
         </el-descriptions>
 
+        <h3 class="detail-title">套餐变更预览</h3>
+        <el-form :inline="true" :model="planChangeForm" size="small" class="plan-change-form">
+          <el-form-item label="目标套餐">
+            <el-select v-model="planChangeForm.targetPlanCode" placeholder="请选择套餐" class="plan-change-plan">
+              <el-option
+                v-for="plan in plans"
+                :key="plan.code"
+                :label="`${plan.name}（${plan.priceCent} 分）`"
+                :value="plan.code"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="支付渠道">
+            <el-select v-model="planChangeForm.channel" class="plan-change-channel">
+              <el-option label="微信" value="wechat" />
+              <el-option label="支付宝" value="alipay" />
+              <el-option label="线下转账" value="offline" />
+            </el-select>
+          </el-form-item>
+          <el-form-item>
+            <el-button
+              type="primary"
+              :loading="planChangePreviewLoading"
+              :disabled="!tenantDetail || !planChangeForm.targetPlanCode"
+              @click="previewPlanChange"
+            >
+              预览
+            </el-button>
+          </el-form-item>
+        </el-form>
+        <el-alert
+          v-if="planChangePreview"
+          title="升级且需补差价时可创建订单"
+          type="info"
+          show-icon
+          :closable="false"
+          class="plan-change-tip"
+        />
+        <el-descriptions v-if="planChangePreview" :column="2" border size="small">
+          <el-descriptions-item label="当前套餐">{{ planChangePreview.currentPlanName }}</el-descriptions-item>
+          <el-descriptions-item label="目标套餐">{{ planChangePreview.targetPlanName }}</el-descriptions-item>
+          <el-descriptions-item label="剩余天数">{{ planChangePreview.remainingDays }}</el-descriptions-item>
+          <el-descriptions-item label="应补金额">{{ formatCent(planChangePreview.dueAmountCent) }}</el-descriptions-item>
+          <el-descriptions-item label="生效策略">{{ effectivePolicyText(planChangePreview.effectivePolicy) }}</el-descriptions-item>
+          <el-descriptions-item label="变更类型">{{ planChangeTypeText(planChangePreview.changeType) }}</el-descriptions-item>
+          <el-descriptions-item label="账务说明" :span="2">{{ planChangePreview.accountingNote || '-' }}</el-descriptions-item>
+        </el-descriptions>
+        <div v-if="planChangePreview" class="plan-change-actions">
+          <el-button
+            type="success"
+            size="small"
+            :loading="upgradeOrderLoading"
+            :disabled="!canCreateUpgradeOrder"
+            @click="createUpgradeOrder"
+          >
+            创建升级差价订单
+          </el-button>
+        </div>
+
         <h3 class="detail-title">近期订单</h3>
         <el-table :data="tenantDetail ? tenantDetail.recentOrders : []" size="small" empty-text="暂无订单">
           <el-table-column prop="orderNo" label="订单号" min-width="140" />
@@ -187,6 +246,8 @@ import {
   fetchPlatformPlans,
   fetchPlatformTenants,
   manualAdjustTenantSubscription,
+  previewPlatformTenantPlanChange,
+  createPlatformTenantUpgradeOrder,
   updatePlatformTenantStatus
 } from '../api/platform'
 
@@ -240,6 +301,13 @@ export default {
       statusHistoryExportLoading: false,
       tenantStatusHistory: [],
       statusHistoryFilters: createDefaultStatusHistoryFilters(),
+      planChangePreviewLoading: false,
+      upgradeOrderLoading: false,
+      planChangePreview: null,
+      planChangeForm: {
+        targetPlanCode: '',
+        channel: 'wechat'
+      },
       manualDialogVisible: false,
       manualForm: {
         tenantId: null,
@@ -251,6 +319,15 @@ export default {
         planCode: [{ required: true, message: '请选择目标套餐', trigger: 'change' }],
         reason: [{ required: true, message: '请输入调整原因', trigger: 'blur' }]
       }
+    }
+  },
+  computed: {
+    // 只有升级且服务端计算出应补金额时才允许创建差价订单，降级和无变化只展示账务说明。
+    canCreateUpgradeOrder() {
+      return this.planChangePreview &&
+        this.planChangePreview.changeType === 'upgrade' &&
+        Number(this.planChangePreview.dueAmountCent || 0) > 0 &&
+        this.planChangeForm.targetPlanCode
     }
   },
   async created() {
@@ -415,9 +492,70 @@ export default {
       this.currentDetailTenantId = null
       this.tenantStatusHistory = []
       this.statusHistoryFilters = createDefaultStatusHistoryFilters()
+      this.planChangePreview = null
+      this.planChangeForm = {
+        targetPlanCode: '',
+        channel: 'wechat'
+      }
       this.detailLoading = false
       this.statusHistoryLoading = false
       this.statusHistoryExportLoading = false
+      this.planChangePreviewLoading = false
+      this.upgradeOrderLoading = false
+    },
+    // 请求服务端预览套餐变更金额，前端只提交目标套餐，避免页面报价影响账务结果。
+    async previewPlanChange() {
+      if (!this.currentDetailTenantId || !this.planChangeForm.targetPlanCode) {
+        return
+      }
+      this.planChangePreviewLoading = true
+      try {
+        const response = await previewPlatformTenantPlanChange(this.currentDetailTenantId, {
+          targetPlanCode: this.planChangeForm.targetPlanCode
+        })
+        this.planChangePreview = response.data.data
+      } finally {
+        this.planChangePreviewLoading = false
+      }
+    },
+    // 创建升级差价订单时只提交目标套餐和渠道，金额继续由后端按预览规则重新计算。
+    async createUpgradeOrder() {
+      if (!this.canCreateUpgradeOrder) {
+        return
+      }
+      this.upgradeOrderLoading = true
+      try {
+        await createPlatformTenantUpgradeOrder(this.currentDetailTenantId, {
+          targetPlanCode: this.planChangeForm.targetPlanCode,
+          channel: this.planChangeForm.channel
+        })
+        this.$message.success('升级差价订单已创建')
+        await this.openTenantDetail({ tenantId: this.currentDetailTenantId })
+      } finally {
+        this.upgradeOrderLoading = false
+      }
+    },
+    // 将金额分转换为运营可读的元金额，服务端仍以分作为唯一账务单位。
+    formatCent(amountCent) {
+      const cent = Number(amountCent || 0)
+      return `￥${(cent / 100).toFixed(2)}`
+    },
+    // 将套餐变更类型转换为运营文案，避免直接展示内部枚举。
+    planChangeTypeText(changeType) {
+      const textMap = {
+        upgrade: '升级',
+        downgrade: '降级',
+        same: '无变化'
+      }
+      return textMap[changeType] || '待核对'
+    },
+    // 将生效策略转换为运营可读文案。
+    effectivePolicyText(policy) {
+      const textMap = {
+        immediate: '立即生效',
+        next_cycle: '到期后生效'
+      }
+      return textMap[policy] || policy || '-'
     },
     // 打开手动调整弹窗，操作必须记录原因以便后续审计追踪。
     openManualSubscription(row) {
@@ -477,5 +615,25 @@ export default {
 
 .status-history-time-filter {
   width: 330px;
+}
+
+.plan-change-form {
+  margin-bottom: 8px;
+}
+
+.plan-change-plan {
+  width: 190px;
+}
+
+.plan-change-channel {
+  width: 120px;
+}
+
+.plan-change-tip {
+  margin-bottom: 10px;
+}
+
+.plan-change-actions {
+  margin-top: 10px;
 }
 </style>
