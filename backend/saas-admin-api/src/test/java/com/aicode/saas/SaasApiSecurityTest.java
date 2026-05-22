@@ -1180,6 +1180,44 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台账号可以读取小范围付费试用运营检查摘要。
+     */
+    @Test
+    void shouldAllowPlatformUserToViewTrialOperationChecklist() throws Exception {
+        String token = login("platform-admin@example.com");
+        Order failedOrder = new Order(801L, 88L, "SO-FAILED-PENDING", "professional", "wechat", 29900);
+        failedOrder.markFailed("wx-failed", "余额不足");
+        when(orderMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(failedOrder));
+        when(paymentCallbackRecordMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new PaymentCallbackRecord(702L, 88L, "SO-CONFLICT", "wechat",
+                        "failed", "wx-conflict", "支付超时", "tenant_mock_failed", "rejected_paid_terminal")
+        ));
+        when(refundRecordMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new RefundRecord(1001L, 88L, "SO-PAID", 9900, "succeeded", "客户申请退款", 2L)
+        ));
+
+        mockMvc.perform(get("/api/platform/trial-operation/checklist")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.failedPendingOrderCount").value(1))
+                .andExpect(jsonPath("$.data.issueCallbackCount").value(1))
+                .andExpect(jsonPath("$.data.pendingRefundReviewCount").value(1));
+    }
+
+    /**
+     * 验证租户账号不能读取平台付费试用运营检查摘要。
+     */
+    @Test
+    void shouldRejectTenantUserFromTrialOperationChecklist() throws Exception {
+        String token = login("tenant-admin@example.com");
+
+        mockMvc.perform(get("/api/platform/trial-operation/checklist")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+    }
+
+    /**
      * 验证平台账号可以查询平台角色权限摘要，授权维护入口必须基于真实 RBAC 表返回当前关系。
      */
     @Test

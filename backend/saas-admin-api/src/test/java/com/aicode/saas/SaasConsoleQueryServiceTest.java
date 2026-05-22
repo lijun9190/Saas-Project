@@ -4746,6 +4746,61 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证小范围付费试用运营检查摘要聚合订单、回调、退款和订阅到期风险。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildPlatformTrialOperationChecklist() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PaymentCallbackRecordMapper paymentCallbackRecordMapper = mock(PaymentCallbackRecordMapper.class);
+        RefundRecordMapper refundRecordMapper = mock(RefundRecordMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        Order failedOrder = new Order(801L, 88L, "SO-FAILED-PENDING", "professional", "wechat", 29900);
+        failedOrder.markFailed("wx-failed", "余额不足");
+        Order paidOrder = new Order(802L, 88L, "SO-PAID", "professional", "wechat", 29900);
+        paidOrder.markPaid("wx-paid");
+        Subscription expiringSubscription = new Subscription(901L, 88L, "professional", "payment");
+        ReflectionTestUtils.setField(expiringSubscription, "expiresAt", LocalDateTime.now().plusDays(3));
+        Subscription expiredSubscription = new Subscription(902L, 99L, "basic", "payment");
+        ReflectionTestUtils.setField(expiredSubscription, "expiresAt", LocalDateTime.now().minusDays(1));
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(orderMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(failedOrder, paidOrder));
+        when(subscriptionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(expiringSubscription, expiredSubscription));
+        when(paymentCallbackRecordMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new PaymentCallbackRecord(701L, 88L, "SO-MATCHED", "wechat",
+                        "paid", "wx-matched", null, "tenant_mock_success", "state_changed"),
+                new PaymentCallbackRecord(702L, 88L, "SO-CONFLICT", "wechat",
+                        "failed", "wx-conflict", "支付超时", "tenant_mock_failed", "rejected_paid_terminal")
+        ));
+        when(refundRecordMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new RefundRecord(1001L, 88L, "SO-PAID", 9900, "succeeded", "客户申请退款", 2L),
+                new RefundRecord(1002L, 88L, "SO-PAID", 9900, "needs_info", "缺少材料", 2L)
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), orderMapperProvider, missingProvider());
+        ReflectionTestUtils.setField(service, "paymentCallbackRecordMapper", paymentCallbackRecordMapper);
+        ReflectionTestUtils.setField(service, "refundRecordMapper", refundRecordMapper);
+
+        Map<String, Object> checklist = service.platformTrialOperationChecklist();
+
+        assertEquals(1, checklist.get("failedPendingOrderCount"));
+        assertEquals(1, checklist.get("issueCallbackCount"));
+        assertEquals(1, checklist.get("pendingRefundReviewCount"));
+        assertEquals(1, checklist.get("needsInfoRefundCount"));
+        assertEquals(1, checklist.get("expiringSubscriptionCount"));
+        assertEquals(1, checklist.get("expiredSubscriptionCount"));
+        List<Map<String, Object>> riskItems = (List<Map<String, Object>>) checklist.get("riskItems");
+        assertEquals(6, riskItems.size());
+        assertTrue(riskItems.stream().anyMatch(row -> "failedPendingOrders".equals(row.get("key"))
+                && Integer.valueOf(1).equals(row.get("count"))));
+    }
+
+    /**
      * 验证平台可将失败订单标记为已处理，并写入平台审计日志。
      */
     @Test

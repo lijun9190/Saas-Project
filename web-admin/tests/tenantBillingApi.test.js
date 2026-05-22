@@ -155,6 +155,25 @@ test('平台退款审核调用平台退款审核接口', () => {
   ])
 })
 
+test('平台付费试用运营检查摘要调用平台检查接口', () => {
+  const calls = []
+  const api = loadPlatformApi({
+    get(url, options) {
+      calls.push({ url, options })
+      return Promise.resolve({ data: { data: { failedPendingOrderCount: 1 } } })
+    }
+  })
+
+  api.fetchPlatformTrialOperationChecklist()
+
+  assert.deepStrictEqual(calls, [
+    {
+      url: '/api/platform/trial-operation/checklist',
+      options: undefined
+    }
+  ])
+})
+
 test('平台订单详情支持退款审核状态文案', () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/views/PlatformOrders.vue'), 'utf8')
 

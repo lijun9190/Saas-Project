@@ -160,6 +160,11 @@ export function fetchPlatformPaymentReconciliationSummary() {
   return request.get('/api/platform/payment-reconciliation/summary')
 }
 
+// 查询小范围付费试用运营检查摘要，集中暴露待人工处理的商业化风险。
+export function fetchPlatformTrialOperationChecklist() {
+  return request.get('/api/platform/trial-operation/checklist')
+}
+
 // 审核退款记录，平台运营在小范围付费试用阶段对人工退款进行结构化留痕。
 export function reviewPlatformRefund(refundId, data) {
   return request.patch(`/api/platform/refunds/${refundId}/review`, data)

@@ -359,6 +359,14 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 查询小范围付费试用运营检查摘要，集中展示需要人工处理的商业化风险。
+     */
+    @GetMapping("/trial-operation/checklist")
+    public ApiResponse<Map<String, Object>> trialOperationChecklist() {
+        return ApiResponse.success(queryService.platformTrialOperationChecklist());
+    }
+
+    /**
      * 标记失败订单为已处理或忽略，平台运营必须填写处理备注。
      */
     @PatchMapping("/orders/{orderNo}/handling")
