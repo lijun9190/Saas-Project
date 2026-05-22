@@ -239,8 +239,8 @@ class RealMysqlPaymentCallbackIdempotencyIntegrationTest {
                                        String callbackStatus, String providerTradeNo, String failureReason,
                                        String rawSource, String handledResult) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(
-                "INSERT INTO billing_payment_callback (tenant_id, order_no, channel, callback_status, provider_trade_no, failure_reason, raw_source, handled_result) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)")) {
+                "INSERT INTO billing_payment_callback (tenant_id, order_no, channel, callback_status, provider_trade_no, failure_reason, raw_source, handled_result, callback_key, reconciliation_status) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
             statement.setLong(1, tenantId);
             statement.setString(2, orderNo);
             statement.setString(3, channel);
@@ -249,8 +249,34 @@ class RealMysqlPaymentCallbackIdempotencyIntegrationTest {
             statement.setString(6, failureReason);
             statement.setString(7, rawSource);
             statement.setString(8, handledResult);
+            statement.setString(9, buildCallbackKey(orderNo, callbackStatus, providerTradeNo));
+            statement.setString(10, reconciliationStatusForHandledResult(handledResult));
             statement.executeUpdate();
         }
+    }
+
+    /**
+     * 生成真实测试库回调唯一键，和服务层保持同一订单、状态、流水号组合口径。
+     */
+    private String buildCallbackKey(String orderNo, String callbackStatus, String providerTradeNo) {
+        String tradeNo = providerTradeNo == null || providerTradeNo.trim().isEmpty() ? "NO_TRADE" : providerTradeNo.trim();
+        return orderNo + "|" + callbackStatus + "|" + tradeNo;
+    }
+
+    /**
+     * 将回调处理结果转换为对账状态，保证真实 MySQL 联调和服务层落库语义一致。
+     */
+    private String reconciliationStatusForHandledResult(String handledResult) {
+        if ("idempotent_ignored".equals(handledResult)) {
+            return "duplicate";
+        }
+        if ("rejected_paid_terminal".equals(handledResult)) {
+            return "conflict";
+        }
+        if ("state_changed".equals(handledResult)) {
+            return "matched";
+        }
+        return "pending";
     }
 
     /**

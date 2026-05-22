@@ -4360,6 +4360,8 @@ class SaasConsoleQueryServiceTest {
         assertEquals(901L, callbacks.get(0).get("id"));
         assertEquals("failed", callbacks.get(0).get("callbackStatus"));
         assertEquals("state_changed", callbacks.get(0).get("handledResult"));
+        assertEquals("matched", callbacks.get(0).get("reconciliationStatus"));
+        assertEquals("SO-FAIL-DETAIL|failed|wx-fail-detail", callbacks.get(0).get("callbackKey"));
         List<Map<String, Object>> refundRecords = (List<Map<String, Object>>) detail.get("refundRecords");
         assertEquals(1, refundRecords.size());
         assertEquals(1001L, refundRecords.get(0).get("id"));
@@ -4534,6 +4536,8 @@ class SaasConsoleQueryServiceTest {
         assertEquals("paid", callbackRecord.getCallbackStatus());
         assertEquals("tenant_mock_success", callbackRecord.getRawSource());
         assertEquals("state_changed", callbackRecord.getHandledResult());
+        assertEquals("matched", callbackRecord.getReconciliationStatus());
+        assertEquals("SO-FAIL-PAID|paid|wx-paid-004", callbackRecord.getCallbackKey());
     }
 
     /**
@@ -4647,6 +4651,8 @@ class SaasConsoleQueryServiceTest {
         PaymentCallbackRecord callbackRecord = callbackCaptor.getValue();
         assertEquals("failed", callbackRecord.getCallbackStatus());
         assertEquals("rejected_paid_terminal", callbackRecord.getHandledResult());
+        assertEquals("conflict", callbackRecord.getReconciliationStatus());
+        assertEquals("SO-PAID-FAILBACK|failed|wx-fail-005", callbackRecord.getCallbackKey());
     }
 
     /**
@@ -4690,6 +4696,8 @@ class SaasConsoleQueryServiceTest {
         PaymentCallbackRecord callbackRecord = callbackCaptor.getValue();
         assertEquals("paid", callbackRecord.getCallbackStatus());
         assertEquals("idempotent_ignored", callbackRecord.getHandledResult());
+        assertEquals("duplicate", callbackRecord.getReconciliationStatus());
+        assertEquals("SO-PAID-REPEAT|paid|wx-paid-repeat", callbackRecord.getCallbackKey());
     }
 
     /**

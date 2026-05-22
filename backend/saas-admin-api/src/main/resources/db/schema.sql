@@ -273,8 +273,12 @@ CREATE TABLE billing_payment_callback (
   failure_reason VARCHAR(255) NULL COMMENT '失败原因摘要',
   raw_source VARCHAR(64) NOT NULL COMMENT '回调来源',
   handled_result VARCHAR(64) NOT NULL COMMENT '处理结果',
+  callback_key VARCHAR(255) NOT NULL COMMENT '回调唯一键',
+  reconciliation_status VARCHAR(32) NOT NULL DEFAULT 'pending' COMMENT '对账状态：matched匹配，duplicate重复，conflict冲突，pending待核对',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-  INDEX idx_order_status (order_no, callback_status)
+  INDEX idx_order_status (order_no, callback_status),
+  INDEX idx_callback_key (callback_key),
+  INDEX idx_reconciliation_status (reconciliation_status, created_at)
 ) COMMENT='支付回调记录表';
 
 CREATE TABLE billing_refund_record (

@@ -5736,7 +5736,9 @@ public class SaasConsoleQueryService {
                 "providerTradeNo", callback.getProviderTradeNo(),
                 "failureReason", callback.getFailureReason(),
                 "rawSource", callback.getRawSource(),
-                "handledResult", callback.getHandledResult()
+                "handledResult", callback.getHandledResult(),
+                "callbackKey", callback.getCallbackKey(),
+                "reconciliationStatus", callback.getReconciliationStatus()
         );
     }
 

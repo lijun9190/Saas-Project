@@ -20,6 +20,8 @@ public class PaymentCallbackRecord {
     private String failureReason;
     private String rawSource;
     private String handledResult;
+    private String callbackKey;
+    private String reconciliationStatus;
     private LocalDateTime createdAt;
 
     /**
@@ -43,7 +45,33 @@ public class PaymentCallbackRecord {
         this.failureReason = failureReason;
         this.rawSource = rawSource;
         this.handledResult = handledResult;
+        this.callbackKey = buildCallbackKey(orderNo, callbackStatus, providerTradeNo);
+        this.reconciliationStatus = reconciliationStatusForHandledResult(handledResult);
         this.createdAt = LocalDateTime.now();
+    }
+
+    /**
+     * 基于订单号、回调状态和支付流水生成稳定回调键，用于后续对账时识别同一支付事件。
+     */
+    private String buildCallbackKey(String orderNo, String callbackStatus, String providerTradeNo) {
+        String tradeNo = providerTradeNo == null || providerTradeNo.trim().isEmpty() ? "NO_TRADE" : providerTradeNo.trim();
+        return orderNo + "|" + callbackStatus + "|" + tradeNo;
+    }
+
+    /**
+     * 根据服务端处理结果映射对账状态，保留正常匹配、重复回调和终态冲突的运营语义。
+     */
+    private String reconciliationStatusForHandledResult(String handledResult) {
+        if ("idempotent_ignored".equals(handledResult)) {
+            return "duplicate";
+        }
+        if ("rejected_paid_terminal".equals(handledResult)) {
+            return "conflict";
+        }
+        if ("state_changed".equals(handledResult)) {
+            return "matched";
+        }
+        return "pending";
     }
 
     public Long getId() { return id; }
@@ -55,5 +83,7 @@ public class PaymentCallbackRecord {
     public String getFailureReason() { return failureReason; }
     public String getRawSource() { return rawSource; }
     public String getHandledResult() { return handledResult; }
+    public String getCallbackKey() { return callbackKey; }
+    public String getReconciliationStatus() { return reconciliationStatus; }
     public LocalDateTime getCreatedAt() { return createdAt; }
 }

@@ -143,6 +143,30 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证支付回调记录包含回调唯一键和对账状态，便于重复回调与终态拒绝回调后续排查。
+     */
+    @Test
+    void shouldPersistPaymentCallbackReconciliationFields() throws IOException {
+        String callbackDefinition = tableDefinition("billing_payment_callback", "支付回调记录表");
+
+        assertTrue(Pattern.compile("callback_key\\s+VARCHAR\\(255\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'回调唯一键'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(callbackDefinition)
+                .find());
+        assertTrue(Pattern.compile("reconciliation_status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'pending'\\s+COMMENT\\s+'对账状态：matched匹配，duplicate重复，conflict冲突，pending待核对'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(callbackDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_callback_key\\s+\\(callback_key\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(callbackDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_reconciliation_status\\s+\\(reconciliation_status,\\s*created_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(callbackDefinition)
+                .find());
+    }
+
+    /**
      * 验证 CRM 独立联系人表包含租户和客户边界字段，联系人读写必须能按租户隔离。
      */
     @Test
