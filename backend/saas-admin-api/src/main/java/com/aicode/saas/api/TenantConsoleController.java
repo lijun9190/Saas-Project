@@ -777,6 +777,17 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询当前租户账单订单详情，订单号必须归属于登录态租户，供 mock 支付页展示待支付信息。
+     */
+    @GetMapping("/billing/orders/{orderNo}")
+    public ApiResponse<Map<String, Object>> billingOrderDetail(Authentication authentication,
+                                                               @PathVariable String orderNo) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "billing.manage");
+        return ApiResponse.success(queryService.tenantBillingOrderDetail(context.getTenantId(), orderNo));
+    }
+
+    /**
      * 模拟订单支付成功，真实更新订单状态并激活当前租户订阅。
      */
     @PostMapping("/billing/orders/{orderNo}/pay-success")

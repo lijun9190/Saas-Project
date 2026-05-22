@@ -296,6 +296,16 @@ export function createTenantRenewalOrder(data) {
   return request.post('/api/tenant/billing/renewal-orders', data)
 }
 
+// 查询当前租户内的账单订单详情，订单号必须归属于登录态租户。
+export function fetchTenantBillingOrder(orderNo) {
+  return request.get(`/api/tenant/billing/orders/${orderNo}`)
+}
+
+// 确认 mock 支付成功，真实走后端订单 paid、订阅续期和回调留痕链路。
+export function markTenantOrderPaid(orderNo, data) {
+  return request.post(`/api/tenant/billing/orders/${orderNo}/pay-success`, data)
+}
+
 // 模拟当前租户套餐订单支付失败。
 export function markTenantOrderFailed(orderNo, data) {
   return request.post(`/api/tenant/billing/orders/${orderNo}/pay-failed`, data)

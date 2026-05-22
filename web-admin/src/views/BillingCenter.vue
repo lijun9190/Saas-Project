@@ -33,13 +33,18 @@
       <el-card shadow="never" class="billing-card">
         <div slot="header" class="card-head">
           <strong>当前订阅续费</strong>
-          <span>续费套餐由服务端当前订阅决定，前端只发起续费订单。</span>
+          <span>续费套餐由服务端当前订阅决定，创建后进入订单支付页。</span>
         </div>
         <div v-loading="loading" class="renewal-box">
           <div class="renewal-summary">
             <span>当前套餐</span>
             <strong>{{ tenantSummary.planName || '-' }}</strong>
           </div>
+          <el-select v-model="renewalChannel" class="renewal-channel" size="small">
+            <el-option label="微信支付" value="wechat" />
+            <el-option label="支付宝" value="alipay" />
+            <el-option label="线下转账" value="manual" />
+          </el-select>
           <el-button type="primary" :loading="renewSubmitting" @click="createRenewalOrder">
             创建续费订单
           </el-button>
@@ -51,14 +56,13 @@
           :title="renewalError"
           show-icon
         />
-        <div class="renewal-result" v-if="renewalOrder">
-          <el-tag type="success" size="small">续费订单已创建</el-tag>
-          <p><strong>订单号：</strong>{{ renewalOrder.orderNo }}</p>
-          <p><strong>订单类型：</strong>{{ orderTypeLabel(renewalOrder.orderType) }}</p>
-          <p><strong>套餐：</strong>{{ renewalOrder.planCode }}</p>
-          <p><strong>金额：</strong>{{ formatPrice(renewalOrder.amountCent) }}</p>
-          <p><strong>状态：</strong>{{ renewalOrder.status }}</p>
-        </div>
+        <el-alert
+          v-if="renewalOrder"
+          class="billing-alert"
+          type="success"
+          :title="`续费订单已创建：${renewalOrder.orderNo}，正在进入支付确认页`"
+          show-icon
+        />
       </el-card>
 
       <el-card shadow="never" class="billing-card">
@@ -103,6 +107,7 @@ export default {
       tenantSummary: {},
       renewalOrder: null,
       renewalError: '',
+      renewalChannel: 'wechat',
       lastFailure: null
     }
   },
@@ -144,9 +149,13 @@ export default {
       this.renewSubmitting = true
       this.renewalError = ''
       try {
-        const response = await createTenantRenewalOrder({ channel: 'wechat' })
+        const response = await createTenantRenewalOrder({ channel: this.renewalChannel })
         this.renewalOrder = response.data.data
         this.$message.success(`续费订单已创建：${this.renewalOrder.orderNo}`)
+        this.$router.push({
+          name: 'TenantBillingOrderPayment',
+          params: { orderNo: this.renewalOrder.orderNo }
+        })
       } catch (error) {
         this.renewalError = this.extractErrorMessage(error, '续费订单创建失败')
         this.$message.error(this.renewalError)
@@ -248,6 +257,10 @@ export default {
 .renewal-summary strong {
   color: #0f172a;
   font-size: 18px;
+}
+
+.renewal-channel {
+  width: 120px;
 }
 
 .renewal-result {

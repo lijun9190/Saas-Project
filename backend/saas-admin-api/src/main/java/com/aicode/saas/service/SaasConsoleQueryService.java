@@ -2153,11 +2153,13 @@ public class SaasConsoleQueryService {
      * 将客户实体转换为租户 CRM 列表字段，保留来源线索用于追溯销售转化链路。
      */
     private Map<String, Object> customerRow(Customer customer) {
+        UserAccount ownerAccount = loadUserAccount(customer.getOwnerUserId());
         return row(
                 "id", customer.getId(),
                 "tenantId", customer.getTenantId(),
                 "name", customer.getName(),
                 "ownerUserId", customer.getOwnerUserId(),
+                "owner", ownerAccount == null ? "用户-" + customer.getOwnerUserId() : ownerAccount.getName(),
                 "sourceLeadId", customer.getSourceLeadId(),
                 "contactName", customer.getContactName()
         );
@@ -4066,8 +4068,80 @@ public class SaasConsoleQueryService {
         }
         Map<String, Object> data = orderRow(order);
         data.put("renewal", true);
-        data.put("subscription", subscriptionRow(subscription));
+        enrichTenantPaymentOrder(data, order, subscription, plan);
         return data;
+    }
+
+    /**
+     * 查询当前租户内指定账单订单，订单号和租户编号联合限定，避免租户通过订单号读取其他企业订单。
+     */
+    public Map<String, Object> tenantBillingOrderDetail(Long tenantId, String orderNo) {
+        String normalizedOrderNo = stringValue(orderNo, "订单号不能为空");
+        Order order = requireOrderMapper().selectOne(tenantScope(tenantId).orderQuery()
+                .eq("order_no", normalizedOrderNo));
+        if (order == null) {
+            throw new IllegalArgumentException("订单不存在");
+        }
+        Subscription subscription = loadActiveSubscription(tenantId);
+        Plan plan = findPlan(order.getPlanCode());
+        Map<String, Object> data = orderRow(order);
+        enrichTenantPaymentOrder(data, order, subscription, plan);
+        return data;
+    }
+
+    /**
+     * 为租户支付页补充支付有效期、mock 支付单和续费预览；这些字段不落库，真实状态仍以订单和订阅表为准。
+     */
+    private void enrichTenantPaymentOrder(Map<String, Object> data, Order order, Subscription subscription, Plan plan) {
+        data.put("paymentExpiresAt", paymentExpiresAt(order));
+        data.put("paymentMock", paymentMock(order));
+        data.put("subscription", subscriptionRow(subscription));
+        if ("renewal".equals(normalizedOrderType(order))) {
+            data.put("renewal", true);
+            data.put("renewalPreview", renewalPreview(order, subscription, plan));
+        }
+    }
+
+    /**
+     * 计算 mock 支付有效期，当前阶段只展示过期时间，真正自动关单后续单独迭代。
+     */
+    private LocalDateTime paymentExpiresAt(Order order) {
+        LocalDateTime createdAt = order.getCreatedAt() == null ? LocalDateTime.now() : order.getCreatedAt();
+        return createdAt.plusMinutes(30);
+    }
+
+    /**
+     * 构造支付页展示用的 mock 支付信息，不包含真实网关密钥、签名或 Token。
+     */
+    private Map<String, Object> paymentMock(Order order) {
+        String paymentNo = "MOCK-PAY-" + order.getOrderNo();
+        return row(
+                "provider", order.getChannel() + "_mock",
+                "channel", order.getChannel(),
+                "paymentNo", paymentNo,
+                "payeeName", "CRM SaaS 模拟收款方",
+                "paymentRemark", "续费订单 " + order.getOrderNo(),
+                "mockQrText", "MOCK_QR|" + order.getOrderNo() + "|" + order.getChannel() + "|" + order.getAmountCent(),
+                "realCharge", false,
+                "nextAction", "确认支付会走 mock 成功回调，不会真实扣款"
+        );
+    }
+
+    /**
+     * 计算续费支付完成后的预计到期时间，未过期订阅顺延，过期或历史空字段从当前时间重算。
+     */
+    private Map<String, Object> renewalPreview(Order order, Subscription subscription, Plan plan) {
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime currentExpiresAt = subscription == null ? null : subscription.getExpiresAt();
+        LocalDateTime baseTime = currentExpiresAt != null && currentExpiresAt.isAfter(now) ? currentExpiresAt : now;
+        return row(
+                "planCode", order.getPlanCode(),
+                "planName", plan == null ? planName(order.getPlanCode()) : plan.getName(),
+                "currentExpiresAt", currentExpiresAt,
+                "renewDays", 30,
+                "expectedExpiresAt", baseTime.plusDays(30),
+                "billingNote", "支付完成后订阅将顺延 30 天"
+        );
     }
 
     /**

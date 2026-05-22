@@ -836,15 +836,19 @@ class SaasConsoleQueryServiceTest {
     void shouldPageTenantCustomersWithinCurrentTenant() {
         SecurityUsers securityUsers = mock(SecurityUsers.class);
         CustomerMapper customerMapper = mock(CustomerMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
         ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
         when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(userAccountMapper.selectById(10L)).thenReturn(new UserAccount(10L, "销售负责人", "owner@example.com", "[REDACTED]"));
         Page<Customer> pageResult = new Page<>(2, 10);
         pageResult.setTotal(21);
         pageResult.setRecords(Arrays.asList(new Customer(901L, 88L, "未来客户", 10L, null, "陈总")));
         when(customerMapper.selectPage(any(Page.class), any(QueryWrapper.class))).thenReturn(pageResult);
         SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
                 missingProvider(), missingProvider(), missingProvider(), customerMapperProvider, missingProvider(),
-                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+                userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
 
         Map<String, Object> result = service.tenantCustomersPage(88L, "未来", 2, 10);
 
@@ -854,6 +858,7 @@ class SaasConsoleQueryServiceTest {
         List<Map<String, Object>> records = (List<Map<String, Object>>) result.get("records");
         assertEquals(1, records.size());
         assertEquals(901L, records.get(0).get("id"));
+        assertEquals("销售负责人", records.get(0).get("owner"));
         ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
         verify(customerMapper).selectPage(any(Page.class), queryCaptor.capture());
         String sqlSegment = queryCaptor.getValue().getSqlSegment();
@@ -4580,6 +4585,98 @@ class SaasConsoleQueryServiceTest {
         assertEquals("paid", result.get("status"));
         assertEquals(currentExpiresAt.plusDays(30), subscription.getExpiresAt());
         verify(subscriptionMapper).updateById(subscription);
+    }
+
+    /**
+     * 验证创建续费订单会返回租户支付页所需的 mock 支付信息和预计续期结果，但不会直接改成已支付。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCreateRenewalOrderWithMockPaymentPayload() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        Subscription subscription = new Subscription(602L, 88L, "professional", "payment");
+        LocalDateTime currentExpiresAt = LocalDateTime.now().plusDays(8);
+        ReflectionTestUtils.setField(subscription, "expiresAt", currentExpiresAt);
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(subscription);
+        when(planMapper.selectById("professional")).thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        doAnswer(invocation -> {
+            Order order = invocation.getArgument(0);
+            ReflectionTestUtils.setField(order, "id", 901L);
+            return 1;
+        }).when(orderMapper).insert(any(Order.class));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), orderMapperProvider, missingProvider());
+
+        Map<String, Object> result = service.createTenantRenewalOrder(88L, map(
+                "channel", "wechat",
+                "planCode", "free",
+                "amountCent", 1
+        ));
+
+        assertEquals("renewal", result.get("orderType"));
+        assertEquals("pending", result.get("status"));
+        assertEquals("professional", result.get("planCode"));
+        assertEquals(29900, result.get("amountCent"));
+        assertTrue(result.containsKey("paymentExpiresAt"));
+        Map<String, Object> renewalPreview = (Map<String, Object>) result.get("renewalPreview");
+        assertEquals("professional", renewalPreview.get("planCode"));
+        assertEquals("专业版", renewalPreview.get("planName"));
+        assertEquals(30, renewalPreview.get("renewDays"));
+        assertEquals(currentExpiresAt, renewalPreview.get("currentExpiresAt"));
+        assertEquals(currentExpiresAt.plusDays(30), renewalPreview.get("expectedExpiresAt"));
+        Map<String, Object> paymentMock = (Map<String, Object>) result.get("paymentMock");
+        assertEquals("wechat", paymentMock.get("channel"));
+        assertEquals(false, paymentMock.get("realCharge"));
+        assertTrue(String.valueOf(paymentMock.get("paymentNo")).startsWith("MOCK-PAY-"));
+        assertTrue(String.valueOf(paymentMock.get("mockQrText")).contains(String.valueOf(result.get("orderNo"))));
+        verify(subscriptionMapper, never()).updateById(any(Subscription.class));
+    }
+
+    /**
+     * 验证租户订单详情按当前登录租户和订单号联合读取，支付页不能通过订单号读取其他租户订单。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldLoadTenantBillingOrderWithinCurrentTenantOnly() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        Order order = new Order(901L, 88L, "SO-RENEW-DETAIL", "professional", "renewal", "wechat", 29900);
+        Subscription subscription = new Subscription(602L, 88L, "professional", "payment");
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(orderMapper.selectOne(any(QueryWrapper.class))).thenReturn(order);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(subscription);
+        when(planMapper.selectById("professional")).thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), orderMapperProvider, missingProvider());
+
+        Map<String, Object> detail = service.tenantBillingOrderDetail(88L, "SO-RENEW-DETAIL");
+
+        assertEquals("SO-RENEW-DETAIL", detail.get("orderNo"));
+        assertEquals("renewal", detail.get("orderType"));
+        assertTrue(detail.containsKey("paymentMock"));
+        ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(orderMapper).selectOne(queryCaptor.capture());
+        String sqlSegment = queryCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("order_no"));
     }
 
     /**

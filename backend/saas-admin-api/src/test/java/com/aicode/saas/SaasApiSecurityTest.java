@@ -4764,7 +4764,13 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.amountCent").value(29900))
                 .andExpect(jsonPath("$.data.orderType").value("renewal"))
                 .andExpect(jsonPath("$.data.status").value("pending"))
-                .andExpect(jsonPath("$.data.renewal").value(true));
+                .andExpect(jsonPath("$.data.renewal").value(true))
+                .andExpect(jsonPath("$.data.paymentExpiresAt", not(blankOrNullString())))
+                .andExpect(jsonPath("$.data.paymentMock.paymentNo", not(blankOrNullString())))
+                .andExpect(jsonPath("$.data.paymentMock.realCharge").value(false))
+                .andExpect(jsonPath("$.data.renewalPreview.renewDays").value(30))
+                .andExpect(jsonPath("$.data.callbackSignature").doesNotExist())
+                .andExpect(jsonPath("$.data.paymentSecret").doesNotExist());
 
         org.mockito.ArgumentCaptor<Order> orderCaptor = org.mockito.ArgumentCaptor.forClass(Order.class);
         verify(orderMapper).insert(orderCaptor.capture());
@@ -4773,6 +4779,31 @@ class SaasApiSecurityTest {
         Assertions.assertEquals("professional", insertedOrder.getPlanCode());
         Assertions.assertEquals(29900, insertedOrder.getAmountCent());
         Assertions.assertEquals("renewal", reflectedOrderType(insertedOrder));
+    }
+
+    /**
+     * 验证租户只能读取当前企业的账单订单详情，并拿到 mock 支付页所需字段。
+     */
+    @Test
+    void shouldAllowTenantUserToViewOwnBillingOrderDetail() throws Exception {
+        String token = login("tenant-admin@example.com");
+        Order order = new Order(501L, 1L, "SO-RENEW-DETAIL", "professional", "renewal", "wechat", 29900);
+        when(orderMapper.selectOne(any())).thenReturn(order);
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 1L, "professional", "payment"));
+        when(planMapper.selectById("professional")).thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+
+        mockMvc.perform(get("/api/tenant/billing/orders/SO-RENEW-DETAIL")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.orderNo").value("SO-RENEW-DETAIL"))
+                .andExpect(jsonPath("$.data.orderType").value("renewal"))
+                .andExpect(jsonPath("$.data.status").value("pending"))
+                .andExpect(jsonPath("$.data.paymentMock.realCharge").value(false))
+                .andExpect(jsonPath("$.data.renewalPreview.expectedExpiresAt", not(blankOrNullString())))
+                .andExpect(jsonPath("$.data.callbackSignature").doesNotExist())
+                .andExpect(jsonPath("$.data.paymentSecret").doesNotExist());
     }
 
     /**

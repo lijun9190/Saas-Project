@@ -8,6 +8,7 @@ import TenantLeads from '../views/TenantLeads.vue'
 import TenantCustomers from '../views/TenantCustomers.vue'
 import SalesWorkbench from '../views/SalesWorkbench.vue'
 import BillingCenter from '../views/BillingCenter.vue'
+import TenantBillingOrderPayment from '../views/TenantBillingOrderPayment.vue'
 import PlatformDashboard from '../views/PlatformDashboard.vue'
 import PlatformTenants from '../views/PlatformTenants.vue'
 import PlatformUsers from '../views/PlatformUsers.vue'
@@ -32,6 +33,7 @@ const router = new Router({
     { path: '/tenant/crm/leads', component: TenantLeads, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/customers', component: TenantCustomers, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/billing', component: BillingCenter, meta: { requiresAuth: true, space: 'tenant' } },
+    { path: '/tenant/billing/orders/:orderNo', name: 'TenantBillingOrderPayment', component: TenantBillingOrderPayment, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/platform/dashboard', component: PlatformDashboard, meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/tenants', component: PlatformTenants, meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/subscription-expiries', component: PlatformSubscriptionExpiries, meta: { requiresAuth: true, space: 'platform' } },
