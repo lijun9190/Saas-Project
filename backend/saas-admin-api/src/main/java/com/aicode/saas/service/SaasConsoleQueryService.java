@@ -1543,8 +1543,9 @@ public class SaasConsoleQueryService {
                 opportunityId, actorUserId, roleCode);
         String stage = normalizeOpportunityStage(body.get("stage"));
         String status = opportunityStatusForStage(stage);
+        String lossReason = normalizeOpportunityLossReason(firstPresent(body, "lossReason", "reason"));
         String previousStage = opportunity.getStage();
-        opportunity.changeStage(stage, status);
+        opportunity.changeStage(stage, status, lossReason);
         requireOpportunityMapper().updateById(opportunity);
         recordOpportunityStageHistoryIfChanged(tenantId, actorUserId, opportunity, previousStage, stage);
         syncOpportunityFollowTask(opportunity);
@@ -1565,10 +1566,11 @@ public class SaasConsoleQueryService {
         Integer amountCent = nonNegativeIntValue(body.get("amountCent"), "预计金额不能为空", "预计金额不能小于 0");
         String stage = normalizeOpportunityStage(body.get("stage"));
         String status = opportunityStatusForStage(stage);
+        String lossReason = normalizeOpportunityLossReason(firstPresent(body, "lossReason", "reason"));
         LocalDate expectedCloseDate = optionalLocalDate(body.get("expectedCloseDate"), "预计成交日期格式必须是 yyyy-MM-dd");
         LocalDateTime nextFollowAt = optionalLocalDateTime(body.get("nextFollowAt"), "下次跟进时间格式无效");
         String previousStage = opportunity.getStage();
-        opportunity.updateBasicInfo(name, amountCent, stage, status, expectedCloseDate, nextFollowAt);
+        opportunity.updateBasicInfo(name, amountCent, stage, status, expectedCloseDate, nextFollowAt, lossReason);
         requireOpportunityMapper().updateById(opportunity);
         recordOpportunityStageHistoryIfChanged(tenantId, actorUserId, opportunity, previousStage, stage);
         syncOpportunityFollowTask(opportunity);
@@ -1783,6 +1785,17 @@ public class SaasConsoleQueryService {
                 "stageStats", opportunityStageRows(opportunities),
                 "sourceStats", leadSourceConversionRows(leads)
         );
+    }
+
+    /**
+     * 查询专业版老板看板输单原因统计，按当前租户和可见负责人范围聚合输单商机。
+     */
+    public List<Map<String, Object>> tenantBossDashboardLossReasonStats(Long tenantId, Long currentUserId, String roleCode) {
+        ensureBossDashboardEnabled(tenantId);
+        Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, null);
+        List<Opportunity> opportunities = filterCurrentOwnerOpportunities(requireOpportunityMapper().selectList(
+                tenantOpportunityQuery(tenantId, null, "lost", ownerScope, null, null, null, null)), tenantId, ownerScope);
+        return lossReasonRows(opportunities);
     }
 
     /**
@@ -2078,6 +2091,7 @@ public class SaasConsoleQueryService {
                 "stage", opportunity.getStage(),
                 "stageName", opportunityStageName(opportunity.getStage()),
                 "status", opportunity.getStatus(),
+                "lossReason", opportunity.getLossReason(),
                 "expectedCloseDate", opportunity.getExpectedCloseDate(),
                 "nextFollowAt", opportunity.getNextFollowAt(),
                 "createdAt", opportunity.getCreatedAt(),
@@ -6763,6 +6777,32 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 按输单原因聚合商机数量和金额，空原因统一归为未标注，便于老板看板暴露数据质量缺口。
+     */
+    private List<Map<String, Object>> lossReasonRows(List<Opportunity> opportunities) {
+        Map<String, long[]> reasonStats = new LinkedHashMap<>();
+        for (Opportunity opportunity : opportunities) {
+            if (!"lost".equals(opportunity.getStatus())) {
+                continue;
+            }
+            String reason = normalizeOpportunityLossReason(opportunity.getLossReason());
+            String reasonName = reason == null ? "未标注" : reason;
+            long[] counters = reasonStats.computeIfAbsent(reasonName, key -> new long[] {0L, 0L});
+            counters[0]++;
+            counters[1] += safeAmountCent(opportunity);
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Map.Entry<String, long[]> entry : reasonStats.entrySet()) {
+            rows.add(row(
+                    "reason", entry.getKey(),
+                    "lostCount", (int) entry.getValue()[0],
+                    "amountCent", entry.getValue()[1]
+            ));
+        }
+        return rows;
+    }
+
+    /**
      * 规范化线索状态筛选值，只允许查询系统已知状态，避免任意字段值污染查询语义。
      */
     private String normalizeLeadStatus(String value) {
@@ -6841,6 +6881,20 @@ public class SaasConsoleQueryService {
             return status;
         }
         throw new IllegalArgumentException("商机状态只能是 open、won 或 lost");
+    }
+
+    /**
+     * 规范化输单原因，当前允许为空以兼容旧数据，统计时会归入未标注。
+     */
+    private String normalizeOpportunityLossReason(Object value) {
+        String reason = optionalString(value);
+        if (reason == null) {
+            return null;
+        }
+        if (reason.length() > 255) {
+            throw new IllegalArgumentException("输单原因不能超过 255 个字符");
+        }
+        return reason;
     }
 
     /**

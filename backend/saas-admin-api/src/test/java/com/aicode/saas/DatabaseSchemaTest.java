@@ -262,6 +262,18 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证商机表具备输单原因字段，老板看板可基于结构化字段做流失归因统计。
+     */
+    @Test
+    void shouldPersistOpportunityLossReason() throws IOException {
+        String opportunityDefinition = tableDefinition("crm_opportunity", "CRM销售商机表");
+
+        assertTrue(Pattern.compile("loss_reason\\s+VARCHAR\\(255\\)\\s+NULL\\s+COMMENT\\s+'输单原因'", Pattern.CASE_INSENSITIVE)
+                .matcher(opportunityDefinition)
+                .find());
+    }
+
+    /**
      * 验证线索负责人变更历史表具备租户、线索、原负责人、新负责人和操作者字段。
      */
     @Test

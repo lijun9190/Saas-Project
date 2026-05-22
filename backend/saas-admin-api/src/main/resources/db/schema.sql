@@ -159,6 +159,7 @@ CREATE TABLE crm_opportunity (
   amount_cent INT NOT NULL DEFAULT 0 COMMENT '预计成交金额分',
   stage VARCHAR(32) NOT NULL DEFAULT 'qualified' COMMENT '阶段：qualified需求确认，proposal报价，negotiation谈判，won赢单，lost输单',
   status VARCHAR(32) NOT NULL DEFAULT 'open' COMMENT '状态：open推进中，won赢单，lost输单',
+  loss_reason VARCHAR(255) NULL COMMENT '输单原因',
   expected_close_date DATE NULL COMMENT '预计成交日期',
   next_follow_at DATETIME NULL COMMENT '下次跟进时间',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',

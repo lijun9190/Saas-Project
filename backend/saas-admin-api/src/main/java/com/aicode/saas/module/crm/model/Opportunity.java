@@ -20,6 +20,7 @@ public class Opportunity {
     private Integer amountCent;
     private String stage;
     private String status;
+    private String lossReason;
     private LocalDate expectedCloseDate;
     private LocalDateTime nextFollowAt;
     private LocalDateTime createdAt;
@@ -54,11 +55,12 @@ public class Opportunity {
      * 更新商机基础信息，保持租户和客户归属不被普通编辑动作改变。
      */
     public void updateBasicInfo(String name, Integer amountCent, String stage, String status,
-                                LocalDate expectedCloseDate, LocalDateTime nextFollowAt) {
+                                LocalDate expectedCloseDate, LocalDateTime nextFollowAt, String lossReason) {
         this.name = name;
         this.amountCent = amountCent;
         this.stage = stage;
         this.status = status;
+        this.lossReason = "lost".equals(status) ? lossReason : null;
         this.expectedCloseDate = expectedCloseDate;
         this.nextFollowAt = nextFollowAt;
         this.updatedAt = LocalDateTime.now();
@@ -68,8 +70,16 @@ public class Opportunity {
      * 更新商机阶段和状态，用于销售漏斗推进、赢单和输单闭环。
      */
     public void changeStage(String stage, String status) {
+        changeStage(stage, status, this.lossReason);
+    }
+
+    /**
+     * 更新商机阶段、状态和输单原因，非输单阶段会清空原因，避免旧原因污染当前漏斗统计。
+     */
+    public void changeStage(String stage, String status, String lossReason) {
         this.stage = stage;
         this.status = status;
+        this.lossReason = "lost".equals(status) ? lossReason : null;
         this.updatedAt = LocalDateTime.now();
     }
 
@@ -81,6 +91,7 @@ public class Opportunity {
     public Integer getAmountCent() { return amountCent; }
     public String getStage() { return stage; }
     public String getStatus() { return status; }
+    public String getLossReason() { return lossReason; }
     public LocalDate getExpectedCloseDate() { return expectedCloseDate; }
     public LocalDateTime getNextFollowAt() { return nextFollowAt; }
     public LocalDateTime getCreatedAt() { return createdAt; }

@@ -5172,6 +5172,134 @@ class SaasConsoleQueryServiceTest {
         assertEquals(1, stats.get("opportunityCount"));
     }
 
+    /**
+     * 验证商机输单时会记录输单原因，为后续老板看板归因统计提供结构化字段。
+     */
+    @Test
+    void shouldRecordLossReasonWhenOpportunityMarkedLost() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        OpportunityStageHistoryMapper stageHistoryMapper = mock(OpportunityStageHistoryMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "professional", "payment"));
+        when(planMapper.selectById("professional"))
+                .thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        Opportunity opportunity = new Opportunity(901L, 88L, 501L, "重点商机", 20L,
+                100000, "proposal", LocalDate.now(), null);
+        when(opportunityMapper.selectOne(any(QueryWrapper.class))).thenReturn(opportunity);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+        ReflectionTestUtils.setField(service, "opportunityStageHistoryMapper", stageHistoryMapper);
+
+        Map<String, Object> result = service.updateTenantOpportunityStage(88L, 20L, "owner", 901L, map(
+                "stage", "lost",
+                "lossReason", "价格过高"
+        ));
+
+        assertEquals("lost", result.get("stage"));
+        assertEquals("lost", result.get("status"));
+        assertEquals("价格过高", result.get("lossReason"));
+        assertEquals("价格过高", opportunity.getLossReason());
+        verify(opportunityMapper).updateById(opportunity);
+    }
+
+    /**
+     * 验证专业版老板看板可按输单原因聚合数量和金额，并过滤其他租户数据。
+     */
+    @Test
+    void shouldBuildProfessionalBossDashboardLossReasonStats() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "professional", "payment"));
+        when(planMapper.selectById("professional"))
+                .thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        Opportunity priceLost = new Opportunity(901L, 88L, 501L, "价格输单", 20L,
+                100000, "lost", LocalDate.now(), null);
+        priceLost.changeStage("lost", "lost", "价格过高");
+        Opportunity competitorLost = new Opportunity(902L, 88L, 502L, "竞品输单", 21L,
+                200000, "lost", LocalDate.now(), null);
+        competitorLost.changeStage("lost", "lost", "选择竞品");
+        Opportunity openOpportunity = new Opportunity(903L, 88L, 503L, "推进中商机", 20L,
+                300000, "proposal", LocalDate.now(), null);
+        Opportunity foreignTenantLost = new Opportunity(904L, 99L, 504L, "其他租户输单", 20L,
+                400000, "lost", LocalDate.now(), null);
+        foreignTenantLost.changeStage("lost", "lost", "价格过高");
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                priceLost, competitorLost, openOpportunity, foreignTenantLost
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+
+        List<Map<String, Object>> stats = service.tenantBossDashboardLossReasonStats(88L, 10L, "owner");
+
+        assertEquals(2, stats.size());
+        assertTrue(stats.stream().anyMatch(row -> "价格过高".equals(row.get("reason"))
+                && Integer.valueOf(1).equals(row.get("lostCount"))
+                && Long.valueOf(100000L).equals(row.get("amountCent"))));
+        assertTrue(stats.stream().anyMatch(row -> "选择竞品".equals(row.get("reason"))
+                && Integer.valueOf(1).equals(row.get("lostCount"))
+                && Long.valueOf(200000L).equals(row.get("amountCent"))));
+    }
+
+    /**
+     * 验证普通成员读取输单原因统计时只能看到本人负责的输单商机。
+     */
+    @Test
+    void shouldLimitBossDashboardLossReasonStatsForMemberRole() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "professional", "payment"));
+        when(planMapper.selectById("professional"))
+                .thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        Opportunity ownerLost = new Opportunity(901L, 88L, 501L, "主管输单", 20L,
+                100000, "lost", LocalDate.now(), null);
+        ownerLost.changeStage("lost", "lost", "价格过高");
+        Opportunity memberLost = new Opportunity(902L, 88L, 502L, "成员输单", 21L,
+                200000, "lost", LocalDate.now(), null);
+        memberLost.changeStage("lost", "lost", "选择竞品");
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(ownerLost, memberLost));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+
+        List<Map<String, Object>> stats = service.tenantBossDashboardLossReasonStats(88L, 21L, "member");
+
+        assertEquals(1, stats.size());
+        assertEquals("选择竞品", stats.get(0).get("reason"));
+        assertEquals(1, stats.get(0).get("lostCount"));
+        assertEquals(200000L, stats.get(0).get("amountCent"));
+    }
+
     @SuppressWarnings("unchecked")
     private <T> ObjectProvider<T> missingProvider() {
         ObjectProvider<T> provider = mock(ObjectProvider.class);
