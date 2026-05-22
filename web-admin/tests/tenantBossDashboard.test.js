@@ -92,3 +92,14 @@ test('销售工作台展示最近七天销售趋势摘要', () => {
   assert(source.includes('newCustomerCount'))
   assert(source.includes('暂无趋势数据'))
 })
+
+test('老板看板成员排行展示最近七天成员贡献字段', () => {
+  const source = readProjectFile('src/views/SalesWorkbench.vue')
+
+  assert(source.includes('7天线索'))
+  assert(source.includes('7天跟进'))
+  assert(source.includes('7天客户'))
+  assert(source.includes('sevenDayLeadCount'))
+  assert(source.includes('sevenDayFollowCount'))
+  assert(source.includes('sevenDayCustomerCount'))
+})

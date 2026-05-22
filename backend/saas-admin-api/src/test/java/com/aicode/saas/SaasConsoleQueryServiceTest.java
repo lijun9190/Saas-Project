@@ -5790,6 +5790,9 @@ class SaasConsoleQueryServiceTest {
         assertEquals(1, ownerRow.get("leadCount"));
         assertEquals(1, ownerRow.get("followCount"));
         assertEquals(1, ownerRow.get("customerNewCount"));
+        assertEquals(1, ownerRow.get("sevenDayLeadCount"));
+        assertEquals(1, ownerRow.get("sevenDayFollowCount"));
+        assertEquals(1, ownerRow.get("sevenDayCustomerCount"));
         assertEquals(300000L, ownerRow.get("opportunityAmountCent"));
         assertEquals(200000L, ownerRow.get("wonAmountCent"));
         assertEquals(1, ownerRow.get("overdueTaskCount"));
@@ -5798,6 +5801,9 @@ class SaasConsoleQueryServiceTest {
         assertEquals(1, memberRow.get("leadCount"));
         assertEquals(1, memberRow.get("followCount"));
         assertEquals(1, memberRow.get("customerNewCount"));
+        assertEquals(1, memberRow.get("sevenDayLeadCount"));
+        assertEquals(1, memberRow.get("sevenDayFollowCount"));
+        assertEquals(1, memberRow.get("sevenDayCustomerCount"));
         assertEquals(300000L, memberRow.get("opportunityAmountCent"));
         assertEquals(0L, memberRow.get("wonAmountCent"));
         assertEquals(0, memberRow.get("overdueTaskCount"));

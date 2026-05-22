@@ -204,8 +204,11 @@
           <el-table :data="bossDashboard.memberRanking" size="small" empty-text="暂无成员排行">
             <el-table-column prop="ownerName" label="负责人" min-width="120" />
             <el-table-column prop="leadCount" label="线索" width="70" />
+            <el-table-column prop="sevenDayLeadCount" label="7天线索" width="90" />
             <el-table-column prop="followCount" label="跟进" width="70" />
+            <el-table-column prop="sevenDayFollowCount" label="7天跟进" width="90" />
             <el-table-column prop="customerNewCount" label="新增客户" width="90" />
+            <el-table-column prop="sevenDayCustomerCount" label="7天客户" width="90" />
             <el-table-column label="赢单金额" min-width="110">
               <template slot-scope="scope">{{ formatMoney(scope.row.wonAmountCent) }}</template>
             </el-table-column>

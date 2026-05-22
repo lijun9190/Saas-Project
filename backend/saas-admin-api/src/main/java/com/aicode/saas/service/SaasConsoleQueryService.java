@@ -7491,8 +7491,11 @@ public class SaasConsoleQueryService {
                     "ownerName", actorName(userId),
                     "roleCode", member.getRoleCode(),
                     "leadCount", 0,
+                    "sevenDayLeadCount", 0,
                     "followCount", 0,
+                    "sevenDayFollowCount", 0,
                     "customerNewCount", 0,
+                    "sevenDayCustomerCount", 0,
                     "opportunityAmountCent", 0L,
                     "wonAmountCent", 0L,
                     "overdueTaskCount", 0
@@ -7504,8 +7507,11 @@ public class SaasConsoleQueryService {
                     "ownerName", actorName(ownerScope),
                     "roleCode", "member",
                     "leadCount", 0,
+                    "sevenDayLeadCount", 0,
                     "followCount", 0,
+                    "sevenDayFollowCount", 0,
                     "customerNewCount", 0,
+                    "sevenDayCustomerCount", 0,
                     "opportunityAmountCent", 0L,
                     "wonAmountCent", 0L,
                     "overdueTaskCount", 0
@@ -7519,6 +7525,8 @@ public class SaasConsoleQueryService {
      */
     private void fillBossDashboardLeadCounts(Map<Long, Map<String, Object>> ownerRows,
                                              List<Lead> leads, Long tenantId, Long ownerScope) {
+        LocalDate sevenDayStart = LocalDate.now().minusDays(6);
+        LocalDate tomorrow = LocalDate.now().plusDays(1);
         for (Lead lead : leads) {
             if (!isCurrentOwnerLead(lead, tenantId, ownerScope)) {
                 continue;
@@ -7526,6 +7534,9 @@ public class SaasConsoleQueryService {
             Map<String, Object> row = ownerRows.get(lead.getOwnerUserId());
             if (row != null) {
                 row.put("leadCount", (Integer) row.get("leadCount") + 1);
+                if (isDateTimeInRange(lead.getCreatedAt(), sevenDayStart, tomorrow)) {
+                    row.put("sevenDayLeadCount", (Integer) row.get("sevenDayLeadCount") + 1);
+                }
             }
         }
     }
@@ -7537,14 +7548,21 @@ public class SaasConsoleQueryService {
                                                  List<Customer> customers, Long tenantId, Long ownerScope) {
         LocalDate monthStart = LocalDate.now().withDayOfMonth(1);
         LocalDate nextMonthStart = monthStart.plusMonths(1);
+        LocalDate sevenDayStart = LocalDate.now().minusDays(6);
+        LocalDate tomorrow = LocalDate.now().plusDays(1);
         for (Customer customer : customers) {
-            if (!isCurrentOwnerCustomer(customer, tenantId, ownerScope)
-                    || !isDateTimeInRange(customer.getCreatedAt(), monthStart, nextMonthStart)) {
+            if (!isCurrentOwnerCustomer(customer, tenantId, ownerScope)) {
                 continue;
             }
             Map<String, Object> row = ownerRows.get(customer.getOwnerUserId());
-            if (row != null) {
+            if (row == null) {
+                continue;
+            }
+            if (isDateTimeInRange(customer.getCreatedAt(), monthStart, nextMonthStart)) {
                 row.put("customerNewCount", (Integer) row.get("customerNewCount") + 1);
+            }
+            if (isDateTimeInRange(customer.getCreatedAt(), sevenDayStart, tomorrow)) {
+                row.put("sevenDayCustomerCount", (Integer) row.get("sevenDayCustomerCount") + 1);
             }
         }
     }
@@ -7555,6 +7573,8 @@ public class SaasConsoleQueryService {
     private void fillBossDashboardFollowCounts(Map<Long, Map<String, Object>> ownerRows,
                                                List<FollowTask> tasks, Long tenantId, Long ownerScope) {
         LocalDate today = LocalDate.now();
+        LocalDate sevenDayStart = today.minusDays(6);
+        LocalDate tomorrow = today.plusDays(1);
         for (FollowTask task : tasks) {
             if (!isCurrentOwnerFollowTask(task, tenantId, ownerScope)) {
                 continue;
@@ -7565,6 +7585,9 @@ public class SaasConsoleQueryService {
             }
             if ("completed".equals(task.getStatus())) {
                 row.put("followCount", (Integer) row.get("followCount") + 1);
+                if (isDateTimeInRange(task.getCompletedAt(), sevenDayStart, tomorrow)) {
+                    row.put("sevenDayFollowCount", (Integer) row.get("sevenDayFollowCount") + 1);
+                }
             }
             if ("pending".equals(task.getStatus()) && task.getDueAt() != null
                     && task.getDueAt().toLocalDate().isBefore(today)) {
