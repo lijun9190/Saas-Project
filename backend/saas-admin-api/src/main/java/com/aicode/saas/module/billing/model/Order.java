@@ -77,6 +77,15 @@ public class Order {
     }
 
     /**
+     * 将超过 mock 支付有效期的待支付订单关闭，避免订单长期停留在 pending 影响运营判断。
+     */
+    public void markClosed(String reason) {
+        this.status = "closed";
+        this.failureReason = reason;
+        updateHandling("ignored", reason, null);
+    }
+
+    /**
      * 更新异常订单处理状态和处理备注，供平台运营记录人工跟进结果。
      */
     public void updateHandling(String handlingStatus, String handlingNote, Long handledBy) {

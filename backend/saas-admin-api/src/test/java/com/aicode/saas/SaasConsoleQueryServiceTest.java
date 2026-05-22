@@ -5962,6 +5962,51 @@ class SaasConsoleQueryServiceTest {
         assertEquals(200000L, stats.get(0).get("amountCent"));
     }
 
+    /**
+     * 验证 mock 支付阶段自动关单只处理超过 30 分钟的待支付订单，不回退已支付订单或未过期订单。
+     */
+    @Test
+    void shouldCloseOnlyExpiredPendingBillingOrders() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        LocalDateTime now = LocalDateTime.of(2026, 5, 22, 10, 0);
+        Order expiredPending = new Order(901L, 88L, "SO-EXPIRED-PENDING", "professional", "renewal", "wechat", 29900);
+        ReflectionTestUtils.setField(expiredPending, "createdAt", now.minusMinutes(31));
+        Order freshPending = new Order(902L, 88L, "SO-FRESH-PENDING", "professional", "renewal", "wechat", 29900);
+        ReflectionTestUtils.setField(freshPending, "createdAt", now.minusMinutes(10));
+        Order paidOrder = new Order(903L, 88L, "SO-PAID-ORDER", "professional", "renewal", "wechat", 29900);
+        ReflectionTestUtils.setField(paidOrder, "createdAt", now.minusMinutes(60));
+        paidOrder.markPaid("wx-paid-order");
+        when(orderMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(expiredPending, freshPending, paidOrder));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, orderMapperProvider, missingProvider());
+
+        Map<String, Object> result = service.closeExpiredPendingBillingOrders(now);
+
+        assertEquals(3, result.get("checkedCount"));
+        assertEquals(1, result.get("closedCount"));
+        assertEquals(30, result.get("paymentExpireMinutes"));
+        assertTrue(((List<?>) result.get("closedOrderNos")).contains("SO-EXPIRED-PENDING"));
+        assertEquals("closed", expiredPending.getStatus());
+        assertEquals("支付超时自动关单", expiredPending.getFailureReason());
+        assertEquals("ignored", expiredPending.getHandlingStatus());
+        assertEquals("pending", freshPending.getStatus());
+        assertEquals("paid", paidOrder.getStatus());
+        verify(orderMapper).updateById(expiredPending);
+        verify(orderMapper, never()).updateById(freshPending);
+        verify(orderMapper, never()).updateById(paidOrder);
+        ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditCaptor.capture());
+        assertEquals("order.auto_closed", auditCaptor.getValue().getAction());
+        assertTrue(auditCaptor.getValue().getDetail().contains("SO-EXPIRED-PENDING"));
+    }
+
     @SuppressWarnings("unchecked")
     private <T> ObjectProvider<T> missingProvider() {
         ObjectProvider<T> provider = mock(ObjectProvider.class);

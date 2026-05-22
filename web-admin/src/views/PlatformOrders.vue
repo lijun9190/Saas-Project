@@ -309,6 +309,9 @@ export default {
       if (status === 'failed') {
         return '支付失败'
       }
+      if (status === 'closed') {
+        return '已关单'
+      }
       return '待支付'
     },
     // 根据订单主状态返回标签样式，突出异常订单。
@@ -318,6 +321,9 @@ export default {
       }
       if (status === 'failed') {
         return 'danger'
+      }
+      if (status === 'closed') {
+        return 'info'
       }
       return 'warning'
     },

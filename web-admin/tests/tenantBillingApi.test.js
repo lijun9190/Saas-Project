@@ -126,6 +126,14 @@ test('平台订单页展示订单类型文案', () => {
   assert(source.includes("return '新购'"))
 })
 
+test('平台订单页展示自动关单状态文案', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../src/views/PlatformOrders.vue'), 'utf8')
+
+  assert(source.includes("status === 'closed'"))
+  assert(source.includes("return '已关单'"))
+  assert(source.includes("return 'info'"))
+})
+
 test('平台订单详情展示退款轨迹且不展示敏感支付凭证', () => {
   const source = fs.readFileSync(path.resolve(__dirname, '../src/views/PlatformOrders.vue'), 'utf8')
 
