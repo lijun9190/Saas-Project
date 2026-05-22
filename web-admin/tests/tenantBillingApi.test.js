@@ -85,6 +85,23 @@ test('平台订单详情展示退款轨迹且不展示敏感支付凭证', () =>
   assert(!source.includes('refundToken'))
 })
 
+test('平台订单详情展示支付回调对账状态和回调唯一键', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../src/views/PlatformOrders.vue'), 'utf8')
+
+  assert(source.includes('reconciliationStatusLabel(row.reconciliationStatus)'))
+  assert(source.includes('reconciliationStatusTagType(row.reconciliationStatus)'))
+  assert(source.includes('prop="callbackKey" label="回调唯一键"'))
+  assert(source.includes("status === 'matched'"))
+  assert(source.includes("return '匹配'"))
+  assert(source.includes("status === 'duplicate'"))
+  assert(source.includes("return '重复'"))
+  assert(source.includes("status === 'conflict'"))
+  assert(source.includes("return '冲突'"))
+  assert(source.includes("return '待核对'"))
+  assert(!source.includes('callbackSignature'))
+  assert(!source.includes('paymentSecret'))
+})
+
 test('平台套餐差价预览调用服务端计算接口且不传前端金额', () => {
   const calls = []
   const api = loadPlatformApi({

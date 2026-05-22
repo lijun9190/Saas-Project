@@ -105,7 +105,15 @@
           empty-text="暂无支付回调"
         >
           <el-table-column prop="callbackStatus" label="回调状态" width="100" />
+          <el-table-column label="对账状态" width="110">
+            <template slot-scope="{ row }">
+              <el-tag :type="reconciliationStatusTagType(row.reconciliationStatus)" size="small">
+                {{ reconciliationStatusLabel(row.reconciliationStatus) }}
+              </el-tag>
+            </template>
+          </el-table-column>
           <el-table-column prop="providerTradeNo" label="平台流水" min-width="150" />
+          <el-table-column prop="callbackKey" label="回调唯一键" min-width="220" show-overflow-tooltip />
           <el-table-column prop="failureReason" label="失败原因" min-width="140" />
           <el-table-column prop="rawSource" label="来源" min-width="130" />
           <el-table-column prop="handledResult" label="处理结果" min-width="150" />
@@ -355,6 +363,32 @@ export default {
         return 'danger'
       }
       return 'info'
+    },
+    // 将支付回调对账状态转换为平台运营可读文案，便于识别重复回调和终态冲突。
+    reconciliationStatusLabel(status) {
+      if (status === 'matched') {
+        return '匹配'
+      }
+      if (status === 'duplicate') {
+        return '重复'
+      }
+      if (status === 'conflict') {
+        return '冲突'
+      }
+      return '待核对'
+    },
+    // 冲突回调需要优先排查，重复回调用普通提示即可。
+    reconciliationStatusTagType(status) {
+      if (status === 'matched') {
+        return 'success'
+      }
+      if (status === 'duplicate') {
+        return 'info'
+      }
+      if (status === 'conflict') {
+        return 'danger'
+      }
+      return 'warning'
     }
   }
 }
