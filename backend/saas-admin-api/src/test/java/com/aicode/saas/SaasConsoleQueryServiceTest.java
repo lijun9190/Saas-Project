@@ -1427,6 +1427,38 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证线索进入跟进状态时自动生成下一步待办，状态变化由服务端当前租户线索决定。
+     */
+    @Test
+    void shouldCreateFollowTaskWhenLeadStatusChangesToFollowing() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        Lead lead = new Lead(301L, 88L, "未来科技", "官网", 20L);
+        when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(lead);
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+
+        Map<String, Object> result = service.updateTenantLead(88L, 10L, 301L, map(
+                "name", "未来科技", "source", "官网", "status", "following"));
+
+        assertEquals("following", result.get("status"));
+        ArgumentCaptor<FollowTask> taskCaptor = ArgumentCaptor.forClass(FollowTask.class);
+        verify(followTaskMapper).insert(taskCaptor.capture());
+        FollowTask task = taskCaptor.getValue();
+        assertEquals(88L, task.getTenantId());
+        assertEquals(20L, task.getOwnerUserId());
+        assertEquals("lead", task.getSourceType());
+        assertEquals(301L, task.getSourceId());
+        assertEquals("线索状态变为跟进中后自动生成待办", task.getContent());
+    }
+
+    /**
      * 验证批量分配成功后为每条线索创建首次跟进任务，任务负责人使用服务端校验后的目标负责人。
      */
     @Test
@@ -5421,6 +5453,7 @@ class SaasConsoleQueryServiceTest {
         TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
         UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
         LeadMapper leadMapper = mock(LeadMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
         ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = mock(ObjectProvider.class);
         ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
         ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
@@ -5437,9 +5470,18 @@ class SaasConsoleQueryServiceTest {
         when(userAccountMapper.selectById(11L)).thenReturn(new UserAccount(11L, "销售成员",
                 "sales@example.com", "[REDACTED]"));
         when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(2L, 1L, 3L);
+        FollowTask ownerPending = new FollowTask(801L, 88L, 10L, "lead", 301L,
+                "跟进线索", "待办", LocalDateTime.now().plusDays(1));
+        FollowTask memberOverdue = new FollowTask(802L, 88L, 11L, "lead", 302L,
+                "逾期线索", "待办", LocalDateTime.now().minusDays(1));
+        FollowTask customerTask = new FollowTask(803L, 88L, 11L, "customer", 501L,
+                "客户待办", "待办", LocalDateTime.now().minusDays(1));
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                ownerPending, memberOverdue, customerTask));
         SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
                 missingProvider(), tenantMemberMapperProvider, missingProvider(), missingProvider(), leadMapperProvider,
                 userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
 
         Map<String, Object> result = service.tenantLeadOwnerLoads(88L);
 
@@ -5451,8 +5493,12 @@ class SaasConsoleQueryServiceTest {
         assertEquals("企业负责人", ownerLoads.get(0).get("ownerName"));
         assertEquals("owner", ownerLoads.get(0).get("roleCode"));
         assertEquals(2L, ownerLoads.get(0).get("leadCount"));
+        assertEquals(1, ownerLoads.get(0).get("pendingLeadTaskCount"));
+        assertEquals(0, ownerLoads.get(0).get("overdueLeadTaskCount"));
         assertEquals(11L, ownerLoads.get(1).get("ownerUserId"));
         assertEquals(1L, ownerLoads.get(1).get("leadCount"));
+        assertEquals(1, ownerLoads.get(1).get("pendingLeadTaskCount"));
+        assertEquals(1, ownerLoads.get(1).get("overdueLeadTaskCount"));
         verify(leadMapper, times(3)).selectCount(any(QueryWrapper.class));
     }
 
@@ -6700,10 +6746,13 @@ class SaasConsoleQueryServiceTest {
         assertEquals(2, rows.size());
         assertEquals(901L, rows.get(0).get("id"));
         assertEquals("重点客户", rows.get(0).get("priorityName"));
+        assertEquals(100, rows.get(0).get("customerScore"));
+        assertEquals("高价值", rows.get(0).get("customerScoreLevel"));
         assertEquals(1, rows.get(0).get("openOpportunityCount"));
         assertEquals(500000L, rows.get(0).get("openOpportunityAmountCent"));
         assertEquals(LocalDate.now().plusDays(3), rows.get(0).get("nearestExpectedCloseDate"));
         assertEquals(902L, rows.get(1).get("id"));
+        assertEquals("重点关注", rows.get(1).get("customerScoreLevel"));
         assertEquals(1, rows.get(1).get("openOpportunityCount"));
     }
 
@@ -6741,6 +6790,8 @@ class SaasConsoleQueryServiceTest {
         assertEquals("customer", taskCaptor.getValue().getSourceType());
         assertEquals(901L, taskCaptor.getValue().getSourceId());
         assertTrue(taskCaptor.getValue().getTitle().contains("重点客户"));
+        assertTrue(taskCaptor.getValue().getContent().contains("客户评分=65"));
+        assertTrue(taskCaptor.getValue().getContent().contains("重点关注"));
         ArgumentCaptor<AutomationExecutionLog> logCaptor = ArgumentCaptor.forClass(AutomationExecutionLog.class);
         verify(executionLogMapper).insert(logCaptor.capture());
         assertEquals("priority_customer_follow_task", logCaptor.getValue().getRuleCode());
@@ -6897,6 +6948,7 @@ class SaasConsoleQueryServiceTest {
         when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(601L, 88L, "basic", "payment"));
         when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
         Customer staleCustomer = new Customer(901L, 88L, "沉默客户", 10L, null, null);
+        staleCustomer.updatePriority("vip");
         when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(staleCustomer));
         FollowTask staleTask = new FollowTask(801L, 88L, 10L, "customer", 901L,
                 "沉默跟进", "已沟通", LocalDateTime.now().minusDays(35));
@@ -6917,6 +6969,8 @@ class SaasConsoleQueryServiceTest {
         assertEquals(1, riskSummary.get("staleCustomerCount"));
         assertEquals(1, riskSummary.get("noContactCustomerCount"));
         assertEquals(1, riskSummary.get("overdueExpectedOpportunityCount"));
+        assertEquals(1, riskSummary.get("highScoreCustomerCount"));
+        assertEquals(100, riskSummary.get("averageCustomerScore"));
         assertEquals("high", riskSummary.get("riskLevel"));
     }
 

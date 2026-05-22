@@ -66,6 +66,13 @@ public class Lead {
     }
 
     /**
+     * 更新线索状态，普通编辑只允许在未转化状态间流转，转客户必须走独立转化接口保留审计链路。
+     */
+    public void changeStatus(String status) {
+        this.status = status;
+    }
+
+    /**
      * 重新分配线索负责人，后续数据权限会基于新的负责人重新计算可见范围。
      */
     public void assignOwner(Long ownerUserId) {

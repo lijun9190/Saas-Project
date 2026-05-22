@@ -177,6 +177,8 @@ test('销售工作台展示销售目标达成和 CRM 风险摘要', () => {
   assert(source.includes('summary.crmRiskSummary'))
   assert(source.includes('noContactCustomerCount'))
   assert(source.includes('overdueExpectedOpportunityCount'))
+  assert(source.includes('highScoreCustomerCount'))
+  assert(source.includes('averageCustomerScore'))
   assert(source.includes('riskLevelText'))
 })
 
@@ -196,6 +198,8 @@ test('销售工作台提供重点客户视图和自动化执行记录入口', ()
 
   assert(source.includes('重点客户视图'))
   assert(source.includes('priorityCustomers'))
+  assert(source.includes('客户评分'))
+  assert(source.includes('customerScoreLevel'))
   assert(source.includes('生成重点客户跟进'))
   assert(source.includes('createPriorityCustomerFollowTasks'))
   assert(source.includes('自动化执行记录'))

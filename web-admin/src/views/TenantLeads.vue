@@ -146,6 +146,7 @@
           <div v-for="item in ownerLoads.ownerLoads" :key="item.ownerUserId" class="owner-load-item">
             <span>{{ item.ownerName }}</span>
             <strong>{{ item.leadCount }}</strong>
+            <em>待办 {{ item.pendingLeadTaskCount || 0 }} / 逾期 {{ item.overdueLeadTaskCount || 0 }}</em>
           </div>
         </div>
         <span v-else class="quality-empty">暂无成员负载</span>
@@ -177,6 +178,11 @@
       <el-table-column label="操作" width="200">
         <template slot-scope="scope">
           <el-button type="text" @click="openFollowDialog(scope.row)">跟进</el-button>
+          <el-button
+            v-if="scope.row.status === 'new'"
+            type="text"
+            @click="markLeadFollowing(scope.row)"
+          >标记跟进中</el-button>
           <el-button v-if="canUseTenantButton('crm.lead.assign')" type="text" @click="openAssignDialog(scope.row)">分配</el-button>
           <el-button
             v-if="canUseTenantButton('crm.lead.convert')"
@@ -476,7 +482,8 @@ import {
   fetchTenantLeadsPage,
   fetchTenantMembers,
   importTenantLeads,
-  mergeTenantLeads
+  mergeTenantLeads,
+  updateTenantLead
 } from '../api/tenant'
 import buttonPermissionHelper from '../utils/buttonPermissions'
 import { buildPlanLimitMessageFromError } from '../utils/planLimitMessages'
@@ -885,6 +892,25 @@ export default {
         this.leadDialog.saving = false
       }
     },
+    // 将新线索切到跟进中，后端会在当前租户和负责人范围内自动生成线索待办。
+    async markLeadFollowing(lead) {
+      try {
+        await updateTenantLead(lead.id, {
+          name: lead.name,
+          source: lead.source,
+          phone: lead.phone,
+          email: lead.email,
+          status: 'following'
+        })
+        this.$message.success('线索已标记为跟进中')
+        await Promise.all([
+          this.loadLeads(),
+          this.loadLeadQualitySummary()
+        ])
+      } catch (error) {
+        this.showPlanLimitError(error, '线索状态更新失败')
+      }
+    },
     // 打开分配弹窗时以当前负责人作为默认值，便于主管快速调整销售归属。
     openAssignDialog(lead) {
       this.assignDialog.visible = true
@@ -1249,11 +1275,18 @@ export default {
 .owner-load-item {
   align-items: center;
   display: flex;
+  gap: 8px;
   justify-content: space-between;
 }
 
 .owner-load-item strong {
   color: #303133;
+}
+
+.owner-load-item em {
+  color: #909399;
+  font-size: 12px;
+  font-style: normal;
 }
 
 .owner-load-unassigned {

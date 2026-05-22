@@ -198,6 +198,13 @@
             <el-table-column prop="name" label="客户" min-width="130" />
             <el-table-column prop="priorityName" label="优先级" width="100" />
             <el-table-column prop="owner" label="负责人" width="100" />
+            <el-table-column label="客户评分" width="120">
+              <template slot-scope="{ row }">
+                <el-tag size="mini" :type="customerScoreTagType(row.customerScore)">
+                  {{ row.customerScore || 0 }} · {{ row.customerScoreLevel || '普通维护' }}
+                </el-tag>
+              </template>
+            </el-table-column>
             <el-table-column prop="activityStatusName" label="活跃度" width="110" />
             <el-table-column prop="unfollowedDays" label="未跟进天数" width="110" />
             <el-table-column label="推进中商机" width="110">
@@ -247,6 +254,14 @@
             <div>
               <span>逾期预计商机</span>
               <strong>{{ (summary.crmRiskSummary || {}).overdueExpectedOpportunityCount || 0 }}</strong>
+            </div>
+            <div>
+              <span>高评分客户</span>
+              <strong>{{ (summary.crmRiskSummary || {}).highScoreCustomerCount || 0 }}</strong>
+            </div>
+            <div>
+              <span>平均评分</span>
+              <strong>{{ (summary.crmRiskSummary || {}).averageCustomerScore || 0 }}</strong>
             </div>
             <div>
               <span>逾期预计金额</span>
@@ -1369,6 +1384,19 @@ export default {
     formatMoney(amountCent) {
       const amount = Number(amountCent || 0) / 100
       return `${amount.toLocaleString('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} 元`
+    },
+    customerScoreTagType(score) {
+      const value = Number(score || 0)
+      if (value >= 85) {
+        return 'danger'
+      }
+      if (value >= 60) {
+        return 'warning'
+      }
+      if (value >= 30) {
+        return 'success'
+      }
+      return 'info'
     },
     formatRate(value) {
       return `${Number(value || 0)}%`
