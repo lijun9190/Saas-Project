@@ -95,3 +95,17 @@ test('平台概览页面展示订阅到期提醒效果指标并提供空值兜�
   assert(source.includes('card.label'))
   assert(source.includes('card.value'))
 })
+
+test('平台概览页面接入付费试用运营检查摘要', () => {
+  const source = readProjectFile('src/views/PlatformDashboard.vue')
+
+  assert(source.includes('fetchPlatformTrialOperationChecklist'))
+  assert(source.includes('trialOperationChecklist'))
+  assert(source.includes('riskItems'))
+  assert(source.includes('小范围付费试用运营检查'))
+  assert(source.includes('待处理失败订单'))
+  assert(source.includes('异常支付回调'))
+  assert(source.includes('待审核退款'))
+  assert(source.includes('7天内到期订阅'))
+  assert(source.includes('人工运营检查视图'))
+})

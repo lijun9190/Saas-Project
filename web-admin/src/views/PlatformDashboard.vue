@@ -27,6 +27,39 @@
       <div class="metric"><span>客户使用量</span><strong>{{ overview.customerUsage }}</strong></div>
       <div class="metric"><span>线索总数</span><strong>{{ overview.leadCount }}</strong></div>
     </div>
+    <div class="section-panel operation-checklist">
+      <div class="section-head">
+        <div>
+          <h2>小范围付费试用运营检查</h2>
+          <p>人工运营检查视图，用于集中查看待处理风险，不替代生产监控告警。</p>
+        </div>
+      </div>
+      <div class="risk-grid">
+        <div v-for="item in trialOperationChecklist.riskItems" :key="item.key" class="risk-item">
+          <span>{{ item.label }}</span>
+          <strong>{{ item.count || 0 }}</strong>
+          <el-tag size="mini" :type="riskItemTagType(item.count)">
+            {{ item.count > 0 ? '待处理' : '正常' }}
+          </el-tag>
+        </div>
+      </div>
+      <el-table
+        :data="trialOperationChecklist.riskItems"
+        size="small"
+        border
+        empty-text="暂无运营风险"
+      >
+        <el-table-column prop="label" label="风险项" min-width="180" />
+        <el-table-column prop="count" label="数量" min-width="100" />
+        <el-table-column label="运营状态" min-width="120">
+          <template slot-scope="{ row }">
+            <el-tag size="mini" :type="riskItemTagType(row.count)">
+              {{ row.count > 0 ? '需要跟进' : '无需处理' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
     <div class="section-panel">
       <div class="section-head">
         <h2>最近 7 天收入趋势</h2>
@@ -61,7 +94,7 @@
 </template>
 
 <script>
-import { fetchPlatformOverview } from '../api/platform'
+import { fetchPlatformOverview, fetchPlatformTrialOperationChecklist } from '../api/platform'
 import { buildRenewalMetricCards } from '../utils/platformDashboardMetrics'
 
 export default {
@@ -99,6 +132,22 @@ export default {
         revenueTrend: [],
         revenueByChannel: [],
         revenueByPlan: []
+      },
+      trialOperationChecklist: {
+        failedPendingOrderCount: 0,
+        issueCallbackCount: 0,
+        pendingRefundReviewCount: 0,
+        needsInfoRefundCount: 0,
+        expiringSubscriptionCount: 0,
+        expiredSubscriptionCount: 0,
+        riskItems: [
+          { key: 'failedPendingOrders', label: '待处理失败订单', count: 0 },
+          { key: 'issueCallbacks', label: '异常支付回调', count: 0 },
+          { key: 'pendingRefundReviews', label: '待审核退款', count: 0 },
+          { key: 'needsInfoRefunds', label: '待补材料退款', count: 0 },
+          { key: 'expiringSubscriptions', label: '7天内到期订阅', count: 0 },
+          { key: 'expiredSubscriptions', label: '已过期付费订阅', count: 0 }
+        ]
       }
     }
   },
@@ -116,7 +165,10 @@ export default {
     async loadOverview() {
       this.loading = true
       try {
-        const response = await fetchPlatformOverview()
+        const [response, checklistResponse] = await Promise.all([
+          fetchPlatformOverview(),
+          fetchPlatformTrialOperationChecklist()
+        ])
         this.overview = {
           ...this.overview,
           ...response.data.data,
@@ -124,10 +176,65 @@ export default {
           revenueByChannel: response.data.data.revenueByChannel || [],
           revenueByPlan: response.data.data.revenueByPlan || []
         }
+        this.trialOperationChecklist = {
+          ...this.trialOperationChecklist,
+          ...checklistResponse.data.data,
+          riskItems: checklistResponse.data.data.riskItems || this.trialOperationChecklist.riskItems
+        }
       } finally {
         this.loading = false
       }
+    },
+    // 根据风险数量返回标签样式，帮助运营先处理有数量的风险项。
+    riskItemTagType(count) {
+      return count > 0 ? 'danger' : 'success'
     }
   }
 }
 </script>
+
+<style scoped>
+.section-head p {
+  margin: 6px 0 0;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.operation-checklist {
+  border-color: #fecaca;
+  background: #fffafa;
+}
+
+.risk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.risk-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 78px;
+  padding: 14px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.risk-item span {
+  color: #475569;
+  font-size: 13px;
+}
+
+.risk-item strong {
+  font-size: 24px;
+  color: #111827;
+}
+
+.risk-item .el-tag {
+  justify-self: start;
+}
+</style>
