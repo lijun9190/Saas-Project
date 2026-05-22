@@ -7,10 +7,12 @@ import com.aicode.saas.module.auth.model.LoginLog;
 import com.aicode.saas.module.billing.mapper.OrderMapper;
 import com.aicode.saas.module.billing.mapper.PaymentCallbackRecordMapper;
 import com.aicode.saas.module.billing.mapper.PlanMapper;
+import com.aicode.saas.module.billing.mapper.RefundRecordMapper;
 import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
 import com.aicode.saas.module.billing.model.Order;
 import com.aicode.saas.module.billing.model.PaymentCallbackRecord;
 import com.aicode.saas.module.billing.model.Plan;
+import com.aicode.saas.module.billing.model.RefundRecord;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
@@ -45,6 +47,7 @@ import com.aicode.saas.security.JwtTokenService;
 import com.aicode.saas.security.LoginUser;
 import com.aicode.saas.service.SaasMvpService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -66,6 +69,7 @@ import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.doAnswer;
@@ -117,6 +121,9 @@ class SaasApiSecurityTest {
 
     @MockBean
     private PaymentCallbackRecordMapper paymentCallbackRecordMapper;
+
+    @MockBean
+    private RefundRecordMapper refundRecordMapper;
 
     @MockBean
     private LeadMapper leadMapper;
@@ -1134,6 +1141,41 @@ class SaasApiSecurityTest {
 
         mockMvc.perform(get("/api/platform/payment-reconciliation/summary")
                         .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+    }
+
+    /**
+     * 验证平台账号可以审核退款记录，退款审核入口必须写入结构化结果。
+     */
+    @Test
+    void shouldAllowPlatformUserToReviewRefundRecord() throws Exception {
+        String token = login("platform-admin@example.com");
+        when(refundRecordMapper.selectById(1001L)).thenReturn(new RefundRecord(1001L, 88L,
+                "SO-PAID-REFUND", 9900, "succeeded", "客户申请退款", 2L));
+        when(refundRecordMapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
+
+        mockMvc.perform(patch("/api/platform/refunds/1001/review")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"reviewStatus\":\"approved\",\"reviewNote\":\"已核对线下退款凭证\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.refundStatus").value("approved"))
+                .andExpect(jsonPath("$.data.orderNo").value("SO-PAID-REFUND"))
+                .andExpect(jsonPath("$.data.reviewerUserId").value(2));
+    }
+
+    /**
+     * 验证租户账号不能调用平台退款审核入口，避免企业成员绕过平台运营边界。
+     */
+    @Test
+    void shouldRejectTenantUserFromRefundReview() throws Exception {
+        String token = login("tenant-admin@example.com");
+
+        mockMvc.perform(patch("/api/platform/refunds/1001/review")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"reviewStatus\":\"approved\",\"reviewNote\":\"已核对线下退款凭证\"}"))
                 .andExpect(status().isForbidden());
     }
 

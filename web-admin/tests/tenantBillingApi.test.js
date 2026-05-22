@@ -130,6 +130,42 @@ test('平台支付回调对账摘要调用平台对账接口', () => {
   ])
 })
 
+test('平台退款审核调用平台退款审核接口', () => {
+  const calls = []
+  const api = loadPlatformApi({
+    patch(url, data) {
+      calls.push({ url, data })
+      return Promise.resolve({ data: { data: { refundStatus: 'approved' } } })
+    }
+  })
+
+  api.reviewPlatformRefund(1001, {
+    reviewStatus: 'approved',
+    reviewNote: '已核对线下退款凭证'
+  })
+
+  assert.deepStrictEqual(calls, [
+    {
+      url: '/api/platform/refunds/1001/review',
+      data: {
+        reviewStatus: 'approved',
+        reviewNote: '已核对线下退款凭证'
+      }
+    }
+  ])
+})
+
+test('平台订单详情支持退款审核状态文案', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/views/PlatformOrders.vue'), 'utf8')
+
+  assert(source.includes("status === 'approved'"))
+  assert(source.includes("status === 'rejected'"))
+  assert(source.includes("status === 'needs_info'"))
+  assert(source.includes('审核通过'))
+  assert(source.includes('审核拒绝'))
+  assert(source.includes('待补材料'))
+})
+
 test('平台套餐差价预览调用服务端计算接口且不传前端金额', () => {
   const calls = []
   const api = loadPlatformApi({

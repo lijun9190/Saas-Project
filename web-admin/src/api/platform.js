@@ -160,6 +160,11 @@ export function fetchPlatformPaymentReconciliationSummary() {
   return request.get('/api/platform/payment-reconciliation/summary')
 }
 
+// 审核退款记录，平台运营在小范围付费试用阶段对人工退款进行结构化留痕。
+export function reviewPlatformRefund(refundId, data) {
+  return request.patch(`/api/platform/refunds/${refundId}/review`, data)
+}
+
 // 标记平台异常订单的人工处理状态。
 export function updatePlatformOrderHandling(orderNo, data) {
   return request.patch(`/api/platform/orders/${orderNo}/handling`, data)

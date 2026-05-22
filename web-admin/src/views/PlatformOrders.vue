@@ -359,6 +359,15 @@ export default {
       if (status === 'failed') {
         return '退款失败'
       }
+      if (status === 'approved') {
+        return '审核通过'
+      }
+      if (status === 'rejected') {
+        return '审核拒绝'
+      }
+      if (status === 'needs_info') {
+        return '待补材料'
+      }
       return status || '-'
     },
     // 根据退款记录状态返回标签样式，失败退款需要运营继续排查。
@@ -368,6 +377,15 @@ export default {
       }
       if (status === 'failed') {
         return 'danger'
+      }
+      if (status === 'approved') {
+        return 'success'
+      }
+      if (status === 'rejected') {
+        return 'danger'
+      }
+      if (status === 'needs_info') {
+        return 'warning'
       }
       return 'info'
     },

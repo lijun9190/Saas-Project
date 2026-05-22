@@ -5915,6 +5915,42 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 平台审核退款记录，复用退款状态承载最小审核流转，并写入审计避免人工退款过程失去追踪。
+     */
+    public Map<String, Object> reviewPlatformRefund(Long actorUserId, Long refundId, Map<String, Object> body) {
+        if (refundId == null) {
+            throw new IllegalArgumentException("退款记录编号不能为空");
+        }
+        String reviewStatus = normalizeRefundReviewStatus(body.get("reviewStatus"));
+        String reviewNote = stringValue(body.get("reviewNote"), "审核说明不能为空");
+        RefundRecordMapper mapper = requireRefundRecordMapper();
+        RefundRecord record = mapper.selectById(refundId);
+        if (record == null) {
+            throw new IllegalArgumentException("退款记录不存在");
+        }
+        String updatedReason = refundReviewReason(record.getReason(), reviewNote);
+        // 审核流转只更新退款状态和说明，不改订单金额或支付流水，避免人工审核影响资金对账口径。
+        mapper.update(null, new UpdateWrapper<RefundRecord>()
+                .eq("id", refundId)
+                .set("refund_status", reviewStatus)
+                .set("reason", updatedReason));
+        writePlatformAuditLog(actorUserId, "order.refund_reviewed",
+                "退款记录 " + refundId + " 审核为 " + reviewStatus
+                        + "，订单=" + record.getOrderNo() + "，说明=" + reviewNote);
+        return row(
+                "id", record.getId(),
+                "tenantId", record.getTenantId(),
+                "orderNo", record.getOrderNo(),
+                "refundAmountCent", record.getRefundAmountCent(),
+                "refundStatus", reviewStatus,
+                "reason", updatedReason,
+                "operatorUserId", record.getOperatorUserId(),
+                "reviewerUserId", actorUserId,
+                "createdAt", record.getCreatedAt()
+        );
+    }
+
+    /**
      * 获取退款记录 Mapper，人工退款必须真实落库，不能只写入订单备注。
      */
     private RefundRecordMapper requireRefundRecordMapper() {
@@ -5938,6 +5974,17 @@ public class SaasConsoleQueryService {
                 "operatorUserId", record.getOperatorUserId(),
                 "createdAt", record.getCreatedAt()
         );
+    }
+
+    /**
+     * 合并原始退款原因和审核说明，避免最小闭环阶段新增字段，同时让订单详情能追踪最新审核结论。
+     */
+    private String refundReviewReason(String originalReason, String reviewNote) {
+        String reason = originalReason == null ? "" : originalReason.trim();
+        if (reason.isEmpty()) {
+            return "审核说明：" + reviewNote;
+        }
+        return reason + "；审核说明：" + reviewNote;
     }
 
     /**
@@ -6618,14 +6665,27 @@ public class SaasConsoleQueryService {
     }
 
     /**
-     * 规范化人工退款结果，当前只记录成功或失败两类确定结果，待后续补退款审核流程。
+     * 规范化人工退款结果，记录渠道结果和平台审核流转状态，支撑小范围付费试用人工运营。
      */
     private String normalizeRefundStatus(Object value) {
         String refundStatus = optionalString(value);
-        if ("succeeded".equals(refundStatus) || "failed".equals(refundStatus)) {
+        if ("succeeded".equals(refundStatus) || "failed".equals(refundStatus)
+                || "approved".equals(refundStatus) || "rejected".equals(refundStatus)
+                || "needs_info".equals(refundStatus)) {
             return refundStatus;
         }
-        throw new IllegalArgumentException("退款状态只能是 succeeded 或 failed");
+        throw new IllegalArgumentException("退款状态只能是 succeeded、failed、approved、rejected 或 needs_info");
+    }
+
+    /**
+     * 规范化平台退款审核状态，审核入口只允许写入三类人工决策状态。
+     */
+    private String normalizeRefundReviewStatus(Object value) {
+        String reviewStatus = optionalString(value);
+        if ("approved".equals(reviewStatus) || "rejected".equals(reviewStatus) || "needs_info".equals(reviewStatus)) {
+            return reviewStatus;
+        }
+        throw new IllegalArgumentException("退款审核状态只能是 approved、rejected 或 needs_info");
     }
 
     /**

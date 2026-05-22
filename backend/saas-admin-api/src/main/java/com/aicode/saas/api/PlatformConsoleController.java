@@ -370,6 +370,16 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 审核退款记录，平台运营必须填写审核说明，结果会写入退款轨迹和平台审计。
+     */
+    @PatchMapping("/refunds/{refundId}/review")
+    public ApiResponse<Map<String, Object>> reviewRefund(Authentication authentication,
+                                                        @PathVariable Long refundId,
+                                                        @RequestBody Map<String, Object> body) {
+        return ApiResponse.success(queryService.reviewPlatformRefund(CurrentUser.userId(authentication), refundId, body));
+    }
+
+    /**
      * 查询平台套餐配置。
      */
     @GetMapping("/plans")

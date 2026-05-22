@@ -4846,6 +4846,45 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台可以审核退款记录，并把审核结果写入退款状态、退款轨迹和平台审计。
+     */
+    @Test
+    void shouldReviewPlatformRefundRecordAndWriteAuditLog() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        RefundRecordMapper refundRecordMapper = mock(RefundRecordMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        RefundRecord refundRecord = new RefundRecord(1001L, 88L, "SO-PAID-REFUND", 9900,
+                "succeeded", "客户申请退款", 2L);
+        when(refundRecordMapper.selectById(1001L)).thenReturn(refundRecord);
+        when(refundRecordMapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "refundRecordMapper", refundRecordMapper);
+
+        Map<String, Object> result = service.reviewPlatformRefund(9L, 1001L, map(
+                "reviewStatus", "approved",
+                "reviewNote", "已核对线下退款凭证"
+        ));
+
+        assertEquals(1001L, result.get("id"));
+        assertEquals("SO-PAID-REFUND", result.get("orderNo"));
+        assertEquals("approved", result.get("refundStatus"));
+        assertEquals("客户申请退款；审核说明：已核对线下退款凭证", result.get("reason"));
+        assertEquals(9L, result.get("reviewerUserId"));
+        verify(refundRecordMapper).update(isNull(), any(UpdateWrapper.class));
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals("order.refund_reviewed", auditLog.getAction());
+        assertTrue(auditLog.getDetail().contains("退款记录 1001 审核为 approved"));
+        assertFalse(auditLog.getDetail().toLowerCase().contains("token"));
+        assertFalse(auditLog.getDetail().toLowerCase().contains("password"));
+    }
+
+    /**
      * 验证未支付订单不能记录退款，避免平台人工流程绕过订单终态约束。
      */
     @Test
