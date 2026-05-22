@@ -7,10 +7,12 @@ import com.aicode.saas.module.auth.model.LoginLog;
 import com.aicode.saas.module.billing.mapper.OrderMapper;
 import com.aicode.saas.module.billing.mapper.PaymentCallbackRecordMapper;
 import com.aicode.saas.module.billing.mapper.PlanMapper;
+import com.aicode.saas.module.billing.mapper.RefundRecordMapper;
 import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
 import com.aicode.saas.module.billing.model.Order;
 import com.aicode.saas.module.billing.model.PaymentCallbackRecord;
 import com.aicode.saas.module.billing.model.Plan;
+import com.aicode.saas.module.billing.model.RefundRecord;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
@@ -4525,6 +4527,117 @@ class SaasConsoleQueryServiceTest {
         AuditLog auditLog = auditLogCaptor.getValue();
         assertEquals("order.handling_updated", auditLog.getAction());
         assertEquals("订单 SO-FAIL-HANDLE 处理状态更新为 resolved，备注=已联系客户改用对公转账", auditLog.getDetail());
+    }
+
+    /**
+     * 验证平台只能对已支付订单记录人工退款结果，并写入结构化退款记录和平台审计日志。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRecordManualRefundForPaidOrderAndWriteAuditLog() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        RefundRecordMapper refundRecordMapper = mock(RefundRecordMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        Order paidOrder = new Order(606L, 88L, "SO-PAID-REFUND", "professional", "wechat", 29900);
+        paidOrder.markPaid("wx-paid-refund");
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(orderMapper.selectOne(any(QueryWrapper.class))).thenReturn(paidOrder);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, orderMapperProvider, missingProvider());
+        ReflectionTestUtils.setField(service, "refundRecordMapper", refundRecordMapper);
+
+        Map<String, Object> result = service.recordPlatformOrderRefund(2L, "SO-PAID-REFUND", map(
+                "refundAmountCent", 9900,
+                "refundStatus", "succeeded",
+                "reason", "客户申请退款"
+        ));
+
+        assertEquals("SO-PAID-REFUND", result.get("orderNo"));
+        assertEquals(88L, result.get("tenantId"));
+        assertEquals(9900, result.get("refundAmountCent"));
+        assertEquals("succeeded", result.get("refundStatus"));
+        assertEquals("客户申请退款", result.get("reason"));
+        assertEquals(2L, result.get("operatorUserId"));
+        ArgumentCaptor<RefundRecord> refundCaptor = ArgumentCaptor.forClass(RefundRecord.class);
+        verify(refundRecordMapper).insert(refundCaptor.capture());
+        RefundRecord refundRecord = refundCaptor.getValue();
+        assertEquals(88L, refundRecord.getTenantId());
+        assertEquals("SO-PAID-REFUND", refundRecord.getOrderNo());
+        assertEquals(9900, refundRecord.getRefundAmountCent());
+        assertEquals("succeeded", refundRecord.getRefundStatus());
+        assertEquals("客户申请退款", refundRecord.getReason());
+        assertEquals(2L, refundRecord.getOperatorUserId());
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals("order.refund_recorded", auditLog.getAction());
+        assertEquals("订单 SO-PAID-REFUND 记录退款，金额=9900，状态=succeeded，原因=客户申请退款",
+                auditLog.getDetail());
+        assertFalse(auditLog.getDetail().contains("wx-paid-refund"));
+    }
+
+    /**
+     * 验证未支付订单不能记录退款，避免平台人工流程绕过订单终态约束。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectRefundForNonPaidOrder() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        RefundRecordMapper refundRecordMapper = mock(RefundRecordMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        Order pendingOrder = new Order(607L, 88L, "SO-PENDING-REFUND", "basic", "wechat", 9900);
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(orderMapper.selectOne(any(QueryWrapper.class))).thenReturn(pendingOrder);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), orderMapperProvider, missingProvider());
+        ReflectionTestUtils.setField(service, "refundRecordMapper", refundRecordMapper);
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> service.recordPlatformOrderRefund(2L, "SO-PENDING-REFUND", map(
+                        "refundAmountCent", 9900,
+                        "refundStatus", "succeeded",
+                        "reason", "客户申请退款"
+                )));
+
+        assertEquals("只有已支付订单允许记录退款", exception.getMessage());
+        verify(refundRecordMapper, never()).insert(any(RefundRecord.class));
+    }
+
+    /**
+     * 验证退款金额不能超过订单实付金额，避免人工退款记录破坏后续对账口径。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectRefundAmountGreaterThanPaidOrderAmount() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        RefundRecordMapper refundRecordMapper = mock(RefundRecordMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        Order paidOrder = new Order(608L, 88L, "SO-PAID-OVER-REFUND", "basic", "wechat", 9900);
+        paidOrder.markPaid("wx-paid-over-refund");
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(orderMapper.selectOne(any(QueryWrapper.class))).thenReturn(paidOrder);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), orderMapperProvider, missingProvider());
+        ReflectionTestUtils.setField(service, "refundRecordMapper", refundRecordMapper);
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.recordPlatformOrderRefund(2L, "SO-PAID-OVER-REFUND", map(
+                        "refundAmountCent", 10000,
+                        "refundStatus", "succeeded",
+                        "reason", "客户申请退款"
+                )));
+
+        assertEquals("退款金额不能超过订单金额", exception.getMessage());
+        verify(refundRecordMapper, never()).insert(any(RefundRecord.class));
     }
 
     /**

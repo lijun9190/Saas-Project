@@ -277,6 +277,19 @@ CREATE TABLE billing_payment_callback (
   INDEX idx_order_status (order_no, callback_status)
 ) COMMENT='支付回调记录表';
 
+CREATE TABLE billing_refund_record (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '退款记录ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  order_no VARCHAR(64) NOT NULL COMMENT '订单号',
+  refund_amount_cent INT NOT NULL COMMENT '退款金额分',
+  refund_status VARCHAR(32) NOT NULL COMMENT '退款状态：succeeded成功，failed失败',
+  reason VARCHAR(255) NOT NULL COMMENT '退款原因',
+  operator_user_id BIGINT NOT NULL COMMENT '操作人用户ID',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_refund_order_no (order_no),
+  INDEX idx_refund_tenant_created (tenant_id, created_at)
+) COMMENT='订单退款记录表';
+
 CREATE TABLE audit_log (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '日志ID',
   tenant_id BIGINT NULL COMMENT '租户ID',

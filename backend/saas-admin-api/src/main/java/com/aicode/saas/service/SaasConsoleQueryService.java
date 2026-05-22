@@ -7,10 +7,12 @@ import com.aicode.saas.module.auth.model.LoginLog;
 import com.aicode.saas.module.billing.mapper.OrderMapper;
 import com.aicode.saas.module.billing.mapper.PaymentCallbackRecordMapper;
 import com.aicode.saas.module.billing.mapper.PlanMapper;
+import com.aicode.saas.module.billing.mapper.RefundRecordMapper;
 import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
 import com.aicode.saas.module.billing.model.Order;
 import com.aicode.saas.module.billing.model.PaymentCallbackRecord;
 import com.aicode.saas.module.billing.model.Plan;
+import com.aicode.saas.module.billing.model.RefundRecord;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
@@ -88,6 +90,8 @@ public class SaasConsoleQueryService {
     private final ObjectProvider<PlanEntitlementService> planEntitlementServiceProvider;
     @Autowired(required = false)
     private PaymentCallbackRecordMapper paymentCallbackRecordMapper;
+    @Autowired(required = false)
+    private RefundRecordMapper refundRecordMapper;
     @Autowired(required = false)
     private LeadFollowRecordMapper leadFollowRecordMapper;
     @Autowired(required = false)
@@ -5631,6 +5635,60 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 平台记录人工退款结果，退款不直连支付渠道但必须结构化落库并写入平台审计。
+     */
+    public Map<String, Object> recordPlatformOrderRefund(Long actorUserId, String orderNo, Map<String, Object> body) {
+        String normalizedOrderNo = stringValue(orderNo, "订单号不能为空");
+        int refundAmountCent = positiveIntValue(body.get("refundAmountCent"), "退款金额不能为空", "退款金额必须大于 0");
+        String refundStatus = normalizeRefundStatus(body.get("refundStatus"));
+        String reason = stringValue(body.get("reason"), "退款原因不能为空");
+        Order order = requireOrderMapper().selectOne(new QueryWrapper<Order>().eq("order_no", normalizedOrderNo));
+        if (order == null) {
+            throw new IllegalArgumentException("订单不存在");
+        }
+        if (!"paid".equals(order.getStatus())) {
+            throw new IllegalStateException("只有已支付订单允许记录退款");
+        }
+        if (refundAmountCent > order.getAmountCent()) {
+            throw new IllegalArgumentException("退款金额不能超过订单金额");
+        }
+        RefundRecord record = new RefundRecord(null, order.getTenantId(), order.getOrderNo(),
+                refundAmountCent, refundStatus, reason, actorUserId);
+        requireRefundRecordMapper().insert(record);
+        // 退款审计只记录业务必要信息，不写入支付平台流水号或其他凭证，避免运营日志泄露敏感信息。
+        writePlatformAuditLog(actorUserId, "order.refund_recorded",
+                "订单 " + order.getOrderNo() + " 记录退款，金额=" + refundAmountCent
+                        + "，状态=" + refundStatus + "，原因=" + reason);
+        return refundRecordRow(record);
+    }
+
+    /**
+     * 获取退款记录 Mapper，人工退款必须真实落库，不能只写入订单备注。
+     */
+    private RefundRecordMapper requireRefundRecordMapper() {
+        if (refundRecordMapper == null) {
+            throw new IllegalStateException("退款记录组件不可用");
+        }
+        return refundRecordMapper;
+    }
+
+    /**
+     * 将退款记录转换为平台订单详情可复用字段。
+     */
+    private Map<String, Object> refundRecordRow(RefundRecord record) {
+        return row(
+                "id", record.getId(),
+                "tenantId", record.getTenantId(),
+                "orderNo", record.getOrderNo(),
+                "refundAmountCent", record.getRefundAmountCent(),
+                "refundStatus", record.getRefundStatus(),
+                "reason", record.getReason(),
+                "operatorUserId", record.getOperatorUserId(),
+                "createdAt", record.getCreatedAt()
+        );
+    }
+
+    /**
      * 统一判定本次支付回调对订单主状态的处理结果，便于成功和失败回调共用同一套状态机规则。
      */
     private String resolvePaymentCallbackHandledResult(String currentStatus, String callbackStatus) {
@@ -6305,6 +6363,17 @@ public class SaasConsoleQueryService {
             return handlingStatus;
         }
         throw new IllegalArgumentException("处理状态只能是 resolved 或 ignored");
+    }
+
+    /**
+     * 规范化人工退款结果，当前只记录成功或失败两类确定结果，待后续补退款审核流程。
+     */
+    private String normalizeRefundStatus(Object value) {
+        String refundStatus = optionalString(value);
+        if ("succeeded".equals(refundStatus) || "failed".equals(refundStatus)) {
+            return refundStatus;
+        }
+        throw new IllegalArgumentException("退款状态只能是 succeeded 或 failed");
     }
 
     /**

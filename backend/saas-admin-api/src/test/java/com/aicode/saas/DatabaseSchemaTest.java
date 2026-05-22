@@ -110,6 +110,39 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证退款记录独立成表，人工退款必须绑定订单、租户、金额、原因、状态和操作人。
+     */
+    @Test
+    void shouldPersistBillingRefundRecordTable() throws IOException {
+        String refundDefinition = tableDefinition("billing_refund_record", "订单退款记录表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(refundDefinition)
+                .find());
+        assertTrue(Pattern.compile("order_no\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'订单号'", Pattern.CASE_INSENSITIVE)
+                .matcher(refundDefinition)
+                .find());
+        assertTrue(Pattern.compile("refund_amount_cent\\s+INT\\s+NOT\\s+NULL\\s+COMMENT\\s+'退款金额分'", Pattern.CASE_INSENSITIVE)
+                .matcher(refundDefinition)
+                .find());
+        assertTrue(Pattern.compile("refund_status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'退款状态：succeeded成功，failed失败'", Pattern.CASE_INSENSITIVE)
+                .matcher(refundDefinition)
+                .find());
+        assertTrue(Pattern.compile("reason\\s+VARCHAR\\(255\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'退款原因'", Pattern.CASE_INSENSITIVE)
+                .matcher(refundDefinition)
+                .find());
+        assertTrue(Pattern.compile("operator_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'操作人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(refundDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_refund_order_no\\s+\\(order_no\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(refundDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_refund_tenant_created\\s+\\(tenant_id,\\s*created_at\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(refundDefinition)
+                .find());
+    }
+
+    /**
      * 验证 CRM 独立联系人表包含租户和客户边界字段，联系人读写必须能按租户隔离。
      */
     @Test
