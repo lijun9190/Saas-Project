@@ -137,6 +137,28 @@
 
         <el-card shadow="never" class="workbench-card">
           <div slot="header" class="card-head">
+            <strong>成员目标拆解</strong>
+            <span>按当前可见成员平均拆解月度目标。</span>
+          </div>
+          <el-table :data="summary.memberGoalBreakdown || []" size="small" empty-text="暂无成员目标">
+            <el-table-column prop="ownerName" label="成员" min-width="100" />
+            <el-table-column label="目标" min-width="110">
+              <template slot-scope="{ row }">{{ formatMoney(row.monthlyGoalAmountCent) }}</template>
+            </el-table-column>
+            <el-table-column label="赢单" min-width="110">
+              <template slot-scope="{ row }">{{ formatMoney(row.monthWonAmountCent) }}</template>
+            </el-table-column>
+            <el-table-column label="缺口" min-width="110">
+              <template slot-scope="{ row }">{{ formatMoney(row.gapAmountCent) }}</template>
+            </el-table-column>
+            <el-table-column label="状态" width="90">
+              <template slot-scope="{ row }">{{ goalStatusText(row.goalStatus) }}</template>
+            </el-table-column>
+          </el-table>
+        </el-card>
+
+        <el-card shadow="never" class="workbench-card">
+          <div slot="header" class="card-head">
             <strong>重点客户摘要</strong>
             <span>按客户优先级识别应优先推进的客户。</span>
           </div>
@@ -158,6 +180,53 @@
             <el-table-column prop="name" label="客户" min-width="130" />
             <el-table-column prop="owner" label="负责人" width="110" />
             <el-table-column prop="activityStatusName" label="活跃度" width="110" />
+          </el-table>
+        </el-card>
+
+        <el-card shadow="never" class="workbench-card wide-card">
+          <div slot="header" class="card-head">
+            <strong>重点客户视图</strong>
+            <span>集中查看高优先级和重点客户的跟进状态与商机机会。</span>
+            <el-button
+              size="mini"
+              type="primary"
+              :loading="priorityCustomerTaskCreating"
+              @click="createPriorityCustomerTasks"
+            >生成重点客户跟进</el-button>
+          </div>
+          <el-table :data="priorityCustomers" size="small" empty-text="暂无重点客户">
+            <el-table-column prop="name" label="客户" min-width="130" />
+            <el-table-column prop="priorityName" label="优先级" width="100" />
+            <el-table-column prop="owner" label="负责人" width="100" />
+            <el-table-column prop="activityStatusName" label="活跃度" width="110" />
+            <el-table-column prop="unfollowedDays" label="未跟进天数" width="110" />
+            <el-table-column label="推进中商机" width="110">
+              <template slot-scope="{ row }">{{ row.openOpportunityCount || 0 }} 个</template>
+            </el-table-column>
+            <el-table-column label="商机金额" width="120">
+              <template slot-scope="{ row }">{{ formatMoney(row.openOpportunityAmountCent) }}</template>
+            </el-table-column>
+            <el-table-column prop="nearestExpectedCloseDate" label="最近预计成交" width="120" />
+            <el-table-column label="操作" width="90">
+              <template slot-scope="{ row }">
+                <el-button type="text" size="mini" @click="openStaleCustomer(row)">详情</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-card>
+
+        <el-card shadow="never" class="workbench-card wide-card">
+          <div slot="header" class="card-head">
+            <strong>自动化执行记录</strong>
+            <span>查看系统生成客户跟进任务的创建和跳过情况。</span>
+          </div>
+          <el-table :data="automationExecutionLogs" size="small" empty-text="暂无自动化执行记录">
+            <el-table-column prop="ruleName" label="规则" min-width="160" />
+            <el-table-column prop="status" label="状态" width="90" />
+            <el-table-column prop="createdCount" label="创建" width="80" />
+            <el-table-column prop="skippedCount" label="跳过" width="80" />
+            <el-table-column prop="detail" label="说明" min-width="160" />
+            <el-table-column prop="executedAt" label="执行时间" min-width="150" />
           </el-table>
         </el-card>
 
@@ -608,9 +677,11 @@
 import {
   closeTenantFollowTask,
   completeTenantFollowTask,
+  createPriorityCustomerFollowTasks,
   createStaleCustomerFollowTasks,
   createTenantFollowTask,
   createTenantOpportunity,
+  fetchTenantAutomationExecutionLogs,
   fetchTenantBossDashboardConversionStats,
   fetchTenantBossDashboardLossReasonStats,
   fetchTenantBossDashboardMemberRanking,
@@ -619,6 +690,7 @@ import {
   fetchTenantFollowTasks,
   fetchTenantMembers,
   fetchTenantOpportunities,
+  fetchTenantPriorityCustomers,
   fetchTenantCrmSettings,
   fetchTenantSalesWorkbench,
   postponeTenantFollowTask,
@@ -643,6 +715,7 @@ export default {
         expectedRevenue: {},
         expectedRevenueTrend: [],
         salesGoal: {},
+        memberGoalBreakdown: [],
         priorityCustomerSummary: {},
         crmRiskSummary: {}
       },
@@ -652,6 +725,9 @@ export default {
         monthlySalesGoalYuan: 0
       },
       staleCustomerTaskCreating: false,
+      priorityCustomerTaskCreating: false,
+      priorityCustomers: [],
+      automationExecutionLogs: [],
       bossDashboard: {
         summary: {},
         memberRanking: [],
@@ -774,6 +850,8 @@ export default {
         await this.loadOpportunities()
         await this.loadFollowTaskOwners()
         await this.loadFollowTasks()
+        await this.loadPriorityCustomers()
+        await this.loadAutomationExecutionLogs()
       } catch (error) {
         const message = error.response && error.response.data && error.response.data.message
         if (message === '当前套餐未开通销售工作台') {
@@ -879,6 +957,24 @@ export default {
         const message = error.response && error.response.data && error.response.data.message
         this.followTasks = []
         this.$message.error(message || '跟进任务加载失败')
+      }
+    },
+    // 加载重点客户视图，后端按当前登录态租户和负责人范围过滤。
+    async loadPriorityCustomers() {
+      try {
+        const response = await fetchTenantPriorityCustomers()
+        this.priorityCustomers = response.data.data || []
+      } catch (error) {
+        this.priorityCustomers = []
+      }
+    },
+    // 加载自动化执行记录，帮助销售确认系统任务生成结果。
+    async loadAutomationExecutionLogs() {
+      try {
+        const response = await fetchTenantAutomationExecutionLogs()
+        this.automationExecutionLogs = response.data.data || []
+      } catch (error) {
+        this.automationExecutionLogs = []
       }
     },
     // 打开手动任务弹窗时读取当前租户成员，负责人归属最终仍由后端按租户校验。
@@ -991,6 +1087,21 @@ export default {
         this.showPlanLimitError(error, '长期未跟进客户任务生成失败')
       } finally {
         this.staleCustomerTaskCreating = false
+      }
+    },
+    // 为当前可见重点客户生成待办，客户范围由后端决定，前端只刷新任务和执行记录。
+    async createPriorityCustomerTasks() {
+      this.priorityCustomerTaskCreating = true
+      try {
+        const response = await createPriorityCustomerFollowTasks()
+        const result = response.data.data || {}
+        this.$message.success(`已生成 ${result.createdCount || 0} 条重点客户跟进任务`)
+        this.followTaskScope = 'pending'
+        await this.loadWorkbench()
+      } catch (error) {
+        this.showPlanLimitError(error, '重点客户任务生成失败')
+      } finally {
+        this.priorityCustomerTaskCreating = false
       }
     },
     // 打开新增商机弹窗前加载客户列表，客户范围仍由后端登录态限制。
@@ -1306,6 +1417,10 @@ export default {
 
 .workbench-card {
   border: 1px solid #e5e7eb;
+}
+
+.wide-card {
+  grid-column: 1 / -1;
 }
 
 .card-head {

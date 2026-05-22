@@ -583,6 +583,37 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询当前租户重点客户视图，客户范围由登录态租户和角色负责人范围决定。
+     */
+    @GetMapping("/crm/priority-customers")
+    public ApiResponse<List<Map<String, Object>>> priorityCustomers(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(queryService.tenantPriorityCustomers(context.getTenantId(),
+                context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
+     * 为当前可见重点客户生成跟进任务，不接受前端传入客户编号以避免绕过服务端范围。
+     */
+    @PostMapping("/crm/priority-customers/follow-tasks")
+    public ApiResponse<Map<String, Object>> createPriorityCustomerFollowTasks(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        return ApiResponse.success(queryService.createPriorityCustomerFollowTasks(context.getTenantId(),
+                context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
+     * 查询当前租户自动化执行日志，规则筛选只能作为当前租户日志内的附加条件。
+     */
+    @GetMapping("/crm/automation-execution-logs")
+    public ApiResponse<List<Map<String, Object>>> automationExecutionLogs(Authentication authentication,
+                                                                         @RequestParam(required = false) String ruleCode) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(queryService.tenantAutomationExecutionLogs(context.getTenantId(), ruleCode));
+    }
+
+    /**
      * 查询当前租户 CRM 工作台设置，长期未跟进阈值和销售目标都只读取登录态租户配置。
      */
     @GetMapping("/crm/settings")

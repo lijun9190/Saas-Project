@@ -190,6 +190,26 @@ test('销售工作台展示重点客户摘要', () => {
   assert(source.includes('vipCustomers'))
 })
 
+test('销售工作台提供重点客户视图和自动化执行记录入口', () => {
+  const source = readProjectFile('src/views/SalesWorkbench.vue')
+  const apiSource = readProjectFile('src/api/tenant.js')
+
+  assert(source.includes('重点客户视图'))
+  assert(source.includes('priorityCustomers'))
+  assert(source.includes('生成重点客户跟进'))
+  assert(source.includes('createPriorityCustomerFollowTasks'))
+  assert(source.includes('自动化执行记录'))
+  assert(source.includes('automationExecutionLogs'))
+  assert(source.includes('成员目标拆解'))
+  assert(source.includes('memberGoalBreakdown'))
+  assert(apiSource.includes('fetchTenantPriorityCustomers'))
+  assert(apiSource.includes('/api/tenant/crm/priority-customers'))
+  assert(apiSource.includes('createPriorityCustomerFollowTasks'))
+  assert(apiSource.includes('/api/tenant/crm/priority-customers/follow-tasks'))
+  assert(apiSource.includes('fetchTenantAutomationExecutionLogs'))
+  assert(apiSource.includes('/api/tenant/crm/automation-execution-logs'))
+})
+
 test('老板看板成员排行展示最近七天成员贡献字段', () => {
   const source = readProjectFile('src/views/SalesWorkbench.vue')
 

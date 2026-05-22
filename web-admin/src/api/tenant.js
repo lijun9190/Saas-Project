@@ -229,6 +229,21 @@ export function fetchTenantSalesWorkbench() {
   return request.get('/api/tenant/crm/sales-workbench')
 }
 
+// 查询当前租户重点客户视图，后端会按登录态租户和负责人范围过滤。
+export function fetchTenantPriorityCustomers() {
+  return request.get('/api/tenant/crm/priority-customers')
+}
+
+// 为当前可见重点客户生成跟进任务，前端不提交客户编号以避免绕过服务端范围。
+export function createPriorityCustomerFollowTasks() {
+  return request.post('/api/tenant/crm/priority-customers/follow-tasks', {})
+}
+
+// 查询当前租户自动化执行记录，可按规则编码做租户内筛选。
+export function fetchTenantAutomationExecutionLogs(params = {}) {
+  return request.get('/api/tenant/crm/automation-execution-logs', { params })
+}
+
 // 查询当前租户 CRM 工作台设置，提醒阈值和月度销售目标由后端租户上下文决定。
 export function fetchTenantCrmSettings() {
   return request.get('/api/tenant/crm/settings')

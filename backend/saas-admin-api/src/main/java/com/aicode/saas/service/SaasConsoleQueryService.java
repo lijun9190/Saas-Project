@@ -1630,12 +1630,13 @@ public class SaasConsoleQueryService {
      * 为仍需跟进的商机创建自动待办，任务归属完全继承已校验的商机数据。
      */
     private void createOpportunityFollowTaskIfNeeded(Opportunity opportunity) {
-        if (!"open".equals(opportunity.getStatus()) || opportunity.getNextFollowAt() == null) {
+        LocalDateTime dueAt = opportunityFollowTaskDueAt(opportunity);
+        if (!"open".equals(opportunity.getStatus()) || dueAt == null) {
             return;
         }
         FollowTask task = new FollowTask(null, opportunity.getTenantId(), opportunity.getOwnerUserId(),
                 "opportunity", opportunity.getId(), "跟进商机：" + opportunity.getName(),
-                "商机下次跟进时间自动生成", opportunity.getNextFollowAt());
+                opportunityFollowTaskContent(opportunity), dueAt);
         requireFollowTaskMapper().insert(task);
     }
 
@@ -1644,7 +1645,8 @@ public class SaasConsoleQueryService {
      */
     private void syncOpportunityFollowTask(Opportunity opportunity) {
         FollowTask pendingTask = pendingOpportunityFollowTask(opportunity);
-        if (!"open".equals(opportunity.getStatus()) || opportunity.getNextFollowAt() == null) {
+        LocalDateTime dueAt = opportunityFollowTaskDueAt(opportunity);
+        if (!"open".equals(opportunity.getStatus()) || dueAt == null) {
             closePendingOpportunityFollowTask(pendingTask);
             return;
         }
@@ -1652,8 +1654,41 @@ public class SaasConsoleQueryService {
             createOpportunityFollowTaskIfNeeded(opportunity);
             return;
         }
-        pendingTask.reschedule(opportunity.getNextFollowAt(), LocalDateTime.now());
+        pendingTask.reschedule(dueAt, LocalDateTime.now());
         requireFollowTaskMapper().updateById(pendingTask);
+    }
+
+    /**
+     * 计算商机自动待办时间，优先使用显式下次跟进；近期预计成交但未填跟进计划时自动提前一天承接。
+     */
+    private LocalDateTime opportunityFollowTaskDueAt(Opportunity opportunity) {
+        if (opportunity.getNextFollowAt() != null) {
+            return opportunity.getNextFollowAt();
+        }
+        LocalDate expectedCloseDate = opportunity.getExpectedCloseDate();
+        if (expectedCloseDate == null) {
+            return null;
+        }
+        LocalDate today = LocalDate.now();
+        if (expectedCloseDate.isBefore(today) || expectedCloseDate.isAfter(today.plusDays(7))) {
+            return null;
+        }
+        LocalDate followDate = expectedCloseDate.minusDays(1);
+        if (followDate.isBefore(today)) {
+            followDate = today;
+        }
+        return followDate.atTime(18, 0);
+    }
+
+    /**
+     * 生成商机自动待办说明，区分显式跟进计划和预计成交日期承接，便于销售理解任务来源。
+     */
+    private String opportunityFollowTaskContent(Opportunity opportunity) {
+        if (opportunity.getNextFollowAt() != null) {
+            return "商机下次跟进时间自动生成";
+        }
+        return "系统根据近期预计成交日期自动生成，请在成交日前确认推进状态。预计成交日期="
+                + opportunity.getExpectedCloseDate();
     }
 
     /**
@@ -1793,6 +1828,92 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 查询当前租户重点客户视图，只返回当前角色可见范围内的 high/vip 客户，并补充推进中商机摘要。
+     */
+    public List<Map<String, Object>> tenantPriorityCustomers(Long tenantId, Long currentUserId, String roleCode) {
+        Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, null);
+        List<Customer> customers = filterCurrentOwnerCustomers(
+                requireCustomerMapper().selectList(tenantCustomerQuery(tenantId, null, ownerScope)), tenantId, ownerScope);
+        List<Opportunity> opportunities = filterCurrentOwnerOpportunities(requireOpportunityMapper().selectList(
+                tenantOpportunityQuery(tenantId, null, null, ownerScope, null, null, null, null)), tenantId, ownerScope);
+        int staleCustomerThresholdDays = staleCustomerThresholdDays(tenantId);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Customer customer : customers) {
+            String priority = customerPriority(customer);
+            if (!"vip".equals(priority) && !"high".equals(priority)) {
+                continue;
+            }
+            Map<String, Object> row = customerRow(customer, staleCustomerThresholdDays);
+            row.putAll(priorityCustomerOpportunitySummary(customer, opportunities));
+            rows.add(row);
+        }
+        rows.sort((left, right) -> priorityCustomerSortScore(right) - priorityCustomerSortScore(left));
+        return rows;
+    }
+
+    /**
+     * 为重点客户生成客户来源跟进任务，跳过已有待办客户，避免同一重点客户被重复提醒。
+     */
+    public Map<String, Object> createPriorityCustomerFollowTasks(Long tenantId, Long actorUserId, String roleCode) {
+        Long ownerScope = effectiveCrmOwnerScope(actorUserId, roleCode, null);
+        List<Customer> customers = filterCurrentOwnerCustomers(
+                requireCustomerMapper().selectList(tenantCustomerQuery(tenantId, null, ownerScope)), tenantId, ownerScope);
+        int createdCount = 0;
+        int skippedCount = 0;
+        List<Long> createdCustomerIds = new ArrayList<>();
+        for (Customer customer : customers) {
+            String priority = customerPriority(customer);
+            if (!"vip".equals(priority) && !"high".equals(priority)) {
+                continue;
+            }
+            if (customer.getOwnerUserId() == null || hasPendingCustomerFollowTask(tenantId, customer.getId())) {
+                // 重点客户已存在待办时只计入跳过，避免销售工作台出现重复客户任务。
+                skippedCount++;
+                continue;
+            }
+            FollowTask task = new FollowTask(null, tenantId, customer.getOwnerUserId(), "customer", customer.getId(),
+                    "跟进重点客户：" + customer.getName(),
+                    "系统根据客户优先级自动生成，请优先确认客户推进状态。",
+                    LocalDateTime.now().plusDays(1).withHour(18).withMinute(0).withSecond(0).withNano(0));
+            requireFollowTaskMapper().insert(task);
+            createdCount++;
+            createdCustomerIds.add(customer.getId());
+        }
+        if (createdCount > 0) {
+            writeTenantAuditLog(tenantId, actorUserId, "follow_task.priority_customer_created",
+                    "为重点客户生成跟进任务 " + createdCount + " 条");
+        }
+        recordAutomationExecutionLog(tenantId, "priority_customer_follow_task", "重点客户跟进任务",
+                "manual", "success", createdCount, skippedCount, "重点客户任务生成");
+        return row("createdCount", createdCount, "skippedCount", skippedCount,
+                "createdCustomerIds", createdCustomerIds);
+    }
+
+    /**
+     * 查询当前租户自动化执行记录，供销售工作台展示任务生成结果和跳过数量。
+     */
+    public List<Map<String, Object>> tenantAutomationExecutionLogs(Long tenantId, String ruleCode) {
+        if (automationExecutionLogMapper == null) {
+            return new ArrayList<>();
+        }
+        QueryWrapper<AutomationExecutionLog> query = tenantScope(tenantId).automationExecutionLogQuery()
+                .orderByDesc("executed_at");
+        String normalizedRuleCode = optionalString(ruleCode);
+        if (normalizedRuleCode != null) {
+            query.eq("rule_code", normalizedRuleCode);
+        }
+        List<AutomationExecutionLog> logs = automationExecutionLogMapper.selectList(query);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (AutomationExecutionLog log : logs) {
+            if (log != null && tenantId.equals(log.getTenantId())
+                    && (normalizedRuleCode == null || normalizedRuleCode.equals(log.getRuleCode()))) {
+                rows.add(automationExecutionLogRow(log));
+            }
+        }
+        return rows;
+    }
+
+    /**
      * 查询当前租户跟进任务，普通销售只能读取本人任务，owner/admin 可按负责人筛选团队任务。
      */
     public List<Map<String, Object>> tenantFollowTasks(Long tenantId, Long currentUserId, String roleCode,
@@ -1897,6 +2018,7 @@ public class SaasConsoleQueryService {
                 "staleCustomers", staleCustomers,
                 "salesTrend", salesTrend,
                 "salesGoal", workbenchSalesGoalSummary(tenantId, opportunities, ownerScope),
+                "memberGoalBreakdown", workbenchMemberGoalBreakdown(tenantId, opportunities, ownerScope),
                 "priorityCustomerSummary", workbenchPriorityCustomerSummary(tenantId, ownerScope),
                 "crmRiskSummary", workbenchCrmRiskSummary(tenantId, ownerScope, opportunities,
                         staleCustomers, staleCustomerThresholdDays),
@@ -2634,6 +2756,59 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 按成员平均拆解租户月度销售目标，并统计各成员本月赢单金额和目标缺口。
+     */
+    private List<Map<String, Object>> workbenchMemberGoalBreakdown(Long tenantId, List<Opportunity> opportunities,
+                                                                    Long ownerScope) {
+        Long monthlyGoalAmountCent = monthlySalesGoalCent(tenantId);
+        List<Long> ownerUserIds = activeGoalOwnerUserIds(tenantId, ownerScope);
+        long perOwnerGoal = ownerUserIds.isEmpty() || monthlyGoalAmountCent == null || monthlyGoalAmountCent <= 0
+                ? 0L : monthlyGoalAmountCent / ownerUserIds.size();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Long ownerUserId : ownerUserIds) {
+            long wonAmountCent = sumMonthWonOpportunityAmount(opportunities, tenantId, ownerUserId);
+            int attainmentRate = perOwnerGoal <= 0 ? 0 : percent(wonAmountCent, perOwnerGoal);
+            long gapAmountCent = perOwnerGoal <= 0 ? 0L : Math.max(perOwnerGoal - wonAmountCent, 0L);
+            rows.add(row(
+                    "ownerUserId", ownerUserId,
+                    "ownerName", actorName(ownerUserId),
+                    "monthlyGoalAmountCent", perOwnerGoal,
+                    "monthWonAmountCent", wonAmountCent,
+                    "attainmentRate", attainmentRate,
+                    "gapAmountCent", gapAmountCent,
+                    "goalStatus", salesGoalStatus(perOwnerGoal, attainmentRate)
+            ));
+        }
+        return rows;
+    }
+
+    /**
+     * 查询当前工作台可见成员，主管看当前企业 active 成员，普通成员只看本人目标拆解。
+     */
+    private List<Long> activeGoalOwnerUserIds(Long tenantId, Long ownerScope) {
+        List<Long> userIds = new ArrayList<>();
+        TenantMemberMapper mapper = tenantMemberMapperProvider.getIfAvailable();
+        if (mapper != null) {
+            List<TenantMember> members = mapper.selectList(tenantScope(tenantId).tenantMemberQuery()
+                    .eq("status", "active")
+                    .orderByAsc("user_id"));
+            for (TenantMember member : members) {
+                if (member == null || !tenantId.equals(member.getTenantId()) || !"active".equals(member.getStatus())) {
+                    continue;
+                }
+                if (ownerScope != null && !ownerScope.equals(member.getUserId())) {
+                    continue;
+                }
+                userIds.add(member.getUserId());
+            }
+        }
+        if (ownerScope != null && !userIds.contains(ownerScope)) {
+            userIds.add(ownerScope);
+        }
+        return userIds;
+    }
+
+    /**
      * 汇总重点客户数量和样例列表，按当前租户和负责人范围二次过滤，避免异常 Mapper 数据越权进入工作台。
      */
     private Map<String, Object> workbenchPriorityCustomerSummary(Long tenantId, Long ownerScope) {
@@ -2663,6 +2838,42 @@ public class SaasConsoleQueryService {
                 "priorityCount", vipCount + highCount,
                 "vipCustomers", vipCustomers
         );
+    }
+
+    /**
+     * 汇总单个重点客户的推进中商机数量、金额和最近预计成交日期。
+     */
+    private Map<String, Object> priorityCustomerOpportunitySummary(Customer customer, List<Opportunity> opportunities) {
+        int openCount = 0;
+        long openAmountCent = 0L;
+        LocalDate nearestExpectedCloseDate = null;
+        for (Opportunity opportunity : opportunities) {
+            if (!customer.getId().equals(opportunity.getCustomerId()) || !"open".equals(opportunity.getStatus())) {
+                continue;
+            }
+            openCount++;
+            openAmountCent += safeAmountCent(opportunity);
+            LocalDate expectedCloseDate = opportunity.getExpectedCloseDate();
+            if (expectedCloseDate != null
+                    && (nearestExpectedCloseDate == null || expectedCloseDate.isBefore(nearestExpectedCloseDate))) {
+                nearestExpectedCloseDate = expectedCloseDate;
+            }
+        }
+        return row(
+                "openOpportunityCount", openCount,
+                "openOpportunityAmountCent", openAmountCent,
+                "nearestExpectedCloseDate", nearestExpectedCloseDate
+        );
+    }
+
+    /**
+     * 计算重点客户排序分值，先展示 vip，再按推进中商机金额和未跟进天数排序。
+     */
+    private int priorityCustomerSortScore(Map<String, Object> row) {
+        int score = "vip".equals(row.get("priority")) ? 100000000 : 50000000;
+        score += (int) Math.min(safeLong(row.get("openOpportunityAmountCent")) / 100, 40000000L);
+        score += (int) Math.min(safeLong(row.get("unfollowedDays")), 1000L);
+        return score;
     }
 
     /**
@@ -2857,6 +3068,24 @@ public class SaasConsoleQueryService {
                 "status", task.getStatus(),
                 "completedAt", task.getCompletedAt(),
                 "overdue", overdue
+        );
+    }
+
+    /**
+     * 将自动化执行日志转换为工作台展示字段，只返回规则、数量和脱敏说明。
+     */
+    private Map<String, Object> automationExecutionLogRow(AutomationExecutionLog log) {
+        return row(
+                "id", log.getId(),
+                "tenantId", log.getTenantId(),
+                "ruleCode", log.getRuleCode(),
+                "ruleName", log.getRuleName(),
+                "triggerType", log.getTriggerType(),
+                "status", log.getStatus(),
+                "createdCount", log.getCreatedCount(),
+                "skippedCount", log.getSkippedCount(),
+                "detail", log.getDetail(),
+                "executedAt", log.getExecutedAt()
         );
     }
 

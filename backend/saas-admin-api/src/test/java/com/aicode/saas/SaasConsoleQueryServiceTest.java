@@ -6657,6 +6657,226 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证重点客户视图只返回当前成员可见的高优先级和重点客户，并补充商机摘要。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldReturnPriorityCustomerViewWithOpportunitySummaryWithinOwnerScope() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        Customer vipCustomer = new Customer(901L, 88L, "重点客户", 10L, null, "陈总");
+        vipCustomer.updatePriority("vip");
+        Customer highCustomer = new Customer(902L, 88L, "高优客户", 10L, null, "李总");
+        highCustomer.updatePriority("high");
+        Customer normalCustomer = new Customer(903L, 88L, "普通客户", 10L, null, "王总");
+        Customer otherOwner = new Customer(904L, 88L, "他人重点", 11L, null, "赵总");
+        otherOwner.updatePriority("vip");
+        when(customerMapper.selectList(any(QueryWrapper.class)))
+                .thenReturn(Arrays.asList(vipCustomer, highCustomer, normalCustomer, otherOwner));
+        Opportunity openOpportunity = new Opportunity(801L, 88L, 901L, "重点续费", 10L,
+                500000, "proposal", LocalDate.now().plusDays(3), null);
+        Opportunity wonOpportunity = new Opportunity(802L, 88L, 901L, "历史赢单", 10L,
+                200000, "won", LocalDate.now(), null);
+        wonOpportunity.changeStage("won", "won");
+        Opportunity highOpportunity = new Opportunity(803L, 88L, 902L, "高优报价", 10L,
+                300000, "qualified", LocalDate.now().plusDays(6), null);
+        Opportunity otherOwnerOpportunity = new Opportunity(804L, 88L, 904L, "他人商机", 11L,
+                900000, "proposal", LocalDate.now().plusDays(2), null);
+        when(opportunityMapper.selectList(any(QueryWrapper.class)))
+                .thenReturn(Arrays.asList(openOpportunity, wonOpportunity, highOpportunity, otherOwnerOpportunity));
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+
+        List<Map<String, Object>> rows = service.tenantPriorityCustomers(88L, 10L, "member");
+
+        assertEquals(2, rows.size());
+        assertEquals(901L, rows.get(0).get("id"));
+        assertEquals("重点客户", rows.get(0).get("priorityName"));
+        assertEquals(1, rows.get(0).get("openOpportunityCount"));
+        assertEquals(500000L, rows.get(0).get("openOpportunityAmountCent"));
+        assertEquals(LocalDate.now().plusDays(3), rows.get(0).get("nearestExpectedCloseDate"));
+        assertEquals(902L, rows.get(1).get("id"));
+        assertEquals(1, rows.get(1).get("openOpportunityCount"));
+    }
+
+    /**
+     * 验证重点客户批量生成跟进任务会跳过已有待办，并记录自动化执行结果。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCreateFollowTasksForPriorityCustomersWithoutDuplicatePendingTasks() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        AutomationExecutionLogMapper executionLogMapper = mock(AutomationExecutionLogMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        Customer vipCustomer = new Customer(901L, 88L, "重点客户", 10L, null, "陈总");
+        vipCustomer.updatePriority("vip");
+        Customer highCustomer = new Customer(902L, 88L, "高优客户", 10L, null, "李总");
+        highCustomer.updatePriority("high");
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(vipCustomer, highCustomer));
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(followTaskMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L).thenReturn(1L);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+        ReflectionTestUtils.setField(service, "automationExecutionLogMapper", executionLogMapper);
+
+        Map<String, Object> result = service.createPriorityCustomerFollowTasks(88L, 10L, "member");
+
+        assertEquals(1, result.get("createdCount"));
+        assertEquals(1, result.get("skippedCount"));
+        ArgumentCaptor<FollowTask> taskCaptor = ArgumentCaptor.forClass(FollowTask.class);
+        verify(followTaskMapper).insert(taskCaptor.capture());
+        assertEquals("customer", taskCaptor.getValue().getSourceType());
+        assertEquals(901L, taskCaptor.getValue().getSourceId());
+        assertTrue(taskCaptor.getValue().getTitle().contains("重点客户"));
+        ArgumentCaptor<AutomationExecutionLog> logCaptor = ArgumentCaptor.forClass(AutomationExecutionLog.class);
+        verify(executionLogMapper).insert(logCaptor.capture());
+        assertEquals("priority_customer_follow_task", logCaptor.getValue().getRuleCode());
+    }
+
+    /**
+     * 验证租户侧可以按当前租户读取自动化执行日志，供工作台排查任务生成情况。
+     */
+    @Test
+    void shouldReturnAutomationExecutionLogsForTenant() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        AutomationExecutionLogMapper executionLogMapper = mock(AutomationExecutionLogMapper.class);
+        AutomationExecutionLog staleLog = new AutomationExecutionLog(701L, 88L, "stale_customer_follow_task",
+                "长期未跟进客户跟进任务", "manual", "success", 2, 1, "长期未跟进阈值=30天",
+                LocalDateTime.now().minusHours(1));
+        AutomationExecutionLog priorityLog = new AutomationExecutionLog(702L, 88L, "priority_customer_follow_task",
+                "重点客户跟进任务", "manual", "success", 1, 0, "重点客户=2",
+                LocalDateTime.now());
+        when(executionLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(priorityLog, staleLog));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "automationExecutionLogMapper", executionLogMapper);
+
+        List<Map<String, Object>> rows = service.tenantAutomationExecutionLogs(88L, "priority_customer_follow_task");
+
+        assertEquals(1, rows.size());
+        assertEquals("priority_customer_follow_task", rows.get(0).get("ruleCode"));
+        assertEquals("重点客户跟进任务", rows.get(0).get("ruleName"));
+        assertEquals(1, rows.get(0).get("createdCount"));
+        assertNotNull(rows.get(0).get("executedAt"));
+    }
+
+    /**
+     * 验证商机未显式设置下次跟进时，会根据近期预计成交日期自动承接为商机待办。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCreateOpportunityFollowTaskWhenExpectedCloseDateIsNear() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(tenantMemberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(601L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Customer(901L, 88L, "重点客户", 10L, null, "陈总"));
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantMember(201L, 88L, 10L, "member"));
+        when(userAccountMapper.selectById(10L)).thenReturn(new UserAccount(10L, "销售", "sales@example.com", "[REDACTED]"));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), tenantMemberMapperProvider, subscriptionMapperProvider, customerMapperProvider,
+                missingProvider(), userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+
+        service.createTenantOpportunity(88L, 10L, "member", map(
+                "customerId", 901L,
+                "name", "近期成交商机",
+                "amountCent", 100000,
+                "stage", "proposal",
+                "expectedCloseDate", LocalDate.now().plusDays(2).toString()
+        ));
+
+        ArgumentCaptor<FollowTask> taskCaptor = ArgumentCaptor.forClass(FollowTask.class);
+        verify(followTaskMapper).insert(taskCaptor.capture());
+        assertEquals("opportunity", taskCaptor.getValue().getSourceType());
+        assertTrue(taskCaptor.getValue().getContent().contains("预计成交日期"));
+    }
+
+    /**
+     * 验证销售工作台按成员拆解月度目标，主管可以看到团队各成员缺口。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldReturnMemberSalesGoalBreakdownInSalesWorkbench() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        TenantCrmSettingMapper settingMapper = mock(TenantCrmSettingMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(tenantMemberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(601L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(settingMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantCrmSetting(701L, 88L, 30, 1000000L, 10L));
+        when(tenantMemberMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new TenantMember(201L, 88L, 10L, "owner"),
+                new TenantMember(202L, 88L, 11L, "member")
+        ));
+        when(userAccountMapper.selectById(10L)).thenReturn(new UserAccount(10L, "主管", "owner@example.com", "[REDACTED]"));
+        when(userAccountMapper.selectById(11L)).thenReturn(new UserAccount(11L, "销售", "sales@example.com", "[REDACTED]"));
+        Opportunity won = new Opportunity(901L, 88L, 501L, "本月赢单", 10L,
+                300000, "won", LocalDate.now(), null);
+        won.changeStage("won", "won");
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(won));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), tenantMemberMapperProvider, subscriptionMapperProvider, missingProvider(),
+                missingProvider(), userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+        ReflectionTestUtils.setField(service, "tenantCrmSettingMapper", settingMapper);
+
+        Map<String, Object> result = service.tenantSalesWorkbench(88L, 10L, "owner");
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) result.get("memberGoalBreakdown");
+
+        assertEquals(2, rows.size());
+        assertEquals(10L, rows.get(0).get("ownerUserId"));
+        assertEquals(500000L, rows.get(0).get("monthlyGoalAmountCent"));
+        assertEquals(300000L, rows.get(0).get("monthWonAmountCent"));
+        assertEquals(200000L, rows.get(0).get("gapAmountCent"));
+        assertEquals("behind", rows.get(0).get("goalStatus"));
+        assertEquals(11L, rows.get(1).get("ownerUserId"));
+        assertEquals(500000L, rows.get(1).get("monthlyGoalAmountCent"));
+    }
+
+    /**
      * 验证销售工作台返回 CRM 风险摘要，试用企业可以快速判断需要优先处理的销售问题。
      */
     @Test
