@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -610,6 +611,28 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证 M1 真实库验收脚本只包含只读查询，避免试用前验收误改测试库数据。
+     */
+    @Test
+    void shouldKeepM1ReadonlyAcceptanceSqlSafe() throws IOException {
+        String sql = resourceSql("db/m1_readonly_acceptance.sql");
+        String normalized = sql.toLowerCase();
+
+        assertTrue(normalized.contains("@tenant_id"));
+        assertTrue(normalized.contains("from tenant"));
+        assertTrue(normalized.contains("from tenant_member"));
+        assertTrue(normalized.contains("from crm_customer"));
+        assertTrue(normalized.contains("from crm_contact"));
+        assertTrue(normalized.contains("from crm_follow_task"));
+        assertTrue(normalized.contains("from crm_opportunity"));
+        assertTrue(normalized.contains("from billing_subscription"));
+        assertFalse(Pattern.compile("\\b(drop|truncate|delete|update|insert|alter|create|replace)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
      * 截取租户表定义块，让测试只约束 tenant，避免其他表的状态字段干扰。
      */
     private String tenantDefinition() throws IOException {
@@ -653,23 +676,21 @@ class DatabaseSchemaTest {
      * 按 UTF-8 读取建表脚本，确保中文字段注释和正则校验不会受本机默认编码影响。
      */
     private String schemaSql() throws IOException {
-        InputStream inputStream = getClass().getClassLoader().getResourceAsStream("db/schema.sql");
-        assertNotNull(inputStream);
-        try (InputStream input = inputStream; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-            byte[] buffer = new byte[1024];
-            int length;
-            while ((length = input.read(buffer)) != -1) {
-                output.write(buffer, 0, length);
-            }
-            return new String(output.toByteArray(), StandardCharsets.UTF_8);
-        }
+        return resourceSql("db/schema.sql");
     }
 
     /**
      * 按 UTF-8 读取初始化脚本，保证中文内置角色和权限名称可被稳定校验。
      */
     private String dataSql() throws IOException {
-        InputStream inputStream = getClass().getClassLoader().getResourceAsStream("db/data.sql");
+        return resourceSql("db/data.sql");
+    }
+
+    /**
+     * 按 UTF-8 读取资源脚本，供建表、初始化和验收 SQL 安全测试复用。
+     */
+    private String resourceSql(String resourcePath) throws IOException {
+        InputStream inputStream = getClass().getClassLoader().getResourceAsStream(resourcePath);
         assertNotNull(inputStream);
         try (InputStream input = inputStream; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[1024];
