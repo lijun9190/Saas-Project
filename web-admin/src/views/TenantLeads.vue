@@ -242,6 +242,7 @@
         class="import-textarea"
         type="textarea"
         :rows="8"
+        @input="markImportPreviewDirty"
         placeholder="name,source,phone,email&#10;上海样例客户,官网表单,13800000000,lead@example.com"
       />
       <div v-if="importDialog.summary" class="import-summary">
@@ -277,7 +278,13 @@
       </div>
       <span slot="footer">
         <el-button @click="importDialog.visible = false">关闭</el-button>
-        <el-button type="primary" :loading="importDialog.importing" @click="submitImportLeads">开始导入</el-button>
+        <el-button :loading="importDialog.previewing" @click="previewImportLeads">预览导入</el-button>
+        <el-button
+          type="primary"
+          :loading="importDialog.importing"
+          :disabled="!importDialog.previewed"
+          @click="confirmImportLeads"
+        >确认导入</el-button>
       </span>
     </el-dialog>
     <el-dialog title="疑似重复线索" :visible.sync="duplicateDialog.visible" width="860px" custom-class="duplicate-dialog">
@@ -495,6 +502,7 @@ import {
   fetchTenantMembers,
   importTenantLeads,
   mergeTenantLeads,
+  previewTenantLeadImport,
   updateTenantLead
 } from '../api/tenant'
 import buttonPermissionHelper from '../utils/buttonPermissions'
@@ -541,7 +549,9 @@ export default {
       },
       importDialog: {
         visible: false,
+        previewing: false,
         importing: false,
+        previewed: false,
         content: '',
         summary: null
       },
@@ -735,11 +745,44 @@ export default {
         this.importDialog.content = 'name,source\n'
       }
     },
-    // 提交线索 CSV 时只传内容，导入后的租户、负责人、重复统计全部以后端结果为准。
-    async submitImportLeads() {
+    // CSV 内容变化后让旧预览失效，避免用户改完内容后跳过新的清洗确认。
+    markImportPreviewDirty() {
+      this.importDialog.previewed = false
+    },
+    // 预览线索 CSV 时只读取清洗摘要，不执行容量占用、落库或导入审计。
+    async previewImportLeads() {
       const content = this.importDialog.content.trim()
       if (!content) {
         this.$message.warning('请输入线索 CSV 内容')
+        return
+      }
+      this.importDialog.previewing = true
+      try {
+        const response = await previewTenantLeadImport(content)
+        const data = response.data.data || {}
+        this.importDialog.summary = this.normalizeImportSummary(data.summary)
+        this.importDialog.previewed = true
+        this.$message.success(`已预览 ${data.previewCount || this.importDialog.summary.createdCount} 条线索`)
+      } catch (error) {
+        this.importDialog.previewed = false
+        this.showPlanLimitError(error, '线索导入预览失败，请检查 CSV 内容')
+      } finally {
+        this.importDialog.previewing = false
+      }
+    },
+    // 保留旧方法名给现有入口和测试引用，实际确认导入走独立方法。
+    async submitImportLeads() {
+      await this.confirmImportLeads()
+    },
+    // 确认导入时才写入线索，导入后的租户、负责人、重复统计全部以后端结果为准。
+    async confirmImportLeads() {
+      const content = this.importDialog.content.trim()
+      if (!content) {
+        this.$message.warning('请输入线索 CSV 内容')
+        return
+      }
+      if (!this.importDialog.previewed) {
+        this.$message.warning('请先预览导入结果')
         return
       }
       this.importDialog.importing = true
@@ -747,6 +790,7 @@ export default {
         const response = await importTenantLeads(content)
         const data = response.data.data || {}
         this.importDialog.summary = this.normalizeImportSummary(data.summary)
+        this.importDialog.previewed = false
         this.$message.success(`已导入 ${data.count || this.importDialog.summary.createdCount} 条线索`)
         await this.loadLeadQualitySummary()
         await this.loadOwnerLoads()
@@ -762,6 +806,8 @@ export default {
       return {
         createdCount: summary.createdCount || 0,
         duplicateNameCount: summary.duplicateNameCount || 0,
+        duplicatePhoneCount: summary.duplicatePhoneCount || 0,
+        duplicateEmailCount: summary.duplicateEmailCount || 0,
         conflictCount: summary.conflictCount || 0,
         conflictGroups: summary.conflictGroups || [],
         skippedCount: summary.skippedCount || 0,

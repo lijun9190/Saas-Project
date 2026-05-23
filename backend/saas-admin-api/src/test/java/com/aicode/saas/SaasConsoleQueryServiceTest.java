@@ -78,6 +78,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.doAnswer;
@@ -752,6 +754,49 @@ class SaasConsoleQueryServiceTest {
         assertEquals(10L, auditLog.getActorUserId());
         assertEquals("lead.imported", auditLog.getAction());
         assertEquals("导入线索 2 条", auditLog.getDetail());
+    }
+
+    /**
+     * 验证线索导入预览只解析和返回摘要，不写入线索、不消耗容量、不记录成功导入审计。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldPreviewTenantLeadImportWithoutWritingLeadsOrAuditLog() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        PlanEntitlementService entitlementService = mock(PlanEntitlementService.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<PlanEntitlementService> entitlementServiceProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(entitlementServiceProvider.getIfAvailable()).thenReturn(entitlementService);
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Lead(301L, 88L, "已有重复", "历史导入", 10L)
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
+                missingProvider(), auditLogMapperProvider, missingProvider(), entitlementServiceProvider);
+
+        Map<String, Object> result = service.previewTenantLeadImport(88L, 10L, map(
+                "tenantId", 999,
+                "content", "name,source,phone,email\n已有重复,官网表单,13800000001,lead@example.com\n本批重复,广告投放,,\n本批重复,展会,,\n"
+        ));
+
+        assertEquals(88L, result.get("tenantId"));
+        assertEquals(3, result.get("previewCount"));
+        assertEquals(false, result.get("imported"));
+        Map<String, Object> summary = (Map<String, Object>) result.get("summary");
+        assertEquals(3, summary.get("createdCount"));
+        assertEquals(2, summary.get("duplicateNameCount"));
+        assertEquals(2, summary.get("conflictCount"));
+        ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(leadMapper).selectList(queryCaptor.capture());
+        assertTrue(queryCaptor.getValue().getSqlSegment().contains("tenant_id"));
+        verify(entitlementService, never()).ensureLeadCapacity(anyLong(), anyInt());
+        verify(leadMapper, never()).insert(any(Lead.class));
+        verify(auditLogMapper, never()).insert(any(AuditLog.class));
     }
 
     /**
