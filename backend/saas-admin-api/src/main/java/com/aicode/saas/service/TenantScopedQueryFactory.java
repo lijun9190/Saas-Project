@@ -7,6 +7,7 @@ import com.aicode.saas.module.crm.model.AutomationRule;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.CustomerNote;
 import com.aicode.saas.module.crm.model.CustomerOwnerHistory;
+import com.aicode.saas.module.crm.model.CustomerScoreHistory;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadAssignmentHistory;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
@@ -78,6 +79,15 @@ public class TenantScopedQueryFactory {
      */
     public QueryWrapper<CustomerNote> customerNoteQuery(Long customerId) {
         return new QueryWrapper<CustomerNote>()
+                .eq("tenant_id", tenantId)
+                .eq("customer_id", customerId);
+    }
+
+    /**
+     * 创建客户评分历史查询条件，同时绑定当前租户和客户编号，避免评分变化轨迹跨租户串读。
+     */
+    public QueryWrapper<CustomerScoreHistory> customerScoreHistoryQuery(Long customerId) {
+        return new QueryWrapper<CustomerScoreHistory>()
                 .eq("tenant_id", tenantId)
                 .eq("customer_id", customerId);
     }

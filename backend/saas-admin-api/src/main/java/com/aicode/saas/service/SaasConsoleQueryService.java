@@ -22,6 +22,7 @@ import com.aicode.saas.module.crm.mapper.AutomationExecutionLogMapper;
 import com.aicode.saas.module.crm.mapper.AutomationRuleMapper;
 import com.aicode.saas.module.crm.mapper.CustomerNoteMapper;
 import com.aicode.saas.module.crm.mapper.CustomerOwnerHistoryMapper;
+import com.aicode.saas.module.crm.mapper.CustomerScoreHistoryMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadAssignmentHistoryMapper;
 import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
@@ -36,6 +37,7 @@ import com.aicode.saas.module.crm.model.AutomationExecutionLog;
 import com.aicode.saas.module.crm.model.AutomationRule;
 import com.aicode.saas.module.crm.model.CustomerNote;
 import com.aicode.saas.module.crm.model.CustomerOwnerHistory;
+import com.aicode.saas.module.crm.model.CustomerScoreHistory;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadAssignmentHistory;
@@ -131,6 +133,8 @@ public class SaasConsoleQueryService {
     private CustomerOwnerHistoryMapper customerOwnerHistoryMapper;
     @Autowired(required = false)
     private CustomerNoteMapper customerNoteMapper;
+    @Autowired(required = false)
+    private CustomerScoreHistoryMapper customerScoreHistoryMapper;
     @Autowired(required = false)
     private TenantCrmSettingMapper tenantCrmSettingMapper;
     @Autowired(required = false)
@@ -1531,6 +1535,7 @@ public class SaasConsoleQueryService {
         addCustomerFollowTaskTimelineEvents(events, tenantId, customerId);
         addCustomerOwnerTimelineEvents(events, tenantId, customerId);
         addCustomerNoteTimelineEvents(events, tenantId, customerId);
+        addCustomerScoreTimelineEvents(events, tenantId, customerId);
         addOpportunityStageTimelineEvents(events, tenantId, customerId);
         events.sort(Comparator.comparing(this::timelineOccurredAtForSort).reversed());
         return events;
@@ -1731,11 +1736,16 @@ public class SaasConsoleQueryService {
         Customer customer = loadTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
         ensureAssignableTenantMember(tenantId, ownerUserId);
         Long previousOwnerUserId = customer.getOwnerUserId();
+        int oldScore = currentCustomerScore(customer);
+        String oldLevel = customerScoreLevel(oldScore);
+        String previousPriority = customerPriority(customer);
         customer.updateBasicInfo(name, contactName);
         customer.updatePriority(priority);
         customer.assignOwner(ownerUserId);
         customerMapper.updateById(customer);
         recordCustomerOwnerHistoryIfChanged(tenantId, actorUserId, customerId, previousOwnerUserId, ownerUserId);
+        recordCustomerScoreHistoryIfChanged(tenantId, actorUserId, customer, oldScore, oldLevel,
+                customerScoreChangeReason(previousPriority, customerPriority(customer)));
         writeTenantAuditLog(tenantId, actorUserId, "customer.updated",
                 "客户 " + customerId + " 更新为名称=" + name + "，联系人=" + contactName
                         + "，负责人=" + ownerUserId + "，优先级=" + priority);
@@ -2800,6 +2810,15 @@ public class SaasConsoleQueryService {
         score += (int) Math.min(Math.max(unfollowedDays, 0L), unfollowedWeight);
         score += (int) Math.min(openOpportunityAmountCent / 10000L, opportunityWeight);
         return Math.min(score, 100);
+    }
+
+    /**
+     * 基于当前服务端可见数据计算客户当前评分，评分历史记录不接收前端传入的分数。
+     */
+    private int currentCustomerScore(Customer customer) {
+        Map<String, Object> activity = customerActivitySummary(customer);
+        return customerScore(customer, safeLong(activity.get("unfollowedDays")),
+                customerOpenOpportunityAmountCent(customer));
     }
 
     /**
@@ -3962,6 +3981,64 @@ public class SaasConsoleQueryService {
         return note != null
                 && tenantId.equals(note.getTenantId())
                 && customerId.equals(note.getCustomerId());
+    }
+
+    /**
+     * 记录客户评分变化历史，只有服务端重新计算后分数发生变化才写入，避免无效编辑污染时间线。
+     */
+    private void recordCustomerScoreHistoryIfChanged(Long tenantId, Long actorUserId, Customer customer,
+                                                     int oldScore, String oldLevel, String changeReason) {
+        if (customerScoreHistoryMapper == null) {
+            return;
+        }
+        int newScore = currentCustomerScore(customer);
+        if (oldScore == newScore) {
+            return;
+        }
+        CustomerScoreHistory history = new CustomerScoreHistory(null, tenantId, customer.getId(),
+                oldScore, newScore, oldLevel, customerScoreLevel(newScore), changeReason, actorUserId);
+        customerScoreHistoryMapper.insert(history);
+    }
+
+    /**
+     * 生成客户评分变化原因，当前最小闭环先记录优先级调整，后续可扩展为权重、商机和跟进触发。
+     */
+    private String customerScoreChangeReason(String previousPriority, String currentPriority) {
+        if (previousPriority == null ? currentPriority != null : !previousPriority.equals(currentPriority)) {
+            return "客户优先级调整";
+        }
+        return "客户过程数据变化";
+    }
+
+    /**
+     * 记录客户评分变化事件，评分历史只从当前租户和当前客户编号范围读取。
+     */
+    private void addCustomerScoreTimelineEvents(List<Map<String, Object>> events, Long tenantId, Long customerId) {
+        if (customerScoreHistoryMapper == null) {
+            return;
+        }
+        List<CustomerScoreHistory> histories = customerScoreHistoryMapper.selectList(tenantScope(tenantId)
+                .customerScoreHistoryQuery(customerId)
+                .orderByDesc("changed_at"));
+        for (CustomerScoreHistory history : histories) {
+            if (!isCurrentCustomerScoreHistory(history, tenantId, customerId)) {
+                continue;
+            }
+            events.add(timelineEvent("customer_score_changed", "客户评分变化",
+                    "评分由" + history.getOldScore() + "（" + history.getOldLevel() + "）变为"
+                            + history.getNewScore() + "（" + history.getNewLevel() + "），原因="
+                            + history.getChangeReason() + "，操作人=用户" + history.getActorUserId(),
+                    history.getChangedAt(), history.getId(), "customer_score_history"));
+        }
+    }
+
+    /**
+     * 对客户评分历史查询结果做租户和客户防御校验，避免异常 Mapper 返回导致评分过程串入其他客户。
+     */
+    private boolean isCurrentCustomerScoreHistory(CustomerScoreHistory history, Long tenantId, Long customerId) {
+        return history != null
+                && tenantId.equals(history.getTenantId())
+                && customerId.equals(history.getCustomerId());
     }
 
     /**

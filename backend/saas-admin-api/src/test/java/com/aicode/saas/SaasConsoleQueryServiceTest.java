@@ -22,6 +22,7 @@ import com.aicode.saas.module.crm.mapper.AutomationRuleMapper;
 import com.aicode.saas.module.crm.mapper.AutomationExecutionLogMapper;
 import com.aicode.saas.module.crm.mapper.CustomerNoteMapper;
 import com.aicode.saas.module.crm.mapper.CustomerOwnerHistoryMapper;
+import com.aicode.saas.module.crm.mapper.CustomerScoreHistoryMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadAssignmentHistoryMapper;
 import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
@@ -36,6 +37,7 @@ import com.aicode.saas.module.crm.model.AutomationRule;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.CustomerNote;
 import com.aicode.saas.module.crm.model.CustomerOwnerHistory;
+import com.aicode.saas.module.crm.model.CustomerScoreHistory;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.Opportunity;
@@ -2203,6 +2205,113 @@ class SaasConsoleQueryServiceTest {
         assertEquals("opportunity_stage_history", stageEvent.get("sourceType"));
         assertEquals(1L, timeline.stream()
                 .filter(event -> "opportunity_stage_changed".equals(event.get("type")))
+                .count());
+    }
+
+    /**
+     * 验证编辑客户导致评分变化时会写入评分历史，旧分数和新分数都由服务端按当前租户数据计算。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRecordCustomerScoreHistoryWhenCustomerScoreChanges() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        CustomerScoreHistoryMapper scoreHistoryMapper = mock(CustomerScoreHistoryMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        Customer customer = new Customer(501L, 88L, "评分客户", 20L, null, "王经理");
+        customer.updatePriority("normal");
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(tenantMemberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(customer);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantMember(201L, 88L, 20L, "member"));
+        when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售", "sales@example.com", "[REDACTED]"));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), tenantMemberMapperProvider, missingProvider(), customerMapperProvider,
+                missingProvider(), userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "customerScoreHistoryMapper", scoreHistoryMapper);
+
+        service.updateTenantCustomer(88L, 10L, 501L, map(
+                "name", "评分客户",
+                "contactName", "王经理",
+                "priority", "vip",
+                "ownerUserId", 20L
+        ));
+
+        ArgumentCaptor<CustomerScoreHistory> historyCaptor = ArgumentCaptor.forClass(CustomerScoreHistory.class);
+        verify(scoreHistoryMapper).insert(historyCaptor.capture());
+        CustomerScoreHistory history = historyCaptor.getValue();
+        assertEquals(88L, history.getTenantId());
+        assertEquals(501L, history.getCustomerId());
+        assertEquals(20, history.getOldScore());
+        assertEquals(65, history.getNewScore());
+        assertEquals("普通维护", history.getOldLevel());
+        assertEquals("重点关注", history.getNewLevel());
+        assertEquals("客户优先级调整", history.getChangeReason());
+        assertEquals(10L, history.getActorUserId());
+    }
+
+    /**
+     * 验证客户时间线展示当前客户评分变化，并过滤其他客户或其他租户的评分历史。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldShowCustomerScoreHistoryInCustomerTimeline() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ContactMapper contactMapper = mock(ContactMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        CustomerOwnerHistoryMapper ownerHistoryMapper = mock(CustomerOwnerHistoryMapper.class);
+        CustomerNoteMapper noteMapper = mock(CustomerNoteMapper.class);
+        OpportunityStageHistoryMapper stageHistoryMapper = mock(OpportunityStageHistoryMapper.class);
+        CustomerScoreHistoryMapper scoreHistoryMapper = mock(CustomerScoreHistoryMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        Customer customer = new Customer(501L, 88L, "评分客户", 20L, null, "王经理");
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(customer);
+        when(contactMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(ownerHistoryMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(noteMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(stageHistoryMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(scoreHistoryMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new CustomerScoreHistory(301L, 88L, 501L, 20, 65, "普通维护", "重点关注",
+                        "客户优先级调整", 10L),
+                new CustomerScoreHistory(302L, 88L, 999L, 20, 65, "普通维护", "重点关注",
+                        "其他客户评分", 10L),
+                new CustomerScoreHistory(303L, 99L, 501L, 20, 65, "普通维护", "重点关注",
+                        "其他租户评分", 10L)
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "contactMapper", contactMapper);
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+        ReflectionTestUtils.setField(service, "customerOwnerHistoryMapper", ownerHistoryMapper);
+        ReflectionTestUtils.setField(service, "customerNoteMapper", noteMapper);
+        ReflectionTestUtils.setField(service, "opportunityStageHistoryMapper", stageHistoryMapper);
+        ReflectionTestUtils.setField(service, "customerScoreHistoryMapper", scoreHistoryMapper);
+
+        List<Map<String, Object>> timeline = service.tenantCustomerTimeline(88L, 501L, 20L, "member");
+
+        Map<String, Object> scoreEvent = timeline.stream()
+                .filter(event -> "customer_score_changed".equals(event.get("type")))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("客户时间线缺少评分变化事件"));
+        assertEquals("客户评分变化", scoreEvent.get("title"));
+        assertEquals("评分由20（普通维护）变为65（重点关注），原因=客户优先级调整，操作人=用户10",
+                scoreEvent.get("detail"));
+        assertEquals(301L, scoreEvent.get("sourceId"));
+        assertEquals("customer_score_history", scoreEvent.get("sourceType"));
+        assertEquals(1L, timeline.stream()
+                .filter(event -> "customer_score_changed".equals(event.get("type")))
                 .count());
     }
 

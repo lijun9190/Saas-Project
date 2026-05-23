@@ -327,6 +327,7 @@ export default {
         { label: '联系人', value: 'contact' },
         { label: '跟进', value: 'follow' },
         { label: '商机', value: 'opportunity' },
+        { label: '评分', value: 'score' },
         { label: '负责人', value: 'owner' },
         { label: '备注', value: 'note' }
       ],
@@ -746,6 +747,7 @@ export default {
         customer_follow: 'follow',
         opportunity: 'opportunity',
         opportunity_stage_changed: 'opportunity',
+        customer_score_changed: 'score',
         customer_owner_changed: 'owner',
         customer_note: 'note'
       }
@@ -760,6 +762,7 @@ export default {
         customer_follow: 'primary',
         opportunity: 'success',
         opportunity_stage_changed: 'success',
+        customer_score_changed: 'danger',
         customer_owner_changed: 'info',
         customer_note: 'warning'
       }

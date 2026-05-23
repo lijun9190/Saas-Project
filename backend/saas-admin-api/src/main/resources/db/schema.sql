@@ -145,6 +145,20 @@ CREATE TABLE crm_customer_note (
   INDEX idx_tenant_customer_created (tenant_id, customer_id, created_at)
 ) COMMENT='客户内部备注表';
 
+CREATE TABLE crm_customer_score_history (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '历史ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  customer_id BIGINT NOT NULL COMMENT '客户ID',
+  old_score INT NOT NULL COMMENT '变更前评分',
+  new_score INT NOT NULL COMMENT '变更后评分',
+  old_level VARCHAR(32) NOT NULL COMMENT '变更前等级',
+  new_level VARCHAR(32) NOT NULL COMMENT '变更后等级',
+  change_reason VARCHAR(255) NOT NULL COMMENT '变化原因',
+  actor_user_id BIGINT NOT NULL COMMENT '操作人用户ID',
+  changed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '变更时间',
+  INDEX idx_tenant_customer_changed (tenant_id, customer_id, changed_at)
+) COMMENT='客户评分变化历史表';
+
 CREATE TABLE crm_contact (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '联系人ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
