@@ -2540,6 +2540,8 @@ public class SaasConsoleQueryService {
                 "duplicatePhoneCount", phoneGroups.size(),
                 "duplicateEmailCount", emailGroups.size(),
                 "contactDuplicateCount", phoneGroups.size() + emailGroups.size(),
+                "conflictCount", duplicateGroups.size(),
+                "conflictGroups", duplicateGroups,
                 "skippedCount", skippedCount,
                 "errorCount", 0,
                 "duplicateGroups", duplicateGroups
@@ -2618,6 +2620,9 @@ public class SaasConsoleQueryService {
         groupsByName.put(name, row(
                 "duplicateKey", name,
                 "duplicateType", duplicateType,
+                "conflictType", duplicateType,
+                "conflictLevel", safeExistingCount > 0 ? "existing" : "batch",
+                "suggestedAction", safeExistingCount > 0 ? "manual_merge" : "skip_duplicate_import",
                 "count", count,
                 "existingCount", safeExistingCount,
                 "importedCount", safeImportedCount

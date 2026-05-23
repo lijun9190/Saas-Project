@@ -249,8 +249,20 @@
         <div class="import-summary__stats">
           <div><span>新增</span><strong>{{ importDialog.summary.createdCount }}</strong></div>
           <div><span>疑似重复</span><strong>{{ importDialog.summary.duplicateNameCount }}</strong></div>
+          <div><span>冲突</span><strong>{{ importDialog.summary.conflictCount }}</strong></div>
           <div><span>跳过</span><strong>{{ importDialog.summary.skippedCount }}</strong></div>
           <div><span>错误</span><strong>{{ importDialog.summary.errorCount }}</strong></div>
+        </div>
+        <div v-if="importDialog.summary.conflictGroups.length" class="import-conflicts">
+          <div class="import-summary__title">导入冲突处理</div>
+          <div
+            v-for="group in importDialog.summary.conflictGroups"
+            :key="`${group.conflictType}-${group.duplicateKey}`"
+            class="import-duplicate-item"
+          >
+            <span>{{ duplicateReasonLabel(group.conflictType) }}：{{ group.duplicateKey }}</span>
+            <small>{{ importConflictActionText(group) }}</small>
+          </div>
         </div>
         <div v-if="importDialog.summary.duplicateGroups.length" class="import-duplicates">
           <div
@@ -750,6 +762,8 @@ export default {
       return {
         createdCount: summary.createdCount || 0,
         duplicateNameCount: summary.duplicateNameCount || 0,
+        conflictCount: summary.conflictCount || 0,
+        conflictGroups: summary.conflictGroups || [],
         skippedCount: summary.skippedCount || 0,
         errorCount: summary.errorCount || 0,
         duplicateGroups: summary.duplicateGroups || []
@@ -797,6 +811,12 @@ export default {
         return '邮箱重复'
       }
       return '名称重复'
+    },
+    // 按后端建议动作展示冲突处理方向，前端只解释结果，不自行扩大合并范围。
+    importConflictActionText(group) {
+      const source = group.conflictLevel === 'existing' ? '与历史线索冲突' : '本批内部重复'
+      const action = group.suggestedAction === 'manual_merge' ? '建议导入后合并' : '建议跳过重复行'
+      return `${source}，历史 ${group.existingCount || 0} 条，本批 ${group.importedCount || 0} 条，${action}`
     },
     // 合并前二次确认，前端只提交线索编号，租户、负责人和审计均由后端控制。
     async submitMergeDuplicateLeads(group) {
@@ -1345,7 +1365,8 @@ export default {
   margin-top: 4px;
 }
 
-.import-duplicates {
+.import-duplicates,
+.import-conflicts {
   display: grid;
   gap: 8px;
   margin-top: 12px;
