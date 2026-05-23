@@ -3537,6 +3537,37 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证租户导入预览只使用 JWT 中的租户编号，并且不会提前写入线索或导入审计。
+     */
+    @Test
+    void shouldPreviewLeadImportWithinCurrentTenantWithoutWriting() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(leadMapper.selectList(any())).thenReturn(Arrays.asList(
+                new Lead(301L, 1L, "导入线索", "历史导入", 1L)
+        ));
+
+        mockMvc.perform(post("/api/tenant/crm/leads/import/preview")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"ownerUserId\":20,\"content\":\"name,source\\n导入线索,官网表单\\n\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.previewCount").value(1))
+                .andExpect(jsonPath("$.data.imported").value(false))
+                .andExpect(jsonPath("$.data.summary.createdCount").value(1))
+                .andExpect(jsonPath("$.data.summary.duplicateNameCount").value(1));
+
+        org.mockito.ArgumentCaptor<QueryWrapper> queryCaptor = org.mockito.ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(leadMapper).selectList(queryCaptor.capture());
+        Assertions.assertTrue(queryCaptor.getValue().getSqlSegment().contains("tenant_id"));
+        Assertions.assertFalse(queryCaptor.getValue().getParamNameValuePairs().containsValue(999L));
+        Assertions.assertFalse(queryCaptor.getValue().getParamNameValuePairs().containsValue(20L));
+        verify(leadMapper, never()).insert(any(Lead.class));
+        verify(auditLogMapper, never()).insert(any(AuditLog.class));
+    }
+
+    /**
      * 验证租户导入客户时只使用 JWT 中的租户编号和负责人，前端伪造 tenantId 或 ownerUserId 不能改变落库范围。
      */
     @Test

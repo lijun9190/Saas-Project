@@ -52,6 +52,7 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
   assert.strictEqual(typeof api.fetchTenantLeadQualitySummary, 'function')
   assert.strictEqual(typeof api.fetchTenantLeadDuplicates, 'function')
   assert.strictEqual(typeof api.mergeTenantLeads, 'function')
+  assert.strictEqual(typeof api.previewTenantLeadImport, 'function')
   assert.strictEqual(typeof api.importTenantLeads, 'function')
 
   api.fetchTenantLeadQualitySummary({ tenantId: 99 })
@@ -77,6 +78,7 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
   api.fetchTenantLeadOwnerLoads({ tenantId: 99 })
   api.fetchTenantLeadAssignmentHistory(301)
   api.convertTenantLead(301, { contactName: '张三', tenantId: 99 })
+  api.previewTenantLeadImport('name,source\n重复线索,官网表单')
   api.importTenantLeads('name,source\n重复线索,官网表单')
 
   assert.deepStrictEqual(calls, [
@@ -160,6 +162,13 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
     },
     {
       method: 'post',
+      url: '/api/tenant/crm/leads/import/preview',
+      data: {
+        content: 'name,source\n重复线索,官网表单'
+      }
+    },
+    {
+      method: 'post',
       url: '/api/tenant/crm/leads/import',
       data: {
         content: 'name,source\n重复线索,官网表单'
@@ -181,6 +190,7 @@ test('线索管理页面提供新增、分配和转客户真实操作闭环', ()
   assert(source.includes('overdue'))
   assert(source.includes('fetchTenantLeadQualitySummary'))
   assert(source.includes('fetchTenantLeadDuplicates'))
+  assert(source.includes('previewTenantLeadImport'))
   assert(source.includes('importTenantLeads'))
   assert(source.includes('qualitySummary'))
   assert(source.includes('duplicateDialog.visible'))
@@ -200,6 +210,13 @@ test('线索管理页面提供新增、分配和转客户真实操作闭环', ()
   assert(source.includes('importDialog.visible'))
   assert(source.includes('importDialog.summary'))
   assert(source.includes('submitImportLeads'))
+  assert(source.includes('previewImportLeads'))
+  assert(source.includes('confirmImportLeads'))
+  assert(source.includes('markImportPreviewDirty'))
+  assert(source.includes('预览导入'))
+  assert(source.includes('确认导入'))
+  assert(source.includes('previewed'))
+  assert(source.includes('@input="markImportPreviewDirty"'))
   assert(source.includes('CSV 表头支持 name,source,phone,email'))
   assert(source.includes('placeholder="name,source,phone,email'))
   assert(source.includes('createdCount'))

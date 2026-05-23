@@ -801,6 +801,27 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 预览当前租户线索 CSV 导入结果，只解析和读取冲突摘要，不执行容量占用、落库和导入审计。
+     */
+    public Map<String, Object> previewTenantLeadImport(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        String content = stringValue(body.get("content"), "导入 CSV 内容不能为空");
+        LeadMapper leadMapper = requireLeadMapper();
+        LeadImportParseResult parseResult = parseLeadImportCsv(tenantId, actorUserId, content);
+        List<Lead> leads = parseResult.getLeads();
+        if (leads.isEmpty()) {
+            throw new IllegalArgumentException("导入 CSV 至少需要一条线索数据");
+        }
+        List<Lead> existingLeads = leadMapper.selectList(tenantLeadQuery(tenantId, null));
+        Map<String, Object> summary = leadImportSummary(leads, existingLeads, parseResult.getSkippedCount());
+        return row(
+                "tenantId", tenantId,
+                "previewCount", leads.size(),
+                "imported", false,
+                "summary", summary
+        );
+    }
+
+    /**
      * 新增租户线索，真实 Mapper 可用时写入 crm_lead，租户与负责人都来自服务端登录态。
      */
     public Map<String, Object> createTenantLead(Long tenantId, Long actorUserId, Map<String, Object> body) {
