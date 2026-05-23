@@ -266,7 +266,10 @@ export function updateTenantCrmSettings(data) {
     staleCustomerDays: data.staleCustomerDays,
     monthlySalesGoalCent: data.monthlySalesGoalCent,
     dueSoonTaskHours: data.dueSoonTaskHours,
-    opportunityCloseReminderDays: data.opportunityCloseReminderDays
+    opportunityCloseReminderDays: data.opportunityCloseReminderDays,
+    customerPriorityScoreWeight: data.customerPriorityScoreWeight,
+    customerUnfollowedScoreWeight: data.customerUnfollowedScoreWeight,
+    customerOpportunityScoreWeight: data.customerOpportunityScoreWeight
   })
 }
 

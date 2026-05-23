@@ -422,6 +422,18 @@ class DatabaseSchemaTest {
                         Pattern.CASE_INSENSITIVE)
                 .matcher(settingDefinition)
                 .find());
+        assertTrue(Pattern.compile("customer_priority_score_weight\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+65\\s+COMMENT\\s+'客户评分优先级权重'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(settingDefinition)
+                .find());
+        assertTrue(Pattern.compile("customer_unfollowed_score_weight\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+20\\s+COMMENT\\s+'客户评分未跟进权重'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(settingDefinition)
+                .find());
+        assertTrue(Pattern.compile("customer_opportunity_score_weight\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+35\\s+COMMENT\\s+'客户评分商机金额权重'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(settingDefinition)
+                .find());
         assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_setting\\s+\\(tenant_id\\)",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(settingDefinition)

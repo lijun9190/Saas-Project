@@ -103,6 +103,9 @@ CREATE TABLE crm_tenant_setting (
   monthly_sales_goal_cent BIGINT NOT NULL DEFAULT 0 COMMENT '月度销售目标金额分',
   due_soon_task_hours INT NOT NULL DEFAULT 24 COMMENT '任务临近截止提醒小时数',
   opportunity_close_reminder_days INT NOT NULL DEFAULT 7 COMMENT '预计成交临近提醒天数',
+  customer_priority_score_weight INT NOT NULL DEFAULT 65 COMMENT '客户评分优先级权重',
+  customer_unfollowed_score_weight INT NOT NULL DEFAULT 20 COMMENT '客户评分未跟进权重',
+  customer_opportunity_score_weight INT NOT NULL DEFAULT 35 COMMENT '客户评分商机金额权重',
   updated_by BIGINT NULL COMMENT '最后更新人用户ID',
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   UNIQUE KEY uk_tenant_setting (tenant_id)
