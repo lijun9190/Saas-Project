@@ -340,6 +340,14 @@
           <el-table :data="followTasks" size="small" :empty-text="followTaskEmptyText">
             <el-table-column prop="title" label="任务" min-width="160" />
             <el-table-column prop="ownerName" label="负责人" width="110" />
+            <el-table-column prop="priorityScore" label="优先级" width="150">
+              <template slot-scope="scope">
+                <el-tag :type="followTaskPriorityTagType(scope.row)" size="mini">
+                  {{ followTaskPriorityText(scope.row) }}
+                </el-tag>
+                <span class="priority-reason">{{ followTaskPriorityReasons(scope.row) }}</span>
+              </template>
+            </el-table-column>
             <el-table-column label="来源" width="110">
               <template slot-scope="scope">
                 <el-tag :type="followTaskSourceTagType(scope.row)" size="mini">
@@ -1453,6 +1461,22 @@ export default {
       }
       return task.overdue ? 'danger' : 'success'
     },
+    followTaskPriorityText(task) {
+      return task.priorityName || '普通'
+    },
+    followTaskPriorityTagType(task) {
+      const types = {
+        urgent: 'danger',
+        high: 'warning',
+        medium: 'success',
+        normal: 'info'
+      }
+      return types[task.priorityLevel] || 'info'
+    },
+    followTaskPriorityReasons(task) {
+      const reasons = task.priorityReasons || []
+      return reasons.length ? reasons.join('、') : '按截止时间'
+    },
     nextDayFollowTime(value) {
       const base = value ? new Date(value) : new Date()
       const safeBase = Number.isNaN(base.getTime()) ? new Date() : base
@@ -1696,6 +1720,14 @@ export default {
   margin-top: 6px;
   color: #111827;
   font-size: 20px;
+}
+
+.priority-reason {
+  display: block;
+  margin-top: 4px;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.3;
 }
 
 .boss-metrics,

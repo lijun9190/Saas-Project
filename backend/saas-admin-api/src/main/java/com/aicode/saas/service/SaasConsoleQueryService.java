@@ -2069,6 +2069,7 @@ public class SaasConsoleQueryService {
         for (FollowTask task : tasks) {
             rows.add(followTaskRow(task));
         }
+        rows.sort(this::compareFollowTaskPriority);
         return rows;
     }
 
@@ -3430,6 +3431,8 @@ public class SaasConsoleQueryService {
         boolean overdue = "pending".equals(task.getStatus())
                 && task.getDueAt() != null
                 && task.getDueAt().isBefore(LocalDate.now().atStartOfDay());
+        List<String> priorityReasons = followTaskPriorityReasons(task, overdue);
+        int priorityScore = followTaskPriorityScore(task, overdue, priorityReasons);
         return row(
                 "id", task.getId(),
                 "tenantId", task.getTenantId(),
@@ -3443,8 +3446,117 @@ public class SaasConsoleQueryService {
                 "dueAt", task.getDueAt(),
                 "status", task.getStatus(),
                 "completedAt", task.getCompletedAt(),
-                "overdue", overdue
+                "overdue", overdue,
+                "priorityScore", priorityScore,
+                "priorityLevel", followTaskPriorityLevel(priorityScore),
+                "priorityName", followTaskPriorityName(priorityScore),
+                "priorityReasons", priorityReasons
         );
+    }
+
+    /**
+     * 按服务端计算的任务优先级排序，分数越高越靠前，同级任务再按截止时间由近到远排列。
+     */
+    private int compareFollowTaskPriority(Map<String, Object> left, Map<String, Object> right) {
+        int leftScore = intValue(left.get("priorityScore"), "任务优先级分数无效");
+        int rightScore = intValue(right.get("priorityScore"), "任务优先级分数无效");
+        if (leftScore != rightScore) {
+            return Integer.compare(rightScore, leftScore);
+        }
+        LocalDateTime leftDueAt = (LocalDateTime) left.get("dueAt");
+        LocalDateTime rightDueAt = (LocalDateTime) right.get("dueAt");
+        if (leftDueAt == null && rightDueAt == null) {
+            return 0;
+        }
+        if (leftDueAt == null) {
+            return 1;
+        }
+        if (rightDueAt == null) {
+            return -1;
+        }
+        return leftDueAt.compareTo(rightDueAt);
+    }
+
+    /**
+     * 生成任务优先级原因，先使用已有任务字段识别逾期、高评分、重点客户和近期截止，不额外扩大数据读取范围。
+     */
+    private List<String> followTaskPriorityReasons(FollowTask task, boolean overdue) {
+        List<String> reasons = new ArrayList<>();
+        if (!"pending".equals(task.getStatus())) {
+            return reasons;
+        }
+        if (overdue) {
+            reasons.add("任务已逾期");
+        }
+        String text = ((task.getTitle() == null ? "" : task.getTitle()) + " "
+                + (task.getContent() == null ? "" : task.getContent())).trim();
+        if (text.contains("重点客户") || text.contains("高优先级") || text.contains("客户评分")) {
+            reasons.add("高评分或重点客户");
+        }
+        if ("opportunity".equals(task.getSourceType())) {
+            reasons.add("商机跟进");
+        }
+        if (task.getDueAt() != null
+                && !task.getDueAt().isBefore(LocalDate.now().atStartOfDay())
+                && task.getDueAt().isBefore(LocalDate.now().plusDays(1).atStartOfDay())) {
+            reasons.add("今日截止");
+        }
+        return reasons;
+    }
+
+    /**
+     * 计算任务优先级分数，逾期最高，其次是高评分/重点客户、商机跟进和今日截止。
+     */
+    private int followTaskPriorityScore(FollowTask task, boolean overdue, List<String> priorityReasons) {
+        if (!"pending".equals(task.getStatus())) {
+            return 0;
+        }
+        int score = 10;
+        if (overdue) {
+            score = Math.max(score, 100);
+        }
+        if (priorityReasons.contains("高评分或重点客户")) {
+            score = Math.max(score, 80);
+        }
+        if (priorityReasons.contains("商机跟进")) {
+            score = Math.max(score, 60);
+        }
+        if (priorityReasons.contains("今日截止")) {
+            score = Math.max(score, 50);
+        }
+        return score;
+    }
+
+    /**
+     * 将优先级分数转换为稳定枚举，前端只负责展示，不重新判断业务规则。
+     */
+    private String followTaskPriorityLevel(int score) {
+        if (score >= 100) {
+            return "urgent";
+        }
+        if (score >= 70) {
+            return "high";
+        }
+        if (score >= 40) {
+            return "medium";
+        }
+        return "normal";
+    }
+
+    /**
+     * 将任务优先级转换为中文展示名，避免各页面重复维护文案。
+     */
+    private String followTaskPriorityName(int score) {
+        if (score >= 100) {
+            return "最高";
+        }
+        if (score >= 70) {
+            return "高";
+        }
+        if (score >= 40) {
+            return "中";
+        }
+        return "普通";
     }
 
     /**
