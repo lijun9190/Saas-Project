@@ -26,6 +26,7 @@ import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadAssignmentHistoryMapper;
 import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
+import com.aicode.saas.module.crm.mapper.MemberSalesTargetMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityStageHistoryMapper;
 import com.aicode.saas.module.crm.mapper.TenantCrmSettingMapper;
@@ -39,6 +40,7 @@ import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadAssignmentHistory;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
+import com.aicode.saas.module.crm.model.MemberSalesTarget;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.OpportunityStageHistory;
 import com.aicode.saas.module.crm.model.TenantCrmSetting;
@@ -64,6 +66,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -125,6 +128,8 @@ public class SaasConsoleQueryService {
     private CustomerNoteMapper customerNoteMapper;
     @Autowired(required = false)
     private TenantCrmSettingMapper tenantCrmSettingMapper;
+    @Autowired(required = false)
+    private MemberSalesTargetMapper memberSalesTargetMapper;
     @Autowired(required = false)
     private LoginLogMapper loginLogMapper;
     @Autowired(required = false)
@@ -895,6 +900,66 @@ public class SaasConsoleQueryService {
         writeTenantAuditLog(tenantId, actorUserId, "crm_setting.updated",
                 "更新CRM设置，长期未跟进阈值=" + staleCustomerDays + "天，月销售目标=" + monthlySalesGoalCent);
         return tenantCrmSettingRow(setting);
+    }
+
+    /**
+     * 查询当前租户成员月度销售目标，主管读取团队 active 成员，普通成员只读取本人目标。
+     */
+    public List<Map<String, Object>> tenantMemberSalesTargets(Long tenantId, Long currentUserId,
+                                                              String roleCode, String targetMonth) {
+        String normalizedMonth = normalizeTargetMonth(targetMonth);
+        Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, null);
+        Map<Long, TenantMember> activeMembers = activeTenantMembersByUserId(tenantId, ownerScope);
+        Map<Long, MemberSalesTarget> targets = memberSalesTargetsByOwner(tenantId, normalizedMonth, ownerScope);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Long ownerUserId : activeMembers.keySet()) {
+            MemberSalesTarget target = targets.get(ownerUserId);
+            rows.add(memberSalesTargetRow(target == null
+                    ? new MemberSalesTarget(null, tenantId, ownerUserId, normalizedMonth, 0L, null)
+                    : target));
+        }
+        return rows;
+    }
+
+    /**
+     * 保存当前租户成员月度销售目标，目标成员必须是当前租户 active 成员且普通成员只能保存本人。
+     */
+    public List<Map<String, Object>> saveTenantMemberSalesTargets(Long tenantId, Long actorUserId,
+                                                                  String roleCode, String targetMonth,
+                                                                  List<Map<String, Object>> targetRows) {
+        MemberSalesTargetMapper mapper = requireMemberSalesTargetMapper();
+        String normalizedMonth = normalizeTargetMonth(targetMonth);
+        if (targetRows == null || targetRows.isEmpty()) {
+            throw new IllegalArgumentException("成员销售目标不能为空");
+        }
+        Map<Long, TenantMember> activeMembers = activeTenantMembersByUserId(tenantId, null);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Map<String, Object> targetRow : targetRows) {
+            Long ownerUserId = optionalLongValue(targetRow == null ? null : targetRow.get("ownerUserId"), null);
+            if (ownerUserId == null) {
+                throw new IllegalArgumentException("目标成员不能为空");
+            }
+            if (!canReadAllCrm(roleCode) && !ownerUserId.equals(actorUserId)) {
+                throw new IllegalArgumentException("普通成员只能配置自己的销售目标");
+            }
+            if (!activeMembers.containsKey(ownerUserId)) {
+                throw new IllegalArgumentException("目标成员必须是当前企业可用成员");
+            }
+            Long targetAmountCent = normalizeMemberSalesTargetAmountCent(
+                    targetRow == null ? null : targetRow.get("targetAmountCent"));
+            MemberSalesTarget target = mapper.selectOne(memberSalesTargetQuery(tenantId, ownerUserId, normalizedMonth));
+            if (target == null) {
+                target = new MemberSalesTarget(null, tenantId, ownerUserId, normalizedMonth, targetAmountCent, actorUserId);
+                mapper.insert(target);
+            } else {
+                target.updateTarget(targetAmountCent, actorUserId);
+                mapper.updateById(target);
+            }
+            writeTenantAuditLog(tenantId, actorUserId, "member_sales_target.updated",
+                    "更新成员销售目标，成员=" + ownerUserId + "，月份=" + normalizedMonth + "，目标=" + targetAmountCent);
+            rows.add(memberSalesTargetRow(target));
+        }
+        return rows;
     }
 
     /**
@@ -2086,6 +2151,7 @@ public class SaasConsoleQueryService {
         List<Map<String, Object>> salesTrend = workbenchSalesTrendRows(tenantId, ownerScope);
         List<Map<String, Object>> stageRows = opportunityStageRows(opportunities);
         List<Map<String, Object>> followRows = workbenchFollowRows(tenantId, currentUserId, roleCode, opportunities);
+        List<Map<String, Object>> memberGoalBreakdown = workbenchMemberGoalBreakdown(tenantId, opportunities, ownerScope);
         Map<String, Object> data = row(
                 "planCode", plan.getCode(),
                 "planName", plan.getName(),
@@ -2097,7 +2163,8 @@ public class SaasConsoleQueryService {
                 "staleCustomers", staleCustomers,
                 "salesTrend", salesTrend,
                 "salesGoal", workbenchSalesGoalSummary(tenantId, opportunities, ownerScope),
-                "memberGoalBreakdown", workbenchMemberGoalBreakdown(tenantId, opportunities, ownerScope),
+                "memberGoalBreakdown", memberGoalBreakdown,
+                "targetWarningSummary", workbenchTargetWarningSummary(memberGoalBreakdown),
                 "priorityCustomerSummary", workbenchPriorityCustomerSummary(tenantId, ownerScope),
                 "crmRiskSummary", workbenchCrmRiskSummary(tenantId, ownerScope, opportunities,
                         staleCustomers, staleCustomerThresholdDays),
@@ -2152,6 +2219,7 @@ public class SaasConsoleQueryService {
         fillBossDashboardCustomerCounts(ownerRows, customers, tenantId, ownerScope);
         fillBossDashboardFollowCounts(ownerRows, tasks, tenantId, ownerScope);
         fillBossDashboardOpportunityAmounts(ownerRows, opportunities, tenantId, ownerScope);
+        fillBossDashboardTargetStats(ownerRows, opportunities, tenantId, ownerScope);
         return new ArrayList<>(ownerRows.values());
     }
 
@@ -2911,22 +2979,67 @@ public class SaasConsoleQueryService {
         List<Long> ownerUserIds = activeGoalOwnerUserIds(tenantId, ownerScope);
         long perOwnerGoal = ownerUserIds.isEmpty() || monthlyGoalAmountCent == null || monthlyGoalAmountCent <= 0
                 ? 0L : monthlyGoalAmountCent / ownerUserIds.size();
+        Map<Long, MemberSalesTarget> personalTargets = memberSalesTargetsByOwner(
+                tenantId, YearMonth.now().toString(), ownerScope);
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Long ownerUserId : ownerUserIds) {
+            MemberSalesTarget personalTarget = personalTargets.get(ownerUserId);
+            boolean personalTargetConfigured = personalTarget != null;
+            long ownerGoal = personalTargetConfigured ? safeTargetAmountCent(personalTarget) : perOwnerGoal;
             long wonAmountCent = sumMonthWonOpportunityAmount(opportunities, tenantId, ownerUserId);
-            int attainmentRate = perOwnerGoal <= 0 ? 0 : percent(wonAmountCent, perOwnerGoal);
-            long gapAmountCent = perOwnerGoal <= 0 ? 0L : Math.max(perOwnerGoal - wonAmountCent, 0L);
+            int attainmentRate = ownerGoal <= 0 ? 0 : percent(wonAmountCent, ownerGoal);
+            long gapAmountCent = ownerGoal <= 0 ? 0L : Math.max(ownerGoal - wonAmountCent, 0L);
             rows.add(row(
                     "ownerUserId", ownerUserId,
                     "ownerName", actorName(ownerUserId),
-                    "monthlyGoalAmountCent", perOwnerGoal,
+                    "monthlyGoalAmountCent", ownerGoal,
+                    "personalTargetConfigured", personalTargetConfigured,
                     "monthWonAmountCent", wonAmountCent,
                     "attainmentRate", attainmentRate,
                     "gapAmountCent", gapAmountCent,
-                    "goalStatus", salesGoalStatus(perOwnerGoal, attainmentRate)
+                    "goalStatus", salesGoalStatus(ownerGoal, attainmentRate)
             ));
         }
         return rows;
+    }
+
+    /**
+     * 汇总成员目标预警，帮助主管快速识别低完成率和仍沿用平均拆解的成员。
+     */
+    private Map<String, Object> workbenchTargetWarningSummary(List<Map<String, Object>> memberGoalRows) {
+        int memberCount = 0;
+        int achievedCount = 0;
+        int nearCount = 0;
+        int behindCount = 0;
+        int unconfiguredCount = 0;
+        for (Map<String, Object> row : memberGoalRows) {
+            if (row == null) {
+                continue;
+            }
+            memberCount++;
+            String status = String.valueOf(row.get("goalStatus"));
+            boolean unconfigured = !Boolean.TRUE.equals(row.get("personalTargetConfigured"))
+                    || "notConfigured".equals(status);
+            if ("achieved".equals(status)) {
+                achievedCount++;
+            } else if ("near".equals(status)) {
+                nearCount++;
+            } else if ("behind".equals(status)) {
+                behindCount++;
+            }
+            if (unconfigured) {
+                unconfiguredCount++;
+            }
+        }
+        String warningLevel = behindCount > 0 || unconfiguredCount > 0 ? "high" : (nearCount > 0 ? "medium" : "low");
+        return row(
+                "memberCount", memberCount,
+                "achievedCount", achievedCount,
+                "nearCount", nearCount,
+                "behindCount", behindCount,
+                "unconfiguredCount", unconfiguredCount,
+                "warningLevel", warningLevel
+        );
     }
 
     /**
@@ -3152,6 +3265,88 @@ public class SaasConsoleQueryService {
                 "updatedBy", setting.getUpdatedBy(),
                 "updatedAt", setting.getUpdatedAt()
         );
+    }
+
+    /**
+     * 查询指定月份的成员目标，按成员编号索引用于工作台统计和目标维护列表复用。
+     */
+    private Map<Long, MemberSalesTarget> memberSalesTargetsByOwner(Long tenantId, String targetMonth, Long ownerScope) {
+        Map<Long, MemberSalesTarget> targets = new HashMap<>();
+        MemberSalesTargetMapper mapper = memberSalesTargetMapper;
+        if (mapper == null) {
+            return targets;
+        }
+        QueryWrapper<MemberSalesTarget> query = new QueryWrapper<MemberSalesTarget>()
+                .eq("tenant_id", tenantId)
+                .eq("target_month", targetMonth);
+        if (ownerScope != null) {
+            query.eq("owner_user_id", ownerScope);
+        }
+        List<MemberSalesTarget> rows = mapper.selectList(query);
+        if (rows == null) {
+            return targets;
+        }
+        for (MemberSalesTarget target : rows) {
+            if (target != null && tenantId.equals(target.getTenantId()) && targetMonth.equals(target.getTargetMonth())) {
+                targets.put(target.getOwnerUserId(), target);
+            }
+        }
+        return targets;
+    }
+
+    /**
+     * 将成员目标转换为接口字段，避免前端接触内部唯一键和 SQL 细节。
+     */
+    private Map<String, Object> memberSalesTargetRow(MemberSalesTarget target) {
+        return row(
+                "tenantId", target.getTenantId(),
+                "ownerUserId", target.getOwnerUserId(),
+                "targetMonth", target.getTargetMonth(),
+                "targetAmountCent", target.getTargetAmountCent(),
+                "updatedBy", target.getUpdatedBy(),
+                "updatedAt", target.getUpdatedAt()
+        );
+    }
+
+    /**
+     * 读取成员目标金额，历史空值按 0 处理，避免旧数据影响工作台加载。
+     */
+    private long safeTargetAmountCent(MemberSalesTarget target) {
+        return target == null || target.getTargetAmountCent() == null ? 0L : target.getTargetAmountCent();
+    }
+
+    /**
+     * 构造成员目标唯一查询条件，保存接口必须以租户、成员和月份定位单条目标。
+     */
+    private QueryWrapper<MemberSalesTarget> memberSalesTargetQuery(Long tenantId, Long ownerUserId, String targetMonth) {
+        return new QueryWrapper<MemberSalesTarget>()
+                .eq("tenant_id", tenantId)
+                .eq("owner_user_id", ownerUserId)
+                .eq("target_month", targetMonth);
+    }
+
+    /**
+     * 查询当前租户 active 成员，ownerScope 非空时只保留指定成员以复用普通成员视图。
+     */
+    private Map<Long, TenantMember> activeTenantMembersByUserId(Long tenantId, Long ownerScope) {
+        TenantMemberMapper mapper = requireTenantMemberMapper();
+        List<TenantMember> members = mapper.selectList(tenantScope(tenantId).tenantMemberQuery()
+                .eq("status", "active")
+                .orderByAsc("user_id"));
+        Map<Long, TenantMember> rows = new LinkedHashMap<>();
+        if (members == null) {
+            return rows;
+        }
+        for (TenantMember member : members) {
+            if (member == null || !tenantId.equals(member.getTenantId()) || !"active".equals(member.getStatus())) {
+                continue;
+            }
+            if (ownerScope != null && !ownerScope.equals(member.getUserId())) {
+                continue;
+            }
+            rows.put(member.getUserId(), member);
+        }
+        return rows;
     }
 
     /**
@@ -4237,6 +4432,16 @@ public class SaasConsoleQueryService {
             throw new IllegalStateException("CRM设置组件不可用");
         }
         return tenantCrmSettingMapper;
+    }
+
+    /**
+     * 获取成员销售目标 Mapper，个人目标必须真实落库后才能进入工作台达成率统计。
+     */
+    private MemberSalesTargetMapper requireMemberSalesTargetMapper() {
+        if (memberSalesTargetMapper == null) {
+            throw new IllegalStateException("成员销售目标组件不可用");
+        }
+        return memberSalesTargetMapper;
     }
 
     /**
@@ -8473,6 +8678,11 @@ public class SaasConsoleQueryService {
                     "sevenDayCustomerCount", 0,
                     "opportunityAmountCent", 0L,
                     "wonAmountCent", 0L,
+                    "monthlyGoalAmountCent", 0L,
+                    "personalTargetConfigured", false,
+                    "targetAttainmentRate", 0,
+                    "targetGapAmountCent", 0L,
+                    "targetStatus", "notConfigured",
                     "overdueTaskCount", 0
             ));
         }
@@ -8588,6 +8798,35 @@ public class SaasConsoleQueryService {
             if ("won".equals(opportunity.getStatus())) {
                 row.put("wonAmountCent", (Long) row.get("wonAmountCent") + safeAmountCent(opportunity));
             }
+        }
+    }
+
+    /**
+     * 为老板看板成员排行补充个人目标完成度，未配置个人目标时继续使用租户月目标平均拆解兜底。
+     */
+    private void fillBossDashboardTargetStats(Map<Long, Map<String, Object>> ownerRows,
+                                              List<Opportunity> opportunities, Long tenantId, Long ownerScope) {
+        if (ownerRows.isEmpty()) {
+            return;
+        }
+        Long monthlyGoalAmountCent = monthlySalesGoalCent(tenantId);
+        long fallbackGoal = monthlyGoalAmountCent == null || monthlyGoalAmountCent <= 0
+                ? 0L : monthlyGoalAmountCent / ownerRows.size();
+        Map<Long, MemberSalesTarget> personalTargets = memberSalesTargetsByOwner(
+                tenantId, YearMonth.now().toString(), ownerScope);
+        for (Map.Entry<Long, Map<String, Object>> entry : ownerRows.entrySet()) {
+            Long ownerUserId = entry.getKey();
+            Map<String, Object> row = entry.getValue();
+            MemberSalesTarget personalTarget = personalTargets.get(ownerUserId);
+            boolean personalTargetConfigured = personalTarget != null;
+            long ownerGoal = personalTargetConfigured ? safeTargetAmountCent(personalTarget) : fallbackGoal;
+            long monthWonAmountCent = sumMonthWonOpportunityAmount(opportunities, tenantId, ownerUserId);
+            int attainmentRate = ownerGoal <= 0 ? 0 : percent(monthWonAmountCent, ownerGoal);
+            row.put("monthlyGoalAmountCent", ownerGoal);
+            row.put("personalTargetConfigured", personalTargetConfigured);
+            row.put("targetAttainmentRate", attainmentRate);
+            row.put("targetGapAmountCent", ownerGoal <= 0 ? 0L : Math.max(ownerGoal - monthWonAmountCent, 0L));
+            row.put("targetStatus", salesGoalStatus(ownerGoal, attainmentRate));
         }
     }
 
@@ -8866,6 +9105,32 @@ public class SaasConsoleQueryService {
             throw new IllegalArgumentException("月度销售目标不能小于 0");
         }
         return amount;
+    }
+
+    /**
+     * 规范化成员销售目标金额，0 表示该成员当月暂不启用个人目标。
+     */
+    private Long normalizeMemberSalesTargetAmountCent(Object value) {
+        Long amount = optionalLongValue(value, 0L);
+        if (amount < 0) {
+            throw new IllegalArgumentException("成员销售目标不能小于 0");
+        }
+        return amount;
+    }
+
+    /**
+     * 规范化目标月份，空值默认当前月，显式值必须使用 yyyy-MM 以便唯一键稳定。
+     */
+    private String normalizeTargetMonth(Object value) {
+        String month = optionalString(value);
+        if (month == null) {
+            return YearMonth.now().toString();
+        }
+        try {
+            return YearMonth.parse(month).toString();
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException("目标月份格式必须是 yyyy-MM");
+        }
     }
 
     /**

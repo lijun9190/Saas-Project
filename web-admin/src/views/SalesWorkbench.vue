@@ -112,7 +112,7 @@
         <el-card shadow="never" class="workbench-card">
           <div slot="header" class="card-head">
             <strong>目标达成</strong>
-            <span>按本月赢单金额和月度销售目标计算。</span>
+            <span>按本月赢单金额和月度销售目标计算，预警基于当前可见成员。</span>
           </div>
           <div class="goal-grid">
             <div>
@@ -132,21 +132,60 @@
               <strong>{{ formatMoney((summary.salesGoal || {}).gapAmountCent) }}</strong>
               <em>{{ goalStatusText((summary.salesGoal || {}).goalStatus) }}</em>
             </div>
+            <div>
+              <span>低于目标成员</span>
+              <strong>{{ (summary.targetWarningSummary || {}).behindCount || 0 }}</strong>
+              <em>{{ targetWarningLevelText((summary.targetWarningSummary || {}).warningLevel) }}</em>
+            </div>
+            <div>
+              <span>未配置个人目标</span>
+              <strong>{{ (summary.targetWarningSummary || {}).unconfiguredCount || 0 }}</strong>
+              <em>{{ (summary.targetWarningSummary || {}).memberCount || 0 }} 人可见</em>
+            </div>
           </div>
         </el-card>
 
         <el-card shadow="never" class="workbench-card">
           <div slot="header" class="card-head">
             <strong>成员目标拆解</strong>
-            <span>按当前可见成员平均拆解月度目标。</span>
+            <span>目标维护后按个人目标统计，未配置成员继续使用平均拆解。</span>
+            <div class="setting-inline target-maintenance">
+              <el-date-picker
+                v-model="memberTargetForm.targetMonth"
+                type="month"
+                size="mini"
+                value-format="yyyy-MM"
+                placeholder="目标月份"
+              />
+              <el-button
+                size="mini"
+                type="primary"
+                :loading="memberTargetSaving"
+                @click="saveMemberSalesTargets"
+              >目标维护</el-button>
+            </div>
           </div>
           <el-table :data="summary.memberGoalBreakdown || []" size="small" empty-text="暂无成员目标">
             <el-table-column prop="ownerName" label="成员" min-width="100" />
-            <el-table-column label="目标" min-width="110">
-              <template slot-scope="{ row }">{{ formatMoney(row.monthlyGoalAmountCent) }}</template>
+            <el-table-column label="目标" min-width="150">
+              <template slot-scope="{ row }">
+                <el-input-number
+                  v-model="memberTargetForm.amounts[row.ownerUserId]"
+                  size="mini"
+                  :min="0"
+                  :step="1000"
+                  controls-position="right"
+                  class="target-input"
+                />
+                <el-tag v-if="row.personalTargetConfigured" size="mini" type="success">个人</el-tag>
+                <el-tag v-else size="mini">平均</el-tag>
+              </template>
             </el-table-column>
             <el-table-column label="赢单" min-width="110">
               <template slot-scope="{ row }">{{ formatMoney(row.monthWonAmountCent) }}</template>
+            </el-table-column>
+            <el-table-column label="达成率" width="90">
+              <template slot-scope="{ row }">{{ formatRate(row.attainmentRate) }}</template>
             </el-table-column>
             <el-table-column label="缺口" min-width="110">
               <template slot-scope="{ row }">{{ formatMoney(row.gapAmountCent) }}</template>
@@ -703,6 +742,7 @@ import {
   fetchTenantBossDashboardSummary,
   fetchTenantCustomers,
   fetchTenantFollowTasks,
+  fetchTenantMemberSalesTargets,
   fetchTenantMembers,
   fetchTenantOpportunities,
   fetchTenantPriorityCustomers,
@@ -711,6 +751,7 @@ import {
   postponeTenantFollowTask,
   reopenTenantFollowTask,
   updateTenantCrmSettings,
+  updateTenantMemberSalesTargets,
   updateTenantOpportunity,
   updateTenantOpportunityStage
 } from '../api/tenant'
@@ -738,6 +779,11 @@ export default {
       crmSettingsForm: {
         staleCustomerDays: 30,
         monthlySalesGoalYuan: 0
+      },
+      memberTargetSaving: false,
+      memberTargetForm: {
+        targetMonth: '',
+        amounts: {}
       },
       staleCustomerTaskCreating: false,
       priorityCustomerTaskCreating: false,
@@ -857,6 +903,7 @@ export default {
         const summaryResponse = await fetchTenantSalesWorkbench()
         this.summary = summaryResponse.data.data || {}
         this.syncCrmSettingsForm(this.summary)
+        this.syncMemberTargetForm(this.summary.memberGoalBreakdown || [])
         if (this.summary.professionalAnalytics) {
           await this.loadBossDashboard()
         } else {
@@ -876,6 +923,37 @@ export default {
         this.showPlanLimitError(error, '销售工作台加载失败')
       } finally {
         this.loading = false
+      }
+    },
+    // 用工作台成员拆解结果初始化目标维护表单，目标月份默认当前月。
+    syncMemberTargetForm(rows) {
+      const amounts = {}
+      ;(rows || []).forEach(row => {
+        amounts[row.ownerUserId] = Number(row.monthlyGoalAmountCent || 0) / 100
+      })
+      this.memberTargetForm = {
+        targetMonth: this.memberTargetForm.targetMonth || this.currentTargetMonth(),
+        amounts
+      }
+    },
+    // 保存成员月度销售目标，前端只提交成员和金额，租户边界由后端登录态控制。
+    async saveMemberSalesTargets() {
+      const rows = this.summary.memberGoalBreakdown || []
+      this.memberTargetSaving = true
+      try {
+        await updateTenantMemberSalesTargets({
+          targetMonth: this.memberTargetForm.targetMonth || this.currentTargetMonth(),
+          targets: rows.map(row => ({
+            ownerUserId: row.ownerUserId,
+            targetAmountCent: Math.round(Number(this.memberTargetForm.amounts[row.ownerUserId] || 0) * 100)
+          }))
+        })
+        this.$message.success('成员销售目标已保存')
+        await this.loadWorkbench()
+      } catch (error) {
+        this.showPlanLimitError(error, '成员销售目标保存失败')
+      } finally {
+        this.memberTargetSaving = false
       }
     },
     // 用工作台返回值同步规则表单，避免额外请求阻塞首屏展示。
@@ -913,6 +991,18 @@ export default {
         staleCustomerDays: settings.staleCustomerDays || 30,
         monthlySalesGoalYuan: Number(settings.monthlySalesGoalCent || 0) / 100
       }
+    },
+    // 独立读取成员目标，供后续设置页或月份切换复用。
+    async loadMemberSalesTargets() {
+      const response = await fetchTenantMemberSalesTargets({
+        targetMonth: this.memberTargetForm.targetMonth || this.currentTargetMonth()
+      })
+      const targets = response.data.data || []
+      const amounts = Object.assign({}, this.memberTargetForm.amounts)
+      targets.forEach(target => {
+        amounts[target.ownerUserId] = Number(target.targetAmountCent || 0) / 100
+      })
+      this.memberTargetForm.amounts = amounts
     },
     // 仅专业版加载老板看板敏感统计，基础版和免费版只展示升级引导，不主动请求明细接口。
     async loadBossDashboard() {
@@ -1381,6 +1471,11 @@ export default {
       const pad = value => String(value).padStart(2, '0')
       return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
     },
+    currentTargetMonth() {
+      const value = new Date()
+      const month = String(value.getMonth() + 1).padStart(2, '0')
+      return `${value.getFullYear()}-${month}`
+    },
     formatMoney(amountCent) {
       const amount = Number(amountCent || 0) / 100
       return `${amount.toLocaleString('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} 元`
@@ -1417,6 +1512,14 @@ export default {
         notConfigured: '未配置目标'
       }
       return labels[value] || '未配置目标'
+    },
+    targetWarningLevelText(value) {
+      const labels = {
+        high: '需重点关注',
+        medium: '接近目标',
+        low: '目标健康'
+      }
+      return labels[value] || '目标健康'
     },
     // 展示套餐限制或普通业务错误，高级报表触达时提示升级到专业版。
     showPlanLimitError(error, fallback) {
@@ -1668,6 +1771,15 @@ export default {
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+
+.target-maintenance {
+  margin-top: 4px;
+}
+
+.target-input {
+  width: 120px;
+  margin-right: 6px;
 }
 
 .full-field {

@@ -421,6 +421,35 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证成员月度销售目标独立成表，目标必须绑定租户、成员和目标月份。
+     */
+    @Test
+    void shouldPersistMemberSalesTargetTable() throws IOException {
+        String targetDefinition = tableDefinition("crm_member_sales_target", "成员销售目标表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(targetDefinition)
+                .find());
+        assertTrue(Pattern.compile("owner_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'目标成员用户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(targetDefinition)
+                .find());
+        assertTrue(Pattern.compile("target_month\\s+CHAR\\(7\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'目标月份yyyy-MM'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(targetDefinition)
+                .find());
+        assertTrue(Pattern.compile("target_amount_cent\\s+BIGINT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'目标成交金额分'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(targetDefinition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_owner_month\\s+\\(tenant_id,\\s*owner_user_id,\\s*target_month\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(targetDefinition)
+                .find());
+    }
+
+    /**
      * 验证自动化执行日志独立成表，自动生成跟进任务等规则必须可追踪执行结果。
      */
     @Test

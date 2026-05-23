@@ -635,6 +635,30 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询当前租户成员月度销售目标，目标范围由登录态角色决定，前端不能传入租户编号。
+     */
+    @GetMapping("/crm/member-sales-targets")
+    public ApiResponse<List<Map<String, Object>>> memberSalesTargets(Authentication authentication,
+                                                                    @RequestParam(required = false) String targetMonth) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(queryService.tenantMemberSalesTargets(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), targetMonth));
+    }
+
+    /**
+     * 保存当前租户成员月度销售目标，服务层会校验目标成员归属和普通成员只能维护本人。
+     */
+    @PatchMapping("/crm/member-sales-targets")
+    public ApiResponse<List<Map<String, Object>>> saveMemberSalesTargets(Authentication authentication,
+                                                                        @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        String targetMonth = body == null || body.get("targetMonth") == null ? null : String.valueOf(body.get("targetMonth"));
+        List<Map<String, Object>> targets = body == null ? null : (List<Map<String, Object>>) body.get("targets");
+        return ApiResponse.success(queryService.saveTenantMemberSalesTargets(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), targetMonth, targets));
+    }
+
+    /**
      * 为当前租户长期未跟进客户生成跟进任务，客户范围和负责人归属由服务端登录态收敛。
      */
     @PostMapping("/crm/sales-workbench/stale-customers/follow-tasks")

@@ -106,6 +106,18 @@ CREATE TABLE crm_tenant_setting (
   UNIQUE KEY uk_tenant_setting (tenant_id)
 ) COMMENT='租户CRM设置表';
 
+CREATE TABLE crm_member_sales_target (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '目标ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  owner_user_id BIGINT NOT NULL COMMENT '目标成员用户ID',
+  target_month CHAR(7) NOT NULL COMMENT '目标月份yyyy-MM',
+  target_amount_cent BIGINT NOT NULL DEFAULT 0 COMMENT '目标成交金额分',
+  updated_by BIGINT NULL COMMENT '最后更新人用户ID',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_tenant_owner_month (tenant_id, owner_user_id, target_month),
+  INDEX idx_tenant_month (tenant_id, target_month)
+) COMMENT='成员销售目标表';
+
 CREATE TABLE crm_customer_owner_history (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '历史ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',

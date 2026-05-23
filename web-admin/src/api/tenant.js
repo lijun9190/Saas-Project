@@ -268,6 +268,23 @@ export function updateTenantCrmSettings(data) {
   })
 }
 
+// 查询当前租户成员月度销售目标，租户范围由后端登录态决定。
+export function fetchTenantMemberSalesTargets(params = {}) {
+  return request.get('/api/tenant/crm/member-sales-targets', {
+    params: {
+      targetMonth: params.targetMonth
+    }
+  })
+}
+
+// 批量保存当前租户成员月度销售目标，前端不提交租户编号。
+export function updateTenantMemberSalesTargets(data) {
+  return request.patch('/api/tenant/crm/member-sales-targets', {
+    targetMonth: data.targetMonth,
+    targets: data.targets
+  })
+}
+
 // 为长期未跟进客户生成客户来源跟进任务，租户和可见客户范围由后端登录态决定。
 export function createStaleCustomerFollowTasks() {
   return request.post('/api/tenant/crm/sales-workbench/stale-customers/follow-tasks', {})

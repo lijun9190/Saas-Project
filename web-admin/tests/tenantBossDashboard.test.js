@@ -102,6 +102,46 @@ test('销售工作台 API 支持读取和保存 CRM 规则设置', () => {
   ])
 })
 
+test('销售工作台 API 支持读取和保存成员销售目标', () => {
+  const calls = []
+  const api = loadTenantApi({
+    get(url, options) {
+      calls.push({ method: 'get', url, options })
+      return Promise.resolve({ data: { data: [] } })
+    },
+    post() {},
+    patch(url, data) {
+      calls.push({ method: 'patch', url, data })
+      return Promise.resolve({ data: { data: [] } })
+    },
+    delete() {}
+  })
+
+  assert.strictEqual(typeof api.fetchTenantMemberSalesTargets, 'function')
+  assert.strictEqual(typeof api.updateTenantMemberSalesTargets, 'function')
+  api.fetchTenantMemberSalesTargets({ targetMonth: '2026-05' })
+  api.updateTenantMemberSalesTargets({
+    targetMonth: '2026-05',
+    targets: [{ ownerUserId: 11, targetAmountCent: 900000 }]
+  })
+
+  assert.deepStrictEqual(calls, [
+    {
+      method: 'get',
+      url: '/api/tenant/crm/member-sales-targets',
+      options: { params: { targetMonth: '2026-05' } }
+    },
+    {
+      method: 'patch',
+      url: '/api/tenant/crm/member-sales-targets',
+      data: {
+        targetMonth: '2026-05',
+        targets: [{ ownerUserId: 11, targetAmountCent: 900000 }]
+      }
+    }
+  ])
+})
+
 test('销售工作台展示老板看板并为非专业版保留升级引导', () => {
   const source = readProjectFile('src/views/SalesWorkbench.vue')
 
@@ -169,10 +209,12 @@ test('销售工作台展示销售目标达成和 CRM 风险摘要', () => {
 
   assert(source.includes('目标达成'))
   assert(source.includes('summary.salesGoal'))
+  assert(source.includes('summary.targetWarningSummary'))
   assert(source.includes('monthlyGoalAmountCent'))
   assert(source.includes('attainmentRate'))
   assert(source.includes('gapAmountCent'))
   assert(source.includes('goalStatusText'))
+  assert(source.includes('targetWarningLevelText'))
   assert(source.includes('CRM 风险摘要'))
   assert(source.includes('summary.crmRiskSummary'))
   assert(source.includes('noContactCustomerCount'))
@@ -206,6 +248,11 @@ test('销售工作台提供重点客户视图和自动化执行记录入口', ()
   assert(source.includes('automationExecutionLogs'))
   assert(source.includes('成员目标拆解'))
   assert(source.includes('memberGoalBreakdown'))
+  assert(source.includes('目标维护'))
+  assert(source.includes('memberTargetForm'))
+  assert(source.includes('saveMemberSalesTargets'))
+  assert(source.includes('updateTenantMemberSalesTargets'))
+  assert(source.includes('personalTargetConfigured'))
   assert(apiSource.includes('fetchTenantPriorityCustomers'))
   assert(apiSource.includes('/api/tenant/crm/priority-customers'))
   assert(apiSource.includes('createPriorityCustomerFollowTasks'))

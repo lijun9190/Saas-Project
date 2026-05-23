@@ -28,6 +28,7 @@ import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityStageHistoryMapper;
+import com.aicode.saas.module.crm.mapper.MemberSalesTargetMapper;
 import com.aicode.saas.module.crm.mapper.TenantCrmSettingMapper;
 import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.AutomationExecutionLog;
@@ -39,6 +40,7 @@ import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.OpportunityStageHistory;
+import com.aicode.saas.module.crm.model.MemberSalesTarget;
 import com.aicode.saas.module.crm.model.TenantCrmSetting;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
@@ -63,6 +65,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -5927,6 +5930,7 @@ class SaasConsoleQueryServiceTest {
         LeadMapper leadMapper = mock(LeadMapper.class);
         FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
         OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        MemberSalesTargetMapper targetMapper = mock(MemberSalesTargetMapper.class);
         ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
         ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
         ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
@@ -6032,6 +6036,7 @@ class SaasConsoleQueryServiceTest {
         CustomerMapper customerMapper = mock(CustomerMapper.class);
         FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
         OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        MemberSalesTargetMapper targetMapper = mock(MemberSalesTargetMapper.class);
         ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
         ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
         ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = mock(ObjectProvider.class);
@@ -6082,11 +6087,16 @@ class SaasConsoleQueryServiceTest {
         Opportunity memberOpen = new Opportunity(903L, 88L, 502L, "成员商机", 21L,
                 300000, "proposal", LocalDate.now().plusDays(5), null);
         when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(ownerOpen, ownerWon, memberOpen));
+        when(targetMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new MemberSalesTarget(301L, 88L, 20L, YearMonth.now().toString(), 400000L, 10L),
+                new MemberSalesTarget(302L, 88L, 21L, YearMonth.now().toString(), 600000L, 10L)
+        ));
         SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
                 missingProvider(), tenantMemberMapperProvider, subscriptionMapperProvider, customerMapperProvider,
                 leadMapperProvider, userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
         ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
         ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+        ReflectionTestUtils.setField(service, "memberSalesTargetMapper", targetMapper);
 
         List<Map<String, Object>> ranking = service.tenantBossDashboardMemberRanking(88L, 10L, "owner");
 
@@ -6102,6 +6112,10 @@ class SaasConsoleQueryServiceTest {
         assertEquals(1, ownerRow.get("sevenDayCustomerCount"));
         assertEquals(300000L, ownerRow.get("opportunityAmountCent"));
         assertEquals(200000L, ownerRow.get("wonAmountCent"));
+        assertEquals(400000L, ownerRow.get("monthlyGoalAmountCent"));
+        assertEquals(50, ownerRow.get("targetAttainmentRate"));
+        assertEquals(200000L, ownerRow.get("targetGapAmountCent"));
+        assertEquals("behind", ownerRow.get("targetStatus"));
         assertEquals(1, ownerRow.get("overdueTaskCount"));
         Map<String, Object> memberRow = ranking.get(1);
         assertEquals(21L, memberRow.get("ownerUserId"));
@@ -6113,6 +6127,9 @@ class SaasConsoleQueryServiceTest {
         assertEquals(1, memberRow.get("sevenDayCustomerCount"));
         assertEquals(300000L, memberRow.get("opportunityAmountCent"));
         assertEquals(0L, memberRow.get("wonAmountCent"));
+        assertEquals(600000L, memberRow.get("monthlyGoalAmountCent"));
+        assertEquals(0, memberRow.get("targetAttainmentRate"));
+        assertEquals(600000L, memberRow.get("targetGapAmountCent"));
         assertEquals(0, memberRow.get("overdueTaskCount"));
     }
 
@@ -6928,6 +6945,67 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证销售工作台优先使用成员个人目标，未配置成员继续使用租户月目标平均拆解兜底。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldPreferPersonalMemberSalesTargetInWorkbenchBreakdown() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        TenantCrmSettingMapper settingMapper = mock(TenantCrmSettingMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        MemberSalesTargetMapper targetMapper = mock(MemberSalesTargetMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(tenantMemberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(601L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(settingMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantCrmSetting(701L, 88L, 30, 1000000L, 10L));
+        when(tenantMemberMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new TenantMember(201L, 88L, 10L, "owner"),
+                new TenantMember(202L, 88L, 11L, "member")
+        ));
+        when(userAccountMapper.selectById(10L)).thenReturn(new UserAccount(10L, "主管", "owner@example.com", "[REDACTED]"));
+        when(userAccountMapper.selectById(11L)).thenReturn(new UserAccount(11L, "销售", "sales@example.com", "[REDACTED]"));
+        when(targetMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new MemberSalesTarget(301L, 88L, 10L, YearMonth.now().toString(), 800000L, 10L)
+        ));
+        Opportunity won = new Opportunity(901L, 88L, 501L, "本月赢单", 10L,
+                400000, "won", LocalDate.now(), null);
+        won.changeStage("won", "won");
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(won));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), tenantMemberMapperProvider, subscriptionMapperProvider, missingProvider(),
+                missingProvider(), userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+        ReflectionTestUtils.setField(service, "tenantCrmSettingMapper", settingMapper);
+        ReflectionTestUtils.setField(service, "memberSalesTargetMapper", targetMapper);
+
+        Map<String, Object> result = service.tenantSalesWorkbench(88L, 10L, "owner");
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) result.get("memberGoalBreakdown");
+        Map<String, Object> warningSummary = (Map<String, Object>) result.get("targetWarningSummary");
+
+        assertEquals(800000L, rows.get(0).get("monthlyGoalAmountCent"));
+        assertEquals(true, rows.get(0).get("personalTargetConfigured"));
+        assertEquals(400000L, rows.get(0).get("gapAmountCent"));
+        assertEquals(50, rows.get(0).get("attainmentRate"));
+        assertEquals(500000L, rows.get(1).get("monthlyGoalAmountCent"));
+        assertEquals(false, rows.get(1).get("personalTargetConfigured"));
+        assertEquals(2, warningSummary.get("memberCount"));
+        assertEquals(2, warningSummary.get("behindCount"));
+        assertEquals(1, warningSummary.get("unconfiguredCount"));
+        assertEquals("high", warningSummary.get("warningLevel"));
+    }
+
+    /**
      * 验证销售工作台返回 CRM 风险摘要，试用企业可以快速判断需要优先处理的销售问题。
      */
     @Test
@@ -6972,6 +7050,78 @@ class SaasConsoleQueryServiceTest {
         assertEquals(1, riskSummary.get("highScoreCustomerCount"));
         assertEquals(100, riskSummary.get("averageCustomerScore"));
         assertEquals("high", riskSummary.get("riskLevel"));
+    }
+
+    /**
+     * 验证主管只能为当前租户 active 成员保存月度成交目标，租户编号由服务端登录态写入。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSaveMemberSalesTargetForCurrentTenantActiveMember() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        MemberSalesTargetMapper targetMapper = mock(MemberSalesTargetMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(tenantMemberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(tenantMemberMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new TenantMember(201L, 88L, 10L, "owner"),
+                new TenantMember(202L, 88L, 11L, "member")
+        ));
+        when(targetMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), tenantMemberMapperProvider, missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "memberSalesTargetMapper", targetMapper);
+
+        List<Map<String, Object>> rows = service.saveTenantMemberSalesTargets(88L, 10L, "owner", "2026-05",
+                Arrays.asList(map("ownerUserId", 11L, "targetAmountCent", 900000L)));
+
+        assertEquals(1, rows.size());
+        assertEquals(88L, rows.get(0).get("tenantId"));
+        assertEquals(11L, rows.get(0).get("ownerUserId"));
+        assertEquals("2026-05", rows.get(0).get("targetMonth"));
+        assertEquals(900000L, rows.get(0).get("targetAmountCent"));
+        ArgumentCaptor<MemberSalesTarget> targetCaptor = ArgumentCaptor.forClass(MemberSalesTarget.class);
+        verify(targetMapper).insert(targetCaptor.capture());
+        assertEquals(88L, targetCaptor.getValue().getTenantId());
+        assertEquals(11L, targetCaptor.getValue().getOwnerUserId());
+        assertEquals("2026-05", targetCaptor.getValue().getTargetMonth());
+        assertEquals(900000L, targetCaptor.getValue().getTargetAmountCent());
+        assertEquals(10L, targetCaptor.getValue().getUpdatedBy());
+        ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditCaptor.capture());
+        assertEquals("member_sales_target.updated", auditCaptor.getValue().getAction());
+    }
+
+    /**
+     * 验证普通成员不能为他人配置目标，避免绕过前端入口扩大团队管理权限。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectMemberSavingOtherMemberSalesTarget() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        MemberSalesTargetMapper targetMapper = mock(MemberSalesTargetMapper.class);
+        ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = mock(ObjectProvider.class);
+        when(tenantMemberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(tenantMemberMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new TenantMember(201L, 88L, 10L, "member"),
+                new TenantMember(202L, 88L, 11L, "member")
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), tenantMemberMapperProvider, missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "memberSalesTargetMapper", targetMapper);
+
+        IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
+                () -> service.saveTenantMemberSalesTargets(88L, 10L, "member", "2026-05",
+                        Arrays.asList(map("ownerUserId", 11L, "targetAmountCent", 900000L))));
+
+        assertEquals("普通成员只能配置自己的销售目标", thrown.getMessage());
+        verify(targetMapper, never()).insert(any(MemberSalesTarget.class));
     }
 
     @SuppressWarnings("unchecked")
