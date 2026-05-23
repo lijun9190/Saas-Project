@@ -8,6 +8,7 @@ import TenantLeads from '../views/TenantLeads.vue'
 import TenantCustomers from '../views/TenantCustomers.vue'
 import SalesWorkbench from '../views/SalesWorkbench.vue'
 import TenantPriorityCustomers from '../views/TenantPriorityCustomers.vue'
+import TenantOpportunities from '../views/TenantOpportunities.vue'
 import TenantReports from '../views/TenantReports.vue'
 import BillingCenter from '../views/BillingCenter.vue'
 import TenantBillingOrderPayment from '../views/TenantBillingOrderPayment.vue'
@@ -33,6 +34,7 @@ const router = new Router({
     { path: '/tenant/members', component: TenantMembers, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/sales-workbench', component: SalesWorkbench, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/priority-customers', component: TenantPriorityCustomers, meta: { requiresAuth: true, space: 'tenant' } },
+    { path: '/tenant/crm/opportunities', component: TenantOpportunities, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/reports', component: TenantReports, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/leads', component: TenantLeads, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/customers', component: TenantCustomers, meta: { requiresAuth: true, space: 'tenant' } },

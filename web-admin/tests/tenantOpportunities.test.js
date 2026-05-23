@@ -89,8 +89,10 @@ test('租户商机 API 封装支持高级筛选和编辑接口', () => {
   ])
 })
 
-test('销售工作台接入商机高级筛选栏和编辑弹窗', () => {
-  const source = readProjectFile('src/views/SalesWorkbench.vue')
+test('商机管理独立页接入高级筛选栏和编辑弹窗', () => {
+  const source = readProjectFile('src/views/TenantOpportunities.vue')
+  const routerSource = readProjectFile('src/router/index.js')
+  const appSource = readProjectFile('src/App.vue')
 
   assert(source.includes('opportunityFilters'))
   assert(source.includes('applyOpportunityFilters'))
@@ -100,4 +102,18 @@ test('销售工作台接入商机高级筛选栏和编辑弹窗', () => {
   assert(source.includes('编辑商机'))
   assert(source.includes('minAmountYuan'))
   assert(source.includes('expectedCloseRange'))
+  assert(source.includes('openOpportunityDialogFromRoute'))
+  assert(routerSource.includes('/tenant/crm/opportunities'))
+  assert(appSource.includes('商机管理'))
+})
+
+test('销售工作台不再直接承载完整商机管理页', () => {
+  const source = readProjectFile('src/views/SalesWorkbench.vue')
+
+  assert(source.includes('openOpportunitiesPage'))
+  assert(source.includes("path: '/tenant/crm/opportunities'"))
+  assert(!source.includes('<strong>商机列表</strong>'))
+  assert(!source.includes('opportunityFilters'))
+  assert(!source.includes('openEditOpportunityDialog'))
+  assert(!source.includes('updateTenantOpportunity'))
 })
