@@ -7124,6 +7124,39 @@ class SaasConsoleQueryServiceTest {
         verify(targetMapper, never()).insert(any(MemberSalesTarget.class));
     }
 
+    /**
+     * 验证跟进任务会返回服务端优先级并按优先级排序，帮助销售先处理逾期和高价值客户任务。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldReturnFollowTasksWithPriorityAndSortedByPriority() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        FollowTask normalTask = new FollowTask(801L, 88L, 10L, "manual", null,
+                "整理客户资料", "普通任务", LocalDateTime.now().plusDays(2));
+        FollowTask highScoreTask = new FollowTask(802L, 88L, 10L, "customer", 901L,
+                "跟进重点客户", "客户评分 92，重点客户", LocalDateTime.now().plusDays(1));
+        FollowTask overdueTask = new FollowTask(803L, 88L, 10L, "manual", null,
+                "补跟进逾期客户", "逾期任务", LocalDateTime.now().minusDays(1));
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(normalTask, highScoreTask, overdueTask));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+
+        List<Map<String, Object>> rows = service.tenantFollowTasks(88L, 10L, "member", "pending", null);
+
+        assertEquals(803L, rows.get(0).get("id"));
+        assertEquals("urgent", rows.get(0).get("priorityLevel"));
+        assertEquals("最高", rows.get(0).get("priorityName"));
+        assertTrue(((List<String>) rows.get(0).get("priorityReasons")).contains("任务已逾期"));
+        assertEquals(802L, rows.get(1).get("id"));
+        assertEquals("high", rows.get(1).get("priorityLevel"));
+        assertTrue(((List<String>) rows.get(1).get("priorityReasons")).contains("高评分或重点客户"));
+        assertEquals(801L, rows.get(2).get("id"));
+        assertEquals("normal", rows.get(2).get("priorityLevel"));
+    }
+
     @SuppressWarnings("unchecked")
     private <T> ObjectProvider<T> missingProvider() {
         ObjectProvider<T> provider = mock(ObjectProvider.class);
