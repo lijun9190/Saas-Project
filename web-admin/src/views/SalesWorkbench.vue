@@ -494,6 +494,27 @@
                 :max="60"
                 controls-position="right"
               />
+              <el-input-number
+                v-model="crmSettingsForm.customerPriorityScoreWeight"
+                size="mini"
+                :min="0"
+                :max="100"
+                controls-position="right"
+              />
+              <el-input-number
+                v-model="crmSettingsForm.customerUnfollowedScoreWeight"
+                size="mini"
+                :min="0"
+                :max="100"
+                controls-position="right"
+              />
+              <el-input-number
+                v-model="crmSettingsForm.customerOpportunityScoreWeight"
+                size="mini"
+                :min="0"
+                :max="100"
+                controls-position="right"
+              />
               <el-button
                 size="mini"
                 :loading="crmSettingsSaving"
@@ -802,7 +823,10 @@ export default {
         staleCustomerDays: 30,
         monthlySalesGoalYuan: 0,
         dueSoonTaskHours: 24,
-        opportunityCloseReminderDays: 7
+        opportunityCloseReminderDays: 7,
+        customerPriorityScoreWeight: 65,
+        customerUnfollowedScoreWeight: 20,
+        customerOpportunityScoreWeight: 35
       },
       memberTargetSaving: false,
       memberTargetForm: {
@@ -987,7 +1011,10 @@ export default {
         staleCustomerDays: summary.staleCustomerThresholdDays || 30,
         monthlySalesGoalYuan: Number(salesGoal.monthlyGoalAmountCent || 0) / 100,
         dueSoonTaskHours: summary.dueSoonTaskHours || 24,
-        opportunityCloseReminderDays: summary.opportunityCloseReminderDays || 7
+        opportunityCloseReminderDays: summary.opportunityCloseReminderDays || 7,
+        customerPriorityScoreWeight: summary.customerPriorityScoreWeight || 65,
+        customerUnfollowedScoreWeight: summary.customerUnfollowedScoreWeight || 20,
+        customerOpportunityScoreWeight: summary.customerOpportunityScoreWeight || 35
       }
     },
     // 保存 CRM 提醒阈值和月度销售目标，租户范围由后端登录态决定。
@@ -998,13 +1025,19 @@ export default {
           staleCustomerDays: this.crmSettingsForm.staleCustomerDays,
           monthlySalesGoalCent: Math.round(Number(this.crmSettingsForm.monthlySalesGoalYuan || 0) * 100),
           dueSoonTaskHours: this.crmSettingsForm.dueSoonTaskHours,
-          opportunityCloseReminderDays: this.crmSettingsForm.opportunityCloseReminderDays
+          opportunityCloseReminderDays: this.crmSettingsForm.opportunityCloseReminderDays,
+          customerPriorityScoreWeight: this.crmSettingsForm.customerPriorityScoreWeight,
+          customerUnfollowedScoreWeight: this.crmSettingsForm.customerUnfollowedScoreWeight,
+          customerOpportunityScoreWeight: this.crmSettingsForm.customerOpportunityScoreWeight
         })
         const settings = response.data.data || {}
         this.crmSettingsForm.staleCustomerDays = settings.staleCustomerDays || 30
         this.crmSettingsForm.monthlySalesGoalYuan = Number(settings.monthlySalesGoalCent || 0) / 100
         this.crmSettingsForm.dueSoonTaskHours = settings.dueSoonTaskHours || 24
         this.crmSettingsForm.opportunityCloseReminderDays = settings.opportunityCloseReminderDays || 7
+        this.crmSettingsForm.customerPriorityScoreWeight = settings.customerPriorityScoreWeight || 65
+        this.crmSettingsForm.customerUnfollowedScoreWeight = settings.customerUnfollowedScoreWeight || 20
+        this.crmSettingsForm.customerOpportunityScoreWeight = settings.customerOpportunityScoreWeight || 35
         this.$message.success('CRM 规则已保存')
         await this.loadWorkbench()
       } catch (error) {
@@ -1021,7 +1054,10 @@ export default {
         staleCustomerDays: settings.staleCustomerDays || 30,
         monthlySalesGoalYuan: Number(settings.monthlySalesGoalCent || 0) / 100,
         dueSoonTaskHours: settings.dueSoonTaskHours || 24,
-        opportunityCloseReminderDays: settings.opportunityCloseReminderDays || 7
+        opportunityCloseReminderDays: settings.opportunityCloseReminderDays || 7,
+        customerPriorityScoreWeight: settings.customerPriorityScoreWeight || 65,
+        customerUnfollowedScoreWeight: settings.customerUnfollowedScoreWeight || 20,
+        customerOpportunityScoreWeight: settings.customerOpportunityScoreWeight || 35
       }
     },
     // 独立读取成员目标，供后续设置页或月份切换复用。

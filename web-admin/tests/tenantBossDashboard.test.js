@@ -94,7 +94,10 @@ test('销售工作台 API 支持读取和保存 CRM 规则设置', () => {
     staleCustomerDays: 45,
     monthlySalesGoalCent: 1000000,
     dueSoonTaskHours: 36,
-    opportunityCloseReminderDays: 10
+    opportunityCloseReminderDays: 10,
+    customerPriorityScoreWeight: 60,
+    customerUnfollowedScoreWeight: 25,
+    customerOpportunityScoreWeight: 15
   })
 
   assert.deepStrictEqual(calls, [
@@ -106,7 +109,10 @@ test('销售工作台 API 支持读取和保存 CRM 规则设置', () => {
         staleCustomerDays: 45,
         monthlySalesGoalCent: 1000000,
         dueSoonTaskHours: 36,
-        opportunityCloseReminderDays: 10
+        opportunityCloseReminderDays: 10,
+        customerPriorityScoreWeight: 60,
+        customerUnfollowedScoreWeight: 25,
+        customerOpportunityScoreWeight: 15
       }
     }
   ])
@@ -189,6 +195,9 @@ test('销售工作台展示长期未跟进客户提醒入口', () => {
   assert(source.includes('crmSettingsForm.staleCustomerDays'))
   assert(source.includes('crmSettingsForm.dueSoonTaskHours'))
   assert(source.includes('crmSettingsForm.opportunityCloseReminderDays'))
+  assert(source.includes('crmSettingsForm.customerPriorityScoreWeight'))
+  assert(source.includes('crmSettingsForm.customerUnfollowedScoreWeight'))
+  assert(source.includes('crmSettingsForm.customerOpportunityScoreWeight'))
 })
 
 test('销售工作台展示最近七天销售趋势摘要', () => {

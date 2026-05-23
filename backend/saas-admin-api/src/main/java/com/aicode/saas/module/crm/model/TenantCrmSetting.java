@@ -17,6 +17,9 @@ public class TenantCrmSetting {
     private Long monthlySalesGoalCent;
     private Integer dueSoonTaskHours;
     private Integer opportunityCloseReminderDays;
+    private Integer customerPriorityScoreWeight;
+    private Integer customerUnfollowedScoreWeight;
+    private Integer customerOpportunityScoreWeight;
     private Long updatedBy;
     private LocalDateTime updatedAt;
 
@@ -31,7 +34,7 @@ public class TenantCrmSetting {
      */
     public TenantCrmSetting(Long id, Long tenantId, Integer staleCustomerDays,
                             Long monthlySalesGoalCent, Long updatedBy) {
-        this(id, tenantId, staleCustomerDays, monthlySalesGoalCent, 24, 7, updatedBy);
+        this(id, tenantId, staleCustomerDays, monthlySalesGoalCent, 24, 7, 65, 20, 35, updatedBy);
     }
 
     /**
@@ -40,12 +43,27 @@ public class TenantCrmSetting {
     public TenantCrmSetting(Long id, Long tenantId, Integer staleCustomerDays,
                             Long monthlySalesGoalCent, Integer dueSoonTaskHours,
                             Integer opportunityCloseReminderDays, Long updatedBy) {
+        this(id, tenantId, staleCustomerDays, monthlySalesGoalCent, dueSoonTaskHours,
+                opportunityCloseReminderDays, 65, 20, 35, updatedBy);
+    }
+
+    /**
+     * 创建租户 CRM 设置，提醒规则和客户评分权重都由服务层完成范围校验后写入。
+     */
+    public TenantCrmSetting(Long id, Long tenantId, Integer staleCustomerDays,
+                            Long monthlySalesGoalCent, Integer dueSoonTaskHours,
+                            Integer opportunityCloseReminderDays, Integer customerPriorityScoreWeight,
+                            Integer customerUnfollowedScoreWeight, Integer customerOpportunityScoreWeight,
+                            Long updatedBy) {
         this.id = id;
         this.tenantId = tenantId;
         this.staleCustomerDays = staleCustomerDays;
         this.monthlySalesGoalCent = monthlySalesGoalCent;
         this.dueSoonTaskHours = dueSoonTaskHours;
         this.opportunityCloseReminderDays = opportunityCloseReminderDays;
+        this.customerPriorityScoreWeight = customerPriorityScoreWeight;
+        this.customerUnfollowedScoreWeight = customerUnfollowedScoreWeight;
+        this.customerOpportunityScoreWeight = customerOpportunityScoreWeight;
         this.updatedBy = updatedBy;
         this.updatedAt = LocalDateTime.now();
     }
@@ -55,7 +73,8 @@ public class TenantCrmSetting {
      */
     public void updateSettings(Integer staleCustomerDays, Long monthlySalesGoalCent, Long updatedBy) {
         updateSettings(staleCustomerDays, monthlySalesGoalCent, this.dueSoonTaskHours,
-                this.opportunityCloseReminderDays, updatedBy);
+                this.opportunityCloseReminderDays, this.customerPriorityScoreWeight,
+                this.customerUnfollowedScoreWeight, this.customerOpportunityScoreWeight, updatedBy);
     }
 
     /**
@@ -64,10 +83,25 @@ public class TenantCrmSetting {
     public void updateSettings(Integer staleCustomerDays, Long monthlySalesGoalCent,
                                Integer dueSoonTaskHours, Integer opportunityCloseReminderDays,
                                Long updatedBy) {
+        updateSettings(staleCustomerDays, monthlySalesGoalCent, dueSoonTaskHours,
+                opportunityCloseReminderDays, this.customerPriorityScoreWeight,
+                this.customerUnfollowedScoreWeight, this.customerOpportunityScoreWeight, updatedBy);
+    }
+
+    /**
+     * 更新提醒规则、目标配置和客户评分权重，所有参数都已经由服务层校验。
+     */
+    public void updateSettings(Integer staleCustomerDays, Long monthlySalesGoalCent,
+                               Integer dueSoonTaskHours, Integer opportunityCloseReminderDays,
+                               Integer customerPriorityScoreWeight, Integer customerUnfollowedScoreWeight,
+                               Integer customerOpportunityScoreWeight, Long updatedBy) {
         this.staleCustomerDays = staleCustomerDays;
         this.monthlySalesGoalCent = monthlySalesGoalCent;
         this.dueSoonTaskHours = dueSoonTaskHours;
         this.opportunityCloseReminderDays = opportunityCloseReminderDays;
+        this.customerPriorityScoreWeight = customerPriorityScoreWeight;
+        this.customerUnfollowedScoreWeight = customerUnfollowedScoreWeight;
+        this.customerOpportunityScoreWeight = customerOpportunityScoreWeight;
         this.updatedBy = updatedBy;
         this.updatedAt = LocalDateTime.now();
     }
@@ -78,6 +112,9 @@ public class TenantCrmSetting {
     public Long getMonthlySalesGoalCent() { return monthlySalesGoalCent; }
     public Integer getDueSoonTaskHours() { return dueSoonTaskHours; }
     public Integer getOpportunityCloseReminderDays() { return opportunityCloseReminderDays; }
+    public Integer getCustomerPriorityScoreWeight() { return customerPriorityScoreWeight; }
+    public Integer getCustomerUnfollowedScoreWeight() { return customerUnfollowedScoreWeight; }
+    public Integer getCustomerOpportunityScoreWeight() { return customerOpportunityScoreWeight; }
     public Long getUpdatedBy() { return updatedBy; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }
 }

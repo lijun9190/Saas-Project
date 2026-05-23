@@ -90,6 +90,9 @@ public class SaasConsoleQueryService {
     private static final int DEFAULT_STALE_CUSTOMER_DAYS = 30;
     private static final int DEFAULT_DUE_SOON_TASK_HOURS = 24;
     private static final int DEFAULT_OPPORTUNITY_CLOSE_REMINDER_DAYS = 7;
+    private static final int DEFAULT_CUSTOMER_PRIORITY_SCORE_WEIGHT = 65;
+    private static final int DEFAULT_CUSTOMER_UNFOLLOWED_SCORE_WEIGHT = 20;
+    private static final int DEFAULT_CUSTOMER_OPPORTUNITY_SCORE_WEIGHT = 35;
 
     private final SecurityUsers securityUsers;
     private final ObjectProvider<PlanMapper> planMapperProvider;
@@ -895,19 +898,32 @@ public class SaasConsoleQueryService {
         int dueSoonTaskHours = normalizeDueSoonTaskHours(body.get("dueSoonTaskHours"));
         int opportunityCloseReminderDays = normalizeOpportunityCloseReminderDays(
                 body.get("opportunityCloseReminderDays"));
+        int customerPriorityScoreWeight = normalizeCustomerScoreWeight(
+                body.get("customerPriorityScoreWeight"), DEFAULT_CUSTOMER_PRIORITY_SCORE_WEIGHT,
+                "客户优先级评分权重");
+        int customerUnfollowedScoreWeight = normalizeCustomerScoreWeight(
+                body.get("customerUnfollowedScoreWeight"), DEFAULT_CUSTOMER_UNFOLLOWED_SCORE_WEIGHT,
+                "客户未跟进评分权重");
+        int customerOpportunityScoreWeight = normalizeCustomerScoreWeight(
+                body.get("customerOpportunityScoreWeight"), DEFAULT_CUSTOMER_OPPORTUNITY_SCORE_WEIGHT,
+                "客户商机金额评分权重");
         if (setting == null) {
             setting = new TenantCrmSetting(null, tenantId, staleCustomerDays, monthlySalesGoalCent,
-                    dueSoonTaskHours, opportunityCloseReminderDays, actorUserId);
+                    dueSoonTaskHours, opportunityCloseReminderDays, customerPriorityScoreWeight,
+                    customerUnfollowedScoreWeight, customerOpportunityScoreWeight, actorUserId);
             mapper.insert(setting);
         } else {
             setting.updateSettings(staleCustomerDays, monthlySalesGoalCent, dueSoonTaskHours,
-                    opportunityCloseReminderDays, actorUserId);
+                    opportunityCloseReminderDays, customerPriorityScoreWeight, customerUnfollowedScoreWeight,
+                    customerOpportunityScoreWeight, actorUserId);
             mapper.updateById(setting);
         }
         writeTenantAuditLog(tenantId, actorUserId, "crm_setting.updated",
                 "更新CRM设置，长期未跟进阈值=" + staleCustomerDays + "天，临近任务提醒="
                         + dueSoonTaskHours + "小时，预计成交提醒=" + opportunityCloseReminderDays
-                        + "天，月销售目标=" + monthlySalesGoalCent);
+                        + "天，客户评分权重=" + customerPriorityScoreWeight + "/"
+                        + customerUnfollowedScoreWeight + "/" + customerOpportunityScoreWeight
+                        + "，月销售目标=" + monthlySalesGoalCent);
         return tenantCrmSettingRow(setting);
     }
 
@@ -2178,6 +2194,9 @@ public class SaasConsoleQueryService {
                 "staleCustomerThresholdDays", staleCustomerThresholdDays,
                 "dueSoonTaskHours", safeDueSoonTaskHours(crmSetting),
                 "opportunityCloseReminderDays", safeOpportunityCloseReminderDays(crmSetting),
+                "customerPriorityScoreWeight", safeCustomerPriorityScoreWeight(crmSetting),
+                "customerUnfollowedScoreWeight", safeCustomerUnfollowedScoreWeight(crmSetting),
+                "customerOpportunityScoreWeight", safeCustomerOpportunityScoreWeight(crmSetting),
                 "staleCustomers", staleCustomers,
                 "salesTrend", salesTrend,
                 "salesGoal", workbenchSalesGoalSummary(tenantId, opportunities, ownerScope),
@@ -2693,17 +2712,21 @@ public class SaasConsoleQueryService {
      * 计算客户评分，优先级决定基础分，未跟进天数和推进中商机金额用于上调处理优先级。
      */
     private int customerScore(Customer customer, long unfollowedDays, long openOpportunityAmountCent) {
+        TenantCrmSetting setting = loadTenantCrmSetting(customer.getTenantId());
+        int priorityWeight = safeCustomerPriorityScoreWeight(setting);
+        int unfollowedWeight = safeCustomerUnfollowedScoreWeight(setting);
+        int opportunityWeight = safeCustomerOpportunityScoreWeight(setting);
         int score;
         String priority = customerPriority(customer);
         if ("vip".equals(priority)) {
-            score = 65;
+            score = priorityWeight;
         } else if ("high".equals(priority)) {
-            score = 45;
+            score = Math.round(priorityWeight * 0.7f);
         } else {
-            score = 20;
+            score = Math.round(priorityWeight * 0.3f);
         }
-        score += (int) Math.min(Math.max(unfollowedDays, 0L), 20L);
-        score += (int) Math.min(openOpportunityAmountCent / 10000L, 35L);
+        score += (int) Math.min(Math.max(unfollowedDays, 0L), unfollowedWeight);
+        score += (int) Math.min(openOpportunityAmountCent / 10000L, opportunityWeight);
         return Math.min(score, 100);
     }
 
@@ -3270,7 +3293,9 @@ public class SaasConsoleQueryService {
      */
     private TenantCrmSetting defaultTenantCrmSetting(Long tenantId) {
         return new TenantCrmSetting(null, tenantId, DEFAULT_STALE_CUSTOMER_DAYS, 0L,
-                DEFAULT_DUE_SOON_TASK_HOURS, DEFAULT_OPPORTUNITY_CLOSE_REMINDER_DAYS, null);
+                DEFAULT_DUE_SOON_TASK_HOURS, DEFAULT_OPPORTUNITY_CLOSE_REMINDER_DAYS,
+                DEFAULT_CUSTOMER_PRIORITY_SCORE_WEIGHT, DEFAULT_CUSTOMER_UNFOLLOWED_SCORE_WEIGHT,
+                DEFAULT_CUSTOMER_OPPORTUNITY_SCORE_WEIGHT, null);
     }
 
     /**
@@ -3283,6 +3308,9 @@ public class SaasConsoleQueryService {
                 "monthlySalesGoalCent", setting.getMonthlySalesGoalCent(),
                 "dueSoonTaskHours", safeDueSoonTaskHours(setting),
                 "opportunityCloseReminderDays", safeOpportunityCloseReminderDays(setting),
+                "customerPriorityScoreWeight", safeCustomerPriorityScoreWeight(setting),
+                "customerUnfollowedScoreWeight", safeCustomerUnfollowedScoreWeight(setting),
+                "customerOpportunityScoreWeight", safeCustomerOpportunityScoreWeight(setting),
                 "updatedBy", setting.getUpdatedBy(),
                 "updatedAt", setting.getUpdatedAt()
         );
@@ -3304,6 +3332,33 @@ public class SaasConsoleQueryService {
         return setting.getOpportunityCloseReminderDays() == null
                 ? DEFAULT_OPPORTUNITY_CLOSE_REMINDER_DAYS
                 : setting.getOpportunityCloseReminderDays();
+    }
+
+    /**
+     * 读取客户优先级评分权重，兼容历史配置行缺少新字段的情况。
+     */
+    private int safeCustomerPriorityScoreWeight(TenantCrmSetting setting) {
+        return setting.getCustomerPriorityScoreWeight() == null
+                ? DEFAULT_CUSTOMER_PRIORITY_SCORE_WEIGHT
+                : setting.getCustomerPriorityScoreWeight();
+    }
+
+    /**
+     * 读取客户未跟进评分权重，兼容历史配置行缺少新字段的情况。
+     */
+    private int safeCustomerUnfollowedScoreWeight(TenantCrmSetting setting) {
+        return setting.getCustomerUnfollowedScoreWeight() == null
+                ? DEFAULT_CUSTOMER_UNFOLLOWED_SCORE_WEIGHT
+                : setting.getCustomerUnfollowedScoreWeight();
+    }
+
+    /**
+     * 读取客户商机金额评分权重，兼容历史配置行缺少新字段的情况。
+     */
+    private int safeCustomerOpportunityScoreWeight(TenantCrmSetting setting) {
+        return setting.getCustomerOpportunityScoreWeight() == null
+                ? DEFAULT_CUSTOMER_OPPORTUNITY_SCORE_WEIGHT
+                : setting.getCustomerOpportunityScoreWeight();
     }
 
     /**
@@ -9279,6 +9334,17 @@ public class SaasConsoleQueryService {
             throw new IllegalArgumentException("预计成交提醒天数必须在 1 到 60 之间");
         }
         return days;
+    }
+
+    /**
+     * 规范化客户评分权重，单项允许为 0，但三项上限由服务端控制，避免评分被异常配置放大。
+     */
+    private int normalizeCustomerScoreWeight(Object value, int defaultValue, String fieldName) {
+        Integer weight = optionalIntValue(value, defaultValue);
+        if (weight < 0 || weight > 100) {
+            throw new IllegalArgumentException(fieldName + "必须在 0 到 100 之间");
+        }
+        return weight;
     }
 
     private Long normalizeMonthlySalesGoalCent(Object value) {

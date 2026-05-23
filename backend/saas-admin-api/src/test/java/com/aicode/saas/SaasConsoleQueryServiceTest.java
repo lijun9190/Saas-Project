@@ -7178,16 +7178,25 @@ class SaasConsoleQueryServiceTest {
                 "staleCustomerDays", 45,
                 "monthlySalesGoalCent", 1000000L,
                 "dueSoonTaskHours", 36,
-                "opportunityCloseReminderDays", 10
+                "opportunityCloseReminderDays", 10,
+                "customerPriorityScoreWeight", 60,
+                "customerUnfollowedScoreWeight", 25,
+                "customerOpportunityScoreWeight", 15
         ));
 
         assertEquals(45, row.get("staleCustomerDays"));
         assertEquals(1000000L, row.get("monthlySalesGoalCent"));
         assertEquals(36, row.get("dueSoonTaskHours"));
         assertEquals(10, row.get("opportunityCloseReminderDays"));
+        assertEquals(60, row.get("customerPriorityScoreWeight"));
+        assertEquals(25, row.get("customerUnfollowedScoreWeight"));
+        assertEquals(15, row.get("customerOpportunityScoreWeight"));
         ArgumentCaptor<TenantCrmSetting> settingCaptor = ArgumentCaptor.forClass(TenantCrmSetting.class);
         verify(settingMapper).insert(settingCaptor.capture());
         assertEquals(88L, settingCaptor.getValue().getTenantId());
+        assertEquals(60, settingCaptor.getValue().getCustomerPriorityScoreWeight());
+        assertEquals(25, settingCaptor.getValue().getCustomerUnfollowedScoreWeight());
+        assertEquals(15, settingCaptor.getValue().getCustomerOpportunityScoreWeight());
     }
 
     @SuppressWarnings("unchecked")
