@@ -255,9 +255,11 @@ test('销售工作台展示重点客户摘要', () => {
   assert(source.includes('vipCustomers'))
 })
 
-test('销售工作台提供重点客户视图和自动化执行记录入口', () => {
-  const source = readProjectFile('src/views/SalesWorkbench.vue')
+test('重点客户独立页提供重点客户视图和自动化执行记录入口', () => {
+  const source = readProjectFile('src/views/TenantPriorityCustomers.vue')
   const apiSource = readProjectFile('src/api/tenant.js')
+  const routerSource = readProjectFile('src/router/index.js')
+  const appSource = readProjectFile('src/App.vue')
 
   assert(source.includes('重点客户视图'))
   assert(source.includes('priorityCustomers'))
@@ -273,6 +275,8 @@ test('销售工作台提供重点客户视图和自动化执行记录入口', ()
   assert(apiSource.includes('/api/tenant/crm/priority-customers/follow-tasks'))
   assert(apiSource.includes('fetchTenantAutomationExecutionLogs'))
   assert(apiSource.includes('/api/tenant/crm/automation-execution-logs'))
+  assert(routerSource.includes('/tenant/crm/priority-customers'))
+  assert(appSource.includes('重点客户'))
 })
 
 test('老板看板成员排行展示最近七天成员贡献字段', () => {
@@ -295,4 +299,14 @@ test('销售工作台不再直接承载经营报表大区块', () => {
   assert(!source.includes('<strong>老板看板</strong>'))
   assert(!source.includes('<strong>最近 7 天销售趋势</strong>'))
   assert(!source.includes('<strong>成员目标拆解</strong>'))
+})
+
+test('销售工作台不再直接承载完整重点客户页', () => {
+  const source = readProjectFile('src/views/SalesWorkbench.vue')
+
+  assert(source.includes('openPriorityCustomersPage'))
+  assert(source.includes("path: '/tenant/crm/priority-customers'"))
+  assert(source.includes('重点客户摘要'))
+  assert(!source.includes('<strong>重点客户视图</strong>'))
+  assert(!source.includes('<strong>自动化执行记录</strong>'))
 })
