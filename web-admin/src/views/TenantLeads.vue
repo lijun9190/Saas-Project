@@ -251,9 +251,15 @@
           <div><span>新增</span><strong>{{ importDialog.summary.createdCount }}</strong></div>
           <div><span>疑似重复</span><strong>{{ importDialog.summary.duplicateNameCount }}</strong></div>
           <div><span>冲突</span><strong>{{ importDialog.summary.conflictCount }}</strong></div>
+          <div><span>冲突跳过</span><strong>{{ importDialog.summary.skippedConflictCount }}</strong></div>
           <div><span>跳过</span><strong>{{ importDialog.summary.skippedCount }}</strong></div>
           <div><span>错误</span><strong>{{ importDialog.summary.errorCount }}</strong></div>
         </div>
+        <el-checkbox
+          v-if="importDialog.summary.conflictCount"
+          v-model="importDialog.skipConflictRows"
+          class="import-skip-conflicts"
+        >跳过冲突行</el-checkbox>
         <div v-if="importDialog.summary.conflictGroups.length" class="import-conflicts">
           <div class="import-summary__title">导入冲突处理</div>
           <div
@@ -552,6 +558,7 @@ export default {
         previewing: false,
         importing: false,
         previewed: false,
+        skipConflictRows: false,
         content: '',
         summary: null
       },
@@ -748,6 +755,7 @@ export default {
     // CSV 内容变化后让旧预览失效，避免用户改完内容后跳过新的清洗确认。
     markImportPreviewDirty() {
       this.importDialog.previewed = false
+      this.importDialog.skipConflictRows = false
     },
     // 预览线索 CSV 时只读取清洗摘要，不执行容量占用、落库或导入审计。
     async previewImportLeads() {
@@ -787,7 +795,9 @@ export default {
       }
       this.importDialog.importing = true
       try {
-        const response = await importTenantLeads(content)
+        const response = await importTenantLeads(content, {
+          skipConflictRows: this.importDialog.skipConflictRows
+        })
         const data = response.data.data || {}
         this.importDialog.summary = this.normalizeImportSummary(data.summary)
         this.importDialog.previewed = false
@@ -811,6 +821,7 @@ export default {
         conflictCount: summary.conflictCount || 0,
         conflictGroups: summary.conflictGroups || [],
         skippedCount: summary.skippedCount || 0,
+        skippedConflictCount: summary.skippedConflictCount || 0,
         errorCount: summary.errorCount || 0,
         duplicateGroups: summary.duplicateGroups || []
       }

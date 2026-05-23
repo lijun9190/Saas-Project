@@ -79,7 +79,7 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
   api.fetchTenantLeadAssignmentHistory(301)
   api.convertTenantLead(301, { contactName: '张三', tenantId: 99 })
   api.previewTenantLeadImport('name,source\n重复线索,官网表单')
-  api.importTenantLeads('name,source\n重复线索,官网表单')
+  api.importTenantLeads('name,source\n重复线索,官网表单', { skipConflictRows: true })
 
   assert.deepStrictEqual(calls, [
     {
@@ -171,7 +171,8 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
       method: 'post',
       url: '/api/tenant/crm/leads/import',
       data: {
-        content: 'name,source\n重复线索,官网表单'
+        content: 'name,source\n重复线索,官网表单',
+        skipConflictRows: true
       }
     }
   ])
@@ -213,6 +214,9 @@ test('线索管理页面提供新增、分配和转客户真实操作闭环', ()
   assert(source.includes('previewImportLeads'))
   assert(source.includes('confirmImportLeads'))
   assert(source.includes('markImportPreviewDirty'))
+  assert(source.includes('skipConflictRows'))
+  assert(source.includes('skippedConflictCount'))
+  assert(source.includes('跳过冲突行'))
   assert(source.includes('预览导入'))
   assert(source.includes('确认导入'))
   assert(source.includes('previewed'))

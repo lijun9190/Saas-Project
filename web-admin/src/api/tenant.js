@@ -127,9 +127,10 @@ export function previewTenantLeadImport(content) {
 }
 
 // 确认导入当前租户线索 CSV，前端只提交文件内容，租户、负责人和清洗摘要由后端生成。
-export function importTenantLeads(content) {
+export function importTenantLeads(content, options = {}) {
   return request.post('/api/tenant/crm/leads/import', {
-    content
+    content,
+    skipConflictRows: Boolean(options.skipConflictRows)
   })
 }
 
