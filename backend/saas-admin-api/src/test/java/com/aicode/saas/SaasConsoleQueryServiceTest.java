@@ -1052,6 +1052,51 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证客户分页返回服务端计算的评分构成，前端无需也不能自行拼装评分来源。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldReturnCustomerScoreFactorsFromServerSideData() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        Customer customer = new Customer(901L, 88L, "解释客户", 10L, null, "陈总");
+        customer.updatePriority("high");
+        Page<Customer> pageResult = new Page<>(1, 10);
+        pageResult.setTotal(1);
+        pageResult.setRecords(Arrays.asList(customer));
+        when(customerMapper.selectPage(any(Page.class), any(QueryWrapper.class))).thenReturn(pageResult);
+        FollowTask lastTask = new FollowTask(701L, 88L, 10L, "customer", 901L,
+                "上次跟进", "已沟通", LocalDateTime.now().minusDays(4));
+        lastTask.complete(LocalDateTime.now().minusDays(4));
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(lastTask));
+        Opportunity opportunity = new Opportunity(801L, 88L, 901L, "推进中商机", 10L,
+                300000, "proposal", LocalDate.now().plusDays(7), null);
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(opportunity));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+
+        Map<String, Object> result = service.tenantCustomersPage(88L, null, 1, 10, 10L, "member");
+        List<Map<String, Object>> records = (List<Map<String, Object>>) result.get("records");
+        List<Map<String, Object>> factors = (List<Map<String, Object>>) records.get(0).get("customerScoreFactors");
+
+        assertEquals(3, factors.size());
+        assertEquals("priority", factors.get(0).get("code"));
+        assertEquals("高优先级", factors.get(0).get("label"));
+        assertEquals(46, factors.get(0).get("score"));
+        assertEquals("unfollowed_days", factors.get(1).get("code"));
+        assertEquals(4, factors.get(1).get("score"));
+        assertEquals("open_opportunity_amount", factors.get(2).get("code"));
+        assertEquals(30, factors.get(2).get("score"));
+    }
+
+    /**
      * 验证线索分页查询会保留租户隔离、关键字搜索、状态、来源和负责人筛选，并返回分页元数据。
      */
     @Test

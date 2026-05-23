@@ -2762,7 +2762,9 @@ public class SaasConsoleQueryService {
                 "activityStatus", activity.get("activityStatus"),
                 "activityStatusName", activity.get("activityStatusName"),
                 "customerScore", customerScore,
-                "customerScoreLevel", customerScoreLevel(customerScore)
+                "customerScoreLevel", customerScoreLevel(customerScore),
+                "customerScoreFactors", customerScoreFactors(customer, safeLong(activity.get("unfollowedDays")),
+                        openOpportunityAmountCent)
         );
     }
 
@@ -2810,6 +2812,36 @@ public class SaasConsoleQueryService {
         score += (int) Math.min(Math.max(unfollowedDays, 0L), unfollowedWeight);
         score += (int) Math.min(openOpportunityAmountCent / 10000L, opportunityWeight);
         return Math.min(score, 100);
+    }
+
+    /**
+     * 拆解客户评分构成，所有因素均来自服务端当前租户客户数据，前端只负责展示解释。
+     */
+    private List<Map<String, Object>> customerScoreFactors(Customer customer, long unfollowedDays,
+                                                          long openOpportunityAmountCent) {
+        TenantCrmSetting setting = loadTenantCrmSetting(customer.getTenantId());
+        int priorityWeight = safeCustomerPriorityScoreWeight(setting);
+        int unfollowedWeight = safeCustomerUnfollowedScoreWeight(setting);
+        int opportunityWeight = safeCustomerOpportunityScoreWeight(setting);
+        String priority = customerPriority(customer);
+        int priorityScore;
+        if ("vip".equals(priority)) {
+            priorityScore = priorityWeight;
+        } else if ("high".equals(priority)) {
+            priorityScore = Math.round(priorityWeight * 0.7f);
+        } else {
+            priorityScore = Math.round(priorityWeight * 0.3f);
+        }
+        int unfollowedScore = (int) Math.min(Math.max(unfollowedDays, 0L), unfollowedWeight);
+        int opportunityScore = (int) Math.min(openOpportunityAmountCent / 10000L, opportunityWeight);
+        List<Map<String, Object>> factors = new ArrayList<>();
+        factors.add(row("code", "priority", "label", customerPriorityName(priority),
+                "score", priorityScore, "detail", "客户优先级权重贡献"));
+        factors.add(row("code", "unfollowed_days", "label", "未跟进天数",
+                "score", unfollowedScore, "detail", "已 " + Math.max(unfollowedDays, 0L) + " 天未跟进"));
+        factors.add(row("code", "open_opportunity_amount", "label", "推进中商机金额",
+                "score", opportunityScore, "detail", "推进中商机金额=" + openOpportunityAmountCent + "分"));
+        return factors;
     }
 
     /**

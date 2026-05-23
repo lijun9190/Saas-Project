@@ -229,6 +229,15 @@ test('客户列表展示客户评分和评分等级', () => {
   assert(source.includes('customerScoreTagType'))
 })
 
+test('客户列表展示客户评分构成解释', () => {
+  const source = readProjectFile('src/views/TenantCustomers.vue')
+
+  assert(source.includes('评分构成'))
+  assert(source.includes('customerScoreFactors'))
+  assert(source.includes('customerScoreFactorText'))
+  assert(source.includes('open_opportunity_amount'))
+})
+
 test('客户列表支持按客户优先级筛选', () => {
   const source = readProjectFile('src/views/TenantCustomers.vue')
 

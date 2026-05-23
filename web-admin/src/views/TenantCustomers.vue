@@ -56,6 +56,23 @@
           <el-tag size="mini" :type="customerScoreTagType(row.customerScore)">
             {{ row.customerScore || 0 }} · {{ row.customerScoreLevel || '普通维护' }}
           </el-tag>
+          <el-popover
+            v-if="row.customerScoreFactors && row.customerScoreFactors.length"
+            placement="top"
+            trigger="hover"
+            width="260"
+          >
+            <div class="score-factor-title">评分构成</div>
+            <div
+              v-for="factor in row.customerScoreFactors"
+              :key="factor.code"
+              class="score-factor-row"
+            >
+              <span>{{ customerScoreFactorText(factor) }}</span>
+              <strong>+{{ factor.score || 0 }}</strong>
+            </div>
+            <el-button slot="reference" type="text" size="mini" class="score-factor-trigger">构成</el-button>
+          </el-popover>
         </template>
       </el-table-column>
       <el-table-column label="活跃度" min-width="120">
@@ -825,6 +842,16 @@ export default {
         return 'success'
       }
       return 'info'
+    },
+    // 评分构成由后端返回，前端仅把服务端因素转换为可读文案。
+    customerScoreFactorText(factor) {
+      if (!factor) {
+        return '-'
+      }
+      if (factor.code === 'open_opportunity_amount') {
+        return `${factor.label || '推进中商机金额'}`
+      }
+      return factor.detail || factor.label || factor.code || '-'
     }
   },
   computed: {
@@ -849,6 +876,24 @@ export default {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.score-factor-trigger {
+  margin-left: 6px;
+  padding: 0;
+}
+
+.score-factor-title {
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+
+.score-factor-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  line-height: 24px;
+  font-size: 13px;
 }
 
 .search-input {
