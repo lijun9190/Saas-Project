@@ -780,22 +780,32 @@ public class SaasConsoleQueryService {
         if (leads.isEmpty()) {
             throw new IllegalArgumentException("导入 CSV 至少需要一条线索数据");
         }
-        ensureLeadCapacity(tenantId, leads.size());
         List<Lead> existingLeads = leadMapper.selectList(tenantLeadQuery(tenantId, null));
         Map<String, Object> summary = leadImportSummary(leads, existingLeads, parseResult.getSkippedCount());
+        boolean skipConflictRows = body.get("skipConflictRows") != null && booleanValue(body.get("skipConflictRows"));
+        List<Lead> leadsToImport = skipConflictRows ? conflictFreeImportedLeads(leads, existingLeads) : leads;
+        int skippedConflictCount = leads.size() - leadsToImport.size();
+        summary.put("createdCount", leadsToImport.size());
+        summary.put("skippedConflictCount", skippedConflictCount);
+        if (!leadsToImport.isEmpty()) {
+            ensureLeadCapacity(tenantId, leadsToImport.size());
+        }
         try {
-            for (Lead lead : leads) {
+            for (Lead lead : leadsToImport) {
                 leadMapper.insert(lead);
             }
         } catch (RuntimeException ex) {
             // 导入失败时只返回业务可理解的错误，避免把 SQL、表名或驱动堆栈暴露给前端。
             throw new IllegalStateException("线索导入失败，请稍后重试");
         }
-        writeTenantAuditLog(tenantId, actorUserId, "lead.imported",
-                "导入线索 " + leads.size() + " 条");
+        String auditDetail = "导入线索 " + leadsToImport.size() + " 条";
+        if (skippedConflictCount > 0) {
+            auditDetail += "，跳过冲突 " + skippedConflictCount + " 条";
+        }
+        writeTenantAuditLog(tenantId, actorUserId, "lead.imported", auditDetail);
         return row(
                 "tenantId", tenantId,
-                "count", leads.size(),
+                "count", leadsToImport.size(),
                 "summary", summary
         );
     }
@@ -2564,9 +2574,45 @@ public class SaasConsoleQueryService {
                 "conflictCount", duplicateGroups.size(),
                 "conflictGroups", duplicateGroups,
                 "skippedCount", skippedCount,
+                "skippedConflictCount", 0,
                 "errorCount", 0,
                 "duplicateGroups", duplicateGroups
         );
+    }
+
+    /**
+     * 过滤导入中与历史线索或本批线索重复的行，重复维度由服务端按当前租户已有数据重新计算。
+     */
+    private List<Lead> conflictFreeImportedLeads(List<Lead> importedLeads, List<Lead> existingLeads) {
+        List<Lead> rows = new ArrayList<>();
+        Map<String, Integer> existingNameCounts = leadValueCounts(existingLeads, "name");
+        Map<String, Integer> importedNameCounts = leadValueCounts(importedLeads, "name");
+        Map<String, Integer> existingPhoneCounts = leadValueCounts(existingLeads, "phone");
+        Map<String, Integer> importedPhoneCounts = leadValueCounts(importedLeads, "phone");
+        Map<String, Integer> existingEmailCounts = leadValueCounts(existingLeads, "email");
+        Map<String, Integer> importedEmailCounts = leadValueCounts(importedLeads, "email");
+        for (Lead lead : importedLeads) {
+            if (isLeadImportConflict(lead, "name", existingNameCounts, importedNameCounts)
+                    || isLeadImportConflict(lead, "phone", existingPhoneCounts, importedPhoneCounts)
+                    || isLeadImportConflict(lead, "email", existingEmailCounts, importedEmailCounts)) {
+                continue;
+            }
+            rows.add(lead);
+        }
+        return rows;
+    }
+
+    /**
+     * 判断单条导入线索在指定维度是否冲突，历史已有或本批超过一条都视为需要跳过。
+     */
+    private boolean isLeadImportConflict(Lead lead, String duplicateType,
+                                         Map<String, Integer> existingCounts,
+                                         Map<String, Integer> importedCounts) {
+        String value = duplicateLeadValue(lead, duplicateType);
+        if (value == null) {
+            return false;
+        }
+        return existingCounts.getOrDefault(value, 0) > 0 || importedCounts.getOrDefault(value, 0) > 1;
     }
 
     /**

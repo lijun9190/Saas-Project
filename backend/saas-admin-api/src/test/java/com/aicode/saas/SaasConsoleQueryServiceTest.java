@@ -874,6 +874,46 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证确认导入时可跳过服务端识别出的冲突行，只写入无冲突线索并按实际写入数量校验容量。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSkipConflictRowsWhenImportingTenantLeads() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        PlanEntitlementService entitlementService = mock(PlanEntitlementService.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<PlanEntitlementService> entitlementServiceProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(entitlementServiceProvider.getIfAvailable()).thenReturn(entitlementService);
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Lead(301L, 88L, "已有重复", "历史导入", 10L)
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
+                missingProvider(), auditLogMapperProvider, missingProvider(), entitlementServiceProvider);
+
+        Map<String, Object> result = service.importTenantLeads(88L, 10L, map(
+                "skipConflictRows", true,
+                "content", "name,source\n已有重复,官网表单\n本批重复,展会\n本批重复,广告投放\n安全线索,官网表单\n"
+        ));
+
+        assertEquals(1, result.get("count"));
+        Map<String, Object> summary = (Map<String, Object>) result.get("summary");
+        assertEquals(1, summary.get("createdCount"));
+        assertEquals(3, summary.get("skippedConflictCount"));
+        assertEquals(2, summary.get("conflictCount"));
+        verify(entitlementService).ensureLeadCapacity(88L, 1);
+        ArgumentCaptor<Lead> leadCaptor = ArgumentCaptor.forClass(Lead.class);
+        verify(leadMapper).insert(leadCaptor.capture());
+        assertEquals("安全线索", leadCaptor.getValue().getName());
+        verify(auditLogMapper).insert(any(AuditLog.class));
+    }
+
+    /**
      * 验证线索 CSV 导入遇到必填字段缺失时返回清晰行号错误，并且不会写入部分脏数据或审计成功日志。
      */
     @Test
