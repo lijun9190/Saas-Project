@@ -52,6 +52,46 @@
         <div class="reports-grid">
           <el-card shadow="never" class="report-card">
             <div slot="header" class="report-card-head">
+              <strong>销售漏斗</strong>
+              <span>按商机阶段统计数量和金额，工作台只保留行动入口。</span>
+            </div>
+            <div class="funnel-list">
+              <div v-for="stage in summary.stageStats || []" :key="stage.stage" class="funnel-row">
+                <div>
+                  <strong>{{ stage.stageName }}</strong>
+                  <span>{{ stage.count }} 个商机</span>
+                </div>
+                <em>{{ formatMoney(stage.amountCent) }}</em>
+              </div>
+            </div>
+          </el-card>
+
+          <el-card shadow="never" class="report-card">
+            <div slot="header" class="report-card-head">
+              <strong>预计收入摘要</strong>
+              <span>按本月预计成交、阶段加权和逾期预计成交评估收入质量。</span>
+            </div>
+            <div class="expected-revenue-grid">
+              <div>
+                <span>本月预计</span>
+                <strong>{{ formatMoney((summary.expectedRevenue || {}).monthExpectedAmountCent) }}</strong>
+                <em>{{ (summary.expectedRevenue || {}).monthExpectedCount || 0 }} 个商机</em>
+              </div>
+              <div>
+                <span>阶段加权</span>
+                <strong>{{ formatMoney((summary.expectedRevenue || {}).weightedExpectedAmountCent) }}</strong>
+                <em>按阶段概率粗算</em>
+              </div>
+              <div>
+                <span>逾期预计</span>
+                <strong>{{ formatMoney((summary.expectedRevenue || {}).overdueExpectedAmountCent) }}</strong>
+                <em>{{ (summary.expectedRevenue || {}).overdueExpectedCount || 0 }} 个逾期</em>
+              </div>
+            </div>
+          </el-card>
+
+          <el-card shadow="never" class="report-card">
+            <div slot="header" class="report-card-head">
               <strong>目标达成</strong>
               <span>复用销售工作台目标口径，展示当前可见范围内的本月目标、赢单和缺口。</span>
             </div>
@@ -355,6 +395,70 @@ export default {
   gap: 12px;
 }
 
+.funnel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.funnel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 0;
+  border-bottom: 1px solid #edf2f7;
+}
+
+.funnel-row:last-child {
+  border-bottom: none;
+}
+
+.funnel-row div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.funnel-row span,
+.expected-revenue-grid span,
+.expected-revenue-grid em {
+  color: #64748b;
+  font-size: 13px;
+  font-style: normal;
+}
+
+.funnel-row em {
+  color: #111827;
+  font-style: normal;
+  font-weight: 600;
+}
+
+.expected-revenue-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.expected-revenue-grid div {
+  padding: 12px;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.expected-revenue-grid span,
+.expected-revenue-grid em {
+  display: block;
+  font-size: 12px;
+}
+
+.expected-revenue-grid strong {
+  display: block;
+  margin: 6px 0;
+  color: #111827;
+  font-size: 18px;
+}
+
 .goal-grid strong {
   display: block;
   margin-top: 8px;
@@ -365,7 +469,8 @@ export default {
 @media (max-width: 960px) {
   .report-metrics,
   .reports-grid,
-  .goal-grid {
+  .goal-grid,
+  .expected-revenue-grid {
     grid-template-columns: 1fr;
   }
 }

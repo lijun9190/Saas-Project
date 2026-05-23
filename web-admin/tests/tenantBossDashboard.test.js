@@ -158,21 +158,19 @@ test('销售工作台 API 支持读取和保存成员销售目标', () => {
   ])
 })
 
-test('销售工作台展示老板看板并为非专业版保留升级引导', () => {
-  const source = readProjectFile('src/views/SalesWorkbench.vue')
+test('报表中心展示老板看板并为非专业版保留升级引导', () => {
+  const source = readProjectFile('src/views/TenantReports.vue')
 
   assert(source.includes('老板看板'))
   assert(source.includes('bossDashboard'))
-  assert(source.includes('loadBossDashboard'))
+  assert(source.includes('loadProfessionalReports'))
   assert(source.includes('fetchTenantBossDashboardSummary'))
   assert(source.includes('fetchTenantBossDashboardMemberRanking'))
-  assert(source.includes('fetchTenantBossDashboardConversionStats'))
   assert(source.includes('fetchTenantBossDashboardLossReasonStats'))
   assert(source.includes('summary.professionalAnalytics'))
-  assert(source.includes('professionalAnalytics === false'))
-  assert(source.includes('loadBossDashboard()'))
+  assert(source.includes('professionalLimited = true'))
+  assert(source.includes('loadProfessionalReports()'))
   assert(source.includes('memberRanking'))
-  assert(source.includes('conversionStats'))
   assert(source.includes('lossReasonStats'))
 })
 
@@ -200,8 +198,8 @@ test('销售工作台展示长期未跟进客户提醒入口', () => {
   assert(source.includes('crmSettingsForm.customerOpportunityScoreWeight'))
 })
 
-test('销售工作台展示最近七天销售趋势摘要', () => {
-  const source = readProjectFile('src/views/SalesWorkbench.vue')
+test('报表中心承接最近七天销售趋势摘要', () => {
+  const source = readProjectFile('src/views/TenantReports.vue')
 
   assert(source.includes('最近 7 天销售趋势'))
   assert(source.includes('summary.salesTrend'))
@@ -211,9 +209,11 @@ test('销售工作台展示最近七天销售趋势摘要', () => {
   assert(source.includes('暂无趋势数据'))
 })
 
-test('销售工作台展示商机预计收入摘要', () => {
-  const source = readProjectFile('src/views/SalesWorkbench.vue')
+test('报表中心承接销售漏斗和商机预计收入摘要', () => {
+  const source = readProjectFile('src/views/TenantReports.vue')
 
+  assert(source.includes('销售漏斗'))
+  assert(source.includes('summary.stageStats'))
   assert(source.includes('预计收入摘要'))
   assert(source.includes('summary.expectedRevenue'))
   assert(source.includes('monthExpectedAmountCent'))
@@ -225,24 +225,24 @@ test('销售工作台展示商机预计收入摘要', () => {
   assert(source.includes('amountCent'))
 })
 
-test('销售工作台展示销售目标达成和 CRM 风险摘要', () => {
-  const source = readProjectFile('src/views/SalesWorkbench.vue')
+test('报表中心展示销售目标达成，销售工作台保留 CRM 风险摘要', () => {
+  const reportSource = readProjectFile('src/views/TenantReports.vue')
+  const workbenchSource = readProjectFile('src/views/SalesWorkbench.vue')
 
-  assert(source.includes('目标达成'))
-  assert(source.includes('summary.salesGoal'))
-  assert(source.includes('summary.targetWarningSummary'))
-  assert(source.includes('monthlyGoalAmountCent'))
-  assert(source.includes('attainmentRate'))
-  assert(source.includes('gapAmountCent'))
-  assert(source.includes('goalStatusText'))
-  assert(source.includes('targetWarningLevelText'))
-  assert(source.includes('CRM 风险摘要'))
-  assert(source.includes('summary.crmRiskSummary'))
-  assert(source.includes('noContactCustomerCount'))
-  assert(source.includes('overdueExpectedOpportunityCount'))
-  assert(source.includes('highScoreCustomerCount'))
-  assert(source.includes('averageCustomerScore'))
-  assert(source.includes('riskLevelText'))
+  assert(reportSource.includes('目标达成'))
+  assert(reportSource.includes('summary.salesGoal'))
+  assert(reportSource.includes('summary.targetWarningSummary'))
+  assert(reportSource.includes('monthlyGoalAmountCent'))
+  assert(reportSource.includes('attainmentRate'))
+  assert(reportSource.includes('gapAmountCent'))
+  assert(reportSource.includes('goalStatusText'))
+  assert(workbenchSource.includes('CRM 风险摘要'))
+  assert(workbenchSource.includes('summary.crmRiskSummary'))
+  assert(workbenchSource.includes('noContactCustomerCount'))
+  assert(workbenchSource.includes('overdueExpectedOpportunityCount'))
+  assert(workbenchSource.includes('highScoreCustomerCount'))
+  assert(workbenchSource.includes('averageCustomerScore'))
+  assert(workbenchSource.includes('riskLevelText'))
 })
 
 test('销售工作台展示重点客户摘要', () => {
@@ -267,13 +267,6 @@ test('销售工作台提供重点客户视图和自动化执行记录入口', ()
   assert(source.includes('createPriorityCustomerFollowTasks'))
   assert(source.includes('自动化执行记录'))
   assert(source.includes('automationExecutionLogs'))
-  assert(source.includes('成员目标拆解'))
-  assert(source.includes('memberGoalBreakdown'))
-  assert(source.includes('目标维护'))
-  assert(source.includes('memberTargetForm'))
-  assert(source.includes('saveMemberSalesTargets'))
-  assert(source.includes('updateTenantMemberSalesTargets'))
-  assert(source.includes('personalTargetConfigured'))
   assert(apiSource.includes('fetchTenantPriorityCustomers'))
   assert(apiSource.includes('/api/tenant/crm/priority-customers'))
   assert(apiSource.includes('createPriorityCustomerFollowTasks'))
@@ -283,7 +276,7 @@ test('销售工作台提供重点客户视图和自动化执行记录入口', ()
 })
 
 test('老板看板成员排行展示最近七天成员贡献字段', () => {
-  const source = readProjectFile('src/views/SalesWorkbench.vue')
+  const source = readProjectFile('src/views/TenantReports.vue')
 
   assert(source.includes('7天线索'))
   assert(source.includes('7天跟进'))
@@ -291,4 +284,15 @@ test('老板看板成员排行展示最近七天成员贡献字段', () => {
   assert(source.includes('sevenDayLeadCount'))
   assert(source.includes('sevenDayFollowCount'))
   assert(source.includes('sevenDayCustomerCount'))
+})
+
+test('销售工作台不再直接承载经营报表大区块', () => {
+  const source = readProjectFile('src/views/SalesWorkbench.vue')
+
+  assert(source.includes('openReportsPage'))
+  assert(source.includes("path: '/tenant/crm/reports'"))
+  assert(!source.includes('<strong>销售漏斗</strong>'))
+  assert(!source.includes('<strong>老板看板</strong>'))
+  assert(!source.includes('<strong>最近 7 天销售趋势</strong>'))
+  assert(!source.includes('<strong>成员目标拆解</strong>'))
 })

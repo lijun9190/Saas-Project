@@ -17,6 +17,11 @@
           icon="el-icon-plus"
           @click="openOpportunityDialog"
         >新增商机</el-button>
+        <el-button
+          v-if="!featureLocked"
+          icon="el-icon-data-analysis"
+          @click="openReportsPage"
+        >查看报表</el-button>
       </div>
     </div>
 
@@ -55,147 +60,6 @@
       />
 
       <div class="workbench-grid">
-        <el-card shadow="never" class="workbench-card">
-          <div slot="header" class="card-head">
-            <strong>销售漏斗</strong>
-            <span>按商机阶段统计数量和金额。</span>
-          </div>
-          <div class="funnel-list">
-            <div v-for="stage in summary.stageStats" :key="stage.stage" class="funnel-row">
-              <div>
-                <strong>{{ stage.stageName }}</strong>
-                <span>{{ stage.count }} 个商机</span>
-              </div>
-              <em>{{ formatMoney(stage.amountCent) }}</em>
-            </div>
-          </div>
-        </el-card>
-
-        <el-card shadow="never" class="workbench-card">
-          <div slot="header" class="card-head">
-            <strong>预计收入摘要</strong>
-            <span>按本月预计成交、阶段加权和逾期预计成交评估收入质量。</span>
-          </div>
-          <div class="expected-revenue-grid">
-            <div>
-              <span>本月预计</span>
-              <strong>{{ formatMoney((summary.expectedRevenue || {}).monthExpectedAmountCent) }}</strong>
-              <em>{{ (summary.expectedRevenue || {}).monthExpectedCount || 0 }} 个商机</em>
-            </div>
-            <div>
-              <span>阶段加权</span>
-              <strong>{{ formatMoney((summary.expectedRevenue || {}).weightedExpectedAmountCent) }}</strong>
-              <em>按阶段概率粗算</em>
-            </div>
-            <div>
-              <span>逾期预计</span>
-              <strong>{{ formatMoney((summary.expectedRevenue || {}).overdueExpectedAmountCent) }}</strong>
-              <em>{{ (summary.expectedRevenue || {}).overdueExpectedCount || 0 }} 个逾期</em>
-            </div>
-          </div>
-        </el-card>
-
-        <el-card shadow="never" class="workbench-card">
-          <div slot="header" class="card-head">
-            <strong>预计收入趋势</strong>
-            <span>按未来 7 天预计成交日期汇总推进中商机。</span>
-          </div>
-          <el-table :data="summary.expectedRevenueTrend || []" size="small" empty-text="暂无预计收入趋势">
-            <el-table-column prop="date" label="日期" min-width="120" />
-            <el-table-column label="预计金额" min-width="120">
-              <template slot-scope="{ row }">{{ formatMoney(row.amountCent) }}</template>
-            </el-table-column>
-            <el-table-column prop="count" label="商机数" width="90" />
-          </el-table>
-        </el-card>
-
-        <el-card shadow="never" class="workbench-card">
-          <div slot="header" class="card-head">
-            <strong>目标达成</strong>
-            <span>按本月赢单金额和月度销售目标计算，预警基于当前可见成员。</span>
-          </div>
-          <div class="goal-grid">
-            <div>
-              <span>月度目标</span>
-              <strong>{{ formatMoney((summary.salesGoal || {}).monthlyGoalAmountCent) }}</strong>
-            </div>
-            <div>
-              <span>本月赢单</span>
-              <strong>{{ formatMoney((summary.salesGoal || {}).monthWonAmountCent) }}</strong>
-            </div>
-            <div>
-              <span>达成率</span>
-              <strong>{{ formatRate((summary.salesGoal || {}).attainmentRate) }}</strong>
-            </div>
-            <div>
-              <span>目标缺口</span>
-              <strong>{{ formatMoney((summary.salesGoal || {}).gapAmountCent) }}</strong>
-              <em>{{ goalStatusText((summary.salesGoal || {}).goalStatus) }}</em>
-            </div>
-            <div>
-              <span>低于目标成员</span>
-              <strong>{{ (summary.targetWarningSummary || {}).behindCount || 0 }}</strong>
-              <em>{{ targetWarningLevelText((summary.targetWarningSummary || {}).warningLevel) }}</em>
-            </div>
-            <div>
-              <span>未配置个人目标</span>
-              <strong>{{ (summary.targetWarningSummary || {}).unconfiguredCount || 0 }}</strong>
-              <em>{{ (summary.targetWarningSummary || {}).memberCount || 0 }} 人可见</em>
-            </div>
-          </div>
-        </el-card>
-
-        <el-card shadow="never" class="workbench-card">
-          <div slot="header" class="card-head">
-            <strong>成员目标拆解</strong>
-            <span>目标维护后按个人目标统计，未配置成员继续使用平均拆解。</span>
-            <div class="setting-inline target-maintenance">
-              <el-date-picker
-                v-model="memberTargetForm.targetMonth"
-                type="month"
-                size="mini"
-                value-format="yyyy-MM"
-                placeholder="目标月份"
-              />
-              <el-button
-                size="mini"
-                type="primary"
-                :loading="memberTargetSaving"
-                @click="saveMemberSalesTargets"
-              >目标维护</el-button>
-            </div>
-          </div>
-          <el-table :data="summary.memberGoalBreakdown || []" size="small" empty-text="暂无成员目标">
-            <el-table-column prop="ownerName" label="成员" min-width="100" />
-            <el-table-column label="目标" min-width="150">
-              <template slot-scope="{ row }">
-                <el-input-number
-                  v-model="memberTargetForm.amounts[row.ownerUserId]"
-                  size="mini"
-                  :min="0"
-                  :step="1000"
-                  controls-position="right"
-                  class="target-input"
-                />
-                <el-tag v-if="row.personalTargetConfigured" size="mini" type="success">个人</el-tag>
-                <el-tag v-else size="mini">平均</el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="赢单" min-width="110">
-              <template slot-scope="{ row }">{{ formatMoney(row.monthWonAmountCent) }}</template>
-            </el-table-column>
-            <el-table-column label="达成率" width="90">
-              <template slot-scope="{ row }">{{ formatRate(row.attainmentRate) }}</template>
-            </el-table-column>
-            <el-table-column label="缺口" min-width="110">
-              <template slot-scope="{ row }">{{ formatMoney(row.gapAmountCent) }}</template>
-            </el-table-column>
-            <el-table-column label="状态" width="90">
-              <template slot-scope="{ row }">{{ goalStatusText(row.goalStatus) }}</template>
-            </el-table-column>
-          </el-table>
-        </el-card>
-
         <el-card shadow="never" class="workbench-card">
           <div slot="header" class="card-head">
             <strong>重点客户摘要</strong>
@@ -403,64 +267,6 @@
       </div>
 
       <div v-if="summary.professionalAnalytics" class="workbench-grid">
-        <el-card shadow="never" class="workbench-card">
-          <div slot="header" class="card-head">
-            <strong>老板看板</strong>
-            <span>专业版汇总团队过程、转化和输单原因。</span>
-          </div>
-          <div class="boss-metrics">
-            <div>
-              <span>今日新增线索</span>
-              <strong>{{ bossDashboard.summary.todayNewLeadCount || 0 }}</strong>
-            </div>
-            <div>
-              <span>今日已跟进</span>
-              <strong>{{ bossDashboard.summary.todayFollowedCount || 0 }}</strong>
-            </div>
-            <div>
-              <span>逾期未跟进</span>
-              <strong>{{ bossDashboard.summary.overdueFollowCount || 0 }}</strong>
-            </div>
-            <div>
-              <span>本月赢单</span>
-              <strong>{{ formatMoney(bossDashboard.summary.monthWonAmountCent) }}</strong>
-            </div>
-          </div>
-          <div class="conversion-strip">
-            <div>
-              <span>线索转客户</span>
-              <strong>{{ formatRate(bossDashboard.conversionStats.leadToCustomerRate) }}</strong>
-            </div>
-            <div>
-              <span>客户转商机</span>
-              <strong>{{ formatRate(bossDashboard.conversionStats.customerToOpportunityRate) }}</strong>
-            </div>
-            <div>
-              <span>赢单率</span>
-              <strong>{{ formatRate(bossDashboard.conversionStats.winRate) }}</strong>
-            </div>
-          </div>
-        </el-card>
-
-        <el-card shadow="never" class="workbench-card">
-          <div slot="header" class="card-head">
-            <strong>成员排行</strong>
-            <span>按当前可见范围展示线索、跟进、客户和商机贡献。</span>
-          </div>
-          <el-table :data="bossDashboard.memberRanking" size="small" empty-text="暂无成员排行">
-            <el-table-column prop="ownerName" label="负责人" min-width="120" />
-            <el-table-column prop="leadCount" label="线索" width="70" />
-            <el-table-column prop="sevenDayLeadCount" label="7天线索" width="90" />
-            <el-table-column prop="followCount" label="跟进" width="70" />
-            <el-table-column prop="sevenDayFollowCount" label="7天跟进" width="90" />
-            <el-table-column prop="customerNewCount" label="新增客户" width="90" />
-            <el-table-column prop="sevenDayCustomerCount" label="7天客户" width="90" />
-            <el-table-column label="赢单金额" min-width="110">
-              <template slot-scope="scope">{{ formatMoney(scope.row.wonAmountCent) }}</template>
-            </el-table-column>
-          </el-table>
-        </el-card>
-
         <el-card shadow="never" class="workbench-card stale-customer-card">
           <div slot="header" class="card-head">
             <strong>长期未跟进客户</strong>
@@ -546,50 +352,6 @@
               <template slot-scope="{ row }">
                 <el-button type="text" size="mini" @click="openStaleCustomer(row)">查看</el-button>
               </template>
-            </el-table-column>
-          </el-table>
-        </el-card>
-      </div>
-
-      <el-card shadow="never" class="workbench-card">
-        <div slot="header" class="card-head">
-          <strong>最近 7 天销售趋势</strong>
-          <span>按天汇总新增线索、完成跟进和新增客户。</span>
-        </div>
-        <el-table :data="summary.salesTrend || []" size="small" empty-text="暂无趋势数据">
-          <el-table-column prop="date" label="日期" min-width="120" />
-          <el-table-column prop="newLeadCount" label="新增线索" width="110" />
-          <el-table-column prop="completedFollowCount" label="完成跟进" width="110" />
-          <el-table-column prop="newCustomerCount" label="新增客户" width="110" />
-        </el-table>
-      </el-card>
-
-      <div v-if="summary.professionalAnalytics" class="workbench-grid">
-        <el-card shadow="never" class="workbench-card">
-          <div slot="header" class="card-head">
-            <strong>来源转化</strong>
-            <span>按线索来源查看渠道质量。</span>
-          </div>
-          <el-table :data="bossDashboard.conversionStats.sourceStats" size="small" empty-text="暂无来源统计">
-            <el-table-column prop="source" label="来源" min-width="120" />
-            <el-table-column prop="leadCount" label="线索" width="80" />
-            <el-table-column prop="convertedLeadCount" label="转客户" width="90" />
-            <el-table-column label="转化率" width="90">
-              <template slot-scope="scope">{{ formatRate(scope.row.conversionRate) }}</template>
-            </el-table-column>
-          </el-table>
-        </el-card>
-
-        <el-card shadow="never" class="workbench-card">
-          <div slot="header" class="card-head">
-            <strong>输单原因</strong>
-            <span>按原因聚合输单数量和金额。</span>
-          </div>
-          <el-table :data="bossDashboard.lossReasonStats" size="small" empty-text="暂无输单原因">
-            <el-table-column prop="reason" label="原因" min-width="120" />
-            <el-table-column prop="lostCount" label="数量" width="80" />
-            <el-table-column label="金额" min-width="110">
-              <template slot-scope="scope">{{ formatMoney(scope.row.amountCent) }}</template>
             </el-table-column>
           </el-table>
         </el-card>
@@ -779,10 +541,6 @@ import {
   createTenantFollowTask,
   createTenantOpportunity,
   fetchTenantAutomationExecutionLogs,
-  fetchTenantBossDashboardConversionStats,
-  fetchTenantBossDashboardLossReasonStats,
-  fetchTenantBossDashboardMemberRanking,
-  fetchTenantBossDashboardSummary,
   fetchTenantCustomers,
   fetchTenantFollowTasks,
   fetchTenantMemberSalesTargets,
@@ -837,15 +595,6 @@ export default {
       priorityCustomerTaskCreating: false,
       priorityCustomers: [],
       automationExecutionLogs: [],
-      bossDashboard: {
-        summary: {},
-        memberRanking: [],
-        conversionStats: {
-          sourceStats: [],
-          stageStats: []
-        },
-        lossReasonStats: []
-      },
       followTaskScope: 'today',
       followTaskScopes: [
         { label: '今日', value: 'today' },
@@ -952,11 +701,6 @@ export default {
         this.summary = summaryResponse.data.data || {}
         this.syncCrmSettingsForm(this.summary)
         this.syncMemberTargetForm(this.summary.memberGoalBreakdown || [])
-        if (this.summary.professionalAnalytics) {
-          await this.loadBossDashboard()
-        } else {
-          this.resetBossDashboard()
-        }
         await this.loadOpportunities()
         await this.loadFollowTaskOwners()
         await this.loadFollowTasks()
@@ -1072,37 +816,11 @@ export default {
       })
       this.memberTargetForm.amounts = amounts
     },
-    // 仅专业版加载老板看板敏感统计，基础版和免费版只展示升级引导，不主动请求明细接口。
-    async loadBossDashboard() {
-      try {
-        const [summaryResponse, rankingResponse, conversionResponse, lossReasonResponse] = await Promise.all([
-          fetchTenantBossDashboardSummary(),
-          fetchTenantBossDashboardMemberRanking(),
-          fetchTenantBossDashboardConversionStats(),
-          fetchTenantBossDashboardLossReasonStats()
-        ])
-        this.bossDashboard = {
-          summary: summaryResponse.data.data || {},
-          memberRanking: rankingResponse.data.data || [],
-          conversionStats: Object.assign({ sourceStats: [], stageStats: [] }, conversionResponse.data.data || {}),
-          lossReasonStats: lossReasonResponse.data.data || []
-        }
-      } catch (error) {
-        this.resetBossDashboard()
-        this.showPlanLimitError(error, '老板看板加载失败')
-      }
-    },
-    // 清理老板看板明细，避免从专业版切换到低套餐时继续显示旧敏感统计。
-    resetBossDashboard() {
-      this.bossDashboard = {
-        summary: {},
-        memberRanking: [],
-        conversionStats: {
-          sourceStats: [],
-          stageStats: []
-        },
-        lossReasonStats: []
-      }
+    // 跳转报表中心查看漏斗、收入趋势、目标达成和老板看板，工作台只保留今日行动入口。
+    openReportsPage() {
+      this.$router.push({
+        path: '/tenant/crm/reports'
+      })
     },
     // 加载任务负责人筛选选项，筛选只作为查询条件，后端仍按当前角色收敛可见范围。
     async loadFollowTaskOwners() {
