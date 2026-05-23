@@ -52,6 +52,7 @@ export default {
         { path: '/tenant/settings', label: '企业设置', permission: 'tenant.profile.manage' },
         { path: '/tenant/members', label: '成员管理', permission: 'member.manage' },
         { path: '/tenant/crm/sales-workbench', label: '销售工作台', permission: 'crm.opportunity.manage' },
+        { path: '/tenant/crm/reports', label: '报表中心', permission: 'crm.opportunity.manage' },
         { path: '/tenant/crm/leads', label: '线索管理', permission: 'crm.lead.manage' },
         { path: '/tenant/crm/customers', label: '客户管理', permission: 'crm.customer.manage' },
         { path: '/tenant/billing', label: '套餐订阅', permission: 'billing.manage' }
