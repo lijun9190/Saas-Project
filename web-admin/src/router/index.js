@@ -10,6 +10,8 @@ import SalesWorkbench from '../views/SalesWorkbench.vue'
 import TenantPriorityCustomers from '../views/TenantPriorityCustomers.vue'
 import TenantOpportunities from '../views/TenantOpportunities.vue'
 import TenantReports from '../views/TenantReports.vue'
+import TenantRevenueReports from '../views/TenantRevenueReports.vue'
+import TenantTeamReports from '../views/TenantTeamReports.vue'
 import BillingCenter from '../views/BillingCenter.vue'
 import TenantBillingOrderPayment from '../views/TenantBillingOrderPayment.vue'
 import PlatformDashboard from '../views/PlatformDashboard.vue'
@@ -36,6 +38,8 @@ const router = new Router({
     { path: '/tenant/crm/priority-customers', component: TenantPriorityCustomers, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/opportunities', component: TenantOpportunities, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/reports', component: TenantReports, meta: { requiresAuth: true, space: 'tenant' } },
+    { path: '/tenant/crm/reports/revenue', component: TenantRevenueReports, meta: { requiresAuth: true, space: 'tenant' } },
+    { path: '/tenant/crm/reports/team', component: TenantTeamReports, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/leads', component: TenantLeads, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/customers', component: TenantCustomers, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/billing', component: BillingCenter, meta: { requiresAuth: true, space: 'tenant' } },

@@ -159,7 +159,7 @@ test('销售工作台 API 支持读取和保存成员销售目标', () => {
 })
 
 test('报表中心展示老板看板并为非专业版保留升级引导', () => {
-  const source = readProjectFile('src/views/TenantReports.vue')
+  const source = readProjectFile('src/views/TenantTeamReports.vue')
 
   assert(source.includes('老板看板'))
   assert(source.includes('bossDashboard'))
@@ -199,7 +199,7 @@ test('销售工作台展示长期未跟进客户提醒入口', () => {
 })
 
 test('报表中心承接最近七天销售趋势摘要', () => {
-  const source = readProjectFile('src/views/TenantReports.vue')
+  const source = readProjectFile('src/views/TenantRevenueReports.vue')
 
   assert(source.includes('最近 7 天销售趋势'))
   assert(source.includes('summary.salesTrend'))
@@ -210,7 +210,7 @@ test('报表中心承接最近七天销售趋势摘要', () => {
 })
 
 test('报表中心承接销售漏斗和商机预计收入摘要', () => {
-  const source = readProjectFile('src/views/TenantReports.vue')
+  const source = readProjectFile('src/views/TenantRevenueReports.vue')
 
   assert(source.includes('销售漏斗'))
   assert(source.includes('summary.stageStats'))
@@ -226,7 +226,7 @@ test('报表中心承接销售漏斗和商机预计收入摘要', () => {
 })
 
 test('报表中心展示销售目标达成，销售工作台保留 CRM 风险摘要', () => {
-  const reportSource = readProjectFile('src/views/TenantReports.vue')
+  const reportSource = readProjectFile('src/views/TenantRevenueReports.vue')
   const workbenchSource = readProjectFile('src/views/SalesWorkbench.vue')
 
   assert(reportSource.includes('目标达成'))
@@ -280,7 +280,7 @@ test('重点客户独立页提供重点客户视图和自动化执行记录入�
 })
 
 test('老板看板成员排行展示最近七天成员贡献字段', () => {
-  const source = readProjectFile('src/views/TenantReports.vue')
+  const source = readProjectFile('src/views/TenantTeamReports.vue')
 
   assert(source.includes('7天线索'))
   assert(source.includes('7天跟进'))
@@ -288,6 +288,25 @@ test('老板看板成员排行展示最近七天成员贡献字段', () => {
   assert(source.includes('sevenDayLeadCount'))
   assert(source.includes('sevenDayFollowCount'))
   assert(source.includes('sevenDayCustomerCount'))
+})
+
+test('报表中心拆分为入口页并提供返回工作台', () => {
+  const reportSource = readProjectFile('src/views/TenantReports.vue')
+  const revenueSource = readProjectFile('src/views/TenantRevenueReports.vue')
+  const teamSource = readProjectFile('src/views/TenantTeamReports.vue')
+  const routerSource = readProjectFile('src/router/index.js')
+
+  assert(reportSource.includes('openSalesWorkbench'))
+  assert(reportSource.includes("path: '/tenant/crm/sales-workbench'"))
+  assert(reportSource.includes("path: '/tenant/crm/reports/revenue'"))
+  assert(reportSource.includes("path: '/tenant/crm/reports/team'"))
+  assert(revenueSource.includes('openReportsHome'))
+  assert(teamSource.includes('openReportsHome'))
+  assert(routerSource.includes('/tenant/crm/reports/revenue'))
+  assert(routerSource.includes('/tenant/crm/reports/team'))
+  assert(!reportSource.includes('<strong>成员排行</strong>'))
+  assert(!reportSource.includes('<strong>输单原因</strong>'))
+  assert(!reportSource.includes('<strong>最近 7 天销售趋势</strong>'))
 })
 
 test('销售工作台不再直接承载经营报表大区块', () => {
