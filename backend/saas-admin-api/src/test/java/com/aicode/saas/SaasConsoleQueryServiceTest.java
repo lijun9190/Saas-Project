@@ -7157,6 +7157,39 @@ class SaasConsoleQueryServiceTest {
         assertEquals("normal", rows.get(2).get("priorityLevel"));
     }
 
+    /**
+     * 验证租户提醒规则配置可以真实保存，任务临近截止和预计成交临近口径都由服务端租户上下文写入。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSaveTenantReminderRuleSettings() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantCrmSettingMapper settingMapper = mock(TenantCrmSettingMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(settingMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "tenantCrmSettingMapper", settingMapper);
+
+        Map<String, Object> row = service.updateTenantCrmSettings(88L, 10L, map(
+                "staleCustomerDays", 45,
+                "monthlySalesGoalCent", 1000000L,
+                "dueSoonTaskHours", 36,
+                "opportunityCloseReminderDays", 10
+        ));
+
+        assertEquals(45, row.get("staleCustomerDays"));
+        assertEquals(1000000L, row.get("monthlySalesGoalCent"));
+        assertEquals(36, row.get("dueSoonTaskHours"));
+        assertEquals(10, row.get("opportunityCloseReminderDays"));
+        ArgumentCaptor<TenantCrmSetting> settingCaptor = ArgumentCaptor.forClass(TenantCrmSetting.class);
+        verify(settingMapper).insert(settingCaptor.capture());
+        assertEquals(88L, settingCaptor.getValue().getTenantId());
+    }
+
     @SuppressWarnings("unchecked")
     private <T> ObjectProvider<T> missingProvider() {
         ObjectProvider<T> provider = mock(ObjectProvider.class);

@@ -414,6 +414,14 @@ class DatabaseSchemaTest {
                         Pattern.CASE_INSENSITIVE)
                 .matcher(settingDefinition)
                 .find());
+        assertTrue(Pattern.compile("due_soon_task_hours\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+24\\s+COMMENT\\s+'任务临近截止提醒小时数'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(settingDefinition)
+                .find());
+        assertTrue(Pattern.compile("opportunity_close_reminder_days\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+7\\s+COMMENT\\s+'预计成交临近提醒天数'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(settingDefinition)
+                .find());
         assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_setting\\s+\\(tenant_id\\)",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(settingDefinition)

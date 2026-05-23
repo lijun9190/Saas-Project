@@ -15,6 +15,8 @@ public class TenantCrmSetting {
     private Long tenantId;
     private Integer staleCustomerDays;
     private Long monthlySalesGoalCent;
+    private Integer dueSoonTaskHours;
+    private Integer opportunityCloseReminderDays;
     private Long updatedBy;
     private LocalDateTime updatedAt;
 
@@ -29,10 +31,21 @@ public class TenantCrmSetting {
      */
     public TenantCrmSetting(Long id, Long tenantId, Integer staleCustomerDays,
                             Long monthlySalesGoalCent, Long updatedBy) {
+        this(id, tenantId, staleCustomerDays, monthlySalesGoalCent, 24, 7, updatedBy);
+    }
+
+    /**
+     * 创建租户 CRM 设置，提醒规则字段由服务层完成范围校验后写入。
+     */
+    public TenantCrmSetting(Long id, Long tenantId, Integer staleCustomerDays,
+                            Long monthlySalesGoalCent, Integer dueSoonTaskHours,
+                            Integer opportunityCloseReminderDays, Long updatedBy) {
         this.id = id;
         this.tenantId = tenantId;
         this.staleCustomerDays = staleCustomerDays;
         this.monthlySalesGoalCent = monthlySalesGoalCent;
+        this.dueSoonTaskHours = dueSoonTaskHours;
+        this.opportunityCloseReminderDays = opportunityCloseReminderDays;
         this.updatedBy = updatedBy;
         this.updatedAt = LocalDateTime.now();
     }
@@ -41,8 +54,20 @@ public class TenantCrmSetting {
      * 更新工作台配置，阈值和目标金额都已经由服务层完成范围校验。
      */
     public void updateSettings(Integer staleCustomerDays, Long monthlySalesGoalCent, Long updatedBy) {
+        updateSettings(staleCustomerDays, monthlySalesGoalCent, this.dueSoonTaskHours,
+                this.opportunityCloseReminderDays, updatedBy);
+    }
+
+    /**
+     * 更新提醒规则和目标配置，所有参数都已经由服务层校验，避免模型层承载请求解析逻辑。
+     */
+    public void updateSettings(Integer staleCustomerDays, Long monthlySalesGoalCent,
+                               Integer dueSoonTaskHours, Integer opportunityCloseReminderDays,
+                               Long updatedBy) {
         this.staleCustomerDays = staleCustomerDays;
         this.monthlySalesGoalCent = monthlySalesGoalCent;
+        this.dueSoonTaskHours = dueSoonTaskHours;
+        this.opportunityCloseReminderDays = opportunityCloseReminderDays;
         this.updatedBy = updatedBy;
         this.updatedAt = LocalDateTime.now();
     }
@@ -51,6 +76,8 @@ public class TenantCrmSetting {
     public Long getTenantId() { return tenantId; }
     public Integer getStaleCustomerDays() { return staleCustomerDays; }
     public Long getMonthlySalesGoalCent() { return monthlySalesGoalCent; }
+    public Integer getDueSoonTaskHours() { return dueSoonTaskHours; }
+    public Integer getOpportunityCloseReminderDays() { return opportunityCloseReminderDays; }
     public Long getUpdatedBy() { return updatedBy; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }
 }

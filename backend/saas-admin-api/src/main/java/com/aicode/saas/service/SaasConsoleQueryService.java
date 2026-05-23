@@ -88,6 +88,8 @@ public class SaasConsoleQueryService {
     private static final Logger log = LoggerFactory.getLogger(SaasConsoleQueryService.class);
     private static final int MOCK_PAYMENT_EXPIRE_MINUTES = 30;
     private static final int DEFAULT_STALE_CUSTOMER_DAYS = 30;
+    private static final int DEFAULT_DUE_SOON_TASK_HOURS = 24;
+    private static final int DEFAULT_OPPORTUNITY_CLOSE_REMINDER_DAYS = 7;
 
     private final SecurityUsers securityUsers;
     private final ObjectProvider<PlanMapper> planMapperProvider;
@@ -890,15 +892,22 @@ public class SaasConsoleQueryService {
         TenantCrmSetting setting = mapper.selectOne(tenantScope(tenantId).tenantCrmSettingQuery());
         int staleCustomerDays = normalizeStaleCustomerDays(body.get("staleCustomerDays"));
         Long monthlySalesGoalCent = normalizeMonthlySalesGoalCent(body.get("monthlySalesGoalCent"));
+        int dueSoonTaskHours = normalizeDueSoonTaskHours(body.get("dueSoonTaskHours"));
+        int opportunityCloseReminderDays = normalizeOpportunityCloseReminderDays(
+                body.get("opportunityCloseReminderDays"));
         if (setting == null) {
-            setting = new TenantCrmSetting(null, tenantId, staleCustomerDays, monthlySalesGoalCent, actorUserId);
+            setting = new TenantCrmSetting(null, tenantId, staleCustomerDays, monthlySalesGoalCent,
+                    dueSoonTaskHours, opportunityCloseReminderDays, actorUserId);
             mapper.insert(setting);
         } else {
-            setting.updateSettings(staleCustomerDays, monthlySalesGoalCent, actorUserId);
+            setting.updateSettings(staleCustomerDays, monthlySalesGoalCent, dueSoonTaskHours,
+                    opportunityCloseReminderDays, actorUserId);
             mapper.updateById(setting);
         }
         writeTenantAuditLog(tenantId, actorUserId, "crm_setting.updated",
-                "更新CRM设置，长期未跟进阈值=" + staleCustomerDays + "天，月销售目标=" + monthlySalesGoalCent);
+                "更新CRM设置，长期未跟进阈值=" + staleCustomerDays + "天，临近任务提醒="
+                        + dueSoonTaskHours + "小时，预计成交提醒=" + opportunityCloseReminderDays
+                        + "天，月销售目标=" + monthlySalesGoalCent);
         return tenantCrmSettingRow(setting);
     }
 
@@ -1931,7 +1940,10 @@ public class SaasConsoleQueryService {
         Long ownerScope = effectiveCrmOwnerScope(actorUserId, roleCode, null);
         List<Customer> customers = filterCurrentOwnerCustomers(
                 customerMapper.selectList(tenantCustomerQuery(tenantId, null, ownerScope)), tenantId, ownerScope);
-        int staleCustomerThresholdDays = staleCustomerThresholdDays(tenantId);
+        TenantCrmSetting crmSetting = loadTenantCrmSetting(tenantId);
+        int staleCustomerThresholdDays = crmSetting.getStaleCustomerDays() == null
+                ? DEFAULT_STALE_CUSTOMER_DAYS
+                : crmSetting.getStaleCustomerDays();
         int createdCount = 0;
         int skippedCount = 0;
         List<Long> createdCustomerIds = new ArrayList<>();
@@ -2147,7 +2159,10 @@ public class SaasConsoleQueryService {
         Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, null);
         List<Opportunity> opportunities = mapper.selectList(tenantOpportunityQuery(tenantId, null, null, ownerScope,
                 null, null, null, null));
-        int staleCustomerThresholdDays = staleCustomerThresholdDays(tenantId);
+        TenantCrmSetting crmSetting = loadTenantCrmSetting(tenantId);
+        int staleCustomerThresholdDays = crmSetting.getStaleCustomerDays() == null
+                ? DEFAULT_STALE_CUSTOMER_DAYS
+                : crmSetting.getStaleCustomerDays();
         List<Map<String, Object>> staleCustomers = workbenchStaleCustomerRows(tenantId, ownerScope, staleCustomerThresholdDays);
         List<Map<String, Object>> salesTrend = workbenchSalesTrendRows(tenantId, ownerScope);
         List<Map<String, Object>> stageRows = opportunityStageRows(opportunities);
@@ -2161,6 +2176,8 @@ public class SaasConsoleQueryService {
                 "todayFollows", followRows,
                 "staleCustomerCount", staleCustomers.size(),
                 "staleCustomerThresholdDays", staleCustomerThresholdDays,
+                "dueSoonTaskHours", safeDueSoonTaskHours(crmSetting),
+                "opportunityCloseReminderDays", safeOpportunityCloseReminderDays(crmSetting),
                 "staleCustomers", staleCustomers,
                 "salesTrend", salesTrend,
                 "salesGoal", workbenchSalesGoalSummary(tenantId, opportunities, ownerScope),
@@ -3252,7 +3269,8 @@ public class SaasConsoleQueryService {
      * 构造租户 CRM 设置默认值，长期未跟进阈值保持历史 30 天，销售目标默认为未配置。
      */
     private TenantCrmSetting defaultTenantCrmSetting(Long tenantId) {
-        return new TenantCrmSetting(null, tenantId, DEFAULT_STALE_CUSTOMER_DAYS, 0L, null);
+        return new TenantCrmSetting(null, tenantId, DEFAULT_STALE_CUSTOMER_DAYS, 0L,
+                DEFAULT_DUE_SOON_TASK_HOURS, DEFAULT_OPPORTUNITY_CLOSE_REMINDER_DAYS, null);
     }
 
     /**
@@ -3263,9 +3281,29 @@ public class SaasConsoleQueryService {
                 "tenantId", setting.getTenantId(),
                 "staleCustomerDays", setting.getStaleCustomerDays(),
                 "monthlySalesGoalCent", setting.getMonthlySalesGoalCent(),
+                "dueSoonTaskHours", safeDueSoonTaskHours(setting),
+                "opportunityCloseReminderDays", safeOpportunityCloseReminderDays(setting),
                 "updatedBy", setting.getUpdatedBy(),
                 "updatedAt", setting.getUpdatedAt()
         );
+    }
+
+    /**
+     * 读取临近任务提醒小时数，兼容历史配置行缺少新字段的情况。
+     */
+    private int safeDueSoonTaskHours(TenantCrmSetting setting) {
+        return setting.getDueSoonTaskHours() == null
+                ? DEFAULT_DUE_SOON_TASK_HOURS
+                : setting.getDueSoonTaskHours();
+    }
+
+    /**
+     * 读取预计成交临近提醒天数，兼容历史配置行缺少新字段的情况。
+     */
+    private int safeOpportunityCloseReminderDays(TenantCrmSetting setting) {
+        return setting.getOpportunityCloseReminderDays() == null
+                ? DEFAULT_OPPORTUNITY_CLOSE_REMINDER_DAYS
+                : setting.getOpportunityCloseReminderDays();
     }
 
     /**
@@ -3496,12 +3534,22 @@ public class SaasConsoleQueryService {
         if ("opportunity".equals(task.getSourceType())) {
             reasons.add("商机跟进");
         }
-        if (task.getDueAt() != null
-                && !task.getDueAt().isBefore(LocalDate.now().atStartOfDay())
-                && task.getDueAt().isBefore(LocalDate.now().plusDays(1).atStartOfDay())) {
-            reasons.add("今日截止");
+        if (isDueSoonTask(task)) {
+            reasons.add("临近截止");
         }
         return reasons;
+    }
+
+    /**
+     * 根据租户提醒规则判断未完成任务是否临近截止，配置来自服务端租户 CRM 设置。
+     */
+    private boolean isDueSoonTask(FollowTask task) {
+        if (task.getDueAt() == null) {
+            return false;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        int dueSoonTaskHours = safeDueSoonTaskHours(loadTenantCrmSetting(task.getTenantId()));
+        return !task.getDueAt().isBefore(now) && !task.getDueAt().isAfter(now.plusHours(dueSoonTaskHours));
     }
 
     /**
@@ -3521,7 +3569,7 @@ public class SaasConsoleQueryService {
         if (priorityReasons.contains("商机跟进")) {
             score = Math.max(score, 60);
         }
-        if (priorityReasons.contains("今日截止")) {
+        if (priorityReasons.contains("临近截止")) {
             score = Math.max(score, 50);
         }
         return score;
@@ -9211,6 +9259,28 @@ public class SaasConsoleQueryService {
     /**
      * 规范化月度销售目标金额，0 表示暂不启用目标达成率。
      */
+    /**
+     * 规范化任务临近截止提醒小时数，避免配置过小或过大导致待办优先级失真。
+     */
+    private int normalizeDueSoonTaskHours(Object value) {
+        Integer hours = optionalIntValue(value, DEFAULT_DUE_SOON_TASK_HOURS);
+        if (hours < 1 || hours > 168) {
+            throw new IllegalArgumentException("临近任务提醒小时数必须在 1 到 168 之间");
+        }
+        return hours;
+    }
+
+    /**
+     * 规范化预计成交临近提醒天数，先作为租户级配置沉淀，后续商机提醒统一复用。
+     */
+    private int normalizeOpportunityCloseReminderDays(Object value) {
+        Integer days = optionalIntValue(value, DEFAULT_OPPORTUNITY_CLOSE_REMINDER_DAYS);
+        if (days < 1 || days > 60) {
+            throw new IllegalArgumentException("预计成交提醒天数必须在 1 到 60 之间");
+        }
+        return days;
+    }
+
     private Long normalizeMonthlySalesGoalCent(Object value) {
         Long amount = optionalLongValue(value, 0L);
         if (amount < 0) {

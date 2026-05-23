@@ -90,14 +90,24 @@ test('销售工作台 API 支持读取和保存 CRM 规则设置', () => {
   assert.strictEqual(typeof api.fetchTenantCrmSettings, 'function')
   assert.strictEqual(typeof api.updateTenantCrmSettings, 'function')
   api.fetchTenantCrmSettings()
-  api.updateTenantCrmSettings({ staleCustomerDays: 45, monthlySalesGoalCent: 1000000 })
+  api.updateTenantCrmSettings({
+    staleCustomerDays: 45,
+    monthlySalesGoalCent: 1000000,
+    dueSoonTaskHours: 36,
+    opportunityCloseReminderDays: 10
+  })
 
   assert.deepStrictEqual(calls, [
     { method: 'get', url: '/api/tenant/crm/settings', options: undefined },
     {
       method: 'patch',
       url: '/api/tenant/crm/settings',
-      data: { staleCustomerDays: 45, monthlySalesGoalCent: 1000000 }
+      data: {
+        staleCustomerDays: 45,
+        monthlySalesGoalCent: 1000000,
+        dueSoonTaskHours: 36,
+        opportunityCloseReminderDays: 10
+      }
     }
   ])
 })
@@ -177,6 +187,8 @@ test('销售工作台展示长期未跟进客户提醒入口', () => {
   assert(source.includes('summary.staleCustomerThresholdDays'))
   assert(source.includes('saveCrmSettings'))
   assert(source.includes('crmSettingsForm.staleCustomerDays'))
+  assert(source.includes('crmSettingsForm.dueSoonTaskHours'))
+  assert(source.includes('crmSettingsForm.opportunityCloseReminderDays'))
 })
 
 test('销售工作台展示最近七天销售趋势摘要', () => {

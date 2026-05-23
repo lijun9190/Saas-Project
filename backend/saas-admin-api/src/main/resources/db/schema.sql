@@ -101,6 +101,8 @@ CREATE TABLE crm_tenant_setting (
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
   stale_customer_days INT NOT NULL DEFAULT 30 COMMENT '长期未跟进客户天数阈值',
   monthly_sales_goal_cent BIGINT NOT NULL DEFAULT 0 COMMENT '月度销售目标金额分',
+  due_soon_task_hours INT NOT NULL DEFAULT 24 COMMENT '任务临近截止提醒小时数',
+  opportunity_close_reminder_days INT NOT NULL DEFAULT 7 COMMENT '预计成交临近提醒天数',
   updated_by BIGINT NULL COMMENT '最后更新人用户ID',
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   UNIQUE KEY uk_tenant_setting (tenant_id)

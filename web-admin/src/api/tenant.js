@@ -264,7 +264,9 @@ export function fetchTenantCrmSettings() {
 export function updateTenantCrmSettings(data) {
   return request.patch('/api/tenant/crm/settings', {
     staleCustomerDays: data.staleCustomerDays,
-    monthlySalesGoalCent: data.monthlySalesGoalCent
+    monthlySalesGoalCent: data.monthlySalesGoalCent,
+    dueSoonTaskHours: data.dueSoonTaskHours,
+    opportunityCloseReminderDays: data.opportunityCloseReminderDays
   })
 }
 
