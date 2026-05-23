@@ -69,6 +69,17 @@ export function createTenantLead(data) {
   })
 }
 
+// 更新当前租户线索基础信息和未转化状态，租户归属与可见范围由后端校验。
+export function updateTenantLead(leadId, data) {
+  return request.put(`/api/tenant/crm/leads/${leadId}`, {
+    name: data.name,
+    source: data.source,
+    phone: data.phone || null,
+    email: data.email || null,
+    status: data.status || undefined
+  })
+}
+
 // 分配当前租户线索负责人，后端会校验负责人必须属于当前租户且处于可用状态。
 export function assignTenantLead(leadId, data) {
   return request.post(`/api/tenant/crm/leads/${leadId}/assign`, {

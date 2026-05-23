@@ -51,6 +51,13 @@
           </el-tag>
         </template>
       </el-table-column>
+      <el-table-column label="客户评分" width="120">
+        <template slot-scope="{ row }">
+          <el-tag size="mini" :type="customerScoreTagType(row.customerScore)">
+            {{ row.customerScore || 0 }} · {{ row.customerScoreLevel || '普通维护' }}
+          </el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="活跃度" min-width="120">
         <template slot-scope="{ row }">
           <el-tag size="mini" :type="customerActivityStatusTagType(row.activityStatus)">
@@ -799,6 +806,20 @@ export default {
       }
       if (priority === 'high') {
         return 'warning'
+      }
+      return 'info'
+    },
+    // 客户评分由后端按优先级、未跟进天数和推进中商机金额计算，前端只映射展示强弱。
+    customerScoreTagType(score) {
+      const value = Number(score || 0)
+      if (value >= 85) {
+        return 'danger'
+      }
+      if (value >= 60) {
+        return 'warning'
+      }
+      if (value >= 30) {
+        return 'success'
       }
       return 'info'
     }

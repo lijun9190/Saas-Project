@@ -218,6 +218,15 @@ test('客户列表支持展示和维护客户优先级', () => {
   assert(source.includes('重点客户'))
 })
 
+test('客户列表展示客户评分和评分等级', () => {
+  const source = readProjectFile('src/views/TenantCustomers.vue')
+
+  assert(source.includes('客户评分'))
+  assert(source.includes('customerScore'))
+  assert(source.includes('customerScoreLevel'))
+  assert(source.includes('customerScoreTagType'))
+})
+
 test('客户列表支持按客户优先级筛选', () => {
   const source = readProjectFile('src/views/TenantCustomers.vue')
 

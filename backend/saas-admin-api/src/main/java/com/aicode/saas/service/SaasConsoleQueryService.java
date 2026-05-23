@@ -68,6 +68,7 @@ import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -659,6 +660,7 @@ public class SaasConsoleQueryService {
                 .tenantMemberQuery()
                 .orderByAsc("id"));
         List<Map<String, Object>> ownerLoads = new ArrayList<>();
+        Map<Long, Map<String, Integer>> taskCountsByOwner = leadTaskPressureByOwner(tenantId);
         long assignedCount = 0L;
         for (TenantMember member : members) {
             if (!"active".equals(member.getStatus())) {
@@ -671,11 +673,15 @@ public class SaasConsoleQueryService {
             Long leadCount = leadMapper.selectCount(tenantLeadQuery(tenantId, null, member.getUserId()));
             long safeLeadCount = leadCount == null ? 0L : leadCount;
             assignedCount += safeLeadCount;
+            Map<String, Integer> taskCounts = taskCountsByOwner.getOrDefault(member.getUserId(),
+                    emptyLeadTaskPressure());
             ownerLoads.add(row(
                     "ownerUserId", member.getUserId(),
                     "ownerName", account == null ? "用户-" + member.getUserId() : account.getName(),
                     "roleCode", member.getRoleCode(),
-                    "leadCount", safeLeadCount
+                    "leadCount", safeLeadCount,
+                    "pendingLeadTaskCount", taskCounts.get("pendingLeadTaskCount"),
+                    "overdueLeadTaskCount", taskCounts.get("overdueLeadTaskCount")
             ));
         }
         Long unassignedCount = leadMapper.selectCount(tenantScope(tenantId).leadQuery().isNull("owner_user_id"));
@@ -684,6 +690,45 @@ public class SaasConsoleQueryService {
                 "unassignedCount", unassignedCount == null ? 0L : unassignedCount,
                 "ownerLoads", ownerLoads
         );
+    }
+
+    /**
+     * 汇总成员当前线索待办压力，只统计当前租户 lead 来源 pending 任务，避免客户任务混入线索分配容量判断。
+     */
+    private Map<Long, Map<String, Integer>> leadTaskPressureByOwner(Long tenantId) {
+        Map<Long, Map<String, Integer>> counts = new HashMap<>();
+        if (followTaskMapper == null) {
+            return counts;
+        }
+        List<FollowTask> tasks = followTaskMapper.selectList(tenantScope(tenantId).followTaskQuery()
+                .eq("source_type", "lead")
+                .eq("status", "pending"));
+        if (tasks == null) {
+            return counts;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        for (FollowTask task : tasks) {
+            if (!isCurrentPendingLeadTask(task, tenantId, task.getSourceId()) || task.getOwnerUserId() == null) {
+                continue;
+            }
+            Map<String, Integer> row = counts.computeIfAbsent(task.getOwnerUserId(),
+                    key -> emptyLeadTaskPressure());
+            row.put("pendingLeadTaskCount", row.get("pendingLeadTaskCount") + 1);
+            if (task.getDueAt() != null && task.getDueAt().isBefore(now)) {
+                row.put("overdueLeadTaskCount", row.get("overdueLeadTaskCount") + 1);
+            }
+        }
+        return counts;
+    }
+
+    /**
+     * 创建线索待办压力默认值，避免成员没有待办时前端出现空字段。
+     */
+    private Map<String, Integer> emptyLeadTaskPressure() {
+        Map<String, Integer> data = new HashMap<>();
+        data.put("pendingLeadTaskCount", 0);
+        data.put("overdueLeadTaskCount", 0);
+        return data;
     }
 
     /**
@@ -787,14 +832,42 @@ public class SaasConsoleQueryService {
         String source = stringValue(body.get("source"), "线索来源不能为空");
         String phone = normalizeLeadPhone(body.get("phone"));
         String email = normalizeLeadEmail(body.get("email"));
+        String status = normalizeEditableLeadStatus(body.get("status"));
         LeadMapper leadMapper = requireLeadMapper();
         Lead lead = loadTenantLeadForUpdate(leadMapper, tenantId, leadId);
+        String oldStatus = lead.getStatus();
         lead.updateBasicInfo(name, source);
         lead.updateContactInfo(phone, email);
+        if (status != null && !status.equals(oldStatus)) {
+            lead.changeStatus(status);
+            createLeadStatusFollowTaskIfNeeded(lead, actorUserId, oldStatus, status);
+        }
         leadMapper.updateById(lead);
         writeTenantAuditLog(tenantId, actorUserId, "lead.updated",
                 "线索 " + leadId + " 更新为名称=" + name + "，来源=" + source);
         return leadRow(lead);
+    }
+
+    /**
+     * 线索从新线索进入跟进中时自动生成待办，已有待办则跳过，避免状态筛选和待办提醒脱节。
+     */
+    private void createLeadStatusFollowTaskIfNeeded(Lead lead, Long actorUserId, String oldStatus, String newStatus) {
+        if (!"new".equals(oldStatus) || !"following".equals(newStatus)) {
+            return;
+        }
+        if (pendingLeadFollowTask(lead) != null) {
+            return;
+        }
+        Long ownerUserId = lead.getOwnerUserId() == null ? actorUserId : lead.getOwnerUserId();
+        if (ownerUserId == null) {
+            return;
+        }
+        FollowTask task = new FollowTask(null, lead.getTenantId(), ownerUserId,
+                "lead", lead.getId(), "跟进线索：" + lead.getName(),
+                "线索状态变为跟进中后自动生成待办", LocalDateTime.now().plusDays(1));
+        requireFollowTaskMapper().insert(task);
+        writeTenantAuditLog(lead.getTenantId(), actorUserId, "follow_task.created",
+                "线索 " + lead.getId() + " 状态变为跟进中后自动生成待办，负责人=" + ownerUserId);
     }
 
     /**
@@ -1843,8 +1916,10 @@ public class SaasConsoleQueryService {
             if (!"vip".equals(priority) && !"high".equals(priority)) {
                 continue;
             }
-            Map<String, Object> row = customerRow(customer, staleCustomerThresholdDays);
-            row.putAll(priorityCustomerOpportunitySummary(customer, opportunities));
+            Map<String, Object> opportunitySummary = priorityCustomerOpportunitySummary(customer, opportunities);
+            Map<String, Object> row = customerRow(customer, staleCustomerThresholdDays,
+                    safeLong(opportunitySummary.get("openOpportunityAmountCent")));
+            row.putAll(opportunitySummary);
             rows.add(row);
         }
         rows.sort((left, right) -> priorityCustomerSortScore(right) - priorityCustomerSortScore(left));
@@ -1871,9 +1946,13 @@ public class SaasConsoleQueryService {
                 skippedCount++;
                 continue;
             }
+            Map<String, Object> activity = customerActivitySummary(customer);
+            int score = customerScore(customer, safeLong(activity.get("unfollowedDays")),
+                    customerOpenOpportunityAmountCent(customer));
             FollowTask task = new FollowTask(null, tenantId, customer.getOwnerUserId(), "customer", customer.getId(),
                     "跟进重点客户：" + customer.getName(),
-                    "系统根据客户优先级自动生成，请优先确认客户推进状态。",
+                    "系统根据客户优先级和客户评分自动生成，客户评分=" + score + "（" + customerScoreLevel(score)
+                            + "），请优先确认客户推进状态。",
                     LocalDateTime.now().plusDays(1).withHour(18).withMinute(0).withSecond(0).withNano(0));
             requireFollowTaskMapper().insert(task);
             createdCount++;
@@ -2470,8 +2549,16 @@ public class SaasConsoleQueryService {
      * 将客户实体转换为租户 CRM 列表字段，使用传入阈值避免工作台批量读取时重复查询设置表。
      */
     private Map<String, Object> customerRow(Customer customer, int staleCustomerThresholdDays) {
+        return customerRow(customer, staleCustomerThresholdDays, customerOpenOpportunityAmountCent(customer));
+    }
+
+    /**
+     * 将客户实体转换为租户 CRM 列表字段，客户评分只作为派生指标返回，不改变客户优先级等持久化字段。
+     */
+    private Map<String, Object> customerRow(Customer customer, int staleCustomerThresholdDays, long openOpportunityAmountCent) {
         UserAccount ownerAccount = loadUserAccount(customer.getOwnerUserId());
         Map<String, Object> activity = customerActivitySummary(customer, staleCustomerThresholdDays);
+        int customerScore = customerScore(customer, safeLong(activity.get("unfollowedDays")), openOpportunityAmountCent);
         return row(
                 "id", customer.getId(),
                 "tenantId", customer.getTenantId(),
@@ -2486,8 +2573,68 @@ public class SaasConsoleQueryService {
                 "lastFollowAt", activity.get("lastFollowAt"),
                 "unfollowedDays", activity.get("unfollowedDays"),
                 "activityStatus", activity.get("activityStatus"),
-                "activityStatusName", activity.get("activityStatusName")
+                "activityStatusName", activity.get("activityStatusName"),
+                "customerScore", customerScore,
+                "customerScoreLevel", customerScoreLevel(customerScore)
         );
+    }
+
+    /**
+     * 汇总客户当前推进中商机金额，客户列表评分使用当前租户和客户编号双重条件，避免跨客户金额混入评分。
+     */
+    private long customerOpenOpportunityAmountCent(Customer customer) {
+        if (opportunityMapper == null || customer.getId() == null) {
+            return 0L;
+        }
+        List<Opportunity> opportunities = opportunityMapper.selectList(tenantOpportunityQuery(
+                customer.getTenantId(), null, null, null, null, null, null, null)
+                .eq("customer_id", customer.getId())
+                .eq("status", "open"));
+        if (opportunities == null) {
+            return 0L;
+        }
+        long amountCent = 0L;
+        for (Opportunity opportunity : opportunities) {
+            if (isCurrentCustomerOpportunity(opportunity, customer.getTenantId(), customer.getId())
+                    && "open".equals(opportunity.getStatus())) {
+                amountCent += safeAmountCent(opportunity);
+            }
+        }
+        return amountCent;
+    }
+
+    /**
+     * 计算客户评分，优先级决定基础分，未跟进天数和推进中商机金额用于上调处理优先级。
+     */
+    private int customerScore(Customer customer, long unfollowedDays, long openOpportunityAmountCent) {
+        int score;
+        String priority = customerPriority(customer);
+        if ("vip".equals(priority)) {
+            score = 65;
+        } else if ("high".equals(priority)) {
+            score = 45;
+        } else {
+            score = 20;
+        }
+        score += (int) Math.min(Math.max(unfollowedDays, 0L), 20L);
+        score += (int) Math.min(openOpportunityAmountCent / 10000L, 35L);
+        return Math.min(score, 100);
+    }
+
+    /**
+     * 将客户评分转换为销售可理解的处理等级，前端可直接展示而不重复实现评分规则。
+     */
+    private String customerScoreLevel(int score) {
+        if (score >= 85) {
+            return "高价值";
+        }
+        if (score >= 60) {
+            return "重点关注";
+        }
+        if (score >= 30) {
+            return "跟进培育";
+        }
+        return "普通维护";
     }
 
     /**
@@ -2883,6 +3030,7 @@ public class SaasConsoleQueryService {
                                                         List<Map<String, Object>> staleCustomers,
                                                         int staleCustomerThresholdDays) {
         int noContactCustomerCount = countNoContactCustomers(tenantId, ownerScope);
+        Map<String, Object> scoreSummary = workbenchCustomerScoreSummary(tenantId, ownerScope);
         Map<String, Object> expectedRevenue = workbenchExpectedRevenueSummary(opportunities, tenantId, ownerScope);
         int overdueExpectedCount = (Integer) expectedRevenue.get("overdueExpectedCount");
         int staleCount = staleCustomers.size();
@@ -2894,7 +3042,40 @@ public class SaasConsoleQueryService {
                 "staleCustomerThresholdDays", staleCustomerThresholdDays,
                 "noContactCustomerCount", noContactCustomerCount,
                 "overdueExpectedOpportunityCount", overdueExpectedCount,
-                "overdueExpectedAmountCent", expectedRevenue.get("overdueExpectedAmountCent")
+                "overdueExpectedAmountCent", expectedRevenue.get("overdueExpectedAmountCent"),
+                "highScoreCustomerCount", scoreSummary.get("highScoreCustomerCount"),
+                "averageCustomerScore", scoreSummary.get("averageCustomerScore")
+        );
+    }
+
+    /**
+     * 汇总当前可见客户评分分布，高评分客户用于提示主管优先检查关键客户推进质量。
+     */
+    private Map<String, Object> workbenchCustomerScoreSummary(Long tenantId, Long ownerScope) {
+        CustomerMapper mapper = customerMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            return row("highScoreCustomerCount", 0, "averageCustomerScore", 0);
+        }
+        List<Customer> customers = filterCurrentOwnerCustomers(
+                mapper.selectList(tenantCustomerQuery(tenantId, null, ownerScope)), tenantId, ownerScope);
+        if (customers.isEmpty()) {
+            return row("highScoreCustomerCount", 0, "averageCustomerScore", 0);
+        }
+        int highScoreCount = 0;
+        int totalScore = 0;
+        int staleCustomerThresholdDays = staleCustomerThresholdDays(tenantId);
+        for (Customer customer : customers) {
+            Map<String, Object> activity = customerActivitySummary(customer, staleCustomerThresholdDays);
+            int score = customerScore(customer, safeLong(activity.get("unfollowedDays")),
+                    customerOpenOpportunityAmountCent(customer));
+            totalScore += score;
+            if (score >= 85) {
+                highScoreCount++;
+            }
+        }
+        return row(
+                "highScoreCustomerCount", highScoreCount,
+                "averageCustomerScore", Math.round((float) totalScore / customers.size())
         );
     }
 
@@ -8699,6 +8880,20 @@ public class SaasConsoleQueryService {
             return status;
         }
         throw new IllegalArgumentException("线索状态只能是 new、following 或 converted");
+    }
+
+    /**
+     * 规范化线索编辑状态，转客户必须走独立接口，避免普通编辑绕过联系人沉淀、任务关闭和审计流程。
+     */
+    private String normalizeEditableLeadStatus(Object value) {
+        String status = optionalString(value);
+        if (status == null) {
+            return null;
+        }
+        if ("new".equals(status) || "following".equals(status)) {
+            return status;
+        }
+        throw new IllegalArgumentException("线索编辑状态只能是 new 或 following，转客户请使用转化接口");
     }
 
     /**
