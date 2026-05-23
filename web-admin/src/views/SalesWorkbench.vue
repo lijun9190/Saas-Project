@@ -480,6 +480,20 @@
                 :step="1000"
                 controls-position="right"
               />
+              <el-input-number
+                v-model="crmSettingsForm.dueSoonTaskHours"
+                size="mini"
+                :min="1"
+                :max="168"
+                controls-position="right"
+              />
+              <el-input-number
+                v-model="crmSettingsForm.opportunityCloseReminderDays"
+                size="mini"
+                :min="1"
+                :max="60"
+                controls-position="right"
+              />
               <el-button
                 size="mini"
                 :loading="crmSettingsSaving"
@@ -786,7 +800,9 @@ export default {
       crmSettingsSaving: false,
       crmSettingsForm: {
         staleCustomerDays: 30,
-        monthlySalesGoalYuan: 0
+        monthlySalesGoalYuan: 0,
+        dueSoonTaskHours: 24,
+        opportunityCloseReminderDays: 7
       },
       memberTargetSaving: false,
       memberTargetForm: {
@@ -969,7 +985,9 @@ export default {
       const salesGoal = summary.salesGoal || {}
       this.crmSettingsForm = {
         staleCustomerDays: summary.staleCustomerThresholdDays || 30,
-        monthlySalesGoalYuan: Number(salesGoal.monthlyGoalAmountCent || 0) / 100
+        monthlySalesGoalYuan: Number(salesGoal.monthlyGoalAmountCent || 0) / 100,
+        dueSoonTaskHours: summary.dueSoonTaskHours || 24,
+        opportunityCloseReminderDays: summary.opportunityCloseReminderDays || 7
       }
     },
     // 保存 CRM 提醒阈值和月度销售目标，租户范围由后端登录态决定。
@@ -978,11 +996,15 @@ export default {
       try {
         const response = await updateTenantCrmSettings({
           staleCustomerDays: this.crmSettingsForm.staleCustomerDays,
-          monthlySalesGoalCent: Math.round(Number(this.crmSettingsForm.monthlySalesGoalYuan || 0) * 100)
+          monthlySalesGoalCent: Math.round(Number(this.crmSettingsForm.monthlySalesGoalYuan || 0) * 100),
+          dueSoonTaskHours: this.crmSettingsForm.dueSoonTaskHours,
+          opportunityCloseReminderDays: this.crmSettingsForm.opportunityCloseReminderDays
         })
         const settings = response.data.data || {}
         this.crmSettingsForm.staleCustomerDays = settings.staleCustomerDays || 30
         this.crmSettingsForm.monthlySalesGoalYuan = Number(settings.monthlySalesGoalCent || 0) / 100
+        this.crmSettingsForm.dueSoonTaskHours = settings.dueSoonTaskHours || 24
+        this.crmSettingsForm.opportunityCloseReminderDays = settings.opportunityCloseReminderDays || 7
         this.$message.success('CRM 规则已保存')
         await this.loadWorkbench()
       } catch (error) {
@@ -997,7 +1019,9 @@ export default {
       const settings = response.data.data || {}
       this.crmSettingsForm = {
         staleCustomerDays: settings.staleCustomerDays || 30,
-        monthlySalesGoalYuan: Number(settings.monthlySalesGoalCent || 0) / 100
+        monthlySalesGoalYuan: Number(settings.monthlySalesGoalCent || 0) / 100,
+        dueSoonTaskHours: settings.dueSoonTaskHours || 24,
+        opportunityCloseReminderDays: settings.opportunityCloseReminderDays || 7
       }
     },
     // 独立读取成员目标，供后续设置页或月份切换复用。
