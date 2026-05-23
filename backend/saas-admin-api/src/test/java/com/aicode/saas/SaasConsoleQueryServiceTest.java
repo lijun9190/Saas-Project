@@ -813,10 +813,15 @@ class SaasConsoleQueryServiceTest {
         assertEquals(2, summary.get("duplicateNameCount"));
         assertEquals(1, summary.get("skippedCount"));
         assertEquals(0, summary.get("errorCount"));
+        assertEquals(2, summary.get("conflictCount"));
         List<Map<String, Object>> duplicateGroups = (List<Map<String, Object>>) summary.get("duplicateGroups");
+        List<Map<String, Object>> conflictGroups = (List<Map<String, Object>>) summary.get("conflictGroups");
         assertEquals(2, duplicateGroups.size());
+        assertEquals(duplicateGroups, conflictGroups);
         assertTrue(hasImportDuplicateGroup(duplicateGroups, "已有重复", 2, 1, 1));
         assertTrue(hasImportDuplicateGroup(duplicateGroups, "本批重复", 2, 0, 2));
+        assertTrue(hasImportConflictGroup(conflictGroups, "已有重复", "existing", "manual_merge"));
+        assertTrue(hasImportConflictGroup(conflictGroups, "本批重复", "batch", "skip_duplicate_import"));
         ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
         verify(leadMapper).selectList(queryCaptor.capture());
         assertTrue(queryCaptor.getValue().getSqlSegment().contains("tenant_id"));
@@ -6595,9 +6600,11 @@ class SaasConsoleQueryServiceTest {
         ));
         Map<String, Object> summary = (Map<String, Object>) result.get("summary");
         List<Map<String, Object>> groups = (List<Map<String, Object>>) summary.get("duplicateGroups");
+        List<Map<String, Object>> conflictGroups = (List<Map<String, Object>>) summary.get("conflictGroups");
 
         assertEquals(1, summary.get("duplicatePhoneCount"));
         assertEquals(1, summary.get("duplicateEmailCount"));
+        assertEquals(groups, conflictGroups);
         assertTrue(hasImportDuplicateGroup(groups, "phone", "13800000001", 2, 1, 1));
         assertTrue(hasImportDuplicateGroup(groups, "email", "same@example.com", 2, 1, 1));
     }
@@ -7235,6 +7242,18 @@ class SaasConsoleQueryServiceTest {
                     && Integer.valueOf(count).equals(group.get("count"))
                     && Integer.valueOf(existingCount).equals(group.get("existingCount"))
                     && Integer.valueOf(importedCount).equals(group.get("importedCount"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasImportConflictGroup(List<Map<String, Object>> groups, String duplicateKey,
+                                           String conflictLevel, String suggestedAction) {
+        for (Map<String, Object> group : groups) {
+            if (duplicateKey.equals(group.get("duplicateKey"))
+                    && conflictLevel.equals(group.get("conflictLevel"))
+                    && suggestedAction.equals(group.get("suggestedAction"))) {
                 return true;
             }
         }
