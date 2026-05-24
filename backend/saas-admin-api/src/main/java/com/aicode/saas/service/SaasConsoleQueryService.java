@@ -1674,7 +1674,7 @@ public class SaasConsoleQueryService {
         Boolean primaryContact = optionalBooleanValue(body.get("primary"));
         clearOtherPrimaryContactsWhenNeeded(contactMapper, tenantId, customerId, primaryContact);
         contact.updateBasicInfo(name, title, phone, email, primaryContact);
-        updateContactWithPrimaryConflictHandling(contactMapper, contact);
+        updateContactWithPrimaryConflictHandling(contactMapper, tenantId, customerId, contact);
         writeTenantAuditLog(tenantId, actorUserId, "contact.updated",
                 "客户 " + customerId + " 更新联系人 " + contactId + " 为 " + name);
         return contactRow(contact);
@@ -5167,11 +5167,17 @@ public class SaasConsoleQueryService {
     }
 
     /**
-     * 更新联系人时统一处理数据库主联系人唯一约束冲突，保留现有先清理其他主联系人流程。
+     * 更新联系人时按当前租户、客户和联系人编号执行最终写入，并统一处理主联系人唯一约束冲突。
      */
-    private void updateContactWithPrimaryConflictHandling(ContactMapper contactMapper, Contact contact) {
+    private void updateContactWithPrimaryConflictHandling(ContactMapper contactMapper,
+                                                          Long tenantId,
+                                                          Long customerId,
+                                                          Contact contact) {
         try {
-            contactMapper.updateById(contact);
+            int updated = contactMapper.update(contact, contactIdentityQuery(tenantId, customerId, contact.getId()));
+            if (updated <= 0) {
+                throw new IllegalStateException("联系人更新失败，请稍后重试");
+            }
         } catch (DataIntegrityViolationException ex) {
             throw contactPrimaryConflictException(ex);
         }

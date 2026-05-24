@@ -2253,6 +2253,106 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证客户联系人编辑最终更新必须携带租户、客户和联系人编号条件，主联系人清理也只能影响当前租户当前客户。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUpdateTenantCustomerContactWithTenantScopedCondition() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ContactMapper contactMapper = mock(ContactMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "未来客户", 20L, null, "陈总"));
+        Contact contact = new Contact(601L, 88L, 501L, "陈总", "采购负责人",
+                "13800000001", "chen@example.com", false);
+        when(contactMapper.selectOne(any(QueryWrapper.class))).thenReturn(contact);
+        when(contactMapper.update(any(Contact.class), any(QueryWrapper.class))).thenReturn(1);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider,
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "contactMapper", contactMapper);
+
+        service.updateTenantCustomerContact(88L, 10L, 501L, 601L, map(
+                "name", "陈总",
+                "title", "采购总监",
+                "phone", "13800000002",
+                "email", "new@example.com",
+                "primary", true
+        ));
+
+        ArgumentCaptor<UpdateWrapper> clearCaptor = ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(contactMapper).update((Contact) isNull(), clearCaptor.capture());
+        String clearSqlSegment = clearCaptor.getValue().getSqlSegment();
+        assertTrue(clearSqlSegment.contains("tenant_id"));
+        assertTrue(clearSqlSegment.contains("customer_id"));
+        assertTrue(clearSqlSegment.contains("is_primary"));
+        assertTrue(clearCaptor.getValue().getParamNameValuePairs().containsValue(88L));
+        assertTrue(clearCaptor.getValue().getParamNameValuePairs().containsValue(501L));
+
+        ArgumentCaptor<Contact> contactCaptor = ArgumentCaptor.forClass(Contact.class);
+        ArgumentCaptor<QueryWrapper> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(contactMapper, times(2)).update(contactCaptor.capture(), wrapperCaptor.capture());
+        int contactUpdateIndex = -1;
+        for (int i = 0; i < contactCaptor.getAllValues().size(); i++) {
+            Contact updatedContact = contactCaptor.getAllValues().get(i);
+            if (updatedContact != null) {
+                contactUpdateIndex = i;
+                assertEquals(601L, updatedContact.getId());
+                assertEquals("采购总监", updatedContact.getTitle());
+                break;
+            }
+        }
+        assertTrue(contactUpdateIndex >= 0);
+        String updateSqlSegment = wrapperCaptor.getAllValues().get(contactUpdateIndex).getSqlSegment();
+        assertTrue(updateSqlSegment.contains("tenant_id"));
+        assertTrue(updateSqlSegment.contains("customer_id"));
+        assertTrue(updateSqlSegment.contains("id"));
+        assertTrue(wrapperCaptor.getAllValues().get(contactUpdateIndex).getParamNameValuePairs().containsValue(88L));
+        assertTrue(wrapperCaptor.getAllValues().get(contactUpdateIndex).getParamNameValuePairs().containsValue(501L));
+        assertTrue(wrapperCaptor.getAllValues().get(contactUpdateIndex).getParamNameValuePairs().containsValue(601L));
+        verify(contactMapper, never()).updateById(any(Contact.class));
+    }
+
+    /**
+     * 验证联系人条件更新遇到主联系人唯一约束冲突时返回稳定中文业务错误，不暴露底层 SQL 或索引名。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldMaskPrimaryContactConflictWhenUpdatingContactWithinTenant() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ContactMapper contactMapper = mock(ContactMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "未来客户", 20L, null, "陈总"));
+        Contact contact = new Contact(601L, 88L, 501L, "陈总", "采购负责人",
+                "13800000001", "chen@example.com", false);
+        when(contactMapper.selectOne(any(QueryWrapper.class))).thenReturn(contact);
+        when(contactMapper.update(any(Contact.class), any(QueryWrapper.class)))
+                .thenThrow(new org.springframework.dao.DataIntegrityViolationException("idx_contact_primary"));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider,
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "contactMapper", contactMapper);
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> service.updateTenantCustomerContact(88L, 10L, 501L, 601L, map(
+                        "name", "陈总",
+                        "title", "采购总监",
+                        "phone", "13800000002",
+                        "email", "new@example.com",
+                        "primary", false
+                )));
+
+        assertEquals("当前客户已存在主要联系人，请刷新后重试", exception.getMessage());
+        verify(contactMapper).update(any(Contact.class), any(QueryWrapper.class));
+        verify(contactMapper, never()).updateById(any(Contact.class));
+    }
+
+    /**
      * 验证客户时间线展示负责人变更事件，并只读取当前租户当前客户的历史。
      */
     @Test
