@@ -1859,7 +1859,7 @@ public class SaasConsoleQueryService {
             return;
         }
         pendingTask.reschedule(dueAt, LocalDateTime.now());
-        requireFollowTaskMapper().updateById(pendingTask);
+        updateTenantFollowTaskWithinTenant(requireFollowTaskMapper(), opportunity.getTenantId(), pendingTask);
     }
 
     /**
@@ -1899,10 +1899,26 @@ public class SaasConsoleQueryService {
      * 读取当前租户商机关联的待完成任务，自动化同步不得触碰历史状态任务。
      */
     private FollowTask pendingOpportunityFollowTask(Opportunity opportunity) {
-        return requireFollowTaskMapper().selectOne(tenantScope(opportunity.getTenantId()).followTaskQuery()
+        FollowTask task = requireFollowTaskMapper().selectOne(tenantScope(opportunity.getTenantId()).followTaskQuery()
                 .eq("source_type", "opportunity")
                 .eq("source_id", opportunity.getId())
                 .eq("status", "pending"));
+        if (!isCurrentPendingOpportunityTask(task, opportunity)) {
+            return null;
+        }
+        return task;
+    }
+
+    /**
+     * 校验商机自动待办确实属于当前租户和当前商机，防止异常 Mapper 返回值被后续同步流程直接改写。
+     */
+    private boolean isCurrentPendingOpportunityTask(FollowTask task, Opportunity opportunity) {
+        return task != null
+                && opportunity != null
+                && opportunity.getTenantId().equals(task.getTenantId())
+                && "opportunity".equals(task.getSourceType())
+                && opportunity.getId().equals(task.getSourceId())
+                && "pending".equals(task.getStatus());
     }
 
     /**
@@ -1913,7 +1929,7 @@ public class SaasConsoleQueryService {
             return;
         }
         pendingTask.close(LocalDateTime.now());
-        requireFollowTaskMapper().updateById(pendingTask);
+        updateTenantFollowTaskWithinTenant(requireFollowTaskMapper(), pendingTask.getTenantId(), pendingTask);
     }
 
     /**

@@ -2545,6 +2545,148 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证商机资料编辑触发的自动待办改期必须按租户和任务编号更新，避免只按任务主键改写其他租户任务。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRescheduleOpportunityFollowTaskWithTenantScopedCondition() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(1L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        Opportunity opportunity = new Opportunity(901L, 88L, 501L,
+                "年度采购", 20L, 100000, "proposal", LocalDate.now().plusDays(20), null);
+        FollowTask pendingTask = new FollowTask(801L, 88L, 20L, "opportunity", 901L,
+                "跟进商机：年度采购", "原计划", LocalDateTime.now().plusDays(1));
+        when(opportunityMapper.selectOne(any(QueryWrapper.class))).thenReturn(opportunity);
+        when(opportunityMapper.update(any(Opportunity.class), any(QueryWrapper.class))).thenReturn(1);
+        when(followTaskMapper.selectOne(any(QueryWrapper.class))).thenReturn(pendingTask);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+
+        service.updateTenantOpportunity(88L, 20L, "member", 901L, map(
+                "name", "年度采购续约",
+                "amountCent", 120000,
+                "stage", "proposal",
+                "nextFollowAt", LocalDateTime.now().plusDays(3).toString()
+        ));
+
+        ArgumentCaptor<FollowTask> taskCaptor = ArgumentCaptor.forClass(FollowTask.class);
+        ArgumentCaptor<QueryWrapper> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(followTaskMapper).update(taskCaptor.capture(), wrapperCaptor.capture());
+        assertEquals(801L, taskCaptor.getValue().getId());
+        assertEquals("pending", taskCaptor.getValue().getStatus());
+        String sqlSegment = wrapperCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("id"));
+        assertTrue(wrapperCaptor.getValue().getParamNameValuePairs().containsValue(88L));
+        assertTrue(wrapperCaptor.getValue().getParamNameValuePairs().containsValue(801L));
+        verify(followTaskMapper, never()).updateById(any(FollowTask.class));
+    }
+
+    /**
+     * 验证商机关闭阶段触发的自动待办关闭必须按租户和任务编号更新，避免跨租户主键关闭任务。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCloseOpportunityFollowTaskWithTenantScopedCondition() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        OpportunityStageHistoryMapper historyMapper = mock(OpportunityStageHistoryMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(1L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        Opportunity opportunity = new Opportunity(901L, 88L, 501L,
+                "年度采购", 20L, 100000, "proposal", LocalDate.now().plusDays(20), null);
+        FollowTask pendingTask = new FollowTask(801L, 88L, 20L, "opportunity", 901L,
+                "跟进商机：年度采购", "预计成交日期：" + LocalDate.now().plusDays(20), LocalDateTime.now().plusDays(1));
+        when(opportunityMapper.selectOne(any(QueryWrapper.class))).thenReturn(opportunity);
+        when(opportunityMapper.update(any(Opportunity.class), any(QueryWrapper.class))).thenReturn(1);
+        when(followTaskMapper.selectOne(any(QueryWrapper.class))).thenReturn(pendingTask);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+        ReflectionTestUtils.setField(service, "opportunityStageHistoryMapper", historyMapper);
+
+        service.updateTenantOpportunityStage(88L, 20L, "member", 901L, map("stage", "won"));
+
+        ArgumentCaptor<FollowTask> taskCaptor = ArgumentCaptor.forClass(FollowTask.class);
+        ArgumentCaptor<QueryWrapper> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(followTaskMapper).update(taskCaptor.capture(), wrapperCaptor.capture());
+        assertEquals(801L, taskCaptor.getValue().getId());
+        assertEquals("closed", taskCaptor.getValue().getStatus());
+        String sqlSegment = wrapperCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("id"));
+        assertTrue(wrapperCaptor.getValue().getParamNameValuePairs().containsValue(88L));
+        assertTrue(wrapperCaptor.getValue().getParamNameValuePairs().containsValue(801L));
+        verify(followTaskMapper, never()).updateById(any(FollowTask.class));
+    }
+
+    /**
+     * 验证商机自动待办同步遇到异常返回的其他租户任务时不会改写该任务，而是重新按当前租户创建任务。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldNotUpdateForeignTenantOpportunityFollowTaskWhenSyncing() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(1L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        Opportunity opportunity = new Opportunity(901L, 88L, 501L,
+                "年度采购", 20L, 100000, "proposal", LocalDate.now().plusDays(20), null);
+        FollowTask foreignTask = new FollowTask(801L, 99L, 20L, "opportunity", 901L,
+                "其他租户任务", "不应被当前租户改写", LocalDateTime.now().plusDays(1));
+        when(opportunityMapper.selectOne(any(QueryWrapper.class))).thenReturn(opportunity);
+        when(opportunityMapper.update(any(Opportunity.class), any(QueryWrapper.class))).thenReturn(1);
+        when(followTaskMapper.selectOne(any(QueryWrapper.class))).thenReturn(foreignTask);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+
+        service.updateTenantOpportunity(88L, 20L, "member", 901L, map(
+                "name", "年度采购续约",
+                "amountCent", 120000,
+                "stage", "proposal",
+                "nextFollowAt", LocalDateTime.now().plusDays(3).toString()
+        ));
+
+        ArgumentCaptor<FollowTask> taskCaptor = ArgumentCaptor.forClass(FollowTask.class);
+        verify(followTaskMapper).insert(taskCaptor.capture());
+        assertEquals(88L, taskCaptor.getValue().getTenantId());
+        assertEquals(901L, taskCaptor.getValue().getSourceId());
+        verify(followTaskMapper, never()).update(any(FollowTask.class), any(QueryWrapper.class));
+        verify(followTaskMapper, never()).updateById(any(FollowTask.class));
+    }
+
+    /**
      * 验证客户时间线展示当前客户商机阶段历史，并过滤其他客户或其他租户历史。
      */
     @Test
