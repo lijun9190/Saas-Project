@@ -154,6 +154,8 @@ public class SaasConsoleQueryService {
     private PlatformMetricsQueryService platformMetricsQueryService;
     @Autowired(required = false)
     private SubscriptionExpiryJobMonitor subscriptionExpiryJobMonitor;
+    @Autowired(required = false)
+    private ProductionHealthAlertService productionHealthAlertService = new ProductionHealthAlertService();
     private final AtomicLong tenantIdGenerator = new AtomicLong(2L);
     private final AtomicLong orderNoGenerator = new AtomicLong(1000L);
     private final List<Map<String, Object>> demoTenants = new ArrayList<>();
@@ -7015,11 +7017,14 @@ public class SaasConsoleQueryService {
         Map<String, Object> subscriptionExpiryJob = subscriptionExpiryJobHealth();
         String status = "DOWN".equals(database.get("status")) || "UNKNOWN".equals(database.get("status"))
                 || "FAILED".equals(subscriptionExpiryJob.get("status")) ? "DEGRADED" : "UP";
+        List<Map<String, Object>> healthAlerts = productionHealthAlertService == null
+                ? new ArrayList<>() : productionHealthAlertService.recordSnapshot(database, subscriptionExpiryJob);
         return row(
                 "status", status,
                 "application", application,
                 "database", database,
-                "subscriptionExpiryJob", subscriptionExpiryJob
+                "subscriptionExpiryJob", subscriptionExpiryJob,
+                "healthAlerts", healthAlerts
         );
     }
 

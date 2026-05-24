@@ -6525,6 +6525,8 @@ class SaasConsoleQueryServiceTest {
         assertEquals(1, subscriptionExpiryJob.get("downgradedCount"));
         assertEquals(null, database.get("errorSummary"));
         assertEquals(null, subscriptionExpiryJob.get("errorSummary"));
+        assertNotNull(health.get("healthAlerts"));
+        assertTrue(((List<?>) health.get("healthAlerts")).isEmpty());
     }
 
     /**
@@ -6549,6 +6551,41 @@ class SaasConsoleQueryServiceTest {
 
         assertEquals("DEGRADED", health.get("status"));
         assertEquals("DOWN", database.get("status"));
+        assertFalse(errorSummary.contains("jdbc:mysql"));
+        assertFalse(errorSummary.contains("password"));
+        assertFalse(errorSummary.contains("token"));
+        assertFalse(errorSummary.contains("secret"));
+        assertFalse(errorSummary.contains("select *"));
+        assertTrue(errorSummary.contains("[redacted]"));
+    }
+
+    /**
+     * 验证数据库依赖异常会生成平台健康告警记录，告警只保存脱敏摘要，不暴露连接串、密码、Token 或 SQL。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRecordSanitizedDatabaseHealthAlertWhenDependencyFails() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(tenantMapper.selectCount(any(QueryWrapper.class))).thenThrow(new RuntimeException(
+                "连接失败 jdbc:mysql://127.0.0.1:3306/app?password=secret&token=abc select * from sys_user"));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        Map<String, Object> health = service.platformProductionHealth();
+        List<Map<String, Object>> alerts = (List<Map<String, Object>>) health.get("healthAlerts");
+
+        assertEquals("DEGRADED", health.get("status"));
+        assertNotNull(alerts);
+        assertEquals(1, alerts.size());
+        Map<String, Object> alert = alerts.get(0);
+        assertEquals("database", alert.get("source"));
+        assertEquals("DOWN", alert.get("status"));
+        assertEquals("critical", alert.get("severity"));
+        String errorSummary = String.valueOf(alert.get("errorSummary")).toLowerCase();
         assertFalse(errorSummary.contains("jdbc:mysql"));
         assertFalse(errorSummary.contains("password"));
         assertFalse(errorSummary.contains("token"));
