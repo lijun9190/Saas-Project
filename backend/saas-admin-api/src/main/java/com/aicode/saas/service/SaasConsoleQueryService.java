@@ -1087,7 +1087,7 @@ public class SaasConsoleQueryService {
         FollowTask pendingTask = pendingLeadFollowTask(lead);
         if (pendingTask != null) {
             pendingTask.reschedule(nextFollowAt, LocalDateTime.now());
-            requireFollowTaskMapper().updateById(pendingTask);
+            updateTenantFollowTaskWithinTenant(requireFollowTaskMapper(), lead.getTenantId(), pendingTask);
             writeTenantAuditLog(lead.getTenantId(), actorUserId, "follow_task.rescheduled",
                     "线索 " + lead.getId() + " 跟进记录改期未完成任务 " + pendingTask.getId() + "，触发来源=lead.follow_record");
             return;

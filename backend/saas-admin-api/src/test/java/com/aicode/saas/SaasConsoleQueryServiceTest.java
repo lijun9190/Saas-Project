@@ -1790,11 +1790,16 @@ class SaasConsoleQueryServiceTest {
         ));
 
         verify(followTaskMapper, never()).insert(any(FollowTask.class));
-        verify(followTaskMapper).updateById(org.mockito.ArgumentMatchers.argThat(updated ->
-                Long.valueOf(801L).equals(updated.getId())
-                        && "pending".equals(updated.getStatus())
-                        && nextFollowAt.equals(updated.getDueAt())));
-        verify(followTaskMapper, times(1)).updateById(any(FollowTask.class));
+        ArgumentCaptor<FollowTask> taskCaptor = ArgumentCaptor.forClass(FollowTask.class);
+        ArgumentCaptor<QueryWrapper> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(followTaskMapper).update(taskCaptor.capture(), wrapperCaptor.capture());
+        assertEquals(801L, taskCaptor.getValue().getId());
+        assertEquals("pending", taskCaptor.getValue().getStatus());
+        assertEquals(nextFollowAt, taskCaptor.getValue().getDueAt());
+        String sqlSegment = wrapperCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("id"));
+        verify(followTaskMapper, never()).updateById(any(FollowTask.class));
         ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
         verify(auditLogMapper, times(2)).insert(auditCaptor.capture());
         assertTrue(auditCaptor.getAllValues().stream()
