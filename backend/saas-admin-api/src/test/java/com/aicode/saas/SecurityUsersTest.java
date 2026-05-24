@@ -12,6 +12,7 @@ import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.security.SecurityUserRecord;
 import com.aicode.saas.security.SecurityUsers;
+import com.aicode.saas.security.LoginRateLimitService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -24,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
@@ -469,6 +471,93 @@ class SecurityUsersTest {
         AuditLog auditLog = auditLogCaptor.getValue();
         assertEquals("auth.login_failed", auditLog.getAction());
         assertEquals("登录失败，账号=w***@example.com，IP=10.0.0.8，UA=Mozilla/5.0", auditLog.getDetail());
+    }
+
+    /**
+     * 验证同一账号连续登录失败后会被服务端限流，限流审计不包含密码、Token 或原始失败凭证。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRateLimitLoginAfterConsecutiveFailuresWithoutSensitiveDetails() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        LoginLogMapper loginLogMapper = mock(LoginLogMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<LoginLogMapper> loginLogMapperProvider = mock(ObjectProvider.class);
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(loginLogMapperProvider.getIfAvailable()).thenReturn(loginLogMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new UserAccount(10L, "真实用户", "real-user@example.com", passwordEncoder.encode("12345678")));
+        LoginRateLimitService rateLimitService = new LoginRateLimitService();
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, emptyProvider(),
+                auditLogMapperProvider, emptyProvider(), loginLogMapperProvider, rateLimitService);
+
+        for (int i = 0; i < 5; i++) {
+            IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                    () -> securityUsers.login("real-user@example.com", "bad-password-token-secret",
+                            "203.0.113.8", "Bad Bot"));
+            assertEquals("账号或密码错误", exception.getMessage());
+        }
+        IllegalStateException limited = assertThrows(IllegalStateException.class,
+                () -> securityUsers.login("real-user@example.com", "bad-password-token-secret",
+                        "203.0.113.8", "Bad Bot"));
+
+        assertEquals("登录失败次数过多，请稍后再试", limited.getMessage());
+        verify(userAccountMapper, times(5)).selectOne(any(QueryWrapper.class));
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, times(6)).insert(auditLogCaptor.capture());
+        AuditLog limitedAuditLog = auditLogCaptor.getAllValues().get(5);
+        assertEquals("auth.login_rate_limited", limitedAuditLog.getAction());
+        assertFalse(limitedAuditLog.getDetail().contains("bad-password-token-secret"));
+        assertFalse(limitedAuditLog.getDetail().toLowerCase().contains("token"));
+        assertFalse(limitedAuditLog.getDetail().toLowerCase().contains("password"));
+        ArgumentCaptor<LoginLog> loginLogCaptor = ArgumentCaptor.forClass(LoginLog.class);
+        verify(loginLogMapper, times(6)).insert(loginLogCaptor.capture());
+        LoginLog limitedLoginLog = loginLogCaptor.getAllValues().get(5);
+        assertEquals("failed", limitedLoginLog.getLoginResult());
+        assertEquals("登录失败次数过多，请稍后再试", limitedLoginLog.getFailureReason());
+        assertFalse(limitedLoginLog.getFailureReason().toLowerCase().contains("token"));
+        assertFalse(limitedLoginLog.getFailureReason().toLowerCase().contains("password"));
+    }
+
+    /**
+     * 验证账号成功登录后会清空此前失败计数，避免用户输对密码后仍被旧失败次数继续阻断。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldClearLoginFailureCounterAfterSuccessfulLogin() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> memberMapperProvider = mock(ObjectProvider.class);
+        UserAccount account = new UserAccount(10L, "真实用户", "real-user@example.com", passwordEncoder.encode("12345678"));
+        TenantMember member = new TenantMember(20L, 99L, 10L, "admin");
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(memberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(member);
+        LoginRateLimitService rateLimitService = new LoginRateLimitService();
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, memberMapperProvider,
+                emptyProvider(), emptyProvider(), emptyProvider(), rateLimitService);
+
+        for (int i = 0; i < 4; i++) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> securityUsers.login("real-user@example.com", "bad-password"));
+        }
+        SecurityUserRecord record = securityUsers.login("real-user@example.com", "12345678");
+        for (int i = 0; i < 4; i++) {
+            IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                    () -> securityUsers.login("real-user@example.com", "bad-password"));
+            assertEquals("账号或密码错误", exception.getMessage());
+        }
+
+        assertEquals(10L, record.getUserId());
+        assertEquals(4, rateLimitService.failureCount("real-user@example.com"));
+        assertFalse(rateLimitService.isLimited("real-user@example.com"));
     }
 
     /**

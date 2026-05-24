@@ -287,6 +287,45 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证连续登录失败会触发服务端限流，响应和限流日志不返回密码、Token 或敏感凭证。
+     */
+    @Test
+    void shouldRateLimitRepeatedLoginFailuresWithoutLeakingCredentials() throws Exception {
+        for (int i = 0; i < 5; i++) {
+            mockMvc.perform(post("/api/auth/login")
+                            .contentType("application/json")
+                            .content("{\"email\":\"tenant-admin@example.com\",\"password\":\"bad-password-token-secret\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value(400))
+                    .andExpect(jsonPath("$.message").value("账号或密码错误"));
+        }
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType("application/json")
+                        .content("{\"email\":\"tenant-admin@example.com\",\"password\":\"bad-password-token-secret\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("登录失败次数过多，请稍后再试"))
+                .andExpect(jsonPath("$.data").doesNotExist())
+                .andExpect(jsonPath("$.message", not(containsString("bad-password-token-secret"))))
+                .andExpect(jsonPath("$.message", not(containsString("token"))))
+                .andExpect(jsonPath("$.message", not(containsString("password"))));
+
+        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
+        AuditLog lastAudit = auditLogCaptor.getAllValues().get(auditLogCaptor.getAllValues().size() - 1);
+        Assertions.assertEquals("auth.login_rate_limited", lastAudit.getAction());
+        Assertions.assertFalse(lastAudit.getDetail().contains("bad-password-token-secret"));
+        Assertions.assertFalse(lastAudit.getDetail().toLowerCase().contains("token"));
+        Assertions.assertFalse(lastAudit.getDetail().toLowerCase().contains("password"));
+        org.mockito.ArgumentCaptor<LoginLog> loginLogCaptor = org.mockito.ArgumentCaptor.forClass(LoginLog.class);
+        verify(loginLogMapper, atLeastOnce()).insert(loginLogCaptor.capture());
+        LoginLog lastLoginLog = loginLogCaptor.getAllValues().get(loginLogCaptor.getAllValues().size() - 1);
+        Assertions.assertEquals("failed", lastLoginLog.getLoginResult());
+        Assertions.assertEquals("登录失败次数过多，请稍后再试", lastLoginLog.getFailureReason());
+    }
+
+    /**
      * 验证退出登录接口必须携带有效登录态，避免匿名请求制造无归属审计记录。
      */
     @Test

@@ -38,6 +38,7 @@ public class SecurityUsers {
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final ObjectProvider<TenantMapper> tenantMapperProvider;
     private final ObjectProvider<LoginLogMapper> loginLogMapperProvider;
+    private final LoginRateLimitService loginRateLimitService;
 
     /**
      * 注入密码编码器和可选 Mapper，登录只允许读取真实用户表。
@@ -46,7 +47,8 @@ public class SecurityUsers {
                          ObjectProvider<UserAccountMapper> userAccountMapperProvider,
                          ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
                          ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
-        this(passwordEncoder, userAccountMapperProvider, tenantMemberMapperProvider, auditLogMapperProvider, null, null);
+        this(passwordEncoder, userAccountMapperProvider, tenantMemberMapperProvider, auditLogMapperProvider, null, null,
+                null);
     }
 
     /**
@@ -58,11 +60,24 @@ public class SecurityUsers {
                          ObjectProvider<AuditLogMapper> auditLogMapperProvider,
                          ObjectProvider<TenantMapper> tenantMapperProvider) {
         this(passwordEncoder, userAccountMapperProvider, tenantMemberMapperProvider, auditLogMapperProvider,
-                tenantMapperProvider, null);
+                tenantMapperProvider, null, null);
     }
 
     /**
      * 注入密码编码器、账号 Mapper、成员 Mapper、审计 Mapper、租户 Mapper 和登录日志 Mapper。
+     */
+    public SecurityUsers(PasswordEncoder passwordEncoder,
+                         ObjectProvider<UserAccountMapper> userAccountMapperProvider,
+                         ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                         ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                         ObjectProvider<TenantMapper> tenantMapperProvider,
+                         ObjectProvider<LoginLogMapper> loginLogMapperProvider) {
+        this(passwordEncoder, userAccountMapperProvider, tenantMemberMapperProvider, auditLogMapperProvider,
+                tenantMapperProvider, loginLogMapperProvider, null);
+    }
+
+    /**
+     * 注入密码编码器、账号 Mapper、成员 Mapper、审计 Mapper、租户 Mapper、登录日志 Mapper 和登录限流服务。
      */
     @Autowired
     public SecurityUsers(PasswordEncoder passwordEncoder,
@@ -70,13 +85,15 @@ public class SecurityUsers {
                          ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
                          ObjectProvider<AuditLogMapper> auditLogMapperProvider,
                          ObjectProvider<TenantMapper> tenantMapperProvider,
-                         ObjectProvider<LoginLogMapper> loginLogMapperProvider) {
+                         ObjectProvider<LoginLogMapper> loginLogMapperProvider,
+                         LoginRateLimitService loginRateLimitService) {
         this.passwordEncoder = passwordEncoder;
         this.userAccountMapperProvider = userAccountMapperProvider;
         this.tenantMemberMapperProvider = tenantMemberMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
         this.tenantMapperProvider = tenantMapperProvider;
         this.loginLogMapperProvider = loginLogMapperProvider;
+        this.loginRateLimitService = loginRateLimitService;
     }
 
     /**
@@ -183,6 +200,10 @@ public class SecurityUsers {
      * 从 sys_user 和 tenant_member 表解析登录身份，数据库不可用或账号不存在时直接拒绝登录。
      */
     private SecurityUserRecord loginWithPersistedUser(String email, String password, String ip, String userAgent) {
+        if (isLoginRateLimited(email)) {
+            writeLoginLimited(email, ip, userAgent);
+            throw new IllegalStateException("登录失败次数过多，请稍后再试");
+        }
         UserAccountMapper userAccountMapper = userAccountMapperProvider.getIfAvailable();
         if (userAccountMapper == null) {
             writeLoginFailed(email, ip, userAgent, "账号或密码错误");
@@ -209,6 +230,7 @@ public class SecurityUsers {
         if ("platform".equals(account.getUserType())) {
             writePlatformLoginAudit(account.getId(), ip, userAgent);
             writeLoginSuccess(null, account.getId(), account.getEmail(), account.getUserType(), ip, userAgent);
+            clearLoginFailure(email);
             return new SecurityUserRecord(account.getId(), null, account.getEmail(), account.getName(),
                     account.getUserType(), account.getRoleCode(), account.getPasswordHash());
         }
@@ -229,6 +251,7 @@ public class SecurityUsers {
         ensureTenantActive(member.getTenantId(), email, ip, userAgent);
         writeTenantLoginAudit(member.getTenantId(), account.getId(), ip, userAgent);
         writeLoginSuccess(member.getTenantId(), account.getId(), account.getEmail(), "tenant", ip, userAgent);
+        clearLoginFailure(email);
         return new SecurityUserRecord(account.getId(), member.getTenantId(), account.getEmail(), account.getName(),
                 "tenant", member.getRoleCode(), account.getPasswordHash());
     }
@@ -265,6 +288,41 @@ public class SecurityUsers {
     private void writeLoginFailed(String email, String ip, String userAgent, String failureReason) {
         writeLoginFailedAudit(email, ip, userAgent);
         writeLoginLog(null, null, email, "unknown", "failed", failureReason, ip, userAgent);
+        recordLoginFailure(email);
+    }
+
+    /**
+     * 判断登录账号是否已触发失败限流，限流检查必须在查库和密码校验前执行。
+     */
+    private boolean isLoginRateLimited(String email) {
+        return loginRateLimitService != null && loginRateLimitService.isLimited(email);
+    }
+
+    /**
+     * 记录失败计数，所有认证失败路径都通过该入口进入限流服务。
+     */
+    private void recordLoginFailure(String email) {
+        if (loginRateLimitService != null) {
+            loginRateLimitService.recordFailure(email);
+        }
+    }
+
+    /**
+     * 登录成功后清理失败计数，避免真实用户修正密码后继续被旧计数阻断。
+     */
+    private void clearLoginFailure(String email) {
+        if (loginRateLimitService != null) {
+            loginRateLimitService.recordSuccess(email);
+        }
+    }
+
+    /**
+     * 记录登录限流事件，响应和日志只保留脱敏账号与通用原因，不写入密码、Token 或排障细节。
+     */
+    private void writeLoginLimited(String email, String ip, String userAgent) {
+        writeLoginLimitedAudit(email, ip, userAgent);
+        writeLoginLog(null, null, email, "unknown", "failed",
+                "登录失败次数过多，请稍后再试", ip, userAgent);
     }
 
     /**
@@ -378,6 +436,24 @@ public class SecurityUsers {
         } catch (RuntimeException ex) {
             // 失败登录审计异常不能覆盖原认证错误，告警中也不输出原始账号、密码或 Token。
             log.warn("失败登录审计写入失败，已保留原认证错误: errorType={}, message={}",
+                    ex.getClass().getSimpleName(), ex.getMessage());
+        }
+    }
+
+    /**
+     * 记录登录限流审计，详情仅保存脱敏账号和请求来源，避免高频攻击内容进入审计表。
+     */
+    private void writeLoginLimitedAudit(String email, String ip, String userAgent) {
+        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
+        if (auditLogMapper == null) {
+            return;
+        }
+        try {
+            auditLogMapper.insert(new AuditLog(null, null, null, "auth.login_rate_limited",
+                    "登录被限流，账号=" + maskEmail(email) + requestSourceDetail(ip, userAgent)));
+        } catch (RuntimeException ex) {
+            // 限流审计异常不能放行被限流请求，告警中不输出原始账号、密码或 Token。
+            log.warn("登录限流审计写入失败，已继续拒绝登录: errorType={}, message={}",
                     ex.getClass().getSimpleName(), ex.getMessage());
         }
     }
