@@ -179,7 +179,7 @@ M2 必须重点补齐：
 - 真实 MySQL 集成测试默认跳过；涉及租户隔离、负责人边界、导入导出、商机、任务、套餐容量和审计数据时，应在具备非敏感测试库参数后显式运行。
 - 用户已明确说明前后端由用户手动启动，默认不主动启动服务。
 
-## 本轮迭代总结：M1 最终放行收口
+## 本轮迭代总结：销售工作台行动区块布局调整
 
 ### 1. 线索进入与线索池
 
@@ -218,8 +218,8 @@ M2 必须重点补齐：
 
 ### 6. 跟进任务与今日待办
 
-- 本轮完成内容：确认销售工作台和今日待办相关数据接口通过，跟进任务真实写入材料已纳入放行。
-- 本轮验证情况：核心页面数据接口和写入链路执行记录测试通过。
+- 本轮完成内容：调整销售工作台行动区块布局，今日跟进保持整行展示，长期未跟进客户和商机推进改为左右两列展示，减少右侧空白并保留行动入口可读性。
+- 本轮验证情况：新增并通过销售工作台布局结构测试；已在浏览器复验 `/tenant/crm/sales-workbench`，并执行前端生产构建通过，构建仅保留既有包体积 warning。
 - 未完成事项：提醒频率控制、消息推送和商机预计成交临近自动提醒仍未完成。
 - 下一步优先事项：后续继续补提醒频率控制和消息推送。
 
@@ -232,7 +232,7 @@ M2 必须重点补齐：
 
 ### 8. 销售报表、审计和演示数据
 
-- 本轮完成内容：更新 `docs/internal-beta-page-verification-2026-05-24.md`、`docs/internal-beta-release-gate-checklist.md`、`docs/internal-beta-final-gap-register.md` 和 `docs/internal-beta-m1-closure-review.md`，将 M1 结论收口为首批小团队试用目标已达成；前端浏览器页面复验因前端服务未运行保留为受控观察项。
-- 本轮验证情况：已通过 `node web-admin\tests\internalBetaRolePermissions.test.js`、`node web-admin\tests\internalBetaPageVerificationRecord.test.js`、`node web-admin\tests\internalBetaReleaseGateChecklist.test.js`、`node web-admin\tests\internalBetaM1ClosureReview.test.js`、`node web-admin\tests\internalBetaFinalGapRegister.test.js` 和 `npm run build`。本轮后端服务已由用户环境运行，未启动前端服务；原因是用户已明确前后端由用户手动启动，且当前 `8081` 未运行。
+- 本轮完成内容：在不改动后端接口和报表数据口径的前提下，优化销售工作台底部行动区块视觉布局；M1 结论仍保持首批小团队试用目标已达成。
+- 本轮验证情况：已通过 `node web-admin\tests\tenantBossDashboard.test.js` 和 `web-admin` 下 `npm run build`；本轮未启动前后端服务，仅使用用户已打开的 `8081` 页面做浏览器复验。
 - 未完成事项：M2 稳定公开商用仍需统一租户隔离、生产监控、CI 真实库验证、安全加固和更完整运营分析；M1 首批试用前仍建议手动启动前端做浏览器页面观察复验。
 - 下一步优先事项：进入 8.1 M2 统一租户隔离风险扫描。

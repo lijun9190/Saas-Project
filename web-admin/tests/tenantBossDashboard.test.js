@@ -198,6 +198,16 @@ test('销售工作台展示长期未跟进客户提醒入口', () => {
   assert(source.includes('crmSettingsForm.customerOpportunityScoreWeight'))
 })
 
+test('销售工作台今日跟进整行展示，长期未跟进和商机推进左右布局', () => {
+  const source = readProjectFile('src/views/SalesWorkbench.vue')
+
+  assert(source.includes('class="workbench-card action-card"'))
+  assert(source.includes('class="workbench-card stale-customer-card"'))
+  assert(source.includes('class="workbench-card opportunity-action-card"'))
+  assert(source.includes('.action-card {'))
+  assert(source.includes('grid-column: 1 / -1;'))
+})
+
 test('报表中心承接最近七天销售趋势摘要', () => {
   const source = readProjectFile('src/views/TenantRevenueReports.vue')
 

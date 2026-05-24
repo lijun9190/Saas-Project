@@ -124,7 +124,7 @@
           </div>
         </el-card>
 
-        <el-card shadow="never" class="workbench-card">
+        <el-card shadow="never" class="workbench-card action-card">
           <div slot="header" class="card-head">
             <strong>今日跟进</strong>
             <span>包含今天应处理和已逾期的独立跟进任务。</span>
@@ -217,8 +217,8 @@
         </el-card>
       </div>
 
-      <div v-if="summary.professionalAnalytics" class="workbench-grid">
-        <el-card shadow="never" class="workbench-card stale-customer-card">
+      <div class="workbench-grid">
+        <el-card v-if="summary.professionalAnalytics" shadow="never" class="workbench-card stale-customer-card">
           <div slot="header" class="card-head">
             <strong>长期未跟进客户</strong>
             <span>超过 {{ summary.staleCustomerThresholdDays || 30 }} 天未完成客户跟进的客户会进入提醒列表。</span>
@@ -306,25 +306,24 @@
             </el-table-column>
           </el-table>
         </el-card>
+        <el-card shadow="never" class="workbench-card opportunity-action-card">
+          <div slot="header" class="card-head">
+            <strong>商机推进</strong>
+            <span>完整商机列表、筛选、编辑和阶段推进已拆到商机管理页。</span>
+          </div>
+          <div class="action-panel">
+            <div>
+              <span>推进中商机</span>
+              <strong>{{ summary.openCount || 0 }}</strong>
+            </div>
+            <div>
+              <span>预计成交金额</span>
+              <strong>{{ formatMoney(summary.openAmountCent) }}</strong>
+            </div>
+            <el-button type="primary" icon="el-icon-s-order" @click="openOpportunitiesPage">进入商机管理</el-button>
+          </div>
+        </el-card>
       </div>
-
-      <el-card shadow="never" class="workbench-card">
-        <div slot="header" class="card-head">
-          <strong>商机推进</strong>
-          <span>完整商机列表、筛选、编辑和阶段推进已拆到商机管理页。</span>
-        </div>
-        <div class="action-panel">
-          <div>
-            <span>推进中商机</span>
-            <strong>{{ summary.openCount || 0 }}</strong>
-          </div>
-          <div>
-            <span>预计成交金额</span>
-            <strong>{{ formatMoney(summary.openAmountCent) }}</strong>
-          </div>
-          <el-button type="primary" icon="el-icon-s-order" @click="openOpportunitiesPage">进入商机管理</el-button>
-        </div>
-      </el-card>
     </div>
 
     <el-dialog title="新增跟进任务" :visible.sync="followTaskDialog.visible" width="460px">
@@ -977,6 +976,10 @@ export default {
   border: 1px solid #e5e7eb;
 }
 
+.action-card {
+  grid-column: 1 / -1;
+}
+
 .wide-card {
   grid-column: 1 / -1;
 }
@@ -1115,9 +1118,14 @@ export default {
 
 .action-panel {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   align-items: center;
+}
+
+.opportunity-action-card .action-panel .el-button {
+  width: 100%;
+  grid-column: 1 / -1;
 }
 
 .action-panel div {
@@ -1247,6 +1255,10 @@ export default {
   .goal-grid,
   .action-panel {
     grid-template-columns: 1fr 1fr;
+  }
+
+  .opportunity-action-card .action-panel {
+    grid-template-columns: 1fr;
   }
 }
 </style>
