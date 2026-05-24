@@ -1116,6 +1116,52 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台账号可以读取生产健康检查，普通租户用户仍被平台后台边界拦截。
+     */
+    @Test
+    void shouldAllowPlatformUserToViewProductionHealthOnly() throws Exception {
+        String tenantToken = login("tenant-admin@example.com");
+        String platformToken = login("platform-admin@example.com");
+        when(tenantMapper.selectCount(any(QueryWrapper.class))).thenReturn(1L);
+
+        mockMvc.perform(get("/api/platform/health")
+                        .header("Authorization", "Bearer " + tenantToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/platform/health")
+                        .header("Authorization", "Bearer " + platformToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.application.status").value("UP"))
+                .andExpect(jsonPath("$.data.database.status").value("UP"))
+                .andExpect(jsonPath("$.data.subscriptionExpiryJob.status").value("UNKNOWN"))
+                .andExpect(jsonPath("$.data.database.errorSummary").doesNotExist());
+    }
+
+    /**
+     * 验证生产健康检查中的数据库失败摘要会脱敏，避免平台排障入口泄露连接串、密码、Token 或 SQL。
+     */
+    @Test
+    void shouldSanitizeProductionHealthDatabaseFailureResponse() throws Exception {
+        String token = login("platform-admin@example.com");
+        when(tenantMapper.selectCount(any(QueryWrapper.class))).thenThrow(new RuntimeException(
+                "连接失败 jdbc:mysql://127.0.0.1:3306/app?password=secret&token=abc select * from sys_user"));
+
+        mockMvc.perform(get("/api/platform/health")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.status").value("DEGRADED"))
+                .andExpect(jsonPath("$.data.database.status").value("DOWN"))
+                .andExpect(jsonPath("$.data.database.errorSummary", not(containsString("jdbc:mysql"))))
+                .andExpect(jsonPath("$.data.database.errorSummary", not(containsString("password"))))
+                .andExpect(jsonPath("$.data.database.errorSummary", not(containsString("token"))))
+                .andExpect(jsonPath("$.data.database.errorSummary", not(containsString("secret"))))
+                .andExpect(jsonPath("$.data.database.errorSummary", not(containsString("select *"))))
+                .andExpect(jsonPath("$.data.database.errorSummary", containsString("[REDACTED]")));
+    }
+
+    /**
      * 验证平台账号可以读取支付回调对账摘要，用于小范围付费试用期间快速发现异常支付回调。
      */
     @Test

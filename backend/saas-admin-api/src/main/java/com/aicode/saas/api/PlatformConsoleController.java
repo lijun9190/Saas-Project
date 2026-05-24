@@ -45,6 +45,14 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 查询平台生产健康检查快照，只读返回应用、数据库和订阅到期任务状态。
+     */
+    @GetMapping("/health")
+    public ApiResponse<Map<String, Object>> health() {
+        return ApiResponse.success(queryService.platformProductionHealth());
+    }
+
+    /**
      * 查询平台租户列表。
      */
     @GetMapping("/tenants")

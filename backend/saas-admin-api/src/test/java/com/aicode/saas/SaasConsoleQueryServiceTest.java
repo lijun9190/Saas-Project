@@ -6494,6 +6494,70 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台生产健康检查会聚合应用、数据库依赖和订阅到期任务最近状态，且不返回敏感排障细节。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildProductionHealthSnapshotWithoutSensitiveDetails() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(tenantMapper.selectCount(any(QueryWrapper.class))).thenReturn(2L);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        SubscriptionExpiryJobMonitor monitor = new SubscriptionExpiryJobMonitor();
+        monitor.observeDowngradeRun(() -> new PlanEntitlementService.SubscriptionDowngradeSummary(3, 2, 1, 1, 0));
+        ReflectionTestUtils.setField(service, "subscriptionExpiryJobMonitor", monitor);
+
+        Map<String, Object> health = service.platformProductionHealth();
+        Map<String, Object> application = (Map<String, Object>) health.get("application");
+        Map<String, Object> database = (Map<String, Object>) health.get("database");
+        Map<String, Object> subscriptionExpiryJob = (Map<String, Object>) health.get("subscriptionExpiryJob");
+
+        assertEquals("UP", health.get("status"));
+        assertEquals("UP", application.get("status"));
+        assertEquals("UP", database.get("status"));
+        assertEquals("SUCCESS", subscriptionExpiryJob.get("status"));
+        assertEquals(3, subscriptionExpiryJob.get("candidateCount"));
+        assertEquals(2, subscriptionExpiryJob.get("processedCount"));
+        assertEquals(1, subscriptionExpiryJob.get("downgradedCount"));
+        assertEquals(null, database.get("errorSummary"));
+        assertEquals(null, subscriptionExpiryJob.get("errorSummary"));
+    }
+
+    /**
+     * 验证数据库探活失败时只返回脱敏摘要，不暴露 JDBC、密码、Token、SQL 或真实连接信息。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSanitizeDatabaseFailureInProductionHealthSnapshot() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(tenantMapper.selectCount(any(QueryWrapper.class))).thenThrow(new RuntimeException(
+                "连接失败 jdbc:mysql://127.0.0.1:3306/app?password=secret&token=abc select * from sys_user"));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        Map<String, Object> health = service.platformProductionHealth();
+        Map<String, Object> database = (Map<String, Object>) health.get("database");
+        String errorSummary = String.valueOf(database.get("errorSummary")).toLowerCase();
+
+        assertEquals("DEGRADED", health.get("status"));
+        assertEquals("DOWN", database.get("status"));
+        assertFalse(errorSummary.contains("jdbc:mysql"));
+        assertFalse(errorSummary.contains("password"));
+        assertFalse(errorSummary.contains("token"));
+        assertFalse(errorSummary.contains("secret"));
+        assertFalse(errorSummary.contains("select *"));
+        assertTrue(errorSummary.contains("[redacted]"));
+    }
+
+    /**
      * 验证专业版销售工作台会聚合商机漏斗、今日跟进、逾期风险和团队业绩。
      */
     @Test

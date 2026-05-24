@@ -80,6 +80,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -95,6 +96,14 @@ public class SaasConsoleQueryService {
     private static final int DEFAULT_CUSTOMER_PRIORITY_SCORE_WEIGHT = 65;
     private static final int DEFAULT_CUSTOMER_UNFOLLOWED_SCORE_WEIGHT = 20;
     private static final int DEFAULT_CUSTOMER_OPPORTUNITY_SCORE_WEIGHT = 35;
+    private static final int HEALTH_ERROR_SUMMARY_LIMIT = 160;
+    private static final Pattern HEALTH_JDBC_URL_PATTERN = Pattern.compile("jdbc:[^\\s]+", Pattern.CASE_INSENSITIVE);
+    private static final Pattern HEALTH_SQL_DETAIL_PATTERN = Pattern.compile(
+            "\\b(select|insert|update|delete|drop|truncate)\\b\\s+[^\\r\\n;]+",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern HEALTH_SENSITIVE_PAIR_PATTERN = Pattern.compile(
+            "(password|passwd|pwd|token|secret|api[_-]?key|private[_-]?key)\\s*=\\s*[^\\s&;]+",
+            Pattern.CASE_INSENSITIVE);
 
     private final SecurityUsers securityUsers;
     private final ObjectProvider<PlanMapper> planMapperProvider;
@@ -6992,6 +7001,107 @@ public class SaasConsoleQueryService {
         List<Map<String, Object>> fallbackOrders = demoPlatformOrders(null, null);
         long fallbackLeadCount = 0L;
         return metricsQueryService.platformOverview(fallbackTenants, fallbackOrders, fallbackLeadCount);
+    }
+
+    /**
+     * 查询平台生产健康快照，只返回应用、数据库依赖和订阅到期任务的非敏感状态，供运营排障入口只读展示。
+     */
+    public Map<String, Object> platformProductionHealth() {
+        Map<String, Object> application = row(
+                "status", "UP",
+                "checkedAt", LocalDateTime.now().toString()
+        );
+        Map<String, Object> database = databaseHealth();
+        Map<String, Object> subscriptionExpiryJob = subscriptionExpiryJobHealth();
+        String status = "DOWN".equals(database.get("status")) || "UNKNOWN".equals(database.get("status"))
+                || "FAILED".equals(subscriptionExpiryJob.get("status")) ? "DEGRADED" : "UP";
+        return row(
+                "status", status,
+                "application", application,
+                "database", database,
+                "subscriptionExpiryJob", subscriptionExpiryJob
+        );
+    }
+
+    /**
+     * 执行数据库最小只读探针，只验证 Mapper 与数据库链路可用，不返回连接串、SQL 或业务数据。
+     */
+    private Map<String, Object> databaseHealth() {
+        TenantMapper tenantMapper = tenantMapperProvider.getIfAvailable();
+        if (tenantMapper == null) {
+            return row(
+                    "status", "UNKNOWN",
+                    "checkedAt", LocalDateTime.now().toString(),
+                    "errorSummary", "TenantMapper unavailable"
+            );
+        }
+        try {
+            tenantMapper.selectCount(new QueryWrapper<Tenant>().last("LIMIT 1"));
+            return row(
+                    "status", "UP",
+                    "checkedAt", LocalDateTime.now().toString(),
+                    "errorSummary", null
+            );
+        } catch (RuntimeException ex) {
+            return row(
+                    "status", "DOWN",
+                    "checkedAt", LocalDateTime.now().toString(),
+                    "errorSummary", sanitizeHealthErrorSummary(ex)
+            );
+        }
+    }
+
+    /**
+     * 转换订阅到期任务最近运行快照，只暴露批处理统计和脱敏错误摘要，不返回租户或订阅明细。
+     */
+    private Map<String, Object> subscriptionExpiryJobHealth() {
+        if (subscriptionExpiryJobMonitor == null || subscriptionExpiryJobMonitor.getLastRun() == null) {
+            return row(
+                    "status", "UNKNOWN",
+                    "startedAt", null,
+                    "finishedAt", null,
+                    "candidateCount", 0,
+                    "processedCount", 0,
+                    "downgradedCount", 0,
+                    "repairedCount", 0,
+                    "skippedCount", 0,
+                    "errorType", null,
+                    "errorSummary", null
+            );
+        }
+        SubscriptionExpiryJobRun lastRun = subscriptionExpiryJobMonitor.getLastRun();
+        return row(
+                "status", lastRun.getStatus(),
+                "startedAt", lastRun.getStartedAt() == null ? null : lastRun.getStartedAt().toString(),
+                "finishedAt", lastRun.getFinishedAt() == null ? null : lastRun.getFinishedAt().toString(),
+                "candidateCount", lastRun.getCandidateCount(),
+                "processedCount", lastRun.getProcessedCount(),
+                "downgradedCount", lastRun.getDowngradedCount(),
+                "repairedCount", lastRun.getRepairedCount(),
+                "skippedCount", lastRun.getSkippedCount(),
+                "errorType", lastRun.getErrorType(),
+                "errorSummary", lastRun.getErrorSummary()
+        );
+    }
+
+    /**
+     * 脱敏健康检查错误摘要，避免生产排障入口泄露数据库地址、密码、Token、密钥或 SQL 明细。
+     */
+    private String sanitizeHealthErrorSummary(Throwable error) {
+        if (error == null) {
+            return null;
+        }
+        String message = error.getMessage();
+        String summary = error.getClass().getSimpleName() + ": " + (message == null ? "" : message);
+        summary = summary.replaceAll("[\\r\\n\\t]+", " ");
+        summary = HEALTH_JDBC_URL_PATTERN.matcher(summary).replaceAll("[REDACTED]");
+        summary = HEALTH_SQL_DETAIL_PATTERN.matcher(summary).replaceAll("[REDACTED]");
+        summary = HEALTH_SENSITIVE_PAIR_PATTERN.matcher(summary).replaceAll("[REDACTED]");
+        summary = summary.trim();
+        if (summary.length() <= HEALTH_ERROR_SUMMARY_LIMIT) {
+            return summary;
+        }
+        return summary.substring(0, HEALTH_ERROR_SUMMARY_LIMIT - 3) + "...";
     }
 
     /**
