@@ -1859,6 +1859,124 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证完成跟进任务时最终写入仍带当前租户条件，避免只按主键更新跨租户数据。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCompleteTenantFollowTaskWithTenantScopedCondition() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        FollowTask task = new FollowTask(801L, 88L, 20L, "lead", 301L,
+                "跟进线索：未来科技", "需要电话沟通", LocalDateTime.now().plusDays(1));
+        when(followTaskMapper.selectOne(any(QueryWrapper.class))).thenReturn(task);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+
+        service.completeTenantFollowTask(88L, 20L, "member", 801L);
+
+        ArgumentCaptor<QueryWrapper> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(followTaskMapper).update(any(FollowTask.class), wrapperCaptor.capture());
+        String sqlSegment = wrapperCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("id"));
+        verify(followTaskMapper, never()).updateById(any(FollowTask.class));
+    }
+
+    /**
+     * 验证延期跟进任务时最终写入仍带当前租户条件，避免前置读取后退化为主键更新。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldPostponeTenantFollowTaskWithTenantScopedCondition() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        FollowTask task = new FollowTask(801L, 88L, 20L, "lead", 301L,
+                "跟进线索：未来科技", "需要电话沟通", LocalDateTime.now().plusDays(1));
+        when(followTaskMapper.selectOne(any(QueryWrapper.class))).thenReturn(task);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+
+        service.postponeTenantFollowTask(88L, 20L, "member", 801L,
+                map("dueAt", LocalDateTime.now().plusDays(3).toString()));
+
+        ArgumentCaptor<QueryWrapper> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(followTaskMapper).update(any(FollowTask.class), wrapperCaptor.capture());
+        String sqlSegment = wrapperCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("id"));
+        verify(followTaskMapper, never()).updateById(any(FollowTask.class));
+    }
+
+    /**
+     * 验证关闭跟进任务时最终写入仍带当前租户条件，避免误改其他租户同主键任务。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCloseTenantFollowTaskWithTenantScopedCondition() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        FollowTask task = new FollowTask(801L, 88L, 20L, "lead", 301L,
+                "跟进线索：未来科技", "需要电话沟通", LocalDateTime.now().plusDays(1));
+        when(followTaskMapper.selectOne(any(QueryWrapper.class))).thenReturn(task);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+
+        service.closeTenantFollowTask(88L, 20L, "member", 801L);
+
+        ArgumentCaptor<QueryWrapper> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(followTaskMapper).update(any(FollowTask.class), wrapperCaptor.capture());
+        String sqlSegment = wrapperCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("id"));
+        verify(followTaskMapper, never()).updateById(any(FollowTask.class));
+    }
+
+    /**
+     * 验证重开跟进任务时最终写入仍带当前租户条件，保持任务状态回退的租户边界。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldReopenTenantFollowTaskWithTenantScopedCondition() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        FollowTask task = new FollowTask(801L, 88L, 20L, "lead", 301L,
+                "跟进线索：未来科技", "已关闭后重新跟进", LocalDateTime.now().plusDays(1));
+        task.close(LocalDateTime.now().minusHours(1));
+        when(followTaskMapper.selectOne(any(QueryWrapper.class))).thenReturn(task);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+
+        service.reopenTenantFollowTask(88L, 20L, "member", 801L);
+
+        ArgumentCaptor<QueryWrapper> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(followTaskMapper).update(any(FollowTask.class), wrapperCaptor.capture());
+        String sqlSegment = wrapperCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("id"));
+        verify(followTaskMapper, never()).updateById(any(FollowTask.class));
+    }
+
+    /**
      * 验证线索转客户时可按服务端生成的客户编号创建后续客户任务，避免关闭线索任务后流程断档。
      */
     @Test

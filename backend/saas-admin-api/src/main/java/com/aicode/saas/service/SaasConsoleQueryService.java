@@ -2150,7 +2150,7 @@ public class SaasConsoleQueryService {
         FollowTask task = loadTenantFollowTaskForRead(requireFollowTaskMapper(), tenantId, taskId, actorUserId, roleCode);
         if (!"completed".equals(task.getStatus())) {
             task.complete(LocalDateTime.now());
-            requireFollowTaskMapper().updateById(task);
+            updateTenantFollowTaskWithinTenant(requireFollowTaskMapper(), tenantId, task);
             writeTenantAuditLog(tenantId, actorUserId, "follow_task.completed",
                     "完成跟进任务 " + taskId + "，标题=" + task.getTitle());
         }
@@ -2171,7 +2171,7 @@ public class SaasConsoleQueryService {
             throw new IllegalArgumentException("延期时间不能早于当前时间");
         }
         task.postpone(dueAt, LocalDateTime.now());
-        requireFollowTaskMapper().updateById(task);
+        updateTenantFollowTaskWithinTenant(requireFollowTaskMapper(), tenantId, task);
         writeTenantAuditLog(tenantId, actorUserId, "follow_task.postponed",
                 "延期跟进任务 " + taskId + "，新截止时间=" + dueAt);
         return followTaskRow(task);
@@ -2185,7 +2185,7 @@ public class SaasConsoleQueryService {
         FollowTask task = loadTenantFollowTaskForRead(requireFollowTaskMapper(), tenantId, taskId, actorUserId, roleCode);
         if (!"closed".equals(task.getStatus())) {
             task.close(LocalDateTime.now());
-            requireFollowTaskMapper().updateById(task);
+            updateTenantFollowTaskWithinTenant(requireFollowTaskMapper(), tenantId, task);
             writeTenantAuditLog(tenantId, actorUserId, "follow_task.closed",
                     "关闭跟进任务 " + taskId + "，标题=" + task.getTitle());
         }
@@ -2200,7 +2200,7 @@ public class SaasConsoleQueryService {
         FollowTask task = loadTenantFollowTaskForRead(requireFollowTaskMapper(), tenantId, taskId, actorUserId, roleCode);
         if (!"pending".equals(task.getStatus())) {
             task.reopen(LocalDateTime.now());
-            requireFollowTaskMapper().updateById(task);
+            updateTenantFollowTaskWithinTenant(requireFollowTaskMapper(), tenantId, task);
             writeTenantAuditLog(tenantId, actorUserId, "follow_task.reopened",
                     "重开跟进任务 " + taskId + "，标题=" + task.getTitle());
         }
@@ -5236,6 +5236,13 @@ public class SaasConsoleQueryService {
      */
     private void updateTenantOpportunityWithinTenant(OpportunityMapper mapper, Long tenantId, Opportunity opportunity) {
         mapper.update(opportunity, tenantScope(tenantId).opportunityQuery().eq("id", opportunity.getId()));
+    }
+
+    /**
+     * 按当前租户和跟进任务编号执行任务更新，避免状态变更最终退化为只按主键更新。
+     */
+    private void updateTenantFollowTaskWithinTenant(FollowTaskMapper mapper, Long tenantId, FollowTask task) {
+        mapper.update(task, tenantScope(tenantId).followTaskQuery().eq("id", task.getId()));
     }
 
     /**
