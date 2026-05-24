@@ -53,7 +53,7 @@ test('M2 统一租户隔离风险清单不包含敏感凭证或生产连接信�
   assert(!/(^|[^a-z])sk-[a-z0-9]{8,}/i.test(source))
 })
 
-test('plan.md 已把 8.9 推进到 M2 第一阶段已完成事项并切到 8.10', () => {
+test('plan.md 已把 8.10 推进到 M2 第一阶段已完成事项并切到 8.11', () => {
   const source = readDoc('plan.md')
 
   assert(source.includes('任务编号：`8.1`'))
@@ -75,9 +75,12 @@ test('plan.md 已把 8.9 推进到 M2 第一阶段已完成事项并切到 8.10'
   assert(source.includes('任务编号：`8.8`'))
   assert(source.includes('优先收敛商机自动待办同步写入入口'))
   assert(source.includes('任务编号：`8.9`'))
-  assert(source.includes('M2 客户联系人主联系人写入入口隔离收敛'))
   assert(source.includes('优先收敛客户联系人主联系人写入入口'))
   assert(source.includes('任务编号：`8.10`'))
   assert(source.includes('M2 成员销售目标租户封装收敛'))
-  assert(source.includes('进入 8.10 M2 成员销售目标租户封装收敛'))
+  assert(source.includes('优先收敛成员销售目标租户封装'))
+  assert(source.includes('成员目标查询纳入 `TenantScopedQueryFactory`'))
+  assert(source.includes('任务编号：`8.11`'))
+  assert(source.includes('M2 套餐容量统计租户封装收敛'))
+  assert(source.includes('进入 8.11 M2 套餐容量统计租户封装收敛'))
 })

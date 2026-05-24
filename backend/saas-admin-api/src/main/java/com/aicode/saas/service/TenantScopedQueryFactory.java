@@ -11,6 +11,7 @@ import com.aicode.saas.module.crm.model.CustomerScoreHistory;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadAssignmentHistory;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
+import com.aicode.saas.module.crm.model.MemberSalesTarget;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.OpportunityStageHistory;
 import com.aicode.saas.module.crm.model.TenantCrmSetting;
@@ -159,6 +160,13 @@ public class TenantScopedQueryFactory {
      */
     public QueryWrapper<TenantMember> tenantMemberQuery() {
         return new QueryWrapper<TenantMember>().eq("tenant_id", tenantId);
+    }
+
+    /**
+     * 创建成员销售目标查询条件，默认绑定当前租户，避免成员目标读取或更新跨企业命中。
+     */
+    public QueryWrapper<MemberSalesTarget> memberSalesTargetQuery() {
+        return new QueryWrapper<MemberSalesTarget>().eq("tenant_id", tenantId);
     }
 
     /**

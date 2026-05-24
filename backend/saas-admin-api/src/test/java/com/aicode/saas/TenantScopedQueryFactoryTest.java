@@ -4,6 +4,7 @@ import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
+import com.aicode.saas.module.crm.model.MemberSalesTarget;
 import com.aicode.saas.module.billing.model.Order;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.tenant.model.TenantMember;
@@ -97,6 +98,25 @@ class TenantScopedQueryFactoryTest {
         assertTrue(sqlSegment.contains("user_id"));
         assertTrue(query.getParamNameValuePairs().containsValue(88L));
         assertTrue(query.getParamNameValuePairs().containsValue(10L));
+    }
+
+    /**
+     * 验证成员销售目标查询由统一工厂创建时会先绑定当前租户编号。
+     */
+    @Test
+    void shouldCreateTenantScopedMemberSalesTargetQuery() {
+        QueryWrapper<MemberSalesTarget> query = TenantScopedQueryFactory.forTenant(88L)
+                .memberSalesTargetQuery()
+                .eq("owner_user_id", 10L)
+                .eq("target_month", "2026-05");
+
+        String sqlSegment = query.getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("owner_user_id"));
+        assertTrue(sqlSegment.contains("target_month"));
+        assertTrue(query.getParamNameValuePairs().containsValue(88L));
+        assertTrue(query.getParamNameValuePairs().containsValue(10L));
+        assertTrue(query.getParamNameValuePairs().containsValue("2026-05"));
     }
 
     /**

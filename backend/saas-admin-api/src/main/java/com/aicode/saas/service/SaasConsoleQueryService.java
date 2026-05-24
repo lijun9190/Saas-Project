@@ -1013,7 +1013,7 @@ public class SaasConsoleQueryService {
                 mapper.insert(target);
             } else {
                 target.updateTarget(targetAmountCent, actorUserId);
-                mapper.updateById(target);
+                updateTenantMemberSalesTargetWithinTenant(mapper, tenantId, target);
             }
             writeTenantAuditLog(tenantId, actorUserId, "member_sales_target.updated",
                     "更新成员销售目标，成员=" + ownerUserId + "，月份=" + normalizedMonth + "，目标=" + targetAmountCent);
@@ -3509,8 +3509,7 @@ public class SaasConsoleQueryService {
         if (mapper == null) {
             return targets;
         }
-        QueryWrapper<MemberSalesTarget> query = new QueryWrapper<MemberSalesTarget>()
-                .eq("tenant_id", tenantId)
+        QueryWrapper<MemberSalesTarget> query = tenantScope(tenantId).memberSalesTargetQuery()
                 .eq("target_month", targetMonth);
         if (ownerScope != null) {
             query.eq("owner_user_id", ownerScope);
@@ -3552,8 +3551,7 @@ public class SaasConsoleQueryService {
      * 构造成员目标唯一查询条件，保存接口必须以租户、成员和月份定位单条目标。
      */
     private QueryWrapper<MemberSalesTarget> memberSalesTargetQuery(Long tenantId, Long ownerUserId, String targetMonth) {
-        return new QueryWrapper<MemberSalesTarget>()
-                .eq("tenant_id", tenantId)
+        return tenantScope(tenantId).memberSalesTargetQuery()
                 .eq("owner_user_id", ownerUserId)
                 .eq("target_month", targetMonth);
     }
@@ -5265,6 +5263,15 @@ public class SaasConsoleQueryService {
      */
     private void updateTenantFollowTaskWithinTenant(FollowTaskMapper mapper, Long tenantId, FollowTask task) {
         mapper.update(task, tenantScope(tenantId).followTaskQuery().eq("id", task.getId()));
+    }
+
+    /**
+     * 按当前租户、成员和月份更新成员销售目标，避免目标保存退化为只按主键写入。
+     */
+    private void updateTenantMemberSalesTargetWithinTenant(MemberSalesTargetMapper mapper,
+                                                           Long tenantId,
+                                                           MemberSalesTarget target) {
+        mapper.update(target, memberSalesTargetQuery(tenantId, target.getOwnerUserId(), target.getTargetMonth()));
     }
 
     /**

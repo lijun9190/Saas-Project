@@ -7930,6 +7930,90 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证普通成员查询个人销售目标时，成员目标读取条件必须同时包含租户、成员和月份。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldQueryMemberSalesTargetWithinTenantOwnerAndMonth() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        MemberSalesTargetMapper targetMapper = mock(MemberSalesTargetMapper.class);
+        ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = mock(ObjectProvider.class);
+        when(tenantMemberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(tenantMemberMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new TenantMember(201L, 88L, 10L, "member"),
+                new TenantMember(202L, 88L, 11L, "member")
+        ));
+        when(targetMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new MemberSalesTarget(301L, 88L, 10L, "2026-05", 700000L, 10L),
+                new MemberSalesTarget(302L, 99L, 10L, "2026-05", 990000L, 10L)
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), tenantMemberMapperProvider, missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "memberSalesTargetMapper", targetMapper);
+
+        List<Map<String, Object>> rows = service.tenantMemberSalesTargets(88L, 10L, "member", "2026-05");
+
+        assertEquals(1, rows.size());
+        assertEquals(88L, rows.get(0).get("tenantId"));
+        assertEquals(10L, rows.get(0).get("ownerUserId"));
+        assertEquals(700000L, rows.get(0).get("targetAmountCent"));
+        ArgumentCaptor<QueryWrapper> targetQueryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(targetMapper).selectList(targetQueryCaptor.capture());
+        String sqlSegment = targetQueryCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("owner_user_id"));
+        assertTrue(sqlSegment.contains("target_month"));
+        assertTrue(targetQueryCaptor.getValue().getParamNameValuePairs().containsValue(88L));
+        assertTrue(targetQueryCaptor.getValue().getParamNameValuePairs().containsValue(10L));
+        assertTrue(targetQueryCaptor.getValue().getParamNameValuePairs().containsValue("2026-05"));
+    }
+
+    /**
+     * 验证更新已存在成员销售目标时必须使用租户、成员和月份条件，禁止只按主键更新。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUpdateMemberSalesTargetWithinTenantOwnerAndMonth() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        MemberSalesTargetMapper targetMapper = mock(MemberSalesTargetMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(tenantMemberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(tenantMemberMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new TenantMember(201L, 88L, 10L, "owner"),
+                new TenantMember(202L, 88L, 11L, "member")
+        ));
+        when(targetMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new MemberSalesTarget(301L, 88L, 11L, "2026-05", 500000L, 10L));
+        when(targetMapper.update(any(MemberSalesTarget.class), any(QueryWrapper.class))).thenReturn(1);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), tenantMemberMapperProvider, missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "memberSalesTargetMapper", targetMapper);
+
+        List<Map<String, Object>> rows = service.saveTenantMemberSalesTargets(88L, 10L, "owner", "2026-05",
+                Arrays.asList(map("ownerUserId", 11L, "targetAmountCent", 900000L)));
+
+        assertEquals(1, rows.size());
+        assertEquals(900000L, rows.get(0).get("targetAmountCent"));
+        ArgumentCaptor<QueryWrapper> updateQueryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(targetMapper).update(any(MemberSalesTarget.class), updateQueryCaptor.capture());
+        String sqlSegment = updateQueryCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("owner_user_id"));
+        assertTrue(sqlSegment.contains("target_month"));
+        assertTrue(updateQueryCaptor.getValue().getParamNameValuePairs().containsValue(88L));
+        assertTrue(updateQueryCaptor.getValue().getParamNameValuePairs().containsValue(11L));
+        assertTrue(updateQueryCaptor.getValue().getParamNameValuePairs().containsValue("2026-05"));
+        verify(targetMapper, never()).updateById(any(MemberSalesTarget.class));
+    }
+
+    /**
      * 验证普通成员不能为他人配置目标，避免绕过前端入口扩大团队管理权限。
      */
     @Test
