@@ -1252,7 +1252,7 @@ public class SaasConsoleQueryService {
                 continue;
             }
             task.close(LocalDateTime.now());
-            mapper.updateById(task);
+            updateTenantFollowTaskWithinTenant(mapper, tenantId, task);
             closedCount++;
         }
         if (closedCount > 0) {

@@ -1853,9 +1853,15 @@ class SaasConsoleQueryServiceTest {
 
         service.convertTenantLead(88L, 10L, 301L, map());
 
-        verify(followTaskMapper).updateById(org.mockito.ArgumentMatchers.argThat(updated ->
-                Long.valueOf(801L).equals(updated.getId()) && "closed".equals(updated.getStatus())));
-        verify(followTaskMapper, times(1)).updateById(any(FollowTask.class));
+        ArgumentCaptor<FollowTask> taskCaptor = ArgumentCaptor.forClass(FollowTask.class);
+        ArgumentCaptor<QueryWrapper> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(followTaskMapper).update(taskCaptor.capture(), wrapperCaptor.capture());
+        assertEquals(801L, taskCaptor.getValue().getId());
+        assertEquals("closed", taskCaptor.getValue().getStatus());
+        String sqlSegment = wrapperCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("id"));
+        verify(followTaskMapper, never()).updateById(any(FollowTask.class));
         ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
         verify(auditLogMapper).insert(auditCaptor.capture());
         assertEquals("follow_task.closed", auditCaptor.getValue().getAction());
