@@ -2,6 +2,7 @@ package com.aicode.saas.api;
 
 import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.security.JwtTokenService;
+import com.aicode.saas.security.JwtTokenInvalidationService;
 import com.aicode.saas.security.LoginUser;
 import com.aicode.saas.security.SecurityUserRecord;
 import com.aicode.saas.security.SecurityUsers;
@@ -25,6 +26,7 @@ import java.util.Map;
 public class AuthController {
     private final SecurityUsers securityUsers;
     private final JwtTokenService jwtTokenService;
+    private final JwtTokenInvalidationService jwtTokenInvalidationService;
     private final AuthRegistrationService authRegistrationService;
 
     /**
@@ -32,9 +34,11 @@ public class AuthController {
      */
     public AuthController(SecurityUsers securityUsers,
                           JwtTokenService jwtTokenService,
+                          JwtTokenInvalidationService jwtTokenInvalidationService,
                           AuthRegistrationService authRegistrationService) {
         this.securityUsers = securityUsers;
         this.jwtTokenService = jwtTokenService;
+        this.jwtTokenInvalidationService = jwtTokenInvalidationService;
         this.authRegistrationService = authRegistrationService;
     }
 
@@ -89,6 +93,7 @@ public class AuthController {
                                                    HttpServletRequest request) {
         LoginUser loginUser = (LoginUser) authentication.getPrincipal();
         securityUsers.logout(loginUser, request.getRemoteAddr(), request.getHeader("User-Agent"));
+        invalidateCurrentToken(request);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("loggedOut", true);
         return ApiResponse.success(data);
@@ -111,5 +116,17 @@ public class AuthController {
         data.put("userType", record.getUserType());
         data.put("roleCode", record.getRoleCode());
         return data;
+    }
+
+    /**
+     * 登出时只登记当前 Token 的不可逆摘要，避免旧 Token 继续访问且不把 Token 原文写入响应或审计。
+     */
+    private void invalidateCurrentToken(HttpServletRequest request) {
+        String header = request.getHeader("Authorization");
+        if (header == null || !header.startsWith("Bearer ")) {
+            return;
+        }
+        String token = header.substring(7);
+        jwtTokenInvalidationService.invalidate(token, jwtTokenService.expiration(token));
     }
 }

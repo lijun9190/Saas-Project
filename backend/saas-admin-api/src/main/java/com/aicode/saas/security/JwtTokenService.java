@@ -54,4 +54,16 @@ public class JwtTokenService {
                 claims.get("roleCode", String.class)
         );
     }
+
+    /**
+     * 读取 JWT 过期时间，用于登出时登记失效窗口，不返回或记录 Token 原文。
+     */
+    public Date expiration(String token) {
+        return Jwts.parserBuilder()
+                .setSigningKey(secretKey)
+                .build()
+                .parseClaimsJws(token)
+                .getBody()
+                .getExpiration();
+    }
 }

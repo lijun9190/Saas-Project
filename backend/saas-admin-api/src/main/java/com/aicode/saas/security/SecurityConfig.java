@@ -2,6 +2,7 @@ package com.aicode.saas.security;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.WebSecurityConfigurerAdapter;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -21,12 +22,23 @@ import java.util.Collections;
 @Configuration
 public class SecurityConfig extends WebSecurityConfigurerAdapter {
     private final JwtTokenService jwtTokenService;
+    private final JwtTokenInvalidationService jwtTokenInvalidationService;
 
     /**
-     * 注入 JWT 服务，用于注册认证过滤器。
+     * 注入 JWT 服务和失效登记服务，用于注册认证过滤器。
      */
     public SecurityConfig(JwtTokenService jwtTokenService) {
+        this(jwtTokenService, new JwtTokenInvalidationService());
+    }
+
+    /**
+     * 注入 JWT 服务和失效登记服务，用于注册认证过滤器。
+     */
+    @Autowired
+    public SecurityConfig(JwtTokenService jwtTokenService,
+                          JwtTokenInvalidationService jwtTokenInvalidationService) {
         this.jwtTokenService = jwtTokenService;
+        this.jwtTokenInvalidationService = jwtTokenInvalidationService;
     }
 
     /**
@@ -50,7 +62,8 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
                 .authenticationEntryPoint((request, response, authException) -> response.sendError(401, "Unauthorized"))
                 .accessDeniedHandler((request, response, accessDeniedException) -> response.sendError(403, "Forbidden"))
                 .and()
-                .addFilterBefore(new JwtAuthenticationFilter(jwtTokenService), UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(new JwtAuthenticationFilter(jwtTokenService, jwtTokenInvalidationService),
+                        UsernamePasswordAuthenticationFilter.class);
     }
 
     /**

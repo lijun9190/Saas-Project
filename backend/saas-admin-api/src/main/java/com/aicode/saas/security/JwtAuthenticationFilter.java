@@ -18,12 +18,22 @@ import java.util.Collections;
  */
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final JwtTokenService jwtTokenService;
+    private final JwtTokenInvalidationService jwtTokenInvalidationService;
 
     /**
      * 注入 JWT 服务，用于每次请求解析 Bearer Token。
      */
     public JwtAuthenticationFilter(JwtTokenService jwtTokenService) {
+        this(jwtTokenService, null);
+    }
+
+    /**
+     * 注入 JWT 服务和失效登记服务，用于每次请求解析并拒绝已登出的 Bearer Token。
+     */
+    public JwtAuthenticationFilter(JwtTokenService jwtTokenService,
+                                   JwtTokenInvalidationService jwtTokenInvalidationService) {
         this.jwtTokenService = jwtTokenService;
+        this.jwtTokenInvalidationService = jwtTokenInvalidationService;
     }
 
     /**
@@ -35,7 +45,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String header = request.getHeader("Authorization");
         if (StringUtils.hasText(header) && header.startsWith("Bearer ")) {
             try {
-                LoginUser user = jwtTokenService.parseToken(header.substring(7));
+                String token = header.substring(7);
+                if (jwtTokenInvalidationService != null && jwtTokenInvalidationService.isInvalidated(token)) {
+                    SecurityContextHolder.clearContext();
+                    filterChain.doFilter(request, response);
+                    return;
+                }
+                LoginUser user = jwtTokenService.parseToken(token);
                 String authority = "platform".equals(user.getUserType()) ? "ROLE_PLATFORM" : "ROLE_TENANT";
                 UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
                         user,

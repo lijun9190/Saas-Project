@@ -358,6 +358,10 @@ class SaasApiSecurityTest {
         Assertions.assertEquals("auth.logout", auditLog.getAction());
         Assertions.assertFalse(auditLog.getDetail().toLowerCase().contains("token"));
         Assertions.assertFalse(auditLog.getDetail().contains(token));
+
+        mockMvc.perform(get("/api/auth/me")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized());
     }
 
     /**
@@ -383,6 +387,10 @@ class SaasApiSecurityTest {
         Assertions.assertEquals("auth.platform_logout", auditLog.getAction());
         Assertions.assertFalse(auditLog.getDetail().toLowerCase().contains("token"));
         Assertions.assertFalse(auditLog.getDetail().contains(token));
+
+        mockMvc.perform(get("/api/auth/me")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized());
     }
 
     /**
