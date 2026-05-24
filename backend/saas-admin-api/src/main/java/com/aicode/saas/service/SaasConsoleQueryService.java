@@ -887,7 +887,7 @@ public class SaasConsoleQueryService {
             lead.changeStatus(status);
             createLeadStatusFollowTaskIfNeeded(lead, actorUserId, oldStatus, status);
         }
-        leadMapper.updateById(lead);
+        updateTenantLeadWithinTenant(leadMapper, tenantId, lead);
         writeTenantAuditLog(tenantId, actorUserId, "lead.updated",
                 "线索 " + leadId + " 更新为名称=" + name + "，来源=" + source);
         return leadRow(lead);
@@ -1031,7 +1031,7 @@ public class SaasConsoleQueryService {
         if ("converted".equals(lead.getStatus())) {
             throw new IllegalStateException("已转化线索不允许删除");
         }
-        leadMapper.deleteById(leadId);
+        deleteTenantLeadWithinTenant(leadMapper, tenantId, leadId);
         writeTenantAuditLog(tenantId, actorUserId, "lead.deleted", "线索 " + leadId + " 已删除");
         return row("leadId", leadId, "tenantId", tenantId, "deleted", true);
     }
@@ -1227,7 +1227,7 @@ public class SaasConsoleQueryService {
                     "线索 " + leadId + " 转客户时新增主要联系人 " + contactName);
         }
         lead.markConverted(customer.getId());
-        leadMapper.updateById(lead);
+        updateTenantLeadWithinTenant(leadMapper, tenantId, lead);
         closeConvertedLeadPendingTasks(tenantId, actorUserId, leadId);
         createConvertedCustomerFollowTaskIfNeeded(tenantId, actorUserId, lead, customer, body);
         Map<String, Object> data = customerRow(customer);
@@ -4883,6 +4883,20 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 按当前租户和线索编号执行线索更新，避免前置读取之后又退化为只按主键写入。
+     */
+    private void updateTenantLeadWithinTenant(LeadMapper leadMapper, Long tenantId, Lead lead) {
+        leadMapper.update(lead, tenantScope(tenantId).leadQuery().eq("id", lead.getId()));
+    }
+
+    /**
+     * 按当前租户和线索编号执行线索删除，确保删除动作和读取动作使用同一个租户边界。
+     */
+    private void deleteTenantLeadWithinTenant(LeadMapper leadMapper, Long tenantId, Long leadId) {
+        leadMapper.delete(tenantScope(tenantId).leadQuery().eq("id", leadId));
+    }
+
+    /**
      * 按最小 CRM 数据权限读取线索，普通成员必须同时命中本人负责人条件，owner/admin 可读租户内全部线索。
      */
     private Lead loadTenantLeadForRead(LeadMapper leadMapper, Long tenantId, Long leadId,
@@ -4975,7 +4989,7 @@ public class SaasConsoleQueryService {
             if (masterLead.getOwnerUserId() == null && ownerUserId != null) {
                 masterLead.assignOwner(ownerUserId);
             }
-            leadMapper.updateById(masterLead);
+            updateTenantLeadWithinTenant(leadMapper, masterLead.getTenantId(), masterLead);
         }
     }
 
@@ -4996,7 +5010,7 @@ public class SaasConsoleQueryService {
                                        Lead lead, Long ownerUserId) {
         Long fromOwnerUserId = lead.getOwnerUserId();
         lead.assignOwner(ownerUserId);
-        leadMapper.updateById(lead);
+        updateTenantLeadWithinTenant(leadMapper, tenantId, lead);
         requireLeadAssignmentHistoryMapper().insert(new LeadAssignmentHistory(null, tenantId, lead.getId(),
                 fromOwnerUserId, ownerUserId, actorUserId));
         writeTenantAuditLog(tenantId, actorUserId, "lead.assigned",

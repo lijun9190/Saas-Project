@@ -1350,7 +1350,7 @@ class SaasConsoleQueryServiceTest {
 
         assertEquals("email", result.get("duplicateReason"));
         ArgumentCaptor<Lead> leadCaptor = ArgumentCaptor.forClass(Lead.class);
-        verify(leadMapper).updateById(leadCaptor.capture());
+        verify(leadMapper).update(leadCaptor.capture(), any(QueryWrapper.class));
         assertEquals("展会", leadCaptor.getValue().getSource());
         assertEquals(10L, leadCaptor.getValue().getOwnerUserId());
         assertEquals("13800000002", leadCaptor.getValue().getPhone());
@@ -1596,6 +1596,63 @@ class SaasConsoleQueryServiceTest {
         assertEquals("lead", task.getSourceType());
         assertEquals(301L, task.getSourceId());
         assertEquals("线索状态变为跟进中后自动生成待办", task.getContent());
+    }
+
+    /**
+     * 验证线索编辑最终更新也必须携带租户和线索编号条件，避免后续维护只按主键改写其他租户数据。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUpdateTenantLeadWithTenantScopedCondition() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        Lead lead = new Lead(301L, 88L, "未来科技", "官网", 20L);
+        when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(lead);
+        when(leadMapper.update(any(Lead.class), any(QueryWrapper.class))).thenReturn(1);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        service.updateTenantLead(88L, 10L, 301L, map("name", "未来科技华东", "source", "展会"));
+
+        ArgumentCaptor<QueryWrapper<Lead>> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(leadMapper).update(any(Lead.class), wrapperCaptor.capture());
+        String sqlSegment = wrapperCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("id"));
+        assertTrue(wrapperCaptor.getValue().getParamNameValuePairs().containsValue(88L));
+        assertTrue(wrapperCaptor.getValue().getParamNameValuePairs().containsValue(301L));
+        verify(leadMapper, never()).updateById(any(Lead.class));
+    }
+
+    /**
+     * 验证线索删除最终删除条件同时绑定租户和线索编号，避免只按主键删除跨租户数据。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldDeleteTenantLeadWithTenantScopedCondition() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Lead(301L, 88L, "未来科技", "官网", 20L));
+        when(leadMapper.delete(any(QueryWrapper.class))).thenReturn(1);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), leadMapperProvider,
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        service.deleteTenantLead(88L, 10L, 301L);
+
+        ArgumentCaptor<QueryWrapper<Lead>> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(leadMapper).delete(wrapperCaptor.capture());
+        String sqlSegment = wrapperCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("id"));
+        assertTrue(wrapperCaptor.getValue().getParamNameValuePairs().containsValue(88L));
+        assertTrue(wrapperCaptor.getValue().getParamNameValuePairs().containsValue(301L));
+        verify(leadMapper, never()).deleteById(anyLong());
     }
 
     /**
