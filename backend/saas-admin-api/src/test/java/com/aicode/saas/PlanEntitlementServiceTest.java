@@ -18,6 +18,9 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.Arrays;
 import java.time.LocalDateTime;
 
@@ -36,6 +39,21 @@ import static org.mockito.Mockito.when;
  * 套餐权益服务测试，验证租户业务额度和功能开关优先来自真实订阅与套餐表。
  */
 class PlanEntitlementServiceTest {
+
+    /**
+     * 验证套餐容量统计不再在服务内分散手写 tenant_id 查询条件，统一复用租户查询封装。
+     */
+    @Test
+    void shouldCentralizeCapacityCountQueriesThroughTenantScopedFactory() throws Exception {
+        String source = new String(Files.readAllBytes(Paths.get(
+                "src/main/java/com/aicode/saas/service/PlanEntitlementService.java")),
+                StandardCharsets.UTF_8);
+
+        assertFalse(source.contains("new QueryWrapper<Customer>().eq(\"tenant_id\", tenantId)"));
+        assertFalse(source.contains("new QueryWrapper<TenantMember>().eq(\"tenant_id\", tenantId)"));
+        assertFalse(source.contains("new QueryWrapper<Lead>().eq(\"tenant_id\", tenantId)"));
+        assertTrue(source.contains("TenantScopedQueryFactory.forTenant(tenantId)"));
+    }
 
     /**
      * 验证服务按服务端传入的租户编号查询当前 active 订阅，并汇总套餐额度、客户用量和成员用量。
@@ -73,6 +91,42 @@ class PlanEntitlementServiceTest {
         assertEquals(3L, entitlement.getMemberUsage());
         assertTrue(entitlement.isExportEnabled());
         assertFalse(entitlement.isAnalyticsEnabled());
+    }
+
+    /**
+     * 验证套餐容量统计的客户、线索和成员用量都按当前租户精确统计，避免不同租户同名数据互相计数。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCountCapacityUsageWithTenantScopedQueries() {
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(1L, 88L, "basic", "manual"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, 2000,
+                true, false, 20, 3, "basic"));
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(19L);
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(120L);
+        when(tenantMemberMapper.selectCount(any(QueryWrapper.class))).thenReturn(3L);
+        PlanEntitlementService service = new PlanEntitlementService(provider(subscriptionMapper), provider(planMapper),
+                provider(customerMapper), provider(leadMapper), provider(tenantMemberMapper), null);
+
+        PlanEntitlementService.PlanEntitlement entitlement = service.currentEntitlement(88L);
+
+        assertEquals(19L, entitlement.getCustomerUsage());
+        assertEquals(120L, entitlement.getLeadUsage());
+        assertEquals(3L, entitlement.getMemberUsage());
+        ArgumentCaptor<QueryWrapper> customerQueryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        ArgumentCaptor<QueryWrapper> leadQueryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        ArgumentCaptor<QueryWrapper> memberQueryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(customerMapper).selectCount(customerQueryCaptor.capture());
+        verify(leadMapper).selectCount(leadQueryCaptor.capture());
+        verify(tenantMemberMapper).selectCount(memberQueryCaptor.capture());
+        assertTenantScopedCountQuery(customerQueryCaptor.getValue(), 88L);
+        assertTenantScopedCountQuery(leadQueryCaptor.getValue(), 88L);
+        assertTenantScopedCountQuery(memberQueryCaptor.getValue(), 88L);
     }
 
     /**
@@ -402,5 +456,16 @@ class PlanEntitlementServiceTest {
         ObjectProvider<T> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(bean);
         return provider;
+    }
+
+    /**
+     * 校验容量统计 QueryWrapper 使用 tenant_id 精确等值条件，不依赖名称、状态或其他间接字段隔离租户数据。
+     */
+    private void assertTenantScopedCountQuery(QueryWrapper query, Long tenantId) {
+        String sqlSegment = query.getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("tenant_id ="));
+        assertFalse(sqlSegment.contains("tenant_id LIKE"));
+        assertTrue(query.getParamNameValuePairs().containsValue(tenantId));
     }
 }

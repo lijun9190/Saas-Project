@@ -10,10 +10,7 @@ import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
-import com.aicode.saas.module.crm.model.Customer;
-import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
-import com.aicode.saas.module.tenant.model.TenantMember;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -312,7 +309,7 @@ public class PlanEntitlementService {
      */
     private Long countCustomers(Long tenantId) {
         CustomerMapper customerMapper = requireMapper(customerMapperProvider, "客户查询组件不可用");
-        return customerMapper.selectCount(new QueryWrapper<Customer>().eq("tenant_id", tenantId));
+        return customerMapper.selectCount(tenantScope(tenantId).customerQuery());
     }
 
     /**
@@ -320,7 +317,7 @@ public class PlanEntitlementService {
      */
     private Long countMembers(Long tenantId) {
         TenantMemberMapper tenantMemberMapper = requireMapper(tenantMemberMapperProvider, "成员查询组件不可用");
-        return tenantMemberMapper.selectCount(new QueryWrapper<TenantMember>().eq("tenant_id", tenantId));
+        return tenantMemberMapper.selectCount(tenantScope(tenantId).tenantMemberQuery());
     }
 
     /**
@@ -334,7 +331,14 @@ public class PlanEntitlementService {
         if (leadMapper == null) {
             return 0L;
         }
-        return leadMapper.selectCount(new QueryWrapper<Lead>().eq("tenant_id", tenantId));
+        return leadMapper.selectCount(tenantScope(tenantId).leadQuery());
+    }
+
+    /**
+     * 创建套餐容量统计使用的租户查询工厂，租户编号必须来自服务端可信上下文。
+     */
+    private TenantScopedQueryFactory tenantScope(Long tenantId) {
+        return TenantScopedQueryFactory.forTenant(tenantId);
     }
 
     /**
