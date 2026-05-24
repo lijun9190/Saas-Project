@@ -1929,7 +1929,7 @@ public class SaasConsoleQueryService {
         String lossReason = normalizeOpportunityLossReason(firstPresent(body, "lossReason", "reason"));
         String previousStage = opportunity.getStage();
         opportunity.changeStage(stage, status, lossReason);
-        requireOpportunityMapper().updateById(opportunity);
+        updateTenantOpportunityWithinTenant(requireOpportunityMapper(), tenantId, opportunity);
         recordOpportunityStageHistoryIfChanged(tenantId, actorUserId, opportunity, previousStage, stage);
         syncOpportunityFollowTask(opportunity);
         writeTenantAuditLog(tenantId, actorUserId, "opportunity.stage_changed",
@@ -1954,7 +1954,7 @@ public class SaasConsoleQueryService {
         LocalDateTime nextFollowAt = optionalLocalDateTime(body.get("nextFollowAt"), "下次跟进时间格式无效");
         String previousStage = opportunity.getStage();
         opportunity.updateBasicInfo(name, amountCent, stage, status, expectedCloseDate, nextFollowAt, lossReason);
-        requireOpportunityMapper().updateById(opportunity);
+        updateTenantOpportunityWithinTenant(requireOpportunityMapper(), tenantId, opportunity);
         recordOpportunityStageHistoryIfChanged(tenantId, actorUserId, opportunity, previousStage, stage);
         syncOpportunityFollowTask(opportunity);
         writeTenantAuditLog(tenantId, actorUserId, "opportunity.updated",
@@ -5229,6 +5229,13 @@ public class SaasConsoleQueryService {
         }
         ensureCrmOwnerReadable(opportunity.getOwnerUserId(), currentUserId, roleCode);
         return opportunity;
+    }
+
+    /**
+     * 按当前租户和商机编号执行商机更新，避免阶段推进或资料编辑最终退化为只按主键更新。
+     */
+    private void updateTenantOpportunityWithinTenant(OpportunityMapper mapper, Long tenantId, Opportunity opportunity) {
+        mapper.update(opportunity, tenantScope(tenantId).opportunityQuery().eq("id", opportunity.getId()));
     }
 
     /**

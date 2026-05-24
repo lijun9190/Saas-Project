@@ -2331,6 +2331,91 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证商机阶段推进最终更新也必须携带租户和商机编号条件，避免跨租户主键改写商机状态。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUpdateTenantOpportunityStageWithTenantScopedCondition() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        OpportunityStageHistoryMapper historyMapper = mock(OpportunityStageHistoryMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(1L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        Opportunity opportunity = new Opportunity(901L, 88L, 501L,
+                "年度采购", 20L, 100000, "proposal", LocalDate.now().plusDays(20), null);
+        when(opportunityMapper.selectOne(any(QueryWrapper.class))).thenReturn(opportunity);
+        when(opportunityMapper.update(any(Opportunity.class), any(QueryWrapper.class))).thenReturn(1);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+        ReflectionTestUtils.setField(service, "opportunityStageHistoryMapper", historyMapper);
+
+        service.updateTenantOpportunityStage(88L, 20L, "member", 901L, map("stage", "won"));
+
+        ArgumentCaptor<QueryWrapper<Opportunity>> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(opportunityMapper).update(any(Opportunity.class), wrapperCaptor.capture());
+        String sqlSegment = wrapperCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("id"));
+        assertTrue(wrapperCaptor.getValue().getParamNameValuePairs().containsValue(88L));
+        assertTrue(wrapperCaptor.getValue().getParamNameValuePairs().containsValue(901L));
+        verify(opportunityMapper, never()).updateById(any(Opportunity.class));
+    }
+
+    /**
+     * 验证商机资料编辑最终更新也必须携带租户和商机编号条件，避免跨租户主键改写商机金额或日期。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUpdateTenantOpportunityWithTenantScopedCondition() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(1L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        Opportunity opportunity = new Opportunity(901L, 88L, 501L,
+                "年度采购", 20L, 100000, "proposal", LocalDate.now().plusDays(20), null);
+        when(opportunityMapper.selectOne(any(QueryWrapper.class))).thenReturn(opportunity);
+        when(opportunityMapper.update(any(Opportunity.class), any(QueryWrapper.class))).thenReturn(1);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                missingProvider(), missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "opportunityMapper", opportunityMapper);
+        ReflectionTestUtils.setField(service, "followTaskMapper", followTaskMapper);
+
+        service.updateTenantOpportunity(88L, 20L, "member", 901L, map(
+                "name", "年度采购续约",
+                "amountCent", 120000,
+                "stage", "proposal",
+                "expectedCloseDate", LocalDate.now().plusDays(30).toString()
+        ));
+
+        ArgumentCaptor<QueryWrapper<Opportunity>> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(opportunityMapper).update(any(Opportunity.class), wrapperCaptor.capture());
+        String sqlSegment = wrapperCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("id"));
+        assertTrue(wrapperCaptor.getValue().getParamNameValuePairs().containsValue(88L));
+        assertTrue(wrapperCaptor.getValue().getParamNameValuePairs().containsValue(901L));
+        verify(opportunityMapper, never()).updateById(any(Opportunity.class));
+    }
+
+    /**
      * 验证客户时间线展示当前客户商机阶段历史，并过滤其他客户或其他租户历史。
      */
     @Test
@@ -6731,7 +6816,8 @@ class SaasConsoleQueryServiceTest {
         assertEquals("lost", result.get("status"));
         assertEquals("价格过高", result.get("lossReason"));
         assertEquals("价格过高", opportunity.getLossReason());
-        verify(opportunityMapper).updateById(opportunity);
+        verify(opportunityMapper).update(any(Opportunity.class), any(QueryWrapper.class));
+        verify(opportunityMapper, never()).updateById(any(Opportunity.class));
     }
 
     /**
