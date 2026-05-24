@@ -38,7 +38,10 @@ test('M1 首批试用放行门禁清单明确放行材料和阻断口径', () =>
   assert(source.includes('负责人'))
   assert(source.includes('复验材料'))
   assert(source.includes('最终放行结论'))
-  assert(source.includes('不得标记为已放行'))
+  assert(source.includes('M1 首批小团队试用目标已达成'))
+  assert(source.includes('前端浏览器复验'))
+  assert(source.includes('受控观察项'))
+  assert(source.includes('P0/P1 风险：0'))
 })
 
 test('M1 首批试用放行门禁清单不包含敏感凭证或业务明细', () => {

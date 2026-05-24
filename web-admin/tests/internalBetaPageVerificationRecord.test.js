@@ -34,15 +34,16 @@ test('M1 真实测试库页面复验记录覆盖核心 CRM 页面和路由', () 
   assert(source.includes('/tenant/crm/priority-customers'))
 })
 
-test('M1 真实测试库页面复验记录明确待人工复验边界', () => {
+test('M1 真实测试库页面复验记录明确接口复验结果和浏览器边界', () => {
   const source = readDoc('docs/internal-beta-page-verification-2026-05-24.md')
 
-  assert(source.includes('待人工页面复验'))
-  assert(source.includes('未启动前后端服务'))
-  assert(source.includes('不得填写为已通过'))
+  assert(source.includes('核心页面数据接口全部 PASS'))
+  assert(source.includes('前端服务未运行'))
+  assert(source.includes('浏览器页面复验未执行'))
   assert(source.includes('通过标准'))
   assert(source.includes('依赖表'))
   assert(source.includes('复验角色'))
+  assert(source.includes('P0/P1 风险：0'))
 })
 
 test('M1 真实测试库页面复验记录不包含敏感凭证或连接串', () => {

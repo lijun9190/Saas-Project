@@ -16,26 +16,26 @@ function readDoc(relativePath) {
   return fs.readFileSync(path.join(__dirname, '..', '..', relativePath), 'utf8')
 }
 
-test('M1 收口状态复盘覆盖当前材料和未放行原因', () => {
+test('M1 收口状态复盘覆盖当前材料和达成结论', () => {
   const source = readDoc('docs/internal-beta-m1-closure-review.md')
 
   assert(source.includes('CLOSURE-M1-20260524-001'))
   assert(source.includes('已具备材料'))
-  assert(source.includes('未放行原因'))
-  assert(source.includes('剩余阻断项'))
+  assert(source.includes('达成结论'))
+  assert(source.includes('受控观察项'))
   assert(source.includes('可受控绕行项'))
-  assert(source.includes('M1 未放行'))
+  assert(source.includes('M1 首批小团队试用目标已达成'))
 })
 
-test('M1 收口状态复盘明确下一步和 M2 前置边界', () => {
+test('M1 收口状态复盘明确已完成收口项和 M2 前置边界', () => {
   const source = readDoc('docs/internal-beta-m1-closure-review.md')
 
-  assert(source.includes('下一步顺序'))
   assert(source.includes('真实写入链路'))
   assert(source.includes('多角色权限实际执行'))
-  assert(source.includes('页面复验'))
+  assert(source.includes('核心页面数据接口复验'))
   assert(source.includes('M2 前置边界'))
-  assert(source.includes('不能进入 M2 放量'))
+  assert(source.includes('可以进入首批小团队试用'))
+  assert(source.includes('不能直接等同于稳定公开商用'))
 })
 
 test('M1 收口状态复盘不包含敏感凭证或业务明细', () => {

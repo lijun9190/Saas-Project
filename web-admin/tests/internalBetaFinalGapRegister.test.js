@@ -22,18 +22,18 @@ test('M1 首批试用最终缺口登记覆盖关键缺口', () => {
   assert(source.includes('GAP-M1-20260524-001'))
   assert(source.includes('真实写入执行'))
   assert(source.includes('多角色权限实际执行'))
-  assert(source.includes('页面复验'))
+  assert(source.includes('核心页面数据接口复验'))
   assert(source.includes('放行结论'))
-  assert(source.includes('M1 未放行'))
+  assert(source.includes('M1 首批小团队试用目标已达成'))
 })
 
 test('M1 首批试用最终缺口登记明确阻断和受控绕行', () => {
   const source = readDoc('docs/internal-beta-final-gap-register.md')
 
-  assert(source.includes('阻断首批试用'))
+  assert(source.includes('当前无 P0/P1 阻断项'))
   assert(source.includes('可受控绕行'))
   assert(source.includes('负责人'))
-  assert(source.includes('下一步顺序'))
+  assert(source.includes('受控观察项'))
   assert(source.includes('租户隔离'))
   assert(source.includes('权限越权'))
   assert(source.includes('套餐权益'))
