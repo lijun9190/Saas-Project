@@ -1,0 +1,64 @@
+const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
+
+function test(name, fn) {
+  try {
+    fn()
+    console.log(`PASS ${name}`)
+  } catch (error) {
+    console.error(`FAIL ${name}`)
+    throw error
+  }
+}
+
+function readDoc(relativePath) {
+  return fs.readFileSync(path.join(__dirname, '..', '..', relativePath), 'utf8')
+}
+
+test('M2 统一租户隔离风险清单覆盖公开商用前的核心扫描范围', () => {
+  const source = readDoc('docs/m2-tenant-isolation-risk-register.md')
+
+  assert(source.includes('M2 统一租户隔离风险清单'))
+  assert(source.includes('TenantScopedQueryFactory'))
+  assert(source.includes('SaasConsoleQueryService'))
+  assert(source.includes('PlanEntitlementService'))
+  assert(source.includes('SecurityUsers'))
+  assert(source.includes('平台跨租户运营入口'))
+  assert(source.includes('真实 MySQL'))
+})
+
+test('M2 统一租户隔离风险清单明确风险分级和下一轮最小修复切口', () => {
+  const source = readDoc('docs/m2-tenant-isolation-risk-register.md')
+
+  assert(source.includes('P0'))
+  assert(source.includes('P1'))
+  assert(source.includes('P2'))
+  assert(source.includes('手写 tenant_id'))
+  assert(source.includes('selectById'))
+  assert(source.includes('updateById'))
+  assert(source.includes('deleteById'))
+  assert(source.includes('下一轮最小修复切口'))
+})
+
+test('M2 统一租户隔离风险清单不包含敏感凭证或生产连接信息', () => {
+  const source = readDoc('docs/m2-tenant-isolation-risk-register.md')
+
+  assert(source.includes('不得记录真实账号密码'))
+  assert(source.includes('不得记录连接串'))
+  assert(source.includes('不得记录 Token'))
+  assert(!/password\s*=/i.test(source))
+  assert(!/jdbc:mysql:\/\//i.test(source))
+  assert(!/bearer\s+[a-z0-9._-]+/i.test(source))
+  assert(!/(^|[^a-z])sk-[a-z0-9]{8,}/i.test(source))
+})
+
+test('plan.md 已把 8.1 推进到 M2 第一阶段已完成事项', () => {
+  const source = readDoc('plan.md')
+
+  assert(source.includes('任务编号：`8.1`'))
+  assert(source.includes('M2 统一租户隔离风险扫描'))
+  assert(source.includes('`[已完成]` 输出 M2 统一租户隔离风险清单和下一轮最小修复切口'))
+  assert(source.includes('docs/m2-tenant-isolation-risk-register.md'))
+  assert(source.includes('下一步优先事项：按风险清单先收敛租户业务写入入口'))
+})
