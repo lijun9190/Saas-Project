@@ -53,7 +53,7 @@ test('M2 统一租户隔离风险清单不包含敏感凭证或生产连接信�
   assert(!/(^|[^a-z])sk-[a-z0-9]{8,}/i.test(source))
 })
 
-test('plan.md 已把 8.2 推进到 M2 第一阶段已完成事项并切到 8.3', () => {
+test('plan.md 已把 8.3 推进到 M2 第一阶段已完成事项并切到 8.4', () => {
   const source = readDoc('plan.md')
 
   assert(source.includes('任务编号：`8.1`'))
@@ -63,6 +63,8 @@ test('plan.md 已把 8.2 推进到 M2 第一阶段已完成事项并切到 8.3',
   assert(source.includes('任务编号：`8.2`'))
   assert(source.includes('优先收敛线索写入入口'))
   assert(source.includes('任务编号：`8.3`'))
-  assert(source.includes('M2 客户与商机写入入口隔离收敛'))
-  assert(source.includes('进入 8.3 M2 客户与商机写入入口隔离收敛'))
+  assert(source.includes('优先收敛客户写入入口'))
+  assert(source.includes('任务编号：`8.4`'))
+  assert(source.includes('M2 商机写入入口隔离收敛'))
+  assert(source.includes('进入 8.4 M2 商机写入入口隔离收敛'))
 })

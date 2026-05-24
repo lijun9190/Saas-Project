@@ -1742,7 +1742,7 @@ public class SaasConsoleQueryService {
         customer.updateBasicInfo(name, contactName);
         customer.updatePriority(priority);
         customer.assignOwner(ownerUserId);
-        customerMapper.updateById(customer);
+        updateTenantCustomerWithinTenant(customerMapper, tenantId, customer);
         recordCustomerOwnerHistoryIfChanged(tenantId, actorUserId, customerId, previousOwnerUserId, ownerUserId);
         recordCustomerScoreHistoryIfChanged(tenantId, actorUserId, customer, oldScore, oldLevel,
                 customerScoreChangeReason(previousPriority, customerPriority(customer)));
@@ -1777,7 +1777,7 @@ public class SaasConsoleQueryService {
         if (customer.getSourceLeadId() != null) {
             throw new IllegalStateException("来源线索客户不允许直接删除");
         }
-        customerMapper.deleteById(customerId);
+        deleteTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
         writeTenantAuditLog(tenantId, actorUserId, "customer.deleted", "客户 " + customerId + " 已删除");
         return row("customerId", customerId, "tenantId", tenantId, "deleted", true);
     }
@@ -5179,6 +5179,20 @@ public class SaasConsoleQueryService {
             throw new IllegalArgumentException("客户不存在或不属于当前企业");
         }
         return customer;
+    }
+
+    /**
+     * 按当前租户和客户编号执行客户更新，避免前置读取后最终写入退化为只按主键更新。
+     */
+    private void updateTenantCustomerWithinTenant(CustomerMapper customerMapper, Long tenantId, Customer customer) {
+        customerMapper.update(customer, tenantScope(tenantId).customerQuery().eq("id", customer.getId()));
+    }
+
+    /**
+     * 按当前租户和客户编号执行客户删除，确保删除动作与读取动作使用同一个租户边界。
+     */
+    private void deleteTenantCustomerWithinTenant(CustomerMapper customerMapper, Long tenantId, Long customerId) {
+        customerMapper.delete(tenantScope(tenantId).customerQuery().eq("id", customerId));
     }
 
     /**

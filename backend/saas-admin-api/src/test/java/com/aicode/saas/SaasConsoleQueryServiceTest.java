@@ -2051,6 +2051,79 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证客户编辑最终更新也必须携带租户和客户编号条件，避免跨租户主键改写客户资料。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUpdateTenantCustomerWithTenantScopedCondition() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(tenantMemberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "未来客户", 20L, null, "陈总"));
+        when(customerMapper.update(any(Customer.class), any(QueryWrapper.class))).thenReturn(1);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new TenantMember(201L, 88L, 20L, "member"));
+        when(userAccountMapper.selectById(20L))
+                .thenReturn(new UserAccount(20L, "原负责人", "owner@example.com", "[REDACTED]"));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), tenantMemberMapperProvider, missingProvider(), customerMapperProvider,
+                missingProvider(), userAccountMapperProvider, missingProvider(), missingProvider(), missingProvider());
+
+        service.updateTenantCustomer(88L, 10L, 501L, map(
+                "name", "未来客户华东",
+                "contactName", "陈总",
+                "priority", "normal",
+                "ownerUserId", 20L
+        ));
+
+        ArgumentCaptor<QueryWrapper<Customer>> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(customerMapper).update(any(Customer.class), wrapperCaptor.capture());
+        String sqlSegment = wrapperCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("id"));
+        assertTrue(wrapperCaptor.getValue().getParamNameValuePairs().containsValue(88L));
+        assertTrue(wrapperCaptor.getValue().getParamNameValuePairs().containsValue(501L));
+        verify(customerMapper, never()).updateById(any(Customer.class));
+    }
+
+    /**
+     * 验证客户删除最终删除条件同时绑定租户和客户编号，避免只按主键删除其他租户客户。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldDeleteTenantCustomerWithTenantScopedCondition() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "未来客户", 20L, null, "陈总"));
+        when(customerMapper.delete(any(QueryWrapper.class))).thenReturn(1);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), customerMapperProvider,
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        service.deleteTenantCustomer(88L, 10L, 501L);
+
+        ArgumentCaptor<QueryWrapper<Customer>> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(customerMapper).delete(wrapperCaptor.capture());
+        String sqlSegment = wrapperCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("id"));
+        assertTrue(wrapperCaptor.getValue().getParamNameValuePairs().containsValue(88L));
+        assertTrue(wrapperCaptor.getValue().getParamNameValuePairs().containsValue(501L));
+        verify(customerMapper, never()).deleteById(anyLong());
+    }
+
+    /**
      * 验证客户时间线展示负责人变更事件，并只读取当前租户当前客户的历史。
      */
     @Test
