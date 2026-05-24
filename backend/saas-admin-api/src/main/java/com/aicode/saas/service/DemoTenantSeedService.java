@@ -428,12 +428,24 @@ public class DemoTenantSeedService implements ApplicationRunner {
                     .eq("tenant_id", tenantId)
                     .eq("name", spec.customerName));
             if (existing != null) {
+                repairDemoCustomerPriority(existing, spec.priority);
                 return existing;
             }
         }
         Customer created = new Customer(null, tenantId, spec.customerName, ownerUserId, null, spec.contactName);
+        created.updatePriority(spec.priority);
         customerMapper.insert(created);
         return created;
+    }
+
+    /**
+     * 幂等修复演示客户优先级，保证销售工作台重点客户摘要始终能读取真实落库样例。
+     */
+    private void repairDemoCustomerPriority(Customer customer, String priority) {
+        if (!Objects.equals(customer.getPriority(), priority)) {
+            customer.updatePriority(priority);
+            customerMapper.updateById(customer);
+        }
     }
 
     /**
@@ -487,10 +499,21 @@ public class DemoTenantSeedService implements ApplicationRunner {
         }
         FollowTask task = new FollowTask(null, tenantId, ownerUserId, "customer", customerId,
                 spec.taskTitle, spec.taskContent, LocalDateTime.now().plusDays(spec.followDueDays));
-        if (spec.completedTask) {
-            task.complete(LocalDateTime.now().minusHours(2));
-        }
+        applyDemoFollowTaskStatus(task, spec);
         followTaskMapper.insert(task);
+    }
+
+    /**
+     * 根据演示场景设置任务状态和时间，覆盖今日、逾期、待办、已完成和已关闭分类。
+     */
+    private void applyDemoFollowTaskStatus(FollowTask task, DemoCustomerSpec spec) {
+        if ("completed".equals(spec.taskStatus)) {
+            task.complete(LocalDateTime.now().minusDays(spec.completedDaysAgo));
+            return;
+        }
+        if ("closed".equals(spec.taskStatus)) {
+            task.close(LocalDateTime.now().minusDays(1));
+        }
     }
 
     /**
@@ -590,29 +613,41 @@ public class DemoTenantSeedService implements ApplicationRunner {
             return Arrays.asList(
                     new DemoCustomerSpec("云帆贸易年度大客户", "许晴", "采购总监", "13800000001",
                             "xuqing@example.com", "年度跨境采购续约", 8600000, "proposal", "open",
-                            null, 18, 1, "跟进年度框架报价", "确认关税和交付周期", false),
-                    new DemoCustomerSpec("云帆贸易流失风险客户", "唐越", "总经理", "13800000002",
-                            "tangyue@example.com", "华南渠道补货项目", 3200000, "lost", "lost",
-                            "预算冻结", 7, -2, "复盘输单原因", "记录预算冻结后的二次触达窗口", true)
+                            null, "vip", 18, 0, "今日确认年度框架报价", "确认关税和交付周期", "pending", 0),
+                    new DemoCustomerSpec("云帆贸易沉默大客户", "梁辰", "供应链负责人", "13800000003",
+                            "liangchen@example.com", "海外仓年度补货", 5400000, "negotiation", "open",
+                            null, "vip", 12, -45, "完成上季度续约复盘", "记录客户沉默前的历史沟通结论", "completed", 45),
+                    new DemoCustomerSpec("云帆贸易华东渠道客户", "沈露", "渠道经理", "13800000004",
+                            "shenlu@example.com", "华东渠道补货项目", 2600000, "qualified", "open",
+                            null, "high", 20, 3, "准备华东渠道补货方案", "整理报价范围和交付排期", "pending", 0),
+                    new DemoCustomerSpec("云帆贸易逾期报价客户", "吴越", "采购经理", "13800000005",
+                            "wuyue@example.com", "华南渠道补货项目", 1800000, "proposal", "open",
+                            null, "normal", 9, -2, "补发逾期报价确认", "跟进客户是否接受上周报价", "pending", 0),
+                    new DemoCustomerSpec("云帆贸易已关闭线索客户", "周宁", "总经理", "13800000006",
+                            "zhouning@example.com", "低意向试采项目", 600000, "lost", "lost",
+                            "预算冻结", "normal", 7, 5, "关闭低意向跟进", "客户预算冻结，暂不继续推进", "closed", 0),
+                    new DemoCustomerSpec("云帆贸易已赢单客户", "唐越", "总经理", "13800000002",
+                            "tangyue@example.com", "华南渠道年度框架", 3200000, "won", "won",
+                            null, "normal", 7, -40, "完成赢单交付回访", "确认首批订单交付满意度", "completed", 40)
             );
         }
         if ("basic".equals(planCode)) {
             return Arrays.asList(
                     new DemoCustomerSpec("北辰咨询长期服务客户", "陆晨", "运营负责人", "13800000011",
                             "luchen@example.com", "季度顾问服务续约", 1200000, "qualified", "open",
-                            null, 14, 0, "确认续约范围", "整理本季度服务清单", false),
+                            null, "normal", 14, 0, "确认续约范围", "整理本季度服务清单", "pending", 0),
                     new DemoCustomerSpec("北辰咨询培训客户", "何佳", "人力总监", "13800000012",
                             "hejia@example.com", "销售培训二期", 680000, "won", "won",
-                            null, 3, -1, "回访培训满意度", "收集课程反馈和转介绍线索", true)
+                            null, "normal", 3, -1, "回访培训满意度", "收集课程反馈和转介绍线索", "completed", 1)
             );
         }
         return Arrays.asList(
                 new DemoCustomerSpec("星河科技试用客户", "马宁", "创始人", "13800000021",
                         "maning@example.com", "轻量 CRM 试用", 98000, "new", "open",
-                        null, 21, 1, "提醒完成试用配置", "协助客户导入第一批联系人", false),
+                        null, "normal", 21, 1, "提醒完成试用配置", "协助客户导入第一批联系人", "pending", 0),
                 new DemoCustomerSpec("星河科技潜在客户", "赵琳", "销售经理", "13800000022",
                         "zhaolin@example.com", "小团队协作试点", 128000, "qualified", "open",
-                        null, 10, 2, "确认试点成员名单", "跟进成员容量和升级意向", false)
+                        null, "normal", 10, 2, "确认试点成员名单", "跟进成员容量和升级意向", "pending", 0)
         );
     }
 
@@ -709,19 +744,22 @@ public class DemoTenantSeedService implements ApplicationRunner {
         private final String stage;
         private final String status;
         private final String lossReason;
+        private final String priority;
         private final int expectedCloseDays;
         private final int followDueDays;
         private final String taskTitle;
         private final String taskContent;
-        private final boolean completedTask;
+        private final String taskStatus;
+        private final int completedDaysAgo;
 
         /**
          * 创建演示客户样例，商机和任务字段用于支撑销售工作台与老板看板展示。
          */
         private DemoCustomerSpec(String customerName, String contactName, String contactTitle, String contactPhone,
                                  String contactEmail, String opportunityName, Integer amountCent, String stage,
-                                 String status, String lossReason, int expectedCloseDays, int followDueDays,
-                                 String taskTitle, String taskContent, boolean completedTask) {
+                                 String status, String lossReason, String priority, int expectedCloseDays,
+                                 int followDueDays, String taskTitle, String taskContent, String taskStatus,
+                                 int completedDaysAgo) {
             this.customerName = customerName;
             this.contactName = contactName;
             this.contactTitle = contactTitle;
@@ -732,11 +770,13 @@ public class DemoTenantSeedService implements ApplicationRunner {
             this.stage = stage;
             this.status = status;
             this.lossReason = lossReason;
+            this.priority = priority;
             this.expectedCloseDays = expectedCloseDays;
             this.followDueDays = followDueDays;
             this.taskTitle = taskTitle;
             this.taskContent = taskContent;
-            this.completedTask = completedTask;
+            this.taskStatus = taskStatus;
+            this.completedDaysAgo = completedDaysAgo;
         }
     }
 }

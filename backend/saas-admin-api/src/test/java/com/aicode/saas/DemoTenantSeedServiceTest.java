@@ -33,6 +33,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.lang.reflect.Field;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -291,17 +292,36 @@ class DemoTenantSeedServiceTest {
         ArgumentCaptor<Contact> contactCaptor = ArgumentCaptor.forClass(Contact.class);
         ArgumentCaptor<Opportunity> opportunityCaptor = ArgumentCaptor.forClass(Opportunity.class);
         ArgumentCaptor<FollowTask> taskCaptor = ArgumentCaptor.forClass(FollowTask.class);
-        verify(customerMapper, times(6)).insert(customerCaptor.capture());
-        verify(contactMapper, times(6)).insert(contactCaptor.capture());
-        verify(opportunityMapper, times(6)).insert(opportunityCaptor.capture());
-        verify(followTaskMapper, times(6)).insert(taskCaptor.capture());
-        assertEquals("21,21,22,22,23,23", customerCaptor.getAllValues().stream()
+        verify(customerMapper, times(10)).insert(customerCaptor.capture());
+        verify(contactMapper, times(10)).insert(contactCaptor.capture());
+        verify(opportunityMapper, times(10)).insert(opportunityCaptor.capture());
+        verify(followTaskMapper, times(10)).insert(taskCaptor.capture());
+        assertEquals("21,21,22,22,23,23,23,23,23,23", customerCaptor.getAllValues().stream()
                 .map(Customer::getTenantId).map(String::valueOf).collect(Collectors.joining(",")));
         assertTrue(opportunityCaptor.getAllValues().stream().anyMatch(opportunity -> "won".equals(opportunity.getStatus())));
         assertTrue(opportunityCaptor.getAllValues().stream().anyMatch(opportunity -> "lost".equals(opportunity.getStatus())
                 && opportunity.getLossReason() != null));
         assertTrue(taskCaptor.getAllValues().stream().anyMatch(task -> "completed".equals(task.getStatus())));
         assertTrue(taskCaptor.getAllValues().stream().anyMatch(task -> "pending".equals(task.getStatus())));
+        List<Customer> professionalCustomers = customerCaptor.getAllValues().stream()
+                .filter(customer -> Long.valueOf(23L).equals(customer.getTenantId()))
+                .collect(Collectors.toList());
+        assertEquals(2, professionalCustomers.stream().filter(customer -> "vip".equals(customer.getPriority())).count());
+        assertTrue(professionalCustomers.stream().filter(customer -> "high".equals(customer.getPriority())).count() >= 1);
+        List<FollowTask> professionalTasks = taskCaptor.getAllValues().stream()
+                .filter(task -> Long.valueOf(23L).equals(task.getTenantId()))
+                .collect(Collectors.toList());
+        LocalDate today = LocalDate.now();
+        assertTrue(professionalTasks.stream().anyMatch(task -> "pending".equals(task.getStatus())
+                && task.getDueAt().toLocalDate().equals(today)));
+        assertTrue(professionalTasks.stream().anyMatch(task -> "pending".equals(task.getStatus())
+                && task.getDueAt().toLocalDate().isBefore(today)));
+        assertTrue(professionalTasks.stream().anyMatch(task -> "pending".equals(task.getStatus())
+                && task.getDueAt().toLocalDate().isAfter(today)));
+        assertTrue(professionalTasks.stream().anyMatch(task -> "completed".equals(task.getStatus())
+                && task.getCompletedAt() != null && task.getCompletedAt().toLocalDate().isBefore(today.minusDays(30))));
+        assertTrue(professionalTasks.stream().anyMatch(task -> "closed".equals(task.getStatus())));
+        assertTrue(professionalTasks.stream().allMatch(task -> task.getSourceId() != null));
     }
 
     /**
