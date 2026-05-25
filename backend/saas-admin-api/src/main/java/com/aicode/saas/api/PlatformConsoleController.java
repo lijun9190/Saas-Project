@@ -74,10 +74,12 @@ public class PlatformConsoleController {
      * 导出平台订阅到期运营队列，后端生成脱敏 CSV 文本。
      */
     @GetMapping("/subscription-expiries/export")
-    public ApiResponse<Map<String, Object>> exportSubscriptionExpiries(@RequestParam(required = false) String expiryStatus,
+    public ApiResponse<Map<String, Object>> exportSubscriptionExpiries(Authentication authentication,
+                                                                       @RequestParam(required = false) String expiryStatus,
                                                                        @RequestParam(required = false) String planCode,
                                                                        @RequestParam(required = false) String keyword) {
-        return ApiResponse.success(queryService.exportPlatformSubscriptionExpiries(expiryStatus, planCode, keyword));
+        return ApiResponse.success(queryService.exportPlatformSubscriptionExpiries(CurrentUser.userId(authentication),
+                expiryStatus, planCode, keyword));
     }
 
     /**

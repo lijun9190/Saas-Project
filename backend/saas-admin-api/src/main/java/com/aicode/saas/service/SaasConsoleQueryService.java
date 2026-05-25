@@ -6383,12 +6383,26 @@ public class SaasConsoleQueryService {
      * 导出平台订阅到期运营队列，CSV 只包含续费排查字段，不输出支付流水、失败原因或任何凭证信息。
      */
     public Map<String, Object> exportPlatformSubscriptionExpiries(String expiryStatus, String planCode, String keyword) {
+        return exportPlatformSubscriptionExpiries(null, expiryStatus, planCode, keyword);
+    }
+
+    /**
+     * 导出平台订阅到期运营队列并写入平台审计，审计只记录脱敏筛选摘要和导出数量。
+     */
+    public Map<String, Object> exportPlatformSubscriptionExpiries(Long actorUserId, String expiryStatus,
+                                                                  String planCode, String keyword) {
         List<Map<String, Object>> rows = platformSubscriptionExpiries(expiryStatus, planCode, keyword);
-        return row(
+        Map<String, Object> result = row(
                 "filename", "platform-subscription-expiries.csv",
                 "content", platformSubscriptionExpiryExportCsv(rows),
                 "count", rows.size()
         );
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.subscription_expiry_list_exported",
+                    "平台导出订阅到期列表，筛选=" + subscriptionExpiryExportFilterSummary(expiryStatus, planCode, keyword)
+                            + "，数量=" + rows.size());
+        }
+        return result;
     }
 
     /**
@@ -6559,6 +6573,18 @@ public class SaasConsoleQueryService {
                     .append(csvValue(row.get("expiresAt"))).append('\n');
         }
         return content.toString();
+    }
+
+    /**
+     * 生成订阅到期导出的脱敏筛选摘要，关键字只记录是否填写，避免把租户名称或业务线索写入审计详情。
+     */
+    private String subscriptionExpiryExportFilterSummary(String expiryStatus, String planCode, String keyword) {
+        String normalizedExpiryStatus = normalizeSubscriptionExpiryFilter(expiryStatus);
+        String normalizedPlanCode = optionalString(planCode);
+        String normalizedKeyword = optionalString(keyword);
+        return "expiryStatus=" + (normalizedExpiryStatus == null ? "全部" : normalizedExpiryStatus)
+                + "，planCode=" + (normalizedPlanCode == null ? "全部" : normalizedPlanCode)
+                + "，keyword=" + (normalizedKeyword == null ? "未填写" : "已填写");
     }
 
     /**

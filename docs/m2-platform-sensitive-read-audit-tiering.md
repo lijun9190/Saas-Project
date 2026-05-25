@@ -28,7 +28,7 @@
 | 生产健康告警 | `/api/platform/health` 中的 `healthAlerts` | P2 策略登记 | 当前只返回活跃告警摘要，不记录数据库连接串、SQL、密码或 Token。 | 告警沉淀为持久化列表、确认、关闭或导出时升级为 P1。 |
 | 平台概览统计 | `GET /api/platform/overview` | P2 策略登记 | 当前主要依赖平台角色校验，拟定动作 `platform.overview_viewed`。 | 增加收入钻取、租户钻取、导出或按敏感维度筛选时升级为 P1。 |
 | 平台租户列表 | `GET /api/platform/tenants` | P2 策略登记 | 当前主要依赖平台角色校验，列表只用于平台运营总览。 | 增加导出、批量筛选、精确联系人字段或异常详情时升级为 P1。 |
-| 订阅到期列表 | `GET /api/platform/subscription-expiries` | P2 策略登记 | 当前用于续费风险观察；批量降级已写 `subscription.expired_downgrade_triggered`。 | 增加导出、租户钻取、批量提醒失败详情或客户级明细时升级为 P1。 |
+| 订阅到期列表 | `GET /api/platform/subscription-expiries` | P2 策略登记 | 当前用于续费风险观察；批量降级已写 `subscription.expired_downgrade_triggered`，导出已写 `platform.subscription_expiry_list_exported`。 | 租户钻取、批量提醒失败详情或客户级明细时继续按 P1 补审计。 |
 | 支付对账汇总 | `GET /api/platform/payment-reconciliation/summary` | P2 策略登记 | 当前只返回对账状态摘要和异常数量。 | 接入真实账单文件、导出、单笔异常详情或第三方流水明细时升级为 P1。 |
 | 平台套餐列表 | `GET /api/platform/plans` | P3 角色校验 | 属于平台配置只读入口，后端平台角色校验仍必须存在。 | 变更套餐权益走写操作审计，列表本身暂不新增查看审计。 |
 | 权限字典读取 | `GET /api/platform/rbac/permissions` | P3 角色校验 | 权限字典只读，变更权限和角色已由写操作审计覆盖。 | 若新增权限导出或角色差异钻取，升级为 P2。 |
@@ -47,7 +47,7 @@
 | 生产健康检查 | `platform.health_viewed` | 异常详情、更多角色访问、持久化告警详情或排障下载。 |
 | 平台概览统计 | `platform.overview_viewed` | 收入钻取、租户钻取、导出、按套餐/渠道/时间组合筛选。 |
 | 平台租户列表 | `platform.tenant_list_viewed` | 导出、批量下载、精确负责人或联系方式字段。 |
-| 订阅到期列表 | `platform.subscription_expiry_list_viewed` | 导出、租户钻取、失败提醒详情、批量处理前预览。 |
+| 订阅到期列表 | `platform.subscription_expiry_list_viewed`；导出动作使用 `platform.subscription_expiry_list_exported` | 租户钻取、失败提醒详情、批量处理前预览。 |
 
 ## 6. 敏感信息边界
 
@@ -63,4 +63,4 @@
 
 - 本轮先完成高敏只读入口审计分层和自动化守卫，不直接给所有只读入口批量写审计。
 - 已有 P1 查看审计继续保留：`tenant.detail_viewed`、`order.detail_viewed`。
-- 生产健康检查、平台概览统计、平台租户列表和订阅到期列表先作为 P2 策略登记；后续一旦出现导出、钻取或异常详情，必须升级为 P1 并补审计。
+- 生产健康检查、平台概览统计、平台租户列表和订阅到期列表先作为 P2 策略登记；订阅到期列表导出已升级为 P1 审计，后续一旦出现更多导出、钻取或异常详情，必须继续补审计。

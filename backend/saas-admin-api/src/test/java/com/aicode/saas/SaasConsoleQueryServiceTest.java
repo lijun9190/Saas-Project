@@ -3822,6 +3822,57 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台导出订阅到期列表会写入脱敏审计摘要，便于公开商用后追踪高敏只读导出动作。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteAuditWhenExportingPlatformSubscriptionExpiries() {
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "北辰咨询"));
+        when(planMapper.selectById("professional"))
+                .thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        when(subscriptionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                subscriptionRecord(601L, 88L, "professional", LocalDateTime.now().plusDays(3))
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(mock(SecurityUsers.class), planMapperProvider,
+                tenantMapperProvider, missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> exportResult = service.exportPlatformSubscriptionExpiries(2L,
+                "expiringSoon", "professional", "北辰");
+
+        assertEquals(1, exportResult.get("count"));
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(null, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("platform.subscription_expiry_list_exported", auditLog.getAction());
+        assertTrue(auditLog.getDetail().contains("平台导出订阅到期列表"));
+        assertTrue(auditLog.getDetail().contains("expiryStatus=expiringSoon"));
+        assertTrue(auditLog.getDetail().contains("planCode=professional"));
+        assertTrue(auditLog.getDetail().contains("keyword=已填写"));
+        assertTrue(auditLog.getDetail().contains("数量=1"));
+        assertFalse(auditLog.getDetail().contains("北辰"));
+        assertFalse(auditLog.getDetail().toLowerCase().contains("token"));
+        assertFalse(auditLog.getDetail().toLowerCase().contains("password"));
+        assertFalse(auditLog.getDetail().toLowerCase().contains("jdbc:mysql"));
+        assertFalse(auditLog.getDetail().toLowerCase().contains("select "));
+        assertFalse(auditLog.getDetail().contains("密码"));
+    }
+
+    /**
      * 验证平台记录订阅到期提醒时只写入脱敏审计摘要，不触发真实外部通知。
      */
     @Test
