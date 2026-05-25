@@ -53,6 +53,14 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 查询平台使用趋势摘要，返回最近 7 天 CRM 使用聚合和租户活跃分桶。
+     */
+    @GetMapping("/usage-trend/summary")
+    public ApiResponse<Map<String, Object>> usageTrendSummary(Authentication authentication) {
+        return ApiResponse.success(queryService.platformUsageTrendSummary(CurrentUser.userId(authentication)));
+    }
+
+    /**
      * 查询平台生产健康检查快照，只读返回应用、数据库和订阅到期任务状态。
      */
     @GetMapping("/health")

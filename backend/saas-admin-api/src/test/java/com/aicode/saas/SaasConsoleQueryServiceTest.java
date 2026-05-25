@@ -5717,6 +5717,121 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台使用趋势摘要来自真实 CRM 聚合，只输出日期、数量和脱敏租户编号，不暴露线索或客户资料。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildPlatformUsageTrendSummaryFromRealCrmMetrics() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        LocalDate today = LocalDate.now();
+        Tenant growthTenant = new Tenant(88L, "增长企业 password=secret");
+        Tenant silentTenant = new Tenant(89L, "沉默企业 token=abc");
+        Tenant inactiveTenant = new Tenant(90L, "停用企业 jdbc:mysql://127.0.0.1/app");
+        inactiveTenant.changeStatus("inactive", "停用原因 select * from tenant");
+        Lead todayLead = new Lead(701L, 88L, "真实线索A", "官网", 10L);
+        Lead yesterdayLead = new Lead(702L, 88L, "真实线索B", "广告", 10L);
+        Lead oldLead = new Lead(703L, 89L, "过期线索", "展会", 11L);
+        Customer recentCustomer = new Customer(801L, 88L, "真实客户A", 10L, null, "联系人A");
+        Customer oldCustomer = new Customer(802L, 89L, "真实客户B", 11L, null, "联系人B");
+        ReflectionTestUtils.setField(todayLead, "createdAt", today.atTime(9, 0));
+        ReflectionTestUtils.setField(yesterdayLead, "createdAt", today.minusDays(1).atTime(10, 0));
+        ReflectionTestUtils.setField(oldLead, "createdAt", today.minusDays(8).atTime(10, 0));
+        ReflectionTestUtils.setField(recentCustomer, "createdAt", today.minusDays(1).atTime(11, 0));
+        ReflectionTestUtils.setField(oldCustomer, "createdAt", today.minusDays(20).atTime(11, 0));
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(tenantMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                growthTenant, silentTenant, inactiveTenant));
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(todayLead, yesterdayLead, oldLead));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(recentCustomer, oldCustomer));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), customerMapperProvider, leadMapperProvider,
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        Map<String, Object> summary = service.platformUsageTrendSummary();
+
+        assertEquals(7, summary.get("trendDays"));
+        assertEquals(2L, summary.get("recent7LeadCount"));
+        assertEquals(1L, summary.get("recent7CustomerCount"));
+        assertEquals(1L, summary.get("growthTenantCount"));
+        assertEquals(1L, summary.get("silentTenantCount"));
+        List<Map<String, Object>> trend = (List<Map<String, Object>>) summary.get("usageTrend");
+        assertEquals(7, trend.size());
+        Map<String, Object> yesterday = trend.get(5);
+        Map<String, Object> todayBucket = trend.get(6);
+        assertEquals(today.minusDays(1).toString(), yesterday.get("date"));
+        assertEquals(1L, yesterday.get("leadCount"));
+        assertEquals(1L, yesterday.get("customerCount"));
+        assertEquals(today.toString(), todayBucket.get("date"));
+        assertEquals(1L, todayBucket.get("leadCount"));
+        assertEquals(0L, todayBucket.get("customerCount"));
+        List<Map<String, Object>> tenantBuckets = (List<Map<String, Object>>) summary.get("tenantUsageBuckets");
+        assertEquals(3, tenantBuckets.size());
+        assertEquals(88L, tenantBuckets.get(0).get("tenantId"));
+        assertEquals("growth", tenantBuckets.get(0).get("usageStatus"));
+        assertEquals("recent_crm_activity", tenantBuckets.get(0).get("reasonCode"));
+        assertEquals(89L, tenantBuckets.get(1).get("tenantId"));
+        assertEquals("silent", tenantBuckets.get(1).get("usageStatus"));
+        assertEquals("no_recent_crm_activity", tenantBuckets.get(1).get("reasonCode"));
+        assertEquals(90L, tenantBuckets.get(2).get("tenantId"));
+        assertEquals("inactive", tenantBuckets.get(2).get("usageStatus"));
+        assertEquals("tenant_inactive", tenantBuckets.get(2).get("reasonCode"));
+        String serialized = summary.toString().toLowerCase();
+        assertFalse(serialized.contains("真实线索"));
+        assertFalse(serialized.contains("真实客户"));
+        assertFalse(serialized.contains("联系人"));
+        assertFalse(serialized.contains("jdbc:mysql"));
+        assertFalse(serialized.contains("password"));
+        assertFalse(serialized.contains("token"));
+        assertFalse(serialized.contains("select "));
+    }
+
+    /**
+     * 验证平台查看使用趋势摘要会写入脱敏审计，只记录聚合数量和列表长度。
+     */
+    @Test
+    void shouldWriteAuditWhenViewingPlatformUsageTrendSummary() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> summary = service.platformUsageTrendSummary(2L);
+
+        assertEquals(7, summary.get("trendDays"));
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(null, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("platform.usage_trend_summary_viewed", auditLog.getAction());
+        String detail = auditLog.getDetail();
+        assertTrue(detail.contains("平台查看使用趋势摘要"));
+        assertTrue(detail.contains("trendDays=7"));
+        assertTrue(detail.contains("recent7LeadCount="));
+        assertTrue(detail.contains("recent7CustomerCount="));
+        assertTrue(detail.contains("growthTenantCount="));
+        assertTrue(detail.contains("silentTenantCount="));
+        assertFalse(detail.contains("星河科技"));
+        assertFalse(detail.contains("真实客户"));
+        String lowerDetail = detail.toLowerCase();
+        assertFalse(lowerDetail.contains("jdbc:mysql"));
+        assertFalse(lowerDetail.contains("password"));
+        assertFalse(lowerDetail.contains("token"));
+        assertFalse(lowerDetail.contains("select "));
+    }
+
+    /**
      * 验证平台查看概览统计会写入平台审计，审计仅记录聚合数量摘要，不携带租户、订单或客户明细。
      */
     @Test

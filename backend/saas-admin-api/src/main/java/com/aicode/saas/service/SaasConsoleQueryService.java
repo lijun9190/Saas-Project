@@ -7150,6 +7150,45 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 查询平台使用趋势摘要，聚合最近 7 天 CRM 使用量和租户活跃分桶，避免平台运营直接读取客户明细。
+     */
+    public Map<String, Object> platformUsageTrendSummary() {
+        PlatformMetricsQueryService metricsQueryService = platformMetricsQueryService;
+        if (metricsQueryService == null) {
+            // 单元测试直接 new 控制台服务时没有 Spring 注入，这里按同一组 Mapper 构造统计服务保持测试路径一致。
+            metricsQueryService = new PlatformMetricsQueryService(tenantMapperProvider, customerMapperProvider,
+                    leadMapperProvider, orderMapperProvider, auditLogMapperProvider);
+        }
+        List<Map<String, Object>> fallbackTenants = new ArrayList<>(demoTenants);
+        return metricsQueryService.platformUsageTrendSummary(fallbackTenants);
+    }
+
+    /**
+     * 查询平台使用趋势摘要并记录查看审计，审计只保存聚合数量和列表长度，不记录线索、客户或联系人明细。
+     */
+    public Map<String, Object> platformUsageTrendSummary(Long actorUserId) {
+        Map<String, Object> summary = platformUsageTrendSummary();
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.usage_trend_summary_viewed",
+                    "平台查看使用趋势摘要，" + platformUsageTrendSummaryAuditDetail(summary));
+        }
+        return summary;
+    }
+
+    /**
+     * 生成使用趋势摘要审计详情，仅记录趋势天数、聚合数量和分桶数量，不记录客户资料或线索明细。
+     */
+    private String platformUsageTrendSummaryAuditDetail(Map<String, Object> summary) {
+        return "trendDays=" + summary.get("trendDays")
+                + "，recent7LeadCount=" + summary.get("recent7LeadCount")
+                + "，recent7CustomerCount=" + summary.get("recent7CustomerCount")
+                + "，growthTenantCount=" + summary.get("growthTenantCount")
+                + "，silentTenantCount=" + summary.get("silentTenantCount")
+                + "，trendBucketCount=" + listSize(summary.get("usageTrend"))
+                + "，tenantBucketCount=" + listSize(summary.get("tenantUsageBuckets"));
+    }
+
+    /**
      * 查询平台运营概览并记录查看审计，审计只保存聚合数量摘要，避免将租户、订单或客户明细二次写入日志。
      */
     public Map<String, Object> platformOverview(Long actorUserId) {

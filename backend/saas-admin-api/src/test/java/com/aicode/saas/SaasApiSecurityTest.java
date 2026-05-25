@@ -1240,6 +1240,38 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台账号可以查看使用趋势摘要，普通租户用户仍被平台后台边界拦截。
+     */
+    @Test
+    void shouldAllowPlatformUserToViewUsageTrendSummaryOnly() throws Exception {
+        String tenantToken = login("tenant-admin@example.com");
+        String platformToken = login("platform-admin@example.com");
+        when(tenantMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(new Tenant(88L, "真实企业A")));
+        Lead recentLead = new Lead(701L, 88L, "真实线索A", "官网", 10L);
+        Customer recentCustomer = new Customer(801L, 88L, "真实客户A", 10L, null, "联系人A");
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(recentLead));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(recentCustomer));
+
+        mockMvc.perform(get("/api/platform/usage-trend/summary")
+                        .header("Authorization", "Bearer " + tenantToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/platform/usage-trend/summary")
+                        .header("Authorization", "Bearer " + platformToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.trendDays").value(7))
+                .andExpect(jsonPath("$.data.recent7LeadCount").value(1))
+                .andExpect(jsonPath("$.data.recent7CustomerCount").value(1))
+                .andExpect(jsonPath("$.data.growthTenantCount").value(1))
+                .andExpect(jsonPath("$.data.tenantUsageBuckets[0].tenantId").value(88))
+                .andExpect(jsonPath("$.data.tenantUsageBuckets[0].usageStatus").value("growth"))
+                .andExpect(jsonPath("$.data.tenantUsageBuckets[0].name").doesNotExist())
+                .andExpect(jsonPath("$.data.tenantUsageBuckets[0].customerName").doesNotExist())
+                .andExpect(jsonPath("$.data.tenantUsageBuckets[0].contactName").doesNotExist());
+    }
+
+    /**
      * 验证平台账号可以确认生产健康告警，普通租户用户仍被平台后台边界拦截。
      */
     @Test

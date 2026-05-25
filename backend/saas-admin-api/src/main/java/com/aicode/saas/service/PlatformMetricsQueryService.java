@@ -124,6 +124,28 @@ public class PlatformMetricsQueryService {
     }
 
     /**
+     * 查询平台 CRM 使用趋势摘要，按最近 7 天线索和客户创建量聚合，只返回运营统计字段。
+     */
+    public Map<String, Object> platformUsageTrendSummary(List<Map<String, Object>> fallbackTenants) {
+        List<Tenant> tenants = loadTenants();
+        List<Map<String, Object>> tenantRows = useFallbackRows(tenants, fallbackTenants)
+                ? fallbackTenants : tenantMetricRows(tenants);
+        List<Lead> leads = loadLeads();
+        List<Customer> customers = loadCustomers();
+        List<Map<String, Object>> usageTrend = crmUsageTrend(leads, customers);
+        List<Map<String, Object>> usageBuckets = tenantUsageBuckets(tenantRows, leads, customers);
+        return row(
+                "trendDays", 7,
+                "recent7LeadCount", recent7LeadCount(leads),
+                "recent7CustomerCount", recent7CustomerCount(customers),
+                "growthTenantCount", countUsageStatus(usageBuckets, "growth"),
+                "silentTenantCount", countUsageStatus(usageBuckets, "silent"),
+                "usageTrend", usageTrend,
+                "tenantUsageBuckets", usageBuckets
+        );
+    }
+
+    /**
      * Mapper 在测试或演示模式下可能返回空集合；若调用方提供了兜底数据，则沿用原平台概览演示语义。
      */
     private boolean useFallbackRows(List<?> persistedRows, List<Map<String, Object>> fallbackRows) {
@@ -150,6 +172,28 @@ public class PlatformMetricsQueryService {
             return null;
         }
         return orderMapper.selectList(new QueryWrapper<Order>().orderByDesc("created_at"));
+    }
+
+    /**
+     * 读取线索列表用于平台使用趋势聚合，后续接口只输出日期和数量，不暴露线索名称或联系方式。
+     */
+    private List<Lead> loadLeads() {
+        LeadMapper leadMapper = leadMapperProvider.getIfAvailable();
+        if (leadMapper == null) {
+            return new ArrayList<>();
+        }
+        return leadMapper.selectList(new QueryWrapper<Lead>().orderByDesc("created_at"));
+    }
+
+    /**
+     * 读取客户列表用于平台使用趋势聚合，后续接口只输出日期和数量，不暴露客户名称或联系人。
+     */
+    private List<Customer> loadCustomers() {
+        CustomerMapper customerMapper = customerMapperProvider.getIfAvailable();
+        if (customerMapper == null) {
+            return new ArrayList<>();
+        }
+        return customerMapper.selectList(new QueryWrapper<Customer>().orderByDesc("created_at"));
     }
 
     /**
@@ -463,6 +507,146 @@ public class PlatformMetricsQueryService {
     }
 
     /**
+     * 按最近 7 天自然日聚合 CRM 创建趋势，输出线索数和客户数两个非敏感指标。
+     */
+    private List<Map<String, Object>> crmUsageTrend(List<Lead> leads, List<Customer> customers) {
+        LocalDate today = LocalDate.now();
+        LocalDate startDate = today.minusDays(6);
+        Map<LocalDate, CrmUsageBucket> buckets = new LinkedHashMap<>();
+        for (int i = 0; i < 7; i++) {
+            buckets.put(startDate.plusDays(i), new CrmUsageBucket());
+        }
+        for (Lead lead : safeLeads(leads)) {
+            LocalDate createdDate = createdDate(lead.getCreatedAt());
+            if (createdDate == null || createdDate.isBefore(startDate) || createdDate.isAfter(today)) {
+                continue;
+            }
+            buckets.get(createdDate).leadCount += 1;
+        }
+        for (Customer customer : safeCustomers(customers)) {
+            LocalDate createdDate = createdDate(customer.getCreatedAt());
+            if (createdDate == null || createdDate.isBefore(startDate) || createdDate.isAfter(today)) {
+                continue;
+            }
+            buckets.get(createdDate).customerCount += 1;
+        }
+        List<Map<String, Object>> trend = new ArrayList<>();
+        for (Map.Entry<LocalDate, CrmUsageBucket> entry : buckets.entrySet()) {
+            trend.add(row(
+                    "date", entry.getKey().toString(),
+                    "leadCount", entry.getValue().leadCount,
+                    "customerCount", entry.getValue().customerCount
+            ));
+        }
+        return trend;
+    }
+
+    /**
+     * 按租户聚合最近 7 天 CRM 使用状态，只输出租户编号、枚举状态和数量，不携带客户或线索明细。
+     */
+    private List<Map<String, Object>> tenantUsageBuckets(List<Map<String, Object>> tenants,
+                                                         List<Lead> leads,
+                                                         List<Customer> customers) {
+        Map<Long, CrmUsageBucket> usageByTenant = recent7UsageByTenant(leads, customers);
+        List<Map<String, Object>> buckets = new ArrayList<>();
+        for (Map<String, Object> tenant : tenants) {
+            Long tenantId = safeNullableLong(tenant.get("tenantId"));
+            String tenantStatus = safeText(tenant.get("status"), "unknown");
+            CrmUsageBucket usage = tenantId == null ? null : usageByTenant.get(tenantId);
+            long leadCount = usage == null ? 0L : usage.leadCount;
+            long customerCount = usage == null ? 0L : usage.customerCount;
+            String usageStatus;
+            String reasonCode;
+            if (!"active".equals(tenantStatus)) {
+                usageStatus = "inactive";
+                reasonCode = "tenant_inactive";
+            } else if (leadCount + customerCount > 0) {
+                usageStatus = "growth";
+                reasonCode = "recent_crm_activity";
+            } else {
+                usageStatus = "silent";
+                reasonCode = "no_recent_crm_activity";
+            }
+            buckets.add(row(
+                    "tenantId", tenantId,
+                    "usageStatus", usageStatus,
+                    "reasonCode", reasonCode,
+                    "recent7LeadCount", leadCount,
+                    "recent7CustomerCount", customerCount
+            ));
+        }
+        return buckets;
+    }
+
+    /**
+     * 汇总最近 7 天各租户 CRM 创建数量，为增长和沉默租户分类提供服务端可信依据。
+     */
+    private Map<Long, CrmUsageBucket> recent7UsageByTenant(List<Lead> leads, List<Customer> customers) {
+        Map<Long, CrmUsageBucket> usageByTenant = new LinkedHashMap<>();
+        for (Lead lead : safeLeads(leads)) {
+            if (!isInRecent7Days(createdDate(lead.getCreatedAt())) || lead.getTenantId() == null) {
+                continue;
+            }
+            usageByTenant.computeIfAbsent(lead.getTenantId(), key -> new CrmUsageBucket()).leadCount += 1;
+        }
+        for (Customer customer : safeCustomers(customers)) {
+            if (!isInRecent7Days(createdDate(customer.getCreatedAt())) || customer.getTenantId() == null) {
+                continue;
+            }
+            usageByTenant.computeIfAbsent(customer.getTenantId(), key -> new CrmUsageBucket()).customerCount += 1;
+        }
+        return usageByTenant;
+    }
+
+    /**
+     * 统计最近 7 天线索创建量，平台摘要只关心总量，不返回线索名称、来源或联系方式。
+     */
+    private long recent7LeadCount(List<Lead> leads) {
+        return safeLeads(leads).stream()
+                .filter(lead -> isInRecent7Days(createdDate(lead.getCreatedAt())))
+                .count();
+    }
+
+    /**
+     * 统计最近 7 天客户创建量，平台摘要只关心总量，不返回客户名称或联系人。
+     */
+    private long recent7CustomerCount(List<Customer> customers) {
+        return safeCustomers(customers).stream()
+                .filter(customer -> isInRecent7Days(createdDate(customer.getCreatedAt())))
+                .count();
+    }
+
+    /**
+     * 统计租户使用状态分桶数量，供摘要顶层指标和审计详情复用。
+     */
+    private long countUsageStatus(List<Map<String, Object>> buckets, String usageStatus) {
+        return buckets.stream()
+                .filter(bucket -> usageStatus.equals(bucket.get("usageStatus")))
+                .count();
+    }
+
+    /**
+     * 将创建时间规整为日期，空时间不进入最近 7 天运营趋势。
+     */
+    private LocalDate createdDate(LocalDateTime createdAt) {
+        return createdAt == null ? null : createdAt.toLocalDate();
+    }
+
+    /**
+     * 防御 Mapper 返回 null 的测试或兼容场景，避免聚合接口空指针。
+     */
+    private List<Lead> safeLeads(List<Lead> leads) {
+        return leads == null ? new ArrayList<>() : leads;
+    }
+
+    /**
+     * 防御 Mapper 返回 null 的测试或兼容场景，避免聚合接口空指针。
+     */
+    private List<Customer> safeCustomers(List<Customer> customers) {
+        return customers == null ? new ArrayList<>() : customers;
+    }
+
+    /**
      * 统计最近 7 天续费转化指标，只纳入 paid 且 orderType=renewal 的真实收入订单，时间按 paidAt 优先、createdAt 兜底。
      */
     private Map<String, Object> recent7RenewalMetrics(List<Map<String, Object>> orders) {
@@ -681,5 +865,13 @@ public class PlatformMetricsQueryService {
     private static class TrendBucket {
         private long amountCent;
         private long paidOrderCount;
+    }
+
+    /**
+     * CRM 使用趋势单日或单租户桶，只保存线索数和客户数两个聚合值。
+     */
+    private static class CrmUsageBucket {
+        private long leadCount;
+        private long customerCount;
     }
 }
