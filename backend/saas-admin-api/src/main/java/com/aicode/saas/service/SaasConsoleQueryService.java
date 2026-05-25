@@ -72,6 +72,7 @@ import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -7225,6 +7226,57 @@ public class SaasConsoleQueryService {
                 + "，retainedTenantCount=" + summary.get("retainedTenantCount")
                 + "，reactivationRiskTenantCount=" + summary.get("reactivationRiskTenantCount")
                 + "，bucketCount=" + listSize(summary.get("tenantRetentionBuckets"));
+    }
+
+    /**
+     * 导出平台留存摘要，复用服务端聚合结果生成脱敏 CSV，并记录平台导出审计。
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> exportPlatformRetentionSummary(Long actorUserId) {
+        Map<String, Object> summary = platformRetentionSummary();
+        Object bucketsValue = summary.get("tenantRetentionBuckets");
+        List<Map<String, Object>> buckets = bucketsValue instanceof List
+                ? (List<Map<String, Object>>) bucketsValue : Collections.emptyList();
+        Map<String, Object> result = row(
+                "filename", "platform-retention-summary.csv",
+                "content", platformRetentionSummaryExportCsv(summary, buckets),
+                "count", buckets.size()
+        );
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.retention_summary_exported",
+                    "平台导出留存摘要，" + platformRetentionSummaryExportAuditDetail(summary, buckets.size()));
+        }
+        return result;
+    }
+
+    /**
+     * 生成平台留存摘要 CSV，只包含租户编号、枚举状态、原因和聚合数量，避免导出客户或联系人明细。
+     */
+    private String platformRetentionSummaryExportCsv(Map<String, Object> summary, List<Map<String, Object>> buckets) {
+        String recentWindow = summary.get("recentWindowStart") + "~" + summary.get("recentWindowEnd");
+        String previousWindow = summary.get("previousWindowStart") + "~" + summary.get("previousWindowEnd");
+        StringBuilder content = new StringBuilder("租户编号,留存状态,原因,最近7天活跃数,前7天活跃数,最近窗口,前期窗口\n");
+        for (Map<String, Object> bucket : buckets) {
+            content.append(csvValue(bucket.get("tenantId"))).append(',')
+                    .append(csvValue(bucket.get("retentionStatus"))).append(',')
+                    .append(csvValue(bucket.get("reasonCode"))).append(',')
+                    .append(csvValue(bucket.get("recent7ActivityCount"))).append(',')
+                    .append(csvValue(bucket.get("previous7ActivityCount"))).append(',')
+                    .append(csvValue(recentWindow)).append(',')
+                    .append(csvValue(previousWindow)).append('\n');
+        }
+        return content.toString();
+    }
+
+    /**
+     * 生成平台留存摘要导出审计详情，只记录区间和导出数量，不写租户名称、客户资料或底层查询信息。
+     */
+    private String platformRetentionSummaryExportAuditDetail(Map<String, Object> summary, int count) {
+        return "recentWindow=" + summary.get("recentWindowStart") + "~" + summary.get("recentWindowEnd")
+                + "，previousWindow=" + summary.get("previousWindowStart") + "~" + summary.get("previousWindowEnd")
+                + "，count=" + count
+                + "，retainedTenantCount=" + summary.get("retainedTenantCount")
+                + "，reactivationRiskTenantCount=" + summary.get("reactivationRiskTenantCount");
     }
 
     /**

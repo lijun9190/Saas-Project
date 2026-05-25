@@ -69,6 +69,14 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 导出平台留存摘要，返回跨租户聚合后的脱敏 CSV 文本并写入平台审计。
+     */
+    @GetMapping("/retention/export")
+    public ApiResponse<Map<String, Object>> exportRetentionSummary(Authentication authentication) {
+        return ApiResponse.success(queryService.exportPlatformRetentionSummary(CurrentUser.userId(authentication)));
+    }
+
+    /**
      * 查询单租户留存钻取，返回目标租户的留存状态、聚合数量和脱敏原因。
      */
     @GetMapping("/retention/tenants/{tenantId}")

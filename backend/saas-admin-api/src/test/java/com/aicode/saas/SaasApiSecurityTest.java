@@ -1305,6 +1305,37 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台账号可以导出留存摘要，普通租户用户仍被平台后台边界拦截，导出字段保持脱敏。
+     */
+    @Test
+    void shouldAllowPlatformUserToExportRetentionSummaryOnly() throws Exception {
+        String tenantToken = login("tenant-admin@example.com");
+        String platformToken = login("platform-admin@example.com");
+        when(tenantMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(new Tenant(88L, "真实企业A")));
+        Lead recentLead = new Lead(701L, 88L, "真实线索A", "官网", 10L);
+        Customer previousCustomer = new Customer(801L, 88L, "真实客户A", 10L, null, "联系人A");
+        ReflectionTestUtils.setField(recentLead, "createdAt", LocalDate.now().minusDays(1).atTime(9, 0));
+        ReflectionTestUtils.setField(previousCustomer, "createdAt", LocalDate.now().minusDays(8).atTime(10, 0));
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(recentLead));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(previousCustomer));
+
+        mockMvc.perform(get("/api/platform/retention/export")
+                        .header("Authorization", "Bearer " + tenantToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/platform/retention/export")
+                        .header("Authorization", "Bearer " + platformToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.filename").value("platform-retention-summary.csv"))
+                .andExpect(jsonPath("$.data.count").value(1))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("88,retained")))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("真实企业"))))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("真实客户"))))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("联系人"))));
+    }
+
+    /**
      * 验证平台账号可以查看单租户留存钻取，普通租户用户仍被平台后台边界拦截。
      */
     @Test

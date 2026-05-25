@@ -46,7 +46,7 @@
 | --- | --- | --- | --- |
 | M2-AUDIT-001 | P2 | 订阅到期降级已统一平台手动触发和调度自动执行审计摘要，后续需保留回归。 | 保留统一订阅降级触发来源、批处理统计和审计动作的自动化测试。 |
 | M2-AUDIT-002 | P2 | 生产健康检查已写 `platform.health_viewed` 查看审计，后续需保留脱敏摘要回归。 | 保留健康状态、告警数量和敏感信息边界测试。 |
-| M2-AUDIT-003 | P2 | 平台概览统计已写 `platform.overview_viewed` 查看审计，平台租户列表已写 `platform.tenant_list_viewed` 查看审计，订阅到期列表已写查看和导出审计，支付对账汇总已写 `platform.payment_reconciliation_summary_viewed` 查看审计，健康告警确认和关闭已写平台操作审计，租户健康度摘要已写 `platform.tenant_health_summary_viewed`，使用趋势摘要已写 `platform.usage_trend_summary_viewed`，留存摘要已写 `platform.retention_summary_viewed`，单租户留存钻取已写 `platform.tenant_retention_detail_viewed`。 | 下一轮优先补运营分析导出边界或平台审计最小切口。 |
+| M2-AUDIT-003 | P2 | 平台概览统计已写 `platform.overview_viewed` 查看审计，平台租户列表已写 `platform.tenant_list_viewed` 查看审计，订阅到期列表已写查看和导出审计，支付对账汇总已写 `platform.payment_reconciliation_summary_viewed` 查看审计，健康告警确认和关闭已写平台操作审计，租户健康度摘要已写 `platform.tenant_health_summary_viewed`，使用趋势摘要已写 `platform.usage_trend_summary_viewed`，留存摘要已写 `platform.retention_summary_viewed`，留存导出已写 `platform.retention_summary_exported`，单租户留存钻取已写 `platform.tenant_retention_detail_viewed`。 | 下一轮优先补使用趋势导出边界或平台审计最小切口。 |
 
 ## 5. 自动化和真实库证据
 

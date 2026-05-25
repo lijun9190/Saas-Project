@@ -5949,6 +5949,72 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台导出留存聚合结果会写入脱敏审计，导出内容只包含区间、租户编号、枚举状态和聚合数量。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldExportPlatformRetentionSummaryWithAudit() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        LocalDate today = LocalDate.now();
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(tenantMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(new Tenant(88L, "真实企业A")));
+        Lead recentLead = new Lead(701L, 88L, "真实线索A", "官网", 10L);
+        Customer previousCustomer = new Customer(801L, 88L, "真实客户A", 10L, null, "联系人A");
+        ReflectionTestUtils.setField(recentLead, "createdAt", today.minusDays(1).atTime(9, 0));
+        ReflectionTestUtils.setField(previousCustomer, "createdAt", today.minusDays(8).atTime(10, 0));
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(recentLead));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(previousCustomer));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), customerMapperProvider, leadMapperProvider,
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> export = service.exportPlatformRetentionSummary(2L);
+
+        assertEquals("platform-retention-summary.csv", export.get("filename"));
+        assertEquals(1, export.get("count"));
+        String content = String.valueOf(export.get("content"));
+        assertTrue(content.contains("租户编号,留存状态,原因,最近7天活跃数,前7天活跃数,最近窗口,前期窗口"));
+        assertTrue(content.contains("88,retained,active_in_both_windows,1,1"));
+        String serialized = export.toString().toLowerCase();
+        assertFalse(serialized.contains("真实企业"));
+        assertFalse(serialized.contains("真实线索"));
+        assertFalse(serialized.contains("真实客户"));
+        assertFalse(serialized.contains("联系人"));
+        assertFalse(serialized.contains("jdbc:mysql"));
+        assertFalse(serialized.contains("password"));
+        assertFalse(serialized.contains("token"));
+        assertFalse(serialized.contains("select "));
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(null, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("platform.retention_summary_exported", auditLog.getAction());
+        String detail = auditLog.getDetail();
+        assertTrue(detail.contains("平台导出留存摘要"));
+        assertTrue(detail.contains("recentWindow="));
+        assertTrue(detail.contains("previousWindow="));
+        assertTrue(detail.contains("count=1"));
+        String lowerDetail = detail.toLowerCase();
+        assertFalse(lowerDetail.contains("真实企业"));
+        assertFalse(lowerDetail.contains("jdbc:mysql"));
+        assertFalse(lowerDetail.contains("password"));
+        assertFalse(lowerDetail.contains("token"));
+        assertFalse(lowerDetail.contains("select "));
+    }
+
+    /**
      * 验证平台单租户留存钻取来自真实 CRM 聚合，只输出区间、数量、枚举状态和脱敏租户编号。
      */
     @Test

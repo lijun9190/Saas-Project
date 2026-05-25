@@ -30,7 +30,8 @@
 | 平台概览统计 | `GET /api/platform/overview` | P1 必须写审计 | 已写 `platform.overview_viewed`，只记录租户数、订单数、线索数和聚合列表长度。 | 保留概览查看审计脱敏回归；增加收入钻取、租户钻取或导出时继续补更细审计。 |
 | 平台租户健康度摘要 | `GET /api/platform/tenant-health/summary` | P1 必须写审计 | 已写 `platform.tenant_health_summary_viewed`，只记录租户总数、最近活跃租户数、风险租户数、待跟进租户数和分桶数量。 | 增加租户钻取、导出、联系人字段或客户级明细时继续补更细审计。 |
 | 平台使用趋势摘要 | `GET /api/platform/usage-trend/summary` | P1 必须写审计 | 已写 `platform.usage_trend_summary_viewed`，只记录趋势天数、最近 7 天线索数、客户数、增长租户数、沉默租户数和分桶数量。 | 增加租户钻取、导出、联系人字段、客户级明细或来源细分时继续补更细审计。 |
-| 平台留存摘要 | `GET /api/platform/retention/summary` | P1 必须写审计 | 已写 `platform.retention_summary_viewed`，只记录最近 7 天区间、前 7 天区间、活跃租户数、连续活跃租户数、回流风险租户数和分桶数量。 | 增加租户钻取、导出、联系人字段、客户级明细或活跃明细时继续补更细审计。 |
+| 平台留存摘要 | `GET /api/platform/retention/summary` | P1 必须写审计 | 已写 `platform.retention_summary_viewed`，只记录最近 7 天区间、前 7 天区间、活跃租户数、连续活跃租户数、回流风险租户数和分桶数量。 | 增加联系人字段、客户级明细或活跃明细时继续补更细审计。 |
+| 平台留存导出 | `GET /api/platform/retention/export` | P1 必须写审计 | 已写 `platform.retention_summary_exported`，只记录日期区间、导出数量、连续活跃租户数和回流风险租户数。 | 增加客户级明细、负责人维度或活跃明细导出时继续补更细审计。 |
 | 单租户留存钻取 | `GET /api/platform/retention/tenants/{tenantId}` | P1 必须写审计 | 已写 `platform.tenant_retention_detail_viewed`，只记录目标租户编号、日期区间、留存状态、枚举原因和聚合活跃数量。 | 增加活跃明细、客户级明细、导出或负责人维度时继续补更细审计。 |
 | 平台租户列表 | `GET /api/platform/tenants` | P1 必须写审计 | 已写 `platform.tenant_list_viewed`，只记录返回数量、启停状态数量和付费套餐数量。 | 保留租户列表查看审计脱敏回归；增加导出、批量筛选、精确联系人字段或异常详情时继续补更细审计。 |
 | 订阅到期列表 | `GET /api/platform/subscription-expiries` | P1 必须写审计 | 查看已写 `platform.subscription_expiry_list_viewed`，导出已写 `platform.subscription_expiry_list_exported`，只记录脱敏筛选摘要、返回数量和到期状态数量。 | 租户钻取、批量提醒失败详情或客户级明细时继续按 P1 补更细审计。 |
@@ -65,5 +66,5 @@
 
 - 本轮先完成高敏只读入口审计分层和自动化守卫，不直接给所有只读入口批量写审计。
 - 已有 P1 查看审计继续保留：`tenant.detail_viewed`、`order.detail_viewed`。
-- 订阅到期列表查看和导出、登录日志导出、平台用户操作历史、生产健康检查、生产健康告警操作、平台概览统计、平台租户健康度摘要、平台使用趋势摘要、平台留存摘要、单租户留存钻取、平台租户列表和支付对账汇总已升级为 P1 审计，分别使用 `platform.subscription_expiry_list_viewed`、`platform.subscription_expiry_list_exported`、`platform.login_logs_exported`、`platform.user_operation_history_viewed`、`platform.user_operation_history_exported`、`platform.health_viewed`、`platform.health_alert_acknowledged`、`platform.health_alert_closed`、`platform.overview_viewed`、`platform.tenant_health_summary_viewed`、`platform.usage_trend_summary_viewed`、`platform.retention_summary_viewed`、`platform.tenant_retention_detail_viewed`、`platform.tenant_list_viewed`、`platform.payment_reconciliation_summary_viewed`。
+- 订阅到期列表查看和导出、登录日志导出、平台用户操作历史、生产健康检查、生产健康告警操作、平台概览统计、平台租户健康度摘要、平台使用趋势摘要、平台留存摘要、平台留存导出、单租户留存钻取、平台租户列表和支付对账汇总已升级为 P1 审计，分别使用 `platform.subscription_expiry_list_viewed`、`platform.subscription_expiry_list_exported`、`platform.login_logs_exported`、`platform.user_operation_history_viewed`、`platform.user_operation_history_exported`、`platform.health_viewed`、`platform.health_alert_acknowledged`、`platform.health_alert_closed`、`platform.overview_viewed`、`platform.tenant_health_summary_viewed`、`platform.usage_trend_summary_viewed`、`platform.retention_summary_viewed`、`platform.retention_summary_exported`、`platform.tenant_retention_detail_viewed`、`platform.tenant_list_viewed`、`platform.payment_reconciliation_summary_viewed`。
 - 支付对账汇总查看审计只记录回调总数、异常数量和状态聚合数量；后续一旦接入真实账单文件、导出或单笔异常详情，必须继续补更细审计。
