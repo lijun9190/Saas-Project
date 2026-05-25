@@ -220,10 +220,15 @@ test('应用侧边栏覆盖长页面滚动背景', () => {
   assert(source.includes('bottom: 0;'))
   assert(source.includes('z-index: 0;'))
   assert(source.includes('.sidebar {'))
-  assert(source.includes('position: sticky;'))
+  assert(source.includes('position: fixed;'))
   assert(source.includes('top: 0;'))
+  assert(source.includes('left: 0;'))
+  assert(source.includes('bottom: 0;'))
   assert(source.includes('height: 100vh;'))
-  assert(source.includes('align-self: flex-start;'))
+  assert(source.includes('.sidebar .el-menu {'))
+  assert(source.includes('overflow-y: auto;'))
+  assert(source.includes('margin-left: 220px;'))
+  assert(source.includes('min-height: 100vh;'))
 })
 
 test('报表中心承接最近七天销售趋势摘要', () => {

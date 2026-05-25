@@ -10,7 +10,6 @@ body,
 
 .app-shell {
   display: flex;
-  align-items: stretch;
   position: relative;
   min-height: 100vh;
   background: #f6f7fb;
@@ -35,16 +34,23 @@ body,
 
 .sidebar {
   width: 220px;
-  position: sticky;
+  position: fixed;
   top: 0;
-  z-index: 1;
-  align-self: flex-start;
+  bottom: 0;
+  left: 0;
+  z-index: 10;
   height: 100vh;
   background: #0f172a;
   color: #ffffff;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+}
+
+.sidebar .el-menu {
+  flex: 1;
   overflow-y: auto;
+  border-right: none;
 }
 
 .brand {
@@ -62,7 +68,8 @@ body,
 }
 
 .logout-button {
-  margin: auto 16px 18px;
+  flex-shrink: 0;
+  margin: 16px 16px 18px;
   height: 36px;
   color: #cbd5e1;
   background: transparent;
@@ -75,6 +82,8 @@ body,
   position: relative;
   z-index: 1;
   flex: 1;
+  min-height: 100vh;
+  margin-left: 220px;
   padding: 32px;
 }
 
