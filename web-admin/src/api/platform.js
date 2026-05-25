@@ -15,6 +15,11 @@ export function fetchPlatformUsageTrendSummary() {
   return request.get('/api/platform/usage-trend/summary')
 }
 
+// 导出平台使用趋势摘要，后端只返回脱敏 CSV 聚合字段。
+export function exportPlatformUsageTrendSummary() {
+  return request.get('/api/platform/usage-trend/export')
+}
+
 // 查询平台留存摘要，后端只返回日期区间、聚合数量、租户编号和枚举原因。
 export function fetchPlatformRetentionSummary() {
   return request.get('/api/platform/retention/summary')

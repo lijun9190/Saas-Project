@@ -61,6 +61,14 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 导出平台使用趋势摘要，返回跨租户聚合后的脱敏 CSV 文本并写入平台审计。
+     */
+    @GetMapping("/usage-trend/export")
+    public ApiResponse<Map<String, Object>> exportUsageTrendSummary(Authentication authentication) {
+        return ApiResponse.success(queryService.exportPlatformUsageTrendSummary(CurrentUser.userId(authentication)));
+    }
+
+    /**
      * 查询平台留存摘要，返回最近 7 天和前 7 天 CRM 活跃租户聚合分桶。
      */
     @GetMapping("/retention/summary")

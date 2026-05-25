@@ -7190,6 +7190,65 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 导出平台使用趋势摘要，复用服务端聚合结果生成脱敏 CSV，并记录平台导出审计。
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> exportPlatformUsageTrendSummary(Long actorUserId) {
+        Map<String, Object> summary = platformUsageTrendSummary();
+        Object trendValue = summary.get("usageTrend");
+        Object bucketsValue = summary.get("tenantUsageBuckets");
+        List<Map<String, Object>> trend = trendValue instanceof List
+                ? (List<Map<String, Object>>) trendValue : Collections.emptyList();
+        List<Map<String, Object>> buckets = bucketsValue instanceof List
+                ? (List<Map<String, Object>>) bucketsValue : Collections.emptyList();
+        Map<String, Object> result = row(
+                "filename", "platform-usage-trend-summary.csv",
+                "content", platformUsageTrendSummaryExportCsv(trend, buckets),
+                "count", buckets.size()
+        );
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.usage_trend_summary_exported",
+                    "平台导出使用趋势摘要，" + platformUsageTrendSummaryExportAuditDetail(summary));
+        }
+        return result;
+    }
+
+    /**
+     * 生成平台使用趋势 CSV，只包含日期聚合和租户使用分桶，不携带客户、线索或联系人明细。
+     */
+    private String platformUsageTrendSummaryExportCsv(List<Map<String, Object>> trend,
+                                                      List<Map<String, Object>> buckets) {
+        StringBuilder content = new StringBuilder("日期,线索数,客户数\n");
+        for (Map<String, Object> day : trend) {
+            content.append(csvValue(day.get("date"))).append(',')
+                    .append(csvValue(day.get("leadCount"))).append(',')
+                    .append(csvValue(day.get("customerCount"))).append('\n');
+        }
+        content.append("租户编号,使用状态,原因,最近7天线索数,最近7天客户数\n");
+        for (Map<String, Object> bucket : buckets) {
+            content.append(csvValue(bucket.get("tenantId"))).append(',')
+                    .append(csvValue(bucket.get("usageStatus"))).append(',')
+                    .append(csvValue(bucket.get("reasonCode"))).append(',')
+                    .append(csvValue(bucket.get("recent7LeadCount"))).append(',')
+                    .append(csvValue(bucket.get("recent7CustomerCount"))).append('\n');
+        }
+        return content.toString();
+    }
+
+    /**
+     * 生成平台使用趋势导出审计详情，只记录趋势天数和聚合数量，不写业务对象明细或底层查询信息。
+     */
+    private String platformUsageTrendSummaryExportAuditDetail(Map<String, Object> summary) {
+        return "trendDays=" + summary.get("trendDays")
+                + "，recent7LeadCount=" + summary.get("recent7LeadCount")
+                + "，recent7CustomerCount=" + summary.get("recent7CustomerCount")
+                + "，growthTenantCount=" + summary.get("growthTenantCount")
+                + "，silentTenantCount=" + summary.get("silentTenantCount")
+                + "，trendBucketCount=" + listSize(summary.get("usageTrend"))
+                + "，tenantBucketCount=" + listSize(summary.get("tenantUsageBuckets"));
+    }
+
+    /**
      * 查询平台留存摘要，聚合最近 7 天和前 7 天 CRM 活跃租户，帮助运营识别连续使用和回流风险。
      */
     public Map<String, Object> platformRetentionSummary() {

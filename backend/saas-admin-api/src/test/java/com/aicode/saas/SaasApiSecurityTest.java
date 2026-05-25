@@ -1272,6 +1272,35 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台账号可以导出使用趋势摘要，普通租户用户仍被平台后台边界拦截。
+     */
+    @Test
+    void shouldAllowPlatformUserToExportUsageTrendSummaryOnly() throws Exception {
+        String tenantToken = login("tenant-admin@example.com");
+        String platformToken = login("platform-admin@example.com");
+        when(tenantMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(new Tenant(88L, "真实企业A")));
+        Lead recentLead = new Lead(701L, 88L, "真实线索A", "官网", 10L);
+        Customer recentCustomer = new Customer(801L, 88L, "真实客户A", 10L, null, "联系人A");
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(recentLead));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(recentCustomer));
+
+        mockMvc.perform(get("/api/platform/usage-trend/export")
+                        .header("Authorization", "Bearer " + tenantToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/platform/usage-trend/export")
+                        .header("Authorization", "Bearer " + platformToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.filename").value("platform-usage-trend-summary.csv"))
+                .andExpect(jsonPath("$.data.count").value(1))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("88,growth")))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("真实企业"))))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("真实客户"))))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("联系人"))));
+    }
+
+    /**
      * 验证平台账号可以查看留存摘要，普通租户用户仍被平台后台边界拦截。
      */
     @Test

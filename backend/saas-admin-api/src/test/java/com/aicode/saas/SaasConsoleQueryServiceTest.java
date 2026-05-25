@@ -5832,6 +5832,68 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台导出使用趋势摘要会写入脱敏审计，CSV 仅包含日期、趋势数量、租户编号和枚举原因。
+     */
+    @Test
+    void shouldExportPlatformUsageTrendSummaryWithAudit() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(tenantMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(new Tenant(88L, "真实企业A")));
+        Lead recentLead = new Lead(701L, 88L, "真实线索A", "官网", 10L);
+        Customer recentCustomer = new Customer(801L, 88L, "真实客户A", 10L, null, "联系人A");
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(recentLead));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(recentCustomer));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), customerMapperProvider, leadMapperProvider,
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> export = service.exportPlatformUsageTrendSummary(2L);
+
+        assertEquals("platform-usage-trend-summary.csv", export.get("filename"));
+        assertEquals(1, export.get("count"));
+        String content = String.valueOf(export.get("content"));
+        assertTrue(content.contains("日期,线索数,客户数"));
+        assertTrue(content.contains("租户编号,使用状态,原因,最近7天线索数,最近7天客户数"));
+        assertTrue(content.contains("88,growth,recent_crm_activity,1,1"));
+        String serialized = export.toString().toLowerCase();
+        assertFalse(serialized.contains("真实企业"));
+        assertFalse(serialized.contains("真实线索"));
+        assertFalse(serialized.contains("真实客户"));
+        assertFalse(serialized.contains("联系人"));
+        assertFalse(serialized.contains("jdbc:mysql"));
+        assertFalse(serialized.contains("password"));
+        assertFalse(serialized.contains("token"));
+        assertFalse(serialized.contains("select "));
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(null, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("platform.usage_trend_summary_exported", auditLog.getAction());
+        String detail = auditLog.getDetail();
+        assertTrue(detail.contains("平台导出使用趋势摘要"));
+        assertTrue(detail.contains("trendDays=7"));
+        assertTrue(detail.contains("tenantBucketCount=1"));
+        String lowerDetail = detail.toLowerCase();
+        assertFalse(lowerDetail.contains("真实企业"));
+        assertFalse(lowerDetail.contains("jdbc:mysql"));
+        assertFalse(lowerDetail.contains("password"));
+        assertFalse(lowerDetail.contains("token"));
+        assertFalse(lowerDetail.contains("select "));
+    }
+
+    /**
      * 验证平台留存摘要来自真实 CRM 活跃信号，只输出区间、数量和脱敏租户编号。
      */
     @Test
