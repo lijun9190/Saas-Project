@@ -8044,6 +8044,30 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 查询平台支付对账汇总并写入脱敏查看审计，只记录数量和状态分布，避免支付流水和订单明细进入审计。
+     */
+    public Map<String, Object> platformPaymentReconciliationSummary(Long actorUserId) {
+        Map<String, Object> summary = platformPaymentReconciliationSummary();
+        writePlatformAuditLog(actorUserId, "platform.payment_reconciliation_summary_viewed",
+                "平台查看支付对账汇总，" + paymentReconciliationSummaryAuditDetail(summary));
+        return summary;
+    }
+
+    /**
+     * 生成支付对账汇总审计摘要，只保留聚合计数，不记录订单号、第三方流水、失败原因或原始回调来源。
+     */
+    @SuppressWarnings("unchecked")
+    private String paymentReconciliationSummaryAuditDetail(Map<String, Object> summary) {
+        Map<String, Object> statusCounts = (Map<String, Object>) summary.get("statusCounts");
+        return "totalCallbackCount=" + safeLong(summary.get("totalCallbackCount"))
+                + "，issueCallbackCount=" + safeLong(summary.get("issueCallbackCount"))
+                + "，matchedCount=" + safeLong(statusCounts == null ? null : statusCounts.get("matched"))
+                + "，duplicateCount=" + safeLong(statusCounts == null ? null : statusCounts.get("duplicate"))
+                + "，conflictCount=" + safeLong(statusCounts == null ? null : statusCounts.get("conflict"))
+                + "，pendingCount=" + safeLong(statusCounts == null ? null : statusCounts.get("pending"));
+    }
+
+    /**
      * 汇总小范围付费试用运营检查项，帮助平台运营集中发现订阅、支付、退款和异常订单风险。
      */
     public Map<String, Object> platformTrialOperationChecklist() {

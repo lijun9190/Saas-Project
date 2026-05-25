@@ -29,7 +29,7 @@
 | 平台概览统计 | `GET /api/platform/overview` | P1 必须写审计 | 已写 `platform.overview_viewed`，只记录租户数、订单数、线索数和聚合列表长度。 | 保留概览查看审计脱敏回归；增加收入钻取、租户钻取或导出时继续补更细审计。 |
 | 平台租户列表 | `GET /api/platform/tenants` | P1 必须写审计 | 已写 `platform.tenant_list_viewed`，只记录返回数量、启停状态数量和付费套餐数量。 | 保留租户列表查看审计脱敏回归；增加导出、批量筛选、精确联系人字段或异常详情时继续补更细审计。 |
 | 订阅到期列表 | `GET /api/platform/subscription-expiries` | P1 必须写审计 | 查看已写 `platform.subscription_expiry_list_viewed`，导出已写 `platform.subscription_expiry_list_exported`，只记录脱敏筛选摘要、返回数量和到期状态数量。 | 租户钻取、批量提醒失败详情或客户级明细时继续按 P1 补更细审计。 |
-| 支付对账汇总 | `GET /api/platform/payment-reconciliation/summary` | P2 策略登记 | 当前只返回对账状态摘要和异常数量。 | 接入真实账单文件、导出、单笔异常详情或第三方流水明细时升级为 P1。 |
+| 支付对账汇总 | `GET /api/platform/payment-reconciliation/summary` | P1 必须写审计 | 已写 `platform.payment_reconciliation_summary_viewed`，只记录回调总数、异常数量和状态聚合数量。 | 接入真实账单文件、导出、单笔异常详情或第三方流水明细时继续补更细审计。 |
 | 平台套餐列表 | `GET /api/platform/plans` | P3 角色校验 | 属于平台配置只读入口，后端平台角色校验仍必须存在。 | 变更套餐权益走写操作审计，列表本身暂不新增查看审计。 |
 | 权限字典读取 | `GET /api/platform/rbac/permissions` | P3 角色校验 | 权限字典只读，变更权限和角色已由写操作审计覆盖。 | 若新增权限导出或角色差异钻取，升级为 P2。 |
 
@@ -44,7 +44,7 @@
 
 | 观察项 | 拟定动作 | 升级触发 |
 | --- | --- | --- |
-| 支付对账汇总 | `platform.payment_reconciliation_summary_viewed` | 真实账单文件接入、导出、单笔异常详情或第三方流水明细。 |
+| 生产健康告警 | `platform.health_alert_*` | 告警沉淀为持久化列表、确认、关闭或导出。 |
 
 ## 6. 敏感信息边界
 
@@ -60,5 +60,5 @@
 
 - 本轮先完成高敏只读入口审计分层和自动化守卫，不直接给所有只读入口批量写审计。
 - 已有 P1 查看审计继续保留：`tenant.detail_viewed`、`order.detail_viewed`。
-- 订阅到期列表查看和导出、登录日志导出、平台用户操作历史、生产健康检查、平台概览统计和平台租户列表已升级为 P1 审计，分别使用 `platform.subscription_expiry_list_viewed`、`platform.subscription_expiry_list_exported`、`platform.login_logs_exported`、`platform.user_operation_history_viewed`、`platform.user_operation_history_exported`、`platform.health_viewed`、`platform.overview_viewed`、`platform.tenant_list_viewed`。
-- 支付对账汇总先作为 P2 策略登记；后续一旦接入真实账单文件、导出或单笔异常详情，必须继续补审计。
+- 订阅到期列表查看和导出、登录日志导出、平台用户操作历史、生产健康检查、平台概览统计、平台租户列表和支付对账汇总已升级为 P1 审计，分别使用 `platform.subscription_expiry_list_viewed`、`platform.subscription_expiry_list_exported`、`platform.login_logs_exported`、`platform.user_operation_history_viewed`、`platform.user_operation_history_exported`、`platform.health_viewed`、`platform.overview_viewed`、`platform.tenant_list_viewed`、`platform.payment_reconciliation_summary_viewed`。
+- 支付对账汇总查看审计只记录回调总数、异常数量和状态聚合数量；后续一旦接入真实账单文件、导出或单笔异常详情，必须继续补更细审计。

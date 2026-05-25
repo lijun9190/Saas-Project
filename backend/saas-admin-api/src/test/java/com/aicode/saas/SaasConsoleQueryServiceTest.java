@@ -6285,6 +6285,64 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台查看支付对账汇总会写入脱敏审计摘要，避免支付运营只读入口无法追踪操作者。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteAuditWhenViewingPaymentReconciliationSummary() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PaymentCallbackRecordMapper paymentCallbackRecordMapper = mock(PaymentCallbackRecordMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(paymentCallbackRecordMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new PaymentCallbackRecord(701L, 88L, "SO-MATCHED", "wechat",
+                        "paid", "wx-matched", null, "tenant_mock_success", "state_changed"),
+                new PaymentCallbackRecord(702L, 88L, "SO-DUPLICATE", "wechat",
+                        "paid", "wx-duplicate", null, "tenant_mock_success", "idempotent_ignored"),
+                new PaymentCallbackRecord(703L, 88L, "SO-CONFLICT", "wechat",
+                        "failed", "wx-conflict", "支付超时 token=abc password=secret", "tenant_mock_failed", "rejected_paid_terminal"),
+                new PaymentCallbackRecord(704L, 88L, "SO-PENDING", "manual",
+                        "failed", null, "连接失败 jdbc:mysql://127.0.0.1:3306/app select * from billing_order",
+                        "manual_import", "manual_pending")
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "paymentCallbackRecordMapper", paymentCallbackRecordMapper);
+
+        Map<String, Object> summary = service.platformPaymentReconciliationSummary(2L);
+
+        assertEquals(4, summary.get("totalCallbackCount"));
+        assertEquals(3, summary.get("issueCallbackCount"));
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(null, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("platform.payment_reconciliation_summary_viewed", auditLog.getAction());
+        String detail = auditLog.getDetail();
+        assertTrue(detail.contains("平台查看支付对账汇总"));
+        assertTrue(detail.contains("totalCallbackCount=4"));
+        assertTrue(detail.contains("issueCallbackCount=3"));
+        assertTrue(detail.contains("matchedCount=1"));
+        assertTrue(detail.contains("duplicateCount=1"));
+        assertTrue(detail.contains("conflictCount=1"));
+        assertTrue(detail.contains("pendingCount=1"));
+        String lowerDetail = detail.toLowerCase();
+        assertFalse(detail.contains("SO-CONFLICT"));
+        assertFalse(detail.contains("wx-conflict"));
+        assertFalse(detail.contains("支付超时"));
+        assertFalse(lowerDetail.contains("token"));
+        assertFalse(lowerDetail.contains("password"));
+        assertFalse(lowerDetail.contains("secret"));
+        assertFalse(lowerDetail.contains("jdbc:mysql"));
+        assertFalse(lowerDetail.contains("select "));
+        assertFalse(lowerDetail.contains("providertradeno"));
+        assertFalse(lowerDetail.contains("rawsource"));
+    }
+
+    /**
      * 验证小范围付费试用运营检查摘要聚合订单、回调、退款和订阅到期风险。
      */
     @Test

@@ -370,8 +370,8 @@ public class PlatformConsoleController {
      * 查询支付回调对账摘要，帮助平台运营快速定位待核对、重复和冲突回调。
      */
     @GetMapping("/payment-reconciliation/summary")
-    public ApiResponse<Map<String, Object>> paymentReconciliationSummary() {
-        return ApiResponse.success(queryService.platformPaymentReconciliationSummary());
+    public ApiResponse<Map<String, Object>> paymentReconciliationSummary(Authentication authentication) {
+        return ApiResponse.success(queryService.platformPaymentReconciliationSummary(CurrentUser.userId(authentication)));
     }
 
     /**
