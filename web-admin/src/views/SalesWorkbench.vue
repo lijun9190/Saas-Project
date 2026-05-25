@@ -96,14 +96,16 @@
               :class="{ overdue: task.overdue && task.status === 'pending' }"
             >
               <div class="follow-main">
-                <strong>{{ task.title }}</strong>
+                <div class="follow-title-row">
+                  <strong>{{ task.title }}</strong>
+                  <el-tag :type="followTaskTagType(task)" size="mini">{{ followTaskStatusText(task) }}</el-tag>
+                </div>
                 <span>{{ task.ownerName || '-' }} · {{ task.dueAt || '-' }}</span>
                 <em>{{ followTaskPriorityReasons(task) }}</em>
               </div>
               <div class="follow-tags">
                 <el-tag :type="followTaskPriorityTagType(task)" size="mini">{{ followTaskPriorityText(task) }}</el-tag>
                 <el-tag :type="followTaskSourceTagType(task)" size="mini">{{ followTaskSourceText(task) }}</el-tag>
-                <el-tag :type="followTaskTagType(task)" size="mini">{{ followTaskStatusText(task) }}</el-tag>
               </div>
               <div class="follow-actions">
                 <el-button
@@ -1077,50 +1079,61 @@ export default {
 }
 
 .compact-follow-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
 }
 
 .compact-follow-item {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: 14px;
-  align-items: center;
-  padding: 12px 14px;
-  background: #ffffff;
+  display: flex;
+  min-height: 148px;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  background: #fbfdff;
   border: 1px solid #e5e7eb;
+  border-left: 4px solid #3b82f6;
   border-radius: 6px;
 }
 
 .compact-follow-item.overdue {
   background: #fff7ed;
   border-color: #fed7aa;
+  border-left-color: #f97316;
 }
 
 .follow-main {
   min-width: 0;
 }
 
-.follow-main strong,
+.follow-title-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
 .follow-main span,
 .follow-main em {
   display: block;
 }
 
-.follow-main strong {
+.follow-title-row strong {
   overflow: hidden;
   color: #111827;
+  font-size: 15px;
+  line-height: 1.45;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .follow-main span,
 .follow-main em {
-  margin-top: 4px;
+  margin-top: 6px;
   color: #64748b;
   font-size: 12px;
   font-style: normal;
+  line-height: 1.45;
 }
 
 .follow-tags,
@@ -1133,6 +1146,9 @@ export default {
 }
 
 .follow-actions {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid #e5e7eb;
   justify-content: flex-end;
 }
 
