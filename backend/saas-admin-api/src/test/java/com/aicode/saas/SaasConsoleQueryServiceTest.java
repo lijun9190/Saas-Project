@@ -3213,6 +3213,71 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台查看租户列表会写入脱敏审计摘要，避免跨租户只读入口无法追踪操作者。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteAuditWhenViewingPlatformTenants() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        Tenant activeTenant = new Tenant(88L, "真实企业");
+        Tenant inactiveTenant = new Tenant(89L, "欠费企业");
+        inactiveTenant.changeStatus("inactive", "客户欠费");
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(tenantMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(activeTenant, inactiveTenant));
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(1L, 88L, "professional", "manual"))
+                .thenReturn(new Subscription(2L, 89L, "basic", "manual"));
+        when(planMapper.selectById("professional")).thenReturn(new Plan("professional", "专业版",
+                29900, 100, 5000, true, true));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(12L).thenReturn(3L);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, planMapperProvider,
+                tenantMapperProvider, missingProvider(), subscriptionMapperProvider, customerMapperProvider,
+                missingProvider(), missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        List<Map<String, Object>> tenants = service.platformTenants(2L);
+
+        assertEquals(2, tenants.size());
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(null, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("platform.tenant_list_viewed", auditLog.getAction());
+        String detail = auditLog.getDetail();
+        assertTrue(detail.contains("平台查看租户列表"));
+        assertTrue(detail.contains("count=2"));
+        assertTrue(detail.contains("activeCount=1"));
+        assertTrue(detail.contains("inactiveCount=1"));
+        assertTrue(detail.contains("paidPlanCount=2"));
+        String lowerDetail = detail.toLowerCase();
+        assertFalse(detail.contains("真实企业"));
+        assertFalse(detail.contains("欠费企业"));
+        assertFalse(detail.contains("星河科技"));
+        assertFalse(detail.contains("北辰咨询"));
+        assertFalse(lowerDetail.contains("password"));
+        assertFalse(lowerDetail.contains("token"));
+        assertFalse(lowerDetail.contains("jdbc:mysql"));
+        assertFalse(lowerDetail.contains("select "));
+        assertFalse(lowerDetail.contains("contact"));
+        assertFalse(lowerDetail.contains("order"));
+    }
+
+    /**
      * 验证平台可停用真实租户，并写入平台操作审计，便于运营处理企业封禁或恢复。
      */
     @Test

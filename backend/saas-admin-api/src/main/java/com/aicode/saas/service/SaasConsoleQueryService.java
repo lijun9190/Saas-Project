@@ -6263,6 +6263,44 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 查询平台租户列表并写入脱敏查看审计，只记录数量和状态分布，避免租户名称进入审计详情。
+     */
+    public List<Map<String, Object>> platformTenants(Long actorUserId) {
+        List<Map<String, Object>> rows = platformTenants();
+        writePlatformAuditLog(actorUserId, "platform.tenant_list_viewed",
+                "平台查看租户列表，" + platformTenantListAuditSummary(rows));
+        return rows;
+    }
+
+    /**
+     * 汇总平台租户列表审计摘要，仅保留枚举和数量，避免跨租户列表中的企业名称、联系人或订单信息被写入审计。
+     */
+    private String platformTenantListAuditSummary(List<Map<String, Object>> rows) {
+        int count = rows == null ? 0 : rows.size();
+        long activeCount = 0;
+        long inactiveCount = 0;
+        long paidPlanCount = 0;
+        if (rows != null) {
+            for (Map<String, Object> row : rows) {
+                String status = optionalString(row.get("status"));
+                if ("active".equals(status)) {
+                    activeCount++;
+                } else if ("inactive".equals(status)) {
+                    inactiveCount++;
+                }
+                String planCode = optionalString(row.get("planCode"));
+                if (planCode != null && !"free".equals(planCode)) {
+                    paidPlanCount++;
+                }
+            }
+        }
+        return "count=" + count
+                + "，activeCount=" + activeCount
+                + "，inactiveCount=" + inactiveCount
+                + "，paidPlanCount=" + paidPlanCount;
+    }
+
+    /**
      * 将真实租户记录转换为平台租户列表字段，并聚合当前订阅和客户用量。
      */
     private Map<String, Object> platformTenantRow(Tenant tenant) {

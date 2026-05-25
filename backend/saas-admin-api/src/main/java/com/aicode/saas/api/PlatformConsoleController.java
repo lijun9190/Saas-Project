@@ -56,8 +56,8 @@ public class PlatformConsoleController {
      * 查询平台租户列表。
      */
     @GetMapping("/tenants")
-    public ApiResponse<List<Map<String, Object>>> tenants() {
-        return ApiResponse.success(queryService.platformTenants());
+    public ApiResponse<List<Map<String, Object>>> tenants(Authentication authentication) {
+        return ApiResponse.success(queryService.platformTenants(CurrentUser.userId(authentication)));
     }
 
     /**
