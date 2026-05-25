@@ -11,8 +11,21 @@ body,
 .app-shell {
   display: flex;
   align-items: stretch;
+  position: relative;
   min-height: 100vh;
-  background: linear-gradient(to right, #0f172a 0, #0f172a 220px, #f6f7fb 220px, #f6f7fb 100%);
+  background: #f6f7fb;
+}
+
+.app-shell::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 220px;
+  background: #0f172a;
+  pointer-events: none;
+  z-index: 0;
 }
 
 .login-shell {
@@ -24,6 +37,7 @@ body,
   width: 220px;
   position: sticky;
   top: 0;
+  z-index: 1;
   align-self: flex-start;
   height: 100vh;
   background: #0f172a;
@@ -58,6 +72,8 @@ body,
 }
 
 .workspace {
+  position: relative;
+  z-index: 1;
   flex: 1;
   padding: 32px;
 }
