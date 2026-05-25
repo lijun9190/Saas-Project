@@ -7151,6 +7151,53 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 导出平台租户健康度摘要，复用服务端聚合结果生成脱敏 CSV，并记录平台导出审计。
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> exportPlatformTenantHealthSummary(Long actorUserId) {
+        Map<String, Object> summary = platformTenantHealthSummary();
+        Object bucketsValue = summary.get("tenantHealthBuckets");
+        List<Map<String, Object>> buckets = bucketsValue instanceof List
+                ? (List<Map<String, Object>>) bucketsValue : Collections.emptyList();
+        Map<String, Object> result = row(
+                "filename", "platform-tenant-health-summary.csv",
+                "content", platformTenantHealthSummaryExportCsv(buckets),
+                "count", buckets.size()
+        );
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.tenant_health_summary_exported",
+                    "平台导出租户健康度摘要，" + platformTenantHealthSummaryExportAuditDetail(summary));
+        }
+        return result;
+    }
+
+    /**
+     * 生成平台租户健康度 CSV，只包含健康分桶枚举和聚合订单数量，不携带订单号或支付流水。
+     */
+    private String platformTenantHealthSummaryExportCsv(List<Map<String, Object>> buckets) {
+        StringBuilder content = new StringBuilder("租户编号,健康状态,原因,最近7天付费订单数,失败订单数\n");
+        for (Map<String, Object> bucket : buckets) {
+            content.append(csvValue(bucket.get("tenantId"))).append(',')
+                    .append(csvValue(bucket.get("healthStatus"))).append(',')
+                    .append(csvValue(bucket.get("reasonCode"))).append(',')
+                    .append(csvValue(bucket.get("recent7PaidOrderCount"))).append(',')
+                    .append(csvValue(bucket.get("failedOrderCount"))).append('\n');
+        }
+        return content.toString();
+    }
+
+    /**
+     * 生成平台租户健康度导出审计详情，只记录聚合数量，不写租户名称、订单号或支付凭证。
+     */
+    private String platformTenantHealthSummaryExportAuditDetail(Map<String, Object> summary) {
+        return "tenantCount=" + summary.get("tenantCount")
+                + "，recent7ActiveTenantCount=" + summary.get("recent7ActiveTenantCount")
+                + "，riskTenantCount=" + summary.get("riskTenantCount")
+                + "，followUpTenantCount=" + summary.get("followUpTenantCount")
+                + "，bucketCount=" + listSize(summary.get("tenantHealthBuckets"));
+    }
+
+    /**
      * 查询平台使用趋势摘要，聚合最近 7 天 CRM 使用量和租户活跃分桶，避免平台运营直接读取客户明细。
      */
     public Map<String, Object> platformUsageTrendSummary() {

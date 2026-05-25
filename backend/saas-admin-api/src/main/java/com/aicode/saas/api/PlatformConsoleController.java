@@ -53,6 +53,14 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 导出平台租户健康度摘要，返回跨租户健康分桶的脱敏 CSV 文本并写入平台审计。
+     */
+    @GetMapping("/tenant-health/export")
+    public ApiResponse<Map<String, Object>> exportTenantHealthSummary(Authentication authentication) {
+        return ApiResponse.success(queryService.exportPlatformTenantHealthSummary(CurrentUser.userId(authentication)));
+    }
+
+    /**
      * 查询平台使用趋势摘要，返回最近 7 天 CRM 使用聚合和租户活跃分桶。
      */
     @GetMapping("/usage-trend/summary")

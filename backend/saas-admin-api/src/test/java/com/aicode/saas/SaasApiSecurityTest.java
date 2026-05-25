@@ -1240,6 +1240,35 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台账号可以导出租户健康度摘要，普通租户用户仍被平台后台边界拦截。
+     */
+    @Test
+    void shouldAllowPlatformUserToExportTenantHealthSummaryOnly() throws Exception {
+        String tenantToken = login("tenant-admin@example.com");
+        String platformToken = login("platform-admin@example.com");
+        when(tenantMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(new Tenant(88L, "真实企业A")));
+        Order recentPaidOrder = new Order(701L, 88L, "SO-PAID-701", "basic", "wechat", 9900);
+        recentPaidOrder.markPaid("wx-paid-701");
+        when(orderMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(recentPaidOrder));
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+
+        mockMvc.perform(get("/api/platform/tenant-health/export")
+                        .header("Authorization", "Bearer " + tenantToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/platform/tenant-health/export")
+                        .header("Authorization", "Bearer " + platformToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.filename").value("platform-tenant-health-summary.csv"))
+                .andExpect(jsonPath("$.data.count").value(1))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("88,healthy")))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("真实企业"))))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("SO-PAID-701"))))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("wx-paid-701"))));
+    }
+
+    /**
      * 验证平台账号可以查看使用趋势摘要，普通租户用户仍被平台后台边界拦截。
      */
     @Test

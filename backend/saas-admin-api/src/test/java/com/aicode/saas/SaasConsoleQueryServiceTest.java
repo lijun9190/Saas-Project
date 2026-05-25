@@ -5717,6 +5717,64 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台导出租户健康度摘要会写入脱敏审计，CSV 仅包含租户编号、健康状态、原因和聚合订单数量。
+     */
+    @Test
+    void shouldExportPlatformTenantHealthSummaryWithAudit() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(tenantMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(new Tenant(88L, "真实企业A")));
+        Order recentPaidOrder = new Order(701L, 88L, "SO-PAID-701", "basic", "wechat", 9900);
+        recentPaidOrder.markPaid("wx-paid-701");
+        when(orderMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(recentPaidOrder));
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, orderMapperProvider, missingProvider());
+
+        Map<String, Object> export = service.exportPlatformTenantHealthSummary(2L);
+
+        assertEquals("platform-tenant-health-summary.csv", export.get("filename"));
+        assertEquals(1, export.get("count"));
+        String content = String.valueOf(export.get("content"));
+        assertTrue(content.contains("租户编号,健康状态,原因,最近7天付费订单数,失败订单数"));
+        assertTrue(content.contains("88,healthy,recent_paid,1,0"));
+        String serialized = export.toString().toLowerCase();
+        assertFalse(serialized.contains("真实企业"));
+        assertFalse(serialized.contains("so-paid-701"));
+        assertFalse(serialized.contains("wx-paid-701"));
+        assertFalse(serialized.contains("jdbc:mysql"));
+        assertFalse(serialized.contains("password"));
+        assertFalse(serialized.contains("token"));
+        assertFalse(serialized.contains("select "));
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(null, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("platform.tenant_health_summary_exported", auditLog.getAction());
+        String detail = auditLog.getDetail();
+        assertTrue(detail.contains("平台导出租户健康度摘要"));
+        assertTrue(detail.contains("tenantCount=1"));
+        assertTrue(detail.contains("bucketCount=1"));
+        String lowerDetail = detail.toLowerCase();
+        assertFalse(lowerDetail.contains("真实企业"));
+        assertFalse(lowerDetail.contains("so-paid-701"));
+        assertFalse(lowerDetail.contains("jdbc:mysql"));
+        assertFalse(lowerDetail.contains("password"));
+        assertFalse(lowerDetail.contains("token"));
+        assertFalse(lowerDetail.contains("select "));
+    }
+
+    /**
      * 验证平台使用趋势摘要来自真实 CRM 聚合，只输出日期、数量和脱敏租户编号，不暴露线索或客户资料。
      */
     @Test
