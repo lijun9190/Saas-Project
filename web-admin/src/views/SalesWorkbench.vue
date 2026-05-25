@@ -102,14 +102,16 @@
               <div class="follow-main">
                 <div class="follow-title-row">
                   <strong>{{ task.title }}</strong>
-                  <el-tag :type="followTaskTagType(task)" size="mini">{{ followTaskStatusText(task) }}</el-tag>
                 </div>
                 <span>{{ task.ownerName || '-' }} · {{ task.dueAt || '-' }}</span>
                 <em>{{ followTaskPriorityReasons(task) }}</em>
               </div>
-              <div class="follow-tags">
-                <el-tag :type="followTaskPriorityTagType(task)" size="mini">{{ followTaskPriorityText(task) }}</el-tag>
-                <el-tag :type="followTaskSourceTagType(task)" size="mini">{{ followTaskSourceText(task) }}</el-tag>
+              <div class="follow-state-cell">
+                <el-tag :type="followTaskTagType(task)" size="mini">{{ followTaskStatusText(task) }}</el-tag>
+                <div class="follow-tags">
+                  <el-tag :type="followTaskPriorityTagType(task)" size="mini">{{ followTaskPriorityText(task) }}</el-tag>
+                  <el-tag :type="followTaskSourceTagType(task)" size="mini">{{ followTaskSourceText(task) }}</el-tag>
+                </div>
               </div>
               <div class="follow-actions">
                 <el-button
@@ -1084,17 +1086,18 @@ export default {
 
 .compact-follow-list {
   overflow: hidden;
-  background: #fbfdff;
+  background: #ffffff;
   border: 1px solid #e5e7eb;
   border-radius: 6px;
 }
 
 .compact-follow-item {
   display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) auto;
-  gap: 14px;
+  grid-template-columns: 8px minmax(0, 1fr) 180px 132px;
+  gap: 16px;
   align-items: center;
-  padding: 14px 16px;
+  min-height: 78px;
+  padding: 13px 18px;
   background: transparent;
 }
 
@@ -1103,12 +1106,12 @@ export default {
 }
 
 .compact-follow-item.overdue {
-  background: #fff7ed;
+  background: #fffbf7;
 }
 
 .follow-status-dot {
-  width: 8px;
-  height: 36px;
+  width: 6px;
+  height: 42px;
   background: #3b82f6;
   border-radius: 999px;
 }
@@ -1123,9 +1126,7 @@ export default {
 
 .follow-title-row {
   display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  justify-content: space-between;
+  align-items: center;
 }
 
 .follow-main span,
@@ -1137,31 +1138,41 @@ export default {
   overflow: hidden;
   color: #111827;
   font-size: 15px;
-  line-height: 1.45;
+  line-height: 1.35;
   text-overflow: ellipsis;
-  white-space: normal;
+  white-space: nowrap;
 }
 
 .follow-main span,
 .follow-main em {
-  margin-top: 6px;
+  margin-top: 5px;
   color: #64748b;
   font-size: 12px;
   font-style: normal;
   line-height: 1.45;
 }
 
+.follow-state-cell,
 .follow-tags,
 .follow-actions,
 .card-actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
   align-items: center;
 }
 
+.follow-state-cell {
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.follow-tags {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .follow-actions {
-  min-width: 118px;
+  gap: 8px;
   justify-content: flex-end;
 }
 
@@ -1306,6 +1317,7 @@ export default {
     grid-template-columns: 8px minmax(0, 1fr);
   }
 
+  .follow-state-cell,
   .follow-actions {
     grid-column: 2;
     justify-content: flex-start;
