@@ -69,6 +69,15 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 查询单租户留存钻取，返回目标租户的留存状态、聚合数量和脱敏原因。
+     */
+    @GetMapping("/retention/tenants/{tenantId}")
+    public ApiResponse<Map<String, Object>> tenantRetentionDetail(Authentication authentication,
+                                                                  @PathVariable Long tenantId) {
+        return ApiResponse.success(queryService.platformTenantRetentionDetail(CurrentUser.userId(authentication), tenantId));
+    }
+
+    /**
      * 查询平台生产健康检查快照，只读返回应用、数据库和订阅到期任务状态。
      */
     @GetMapping("/health")

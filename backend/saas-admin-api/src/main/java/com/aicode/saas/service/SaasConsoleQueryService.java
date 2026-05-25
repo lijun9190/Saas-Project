@@ -7228,6 +7228,57 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 查询单租户留存钻取，返回目标租户的留存区间、聚合数量和枚举原因，不返回客户或线索明细。
+     */
+    public Map<String, Object> platformTenantRetentionDetail(Long tenantId) {
+        Tenant tenant = loadTenantForRetentionDetail(tenantId);
+        PlatformMetricsQueryService metricsQueryService = platformMetricsQueryService;
+        if (metricsQueryService == null) {
+            // 单元测试直接 new 控制台服务时没有 Spring 注入，这里按同一组 Mapper 构造统计服务保持测试路径一致。
+            metricsQueryService = new PlatformMetricsQueryService(tenantMapperProvider, customerMapperProvider,
+                    leadMapperProvider, orderMapperProvider, auditLogMapperProvider);
+        }
+        return metricsQueryService.platformTenantRetentionDetail(tenantId, tenant.getStatus(), null, null);
+    }
+
+    /**
+     * 查询单租户留存钻取并记录查看审计，审计只保存目标租户编号、留存状态和聚合数量。
+     */
+    public Map<String, Object> platformTenantRetentionDetail(Long actorUserId, Long tenantId) {
+        Map<String, Object> detail = platformTenantRetentionDetail(tenantId);
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.tenant_retention_detail_viewed",
+                    "平台查看租户留存钻取，" + platformTenantRetentionDetailAuditDetail(detail));
+        }
+        return detail;
+    }
+
+    /**
+     * 生成单租户留存钻取审计详情，仅记录编号、区间、聚合数量和枚举状态。
+     */
+    private String platformTenantRetentionDetailAuditDetail(Map<String, Object> detail) {
+        return "tenantId=" + detail.get("tenantId")
+                + "，recentWindow=" + detail.get("recentWindowStart") + "~" + detail.get("recentWindowEnd")
+                + "，previousWindow=" + detail.get("previousWindowStart") + "~" + detail.get("previousWindowEnd")
+                + "，retentionStatus=" + detail.get("retentionStatus")
+                + "，reasonCode=" + detail.get("reasonCode")
+                + "，recent7ActivityCount=" + detail.get("recent7ActivityCount")
+                + "，previous7ActivityCount=" + detail.get("previous7ActivityCount");
+    }
+
+    /**
+     * 加载留存钻取目标租户，只使用状态参与计算，避免把租户名称或联系人带入钻取结果。
+     */
+    private Tenant loadTenantForRetentionDetail(Long tenantId) {
+        TenantMapper tenantMapper = requireTenantMapper();
+        Tenant tenant = tenantMapper.selectById(tenantId);
+        if (tenant == null) {
+            throw new IllegalArgumentException("企业不存在");
+        }
+        return tenant;
+    }
+
+    /**
      * 查询平台运营概览并记录查看审计，审计只保存聚合数量摘要，避免将租户、订单或客户明细二次写入日志。
      */
     public Map<String, Object> platformOverview(Long actorUserId) {

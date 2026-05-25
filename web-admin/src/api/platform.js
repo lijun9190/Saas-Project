@@ -20,6 +20,11 @@ export function fetchPlatformRetentionSummary() {
   return request.get('/api/platform/retention/summary')
 }
 
+// 查询单租户留存钻取，后端只返回日期区间、聚合数量、租户编号和枚举原因。
+export function fetchPlatformTenantRetentionDetail(tenantId) {
+  return request.get(`/api/platform/retention/tenants/${tenantId}`)
+}
+
 // 查询平台租户列表。
 export function fetchPlatformTenants() {
   return request.get('/api/platform/tenants')

@@ -1305,6 +1305,39 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台账号可以查看单租户留存钻取，普通租户用户仍被平台后台边界拦截。
+     */
+    @Test
+    void shouldAllowPlatformUserToViewTenantRetentionDetailOnly() throws Exception {
+        String tenantToken = login("tenant-admin@example.com");
+        String platformToken = login("platform-admin@example.com");
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "真实企业A"));
+        Lead recentLead = new Lead(701L, 88L, "真实线索A", "官网", 10L);
+        Customer previousCustomer = new Customer(801L, 88L, "真实客户A", 10L, null, "联系人A");
+        ReflectionTestUtils.setField(recentLead, "createdAt", LocalDate.now().minusDays(1).atTime(9, 0));
+        ReflectionTestUtils.setField(previousCustomer, "createdAt", LocalDate.now().minusDays(8).atTime(10, 0));
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(recentLead));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(previousCustomer));
+
+        mockMvc.perform(get("/api/platform/retention/tenants/88")
+                        .header("Authorization", "Bearer " + tenantToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/platform/retention/tenants/88")
+                        .header("Authorization", "Bearer " + platformToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.tenantId").value(88))
+                .andExpect(jsonPath("$.data.retentionStatus").value("retained"))
+                .andExpect(jsonPath("$.data.reasonCode").value("active_in_both_windows"))
+                .andExpect(jsonPath("$.data.recent7ActivityCount").value(1))
+                .andExpect(jsonPath("$.data.previous7ActivityCount").value(1))
+                .andExpect(jsonPath("$.data.name").doesNotExist())
+                .andExpect(jsonPath("$.data.customerName").doesNotExist())
+                .andExpect(jsonPath("$.data.contactName").doesNotExist());
+    }
+
+    /**
      * 验证平台账号可以确认生产健康告警，普通租户用户仍被平台后台边界拦截。
      */
     @Test

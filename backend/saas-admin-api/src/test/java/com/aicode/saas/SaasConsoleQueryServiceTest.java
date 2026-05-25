@@ -5949,6 +5949,98 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台单租户留存钻取来自真实 CRM 聚合，只输出区间、数量、枚举状态和脱敏租户编号。
+     */
+    @Test
+    void shouldBuildPlatformTenantRetentionDetailFromRealCrmMetrics() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        LocalDate today = LocalDate.now();
+        Tenant tenant = new Tenant(88L, "连续企业 password=secret token=abc");
+        Lead recentLead = new Lead(701L, 88L, "近期线索", "官网", 10L);
+        Customer previousCustomer = new Customer(801L, 88L, "前期客户", 10L, null, "联系人A");
+        Lead otherTenantLead = new Lead(702L, 89L, "其他租户线索", "广告", 11L);
+        ReflectionTestUtils.setField(recentLead, "createdAt", today.minusDays(1).atTime(9, 0));
+        ReflectionTestUtils.setField(previousCustomer, "createdAt", today.minusDays(8).atTime(10, 0));
+        ReflectionTestUtils.setField(otherTenantLead, "createdAt", today.atTime(11, 0));
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(tenantMapper.selectById(88L)).thenReturn(tenant);
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(recentLead, otherTenantLead));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(previousCustomer));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), customerMapperProvider, leadMapperProvider,
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        Map<String, Object> detail = service.platformTenantRetentionDetail(88L);
+
+        assertEquals(88L, detail.get("tenantId"));
+        assertEquals(today.minusDays(6).toString(), detail.get("recentWindowStart"));
+        assertEquals(today.toString(), detail.get("recentWindowEnd"));
+        assertEquals(today.minusDays(13).toString(), detail.get("previousWindowStart"));
+        assertEquals(today.minusDays(7).toString(), detail.get("previousWindowEnd"));
+        assertEquals(1L, detail.get("recent7ActivityCount"));
+        assertEquals(1L, detail.get("previous7ActivityCount"));
+        assertEquals("retained", detail.get("retentionStatus"));
+        assertEquals("active_in_both_windows", detail.get("reasonCode"));
+        String serialized = detail.toString().toLowerCase();
+        assertFalse(serialized.contains("连续企业"));
+        assertFalse(serialized.contains("近期线索"));
+        assertFalse(serialized.contains("前期客户"));
+        assertFalse(serialized.contains("联系人"));
+        assertFalse(serialized.contains("password"));
+        assertFalse(serialized.contains("token"));
+        assertFalse(serialized.contains("jdbc:mysql"));
+        assertFalse(serialized.contains("select "));
+    }
+
+    /**
+     * 验证平台查看单租户留存钻取会写入脱敏审计，只记录目标租户编号和聚合状态。
+     */
+    @Test
+    void shouldWriteAuditWhenViewingPlatformTenantRetentionDetail() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "真实企业"));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> detail = service.platformTenantRetentionDetail(2L, 88L);
+
+        assertEquals(88L, detail.get("tenantId"));
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(null, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("platform.tenant_retention_detail_viewed", auditLog.getAction());
+        String auditDetail = auditLog.getDetail();
+        assertTrue(auditDetail.contains("平台查看租户留存钻取"));
+        assertTrue(auditDetail.contains("tenantId=88"));
+        assertTrue(auditDetail.contains("retentionStatus="));
+        assertTrue(auditDetail.contains("recent7ActivityCount="));
+        assertTrue(auditDetail.contains("previous7ActivityCount="));
+        assertFalse(auditDetail.contains("真实企业"));
+        String lowerDetail = auditDetail.toLowerCase();
+        assertFalse(lowerDetail.contains("jdbc:mysql"));
+        assertFalse(lowerDetail.contains("password"));
+        assertFalse(lowerDetail.contains("token"));
+        assertFalse(lowerDetail.contains("select "));
+    }
+
+    /**
      * 验证平台查看概览统计会写入平台审计，审计仅记录聚合数量摘要，不携带租户、订单或客户明细。
      */
     @Test

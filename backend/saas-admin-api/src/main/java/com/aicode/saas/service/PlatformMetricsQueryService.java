@@ -170,6 +170,56 @@ public class PlatformMetricsQueryService {
     }
 
     /**
+     * 查询单租户留存钻取，复用留存摘要口径，只输出目标租户的聚合状态和日期区间。
+     */
+    public Map<String, Object> platformTenantRetentionDetail(Long tenantId,
+                                                             String tenantStatus,
+                                                             List<Lead> fallbackLeads,
+                                                             List<Customer> fallbackCustomers) {
+        List<Lead> leads = loadLeads();
+        List<Customer> customers = loadCustomers();
+        if (leads.isEmpty() && fallbackLeads != null && !fallbackLeads.isEmpty()) {
+            leads = fallbackLeads;
+        }
+        if (customers.isEmpty() && fallbackCustomers != null && !fallbackCustomers.isEmpty()) {
+            customers = fallbackCustomers;
+        }
+        RetentionWindow window = retentionWindow();
+        RetentionSignal signal = retentionSignalsByTenant(leads, customers, window).get(tenantId);
+        boolean recentActive = signal != null && signal.recentCount > 0;
+        boolean previousActive = signal != null && signal.previousCount > 0;
+        String retentionStatus;
+        String reasonCode;
+        if (!"active".equals(safeText(tenantStatus, "unknown"))) {
+            retentionStatus = "inactive";
+            reasonCode = "tenant_inactive";
+        } else if (recentActive && previousActive) {
+            retentionStatus = "retained";
+            reasonCode = "active_in_both_windows";
+        } else if (!recentActive && previousActive) {
+            retentionStatus = "reactivation_risk";
+            reasonCode = "previous_active_only";
+        } else if (recentActive) {
+            retentionStatus = "new_active";
+            reasonCode = "recent_active_only";
+        } else {
+            retentionStatus = "dormant";
+            reasonCode = "no_activity_in_both_windows";
+        }
+        return row(
+                "tenantId", tenantId,
+                "recentWindowStart", window.recentStart.toString(),
+                "recentWindowEnd", window.recentEnd.toString(),
+                "previousWindowStart", window.previousStart.toString(),
+                "previousWindowEnd", window.previousEnd.toString(),
+                "recent7ActivityCount", signal == null ? 0L : signal.recentCount,
+                "previous7ActivityCount", signal == null ? 0L : signal.previousCount,
+                "retentionStatus", retentionStatus,
+                "reasonCode", reasonCode
+        );
+    }
+
+    /**
      * Mapper 在测试或演示模式下可能返回空集合；若调用方提供了兜底数据，则沿用原平台概览演示语义。
      */
     private boolean useFallbackRows(List<?> persistedRows, List<Map<String, Object>> fallbackRows) {
