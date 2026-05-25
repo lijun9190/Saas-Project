@@ -6750,6 +6750,48 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台查看生产健康检查会写入平台审计，审计摘要只记录状态和告警数量，不携带底层异常敏感信息。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteAuditWhenViewingProductionHealth() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(tenantMapper.selectCount(any(QueryWrapper.class))).thenThrow(new RuntimeException(
+                "连接失败 jdbc:mysql://127.0.0.1:3306/app?password=secret&token=abc select * from sys_user"));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> health = service.platformProductionHealth(2L);
+
+        assertEquals("DEGRADED", health.get("status"));
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(null, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("platform.health_viewed", auditLog.getAction());
+        String detail = auditLog.getDetail();
+        assertTrue(detail.contains("平台查看生产健康检查"));
+        assertTrue(detail.contains("status=DEGRADED"));
+        assertTrue(detail.contains("databaseStatus=DOWN"));
+        assertTrue(detail.contains("subscriptionExpiryJobStatus=UNKNOWN"));
+        assertTrue(detail.contains("alertCount=1"));
+        String lowerDetail = detail.toLowerCase();
+        assertFalse(lowerDetail.contains("jdbc:mysql"));
+        assertFalse(lowerDetail.contains("password"));
+        assertFalse(lowerDetail.contains("token"));
+        assertFalse(lowerDetail.contains("secret"));
+        assertFalse(lowerDetail.contains("select "));
+    }
+
+    /**
      * 验证数据库依赖异常会生成平台健康告警记录，告警只保存脱敏摘要，不暴露连接串、密码、Token 或 SQL。
      */
     @Test

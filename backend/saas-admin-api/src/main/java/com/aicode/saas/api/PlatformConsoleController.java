@@ -48,8 +48,8 @@ public class PlatformConsoleController {
      * 查询平台生产健康检查快照，只读返回应用、数据库和订阅到期任务状态。
      */
     @GetMapping("/health")
-    public ApiResponse<Map<String, Object>> health() {
-        return ApiResponse.success(queryService.platformProductionHealth());
+    public ApiResponse<Map<String, Object>> health(Authentication authentication) {
+        return ApiResponse.success(queryService.platformProductionHealth(CurrentUser.userId(authentication)));
     }
 
     /**

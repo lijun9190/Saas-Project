@@ -24,7 +24,7 @@
 | 平台订单详情 | `GET /api/platform/orders/{orderNo}` | P1 必须写审计 | 已写 `order.detail_viewed`，不记录支付流水、失败原因或回调明细。 | 保留订单详情审计脱敏回归。 |
 | 平台用户操作历史 | `GET /api/platform/users/{userId}/operation-history` | P1 必须写审计 | 查看已写 `platform.user_operation_history_viewed`，导出已写 `platform.user_operation_history_exported`，只记录目标用户、脱敏筛选摘要和数量。 | 保留用户操作历史查看、导出审计脱敏回归。 |
 | 登录日志导出 | `GET /api/platform/login-logs/export` | P1 必须写审计 | 已写 `platform.login_logs_exported`，审计只记录脱敏筛选摘要和导出数量。 | 后续保留登录日志导出脱敏和平台审计回归。 |
-| 生产健康检查 | `GET /api/platform/health` | P2 策略登记 | 当前返回脱敏健康快照和 `healthAlerts`，拟定动作 `platform.health_viewed`。 | 若开放给非平台管理员、增加异常详情或持久化排障明细，升级为 P1 并写查看审计。 |
+| 生产健康检查 | `GET /api/platform/health` | P1 必须写审计 | 已写 `platform.health_viewed`，只记录整体状态、数据库状态、订阅到期任务状态和告警数量。 | 保留健康检查查看审计脱敏回归；若增加异常详情或排障下载，继续按 P1 补充更细审计。 |
 | 生产健康告警 | `/api/platform/health` 中的 `healthAlerts` | P2 策略登记 | 当前只返回活跃告警摘要，不记录数据库连接串、SQL、密码或 Token。 | 告警沉淀为持久化列表、确认、关闭或导出时升级为 P1。 |
 | 平台概览统计 | `GET /api/platform/overview` | P2 策略登记 | 当前主要依赖平台角色校验，拟定动作 `platform.overview_viewed`。 | 增加收入钻取、租户钻取、导出或按敏感维度筛选时升级为 P1。 |
 | 平台租户列表 | `GET /api/platform/tenants` | P2 策略登记 | 当前主要依赖平台角色校验，列表只用于平台运营总览。 | 增加导出、批量筛选、精确联系人字段或异常详情时升级为 P1。 |
@@ -44,7 +44,6 @@
 
 | 观察项 | 拟定动作 | 升级触发 |
 | --- | --- | --- |
-| 生产健康检查 | `platform.health_viewed` | 异常详情、更多角色访问、持久化告警详情或排障下载。 |
 | 平台概览统计 | `platform.overview_viewed` | 收入钻取、租户钻取、导出、按套餐/渠道/时间组合筛选。 |
 | 平台租户列表 | `platform.tenant_list_viewed` | 导出、批量下载、精确负责人或联系方式字段。 |
 | 订阅到期列表 | `platform.subscription_expiry_list_viewed`；导出动作使用 `platform.subscription_expiry_list_exported` | 租户钻取、失败提醒详情、批量处理前预览。 |
@@ -63,5 +62,5 @@
 
 - 本轮先完成高敏只读入口审计分层和自动化守卫，不直接给所有只读入口批量写审计。
 - 已有 P1 查看审计继续保留：`tenant.detail_viewed`、`order.detail_viewed`。
-- 订阅到期列表导出、登录日志导出和平台用户操作历史已升级为 P1 审计，分别使用 `platform.subscription_expiry_list_exported`、`platform.login_logs_exported`、`platform.user_operation_history_viewed`、`platform.user_operation_history_exported`。
-- 生产健康检查、平台概览统计、平台租户列表和订阅到期列表先作为 P2 策略登记；后续一旦出现更多导出、钻取或异常详情，必须继续补审计。
+- 订阅到期列表导出、登录日志导出、平台用户操作历史和生产健康检查已升级为 P1 审计，分别使用 `platform.subscription_expiry_list_exported`、`platform.login_logs_exported`、`platform.user_operation_history_viewed`、`platform.user_operation_history_exported`、`platform.health_viewed`。
+- 平台概览统计、平台租户列表和订阅到期列表先作为 P2 策略登记；后续一旦出现更多导出、钻取或异常详情，必须继续补审计。

@@ -7055,6 +7055,45 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 查询平台生产健康快照并记录查看审计，审计只保留聚合状态，避免把底层异常或连接信息二次写入日志。
+     */
+    public Map<String, Object> platformProductionHealth(Long actorUserId) {
+        Map<String, Object> health = platformProductionHealth();
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.health_viewed",
+                    "平台查看生产健康检查，" + platformHealthAuditSummary(health));
+        }
+        return health;
+    }
+
+    /**
+     * 生成生产健康检查审计摘要，仅记录状态枚举和告警数量，不包含 errorSummary、SQL、连接串或业务数据。
+     */
+    private String platformHealthAuditSummary(Map<String, Object> health) {
+        Map<String, Object> database = mapValue(health.get("database"));
+        Map<String, Object> subscriptionExpiryJob = mapValue(health.get("subscriptionExpiryJob"));
+        return "status=" + health.get("status")
+                + "，databaseStatus=" + database.get("status")
+                + "，subscriptionExpiryJobStatus=" + subscriptionExpiryJob.get("status")
+                + "，alertCount=" + listSize(health.get("healthAlerts"));
+    }
+
+    /**
+     * 将健康快照中的嵌套对象安全转换为 Map，异常结构按空对象处理，避免审计拼接抛出二次异常。
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> mapValue(Object value) {
+        return value instanceof Map ? (Map<String, Object>) value : new LinkedHashMap<>();
+    }
+
+    /**
+     * 统计健康告警列表数量，非列表结构按 0 处理，避免异常数据影响只读健康检查返回。
+     */
+    private int listSize(Object value) {
+        return value instanceof List ? ((List<?>) value).size() : 0;
+    }
+
+    /**
      * 执行数据库最小只读探针，只验证 Mapper 与数据库链路可用，不返回连接串、SQL 或业务数据。
      */
     private Map<String, Object> databaseHealth() {
