@@ -202,10 +202,23 @@ test('销售工作台今日跟进整行展示，长期未跟进和商机推进�
   const source = readProjectFile('src/views/SalesWorkbench.vue')
 
   assert(source.includes('class="workbench-card action-card"'))
-  assert(source.includes('class="workbench-card stale-customer-card"'))
-  assert(source.includes('class="workbench-card opportunity-action-card"'))
-  assert(source.includes('.action-card {'))
-  assert(source.includes('grid-column: 1 / -1;'))
+  assert(source.includes('class="compact-follow-list"'))
+  assert(source.includes('visibleFollowTasks'))
+  assert(source.includes('visibleStaleCustomers'))
+  assert(source.includes('openCustomersPage'))
+  assert(source.includes('openOpportunitiesPage'))
+  assert(!source.includes('<el-table :data="summary.staleCustomers || []"'))
+  assert(!source.includes('class="workbench-card stale-customer-card"'))
+})
+
+test('应用侧边栏覆盖长页面滚动背景', () => {
+  const source = readProjectFile('src/styles/app.css')
+
+  assert(source.includes('.sidebar {'))
+  assert(source.includes('position: sticky;'))
+  assert(source.includes('top: 0;'))
+  assert(source.includes('height: 100vh;'))
+  assert(source.includes('align-self: flex-start;'))
 })
 
 test('报表中心承接最近七天销售趋势摘要', () => {
@@ -250,19 +263,18 @@ test('报表中心展示销售目标达成，销售工作台保留 CRM 风险摘
   assert(workbenchSource.includes('summary.crmRiskSummary'))
   assert(workbenchSource.includes('noContactCustomerCount'))
   assert(workbenchSource.includes('overdueExpectedOpportunityCount'))
-  assert(workbenchSource.includes('highScoreCustomerCount'))
-  assert(workbenchSource.includes('averageCustomerScore'))
   assert(workbenchSource.includes('riskLevelText'))
+  assert(workbenchSource.includes('openReportsPage'))
 })
 
 test('销售工作台展示重点客户摘要', () => {
   const source = readProjectFile('src/views/SalesWorkbench.vue')
 
-  assert(source.includes('重点客户摘要'))
+  assert(source.includes('客户提醒'))
   assert(source.includes('summary.priorityCustomerSummary'))
   assert(source.includes('vipCount'))
-  assert(source.includes('highCount'))
-  assert(source.includes('vipCustomers'))
+  assert(source.includes('priorityCount'))
+  assert(source.includes('openPriorityCustomersPage'))
 })
 
 test('重点客户独立页提供重点客户视图和自动化执行记录入口', () => {
@@ -335,7 +347,7 @@ test('销售工作台不再直接承载完整重点客户页', () => {
 
   assert(source.includes('openPriorityCustomersPage'))
   assert(source.includes("path: '/tenant/crm/priority-customers'"))
-  assert(source.includes('重点客户摘要'))
+  assert(source.includes('客户提醒'))
   assert(!source.includes('<strong>重点客户视图</strong>'))
   assert(!source.includes('<strong>自动化执行记录</strong>'))
 })

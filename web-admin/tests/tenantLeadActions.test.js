@@ -285,5 +285,5 @@ test('转客户后的连续动作可跳转客户联系人和商机创建', () =>
   assert(leadSource.includes('createOpportunity'))
   assert(customerSource.includes('openRouteCustomerDetail'))
   assert(workbenchSource.includes('openOpportunityDialogFromRoute'))
-  assert(workbenchSource.includes('this.$route.query.customerId'))
+  assert(workbenchSource.includes('query: this.$route.query'))
 })

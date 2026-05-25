@@ -20,10 +20,15 @@ body,
 
 .sidebar {
   width: 220px;
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  height: 100vh;
   background: #0f172a;
   color: #ffffff;
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
 }
 
 .brand {

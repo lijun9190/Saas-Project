@@ -60,74 +60,10 @@
       />
 
       <div class="workbench-grid">
-        <el-card shadow="never" class="workbench-card">
-          <div slot="header" class="card-head">
-            <strong>重点客户摘要</strong>
-            <span>按客户优先级识别应优先推进的客户。</span>
-          </div>
-          <div class="priority-summary">
-            <div>
-              <span>重点客户</span>
-              <strong>{{ (summary.priorityCustomerSummary || {}).vipCount || 0 }}</strong>
-            </div>
-            <div>
-              <span>高优先级</span>
-              <strong>{{ (summary.priorityCustomerSummary || {}).highCount || 0 }}</strong>
-            </div>
-            <div>
-              <span>待优先推进</span>
-              <strong>{{ (summary.priorityCustomerSummary || {}).priorityCount || 0 }}</strong>
-            </div>
-          </div>
-          <el-table :data="(summary.priorityCustomerSummary || {}).vipCustomers || []" size="small" empty-text="暂无重点客户">
-            <el-table-column prop="name" label="客户" min-width="130" />
-            <el-table-column prop="owner" label="负责人" width="110" />
-            <el-table-column prop="activityStatusName" label="活跃度" width="110" />
-            <el-table-column label="操作" width="90">
-              <template slot-scope="{ row }">
-                <el-button type="text" size="mini" @click="openPriorityCustomersPage(row)">查看</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-        </el-card>
-
-        <el-card shadow="never" class="workbench-card">
-          <div slot="header" class="card-head">
-            <strong>CRM 风险摘要</strong>
-            <span>汇总沉默客户、资料缺口和逾期预计成交。</span>
-          </div>
-          <div class="risk-grid">
-            <div>
-              <span>风险等级</span>
-              <strong>{{ riskLevelText((summary.crmRiskSummary || {}).riskLevel) }}</strong>
-            </div>
-            <div>
-              <span>无联系人客户</span>
-              <strong>{{ (summary.crmRiskSummary || {}).noContactCustomerCount || 0 }}</strong>
-            </div>
-            <div>
-              <span>逾期预计商机</span>
-              <strong>{{ (summary.crmRiskSummary || {}).overdueExpectedOpportunityCount || 0 }}</strong>
-            </div>
-            <div>
-              <span>高评分客户</span>
-              <strong>{{ (summary.crmRiskSummary || {}).highScoreCustomerCount || 0 }}</strong>
-            </div>
-            <div>
-              <span>平均评分</span>
-              <strong>{{ (summary.crmRiskSummary || {}).averageCustomerScore || 0 }}</strong>
-            </div>
-            <div>
-              <span>逾期预计金额</span>
-              <strong>{{ formatMoney((summary.crmRiskSummary || {}).overdueExpectedAmountCent) }}</strong>
-            </div>
-          </div>
-        </el-card>
-
         <el-card shadow="never" class="workbench-card action-card">
           <div slot="header" class="card-head">
             <strong>今日跟进</strong>
-            <span>包含今天应处理和已逾期的独立跟进任务。</span>
+            <span>只展示当前筛选下最需要处理的前 5 条任务，完整客户和商机信息进入独立页面处理。</span>
             <el-radio-group v-model="followTaskScope" size="mini" @change="loadFollowTasks">
               <el-radio-button
                 v-for="scope in followTaskScopes"
@@ -152,132 +88,61 @@
               />
             </el-select>
           </div>
-          <el-table :data="followTasks" size="small" :empty-text="followTaskEmptyText">
-            <el-table-column prop="title" label="任务" min-width="160" />
-            <el-table-column prop="ownerName" label="负责人" width="110" />
-            <el-table-column prop="priorityScore" label="优先级" width="150">
-              <template slot-scope="scope">
-                <el-tag :type="followTaskPriorityTagType(scope.row)" size="mini">
-                  {{ followTaskPriorityText(scope.row) }}
-                </el-tag>
-                <span class="priority-reason">{{ followTaskPriorityReasons(scope.row) }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="来源" width="110">
-              <template slot-scope="scope">
-                <el-tag :type="followTaskSourceTagType(scope.row)" size="mini">
-                  {{ followTaskSourceText(scope.row) }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column prop="dueAt" label="截止时间" min-width="160" />
-            <el-table-column label="状态" width="90">
-              <template slot-scope="scope">
-                <el-tag :type="followTaskTagType(scope.row)" size="mini">
-                  {{ followTaskStatusText(scope.row) }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="风险" width="90">
-              <template slot-scope="scope">
-                <el-tag :type="followTaskRiskTagType(scope.row)" size="mini">
-                  {{ followTaskRiskText(scope.row) }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" width="220">
-              <template slot-scope="scope">
+          <div v-if="visibleFollowTasks.length" class="compact-follow-list">
+            <div
+              v-for="task in visibleFollowTasks"
+              :key="task.id"
+              class="compact-follow-item"
+              :class="{ overdue: task.overdue && task.status === 'pending' }"
+            >
+              <div class="follow-main">
+                <strong>{{ task.title }}</strong>
+                <span>{{ task.ownerName || '-' }} · {{ task.dueAt || '-' }}</span>
+                <em>{{ followTaskPriorityReasons(task) }}</em>
+              </div>
+              <div class="follow-tags">
+                <el-tag :type="followTaskPriorityTagType(task)" size="mini">{{ followTaskPriorityText(task) }}</el-tag>
+                <el-tag :type="followTaskSourceTagType(task)" size="mini">{{ followTaskSourceText(task) }}</el-tag>
+                <el-tag :type="followTaskTagType(task)" size="mini">{{ followTaskStatusText(task) }}</el-tag>
+              </div>
+              <div class="follow-actions">
                 <el-button
-                  v-if="scope.row.status === 'pending'"
+                  v-if="task.status === 'pending'"
                   type="text"
                   size="mini"
-                  @click="completeFollowTask(scope.row)"
+                  @click="completeFollowTask(task)"
                 >完成</el-button>
                 <el-button
-                  v-if="scope.row.status === 'pending'"
+                  v-if="task.status === 'pending'"
                   type="text"
                   size="mini"
-                  @click="openPostponeDialog(scope.row)"
+                  @click="openPostponeDialog(task)"
                 >延期</el-button>
                 <el-button
-                  v-if="scope.row.status === 'pending'"
+                  v-if="task.status === 'pending'"
                   type="text"
                   size="mini"
-                  @click="closeFollowTask(scope.row)"
+                  @click="closeFollowTask(task)"
                 >关闭</el-button>
                 <el-button
-                  v-if="scope.row.status === 'completed' || scope.row.status === 'closed'"
+                  v-if="task.status === 'completed' || task.status === 'closed'"
                   type="text"
                   size="mini"
-                  @click="reopenFollowTask(scope.row)"
+                  @click="reopenFollowTask(task)"
                 >重开</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-        </el-card>
-      </div>
-
-      <div class="workbench-grid">
-        <el-card v-if="summary.professionalAnalytics" shadow="never" class="workbench-card stale-customer-card">
-          <div slot="header" class="card-head">
-            <strong>长期未跟进客户</strong>
-            <span>超过 {{ summary.staleCustomerThresholdDays || 30 }} 天未完成客户跟进的客户会进入提醒列表。</span>
-            <div v-if="canUseTenantButton('crm.customer.manage')" class="setting-inline">
-              <el-input-number
-                v-model="crmSettingsForm.staleCustomerDays"
-                size="mini"
-                :min="7"
-                :max="180"
-                controls-position="right"
-              />
-              <el-input-number
-                v-model="crmSettingsForm.monthlySalesGoalYuan"
-                size="mini"
-                :min="0"
-                :step="1000"
-                controls-position="right"
-              />
-              <el-input-number
-                v-model="crmSettingsForm.dueSoonTaskHours"
-                size="mini"
-                :min="1"
-                :max="168"
-                controls-position="right"
-              />
-              <el-input-number
-                v-model="crmSettingsForm.opportunityCloseReminderDays"
-                size="mini"
-                :min="1"
-                :max="60"
-                controls-position="right"
-              />
-              <el-input-number
-                v-model="crmSettingsForm.customerPriorityScoreWeight"
-                size="mini"
-                :min="0"
-                :max="100"
-                controls-position="right"
-              />
-              <el-input-number
-                v-model="crmSettingsForm.customerUnfollowedScoreWeight"
-                size="mini"
-                :min="0"
-                :max="100"
-                controls-position="right"
-              />
-              <el-input-number
-                v-model="crmSettingsForm.customerOpportunityScoreWeight"
-                size="mini"
-                :min="0"
-                :max="100"
-                controls-position="right"
-              />
-              <el-button
-                size="mini"
-                :loading="crmSettingsSaving"
-                @click="saveCrmSettings"
-              >保存规则</el-button>
+              </div>
             </div>
+          </div>
+          <el-empty v-else :description="followTaskEmptyText" :image-size="80" />
+          <div v-if="followTasks.length > visibleFollowTasks.length" class="compact-more">
+            当前筛选还有 {{ followTasks.length - visibleFollowTasks.length }} 条任务未展示，请切换筛选或进入对应客户、商机页处理。
+          </div>
+        </el-card>
+
+        <el-card v-if="summary.professionalAnalytics" shadow="never" class="workbench-card customer-action-card">
+          <div slot="header" class="card-head">
+            <strong>客户提醒</strong>
+            <span>长期未跟进客户和重点客户只保留摘要，完整列表进入客户页。</span>
             <el-button
               size="mini"
               type="primary"
@@ -288,24 +153,39 @@
               生成跟进任务
             </el-button>
           </div>
-          <div class="stale-summary">
-            <span>待重新推进</span>
-            <strong>{{ summary.staleCustomerCount || 0 }}</strong>
+          <div class="priority-summary">
+            <div>
+              <span>长期未跟进客户</span>
+              <strong>{{ summary.staleCustomerCount || 0 }}</strong>
+            </div>
+            <div>
+              <span>重点客户</span>
+              <strong>{{ (summary.priorityCustomerSummary || {}).vipCount || 0 }}</strong>
+            </div>
+            <div>
+              <span>待优先推进</span>
+              <strong>{{ (summary.priorityCustomerSummary || {}).priorityCount || 0 }}</strong>
+            </div>
           </div>
-          <el-table :data="summary.staleCustomers || []" size="small" empty-text="暂无长期未跟进客户">
-            <el-table-column prop="name" label="客户" min-width="130" />
-            <el-table-column prop="owner" label="负责人" width="110" />
-            <el-table-column label="未跟进" width="100">
-              <template slot-scope="{ row }">{{ row.unfollowedDays }} 天</template>
-            </el-table-column>
-            <el-table-column prop="activityStatusName" label="状态" width="110" />
-            <el-table-column label="操作" width="90">
-              <template slot-scope="{ row }">
-                <el-button type="text" size="mini" @click="openStaleCustomer(row)">查看</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
+          <div class="mini-list">
+            <button
+              v-for="row in visibleStaleCustomers"
+              :key="row.id"
+              type="button"
+              class="mini-list-item"
+              @click="openStaleCustomer(row)"
+            >
+              <span>{{ row.name }}</span>
+              <em>{{ row.owner || '-' }} · {{ row.unfollowedDays }} 天未跟进 · {{ row.activityStatusName || '长期未跟进' }}</em>
+            </button>
+            <span v-if="!visibleStaleCustomers.length" class="mini-empty">暂无长期未跟进客户</span>
+          </div>
+          <div class="card-actions">
+            <el-button size="mini" @click="openCustomersPage">进入客户管理</el-button>
+            <el-button size="mini" @click="openPriorityCustomersPage">进入重点客户</el-button>
+          </div>
         </el-card>
+
         <el-card shadow="never" class="workbench-card opportunity-action-card">
           <div slot="header" class="card-head">
             <strong>商机推进</strong>
@@ -321,6 +201,34 @@
               <strong>{{ formatMoney(summary.openAmountCent) }}</strong>
             </div>
             <el-button type="primary" icon="el-icon-s-order" @click="openOpportunitiesPage">进入商机管理</el-button>
+          </div>
+        </el-card>
+
+        <el-card shadow="never" class="workbench-card risk-action-card">
+          <div slot="header" class="card-head">
+            <strong>CRM 风险摘要</strong>
+            <span>只保留需决策的风险指标，明细进入报表中心。</span>
+          </div>
+          <div class="risk-grid">
+            <div>
+              <span>风险等级</span>
+              <strong>{{ riskLevelText((summary.crmRiskSummary || {}).riskLevel) }}</strong>
+            </div>
+            <div>
+              <span>无联系人客户</span>
+              <strong>{{ (summary.crmRiskSummary || {}).noContactCustomerCount || 0 }}</strong>
+            </div>
+            <div>
+              <span>逾期预计商机</span>
+              <strong>{{ (summary.crmRiskSummary || {}).overdueExpectedOpportunityCount || 0 }}</strong>
+            </div>
+            <div>
+              <span>逾期预计金额</span>
+              <strong>{{ formatMoney((summary.crmRiskSummary || {}).overdueExpectedAmountCent) }}</strong>
+            </div>
+          </div>
+          <div class="card-actions">
+            <el-button size="mini" icon="el-icon-data-analysis" @click="openReportsPage">进入报表中心</el-button>
           </div>
         </el-card>
       </div>
@@ -486,6 +394,12 @@ export default {
     followTaskEmptyText() {
       const current = this.followTaskScopes.find(scope => scope.value === this.followTaskScope)
       return current ? `暂无${current.label}任务` : '暂无跟进任务'
+    },
+    visibleFollowTasks() {
+      return (this.followTasks || []).slice(0, 5)
+    },
+    visibleStaleCustomers() {
+      return (this.summary.staleCustomers || []).slice(0, 3)
     }
   },
   async created() {
@@ -706,6 +620,12 @@ export default {
         query: {
           customerId: row.id
         }
+      })
+    },
+    // 工作台只保留客户提醒摘要，完整筛选、联系人和跟进记录交给客户管理页承接。
+    openCustomersPage() {
+      this.$router.push({
+        path: '/tenant/crm/customers'
       })
     },
     // 基于服务端长期未跟进客户提醒生成待办，前端不传客户编号，避免绕过租户和负责人范围。
@@ -968,7 +888,7 @@ export default {
 
 .workbench-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 18px;
 }
 
@@ -1086,7 +1006,7 @@ export default {
 .risk-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 14px;
+  gap: 10px;
 }
 
 .priority-summary {
@@ -1156,6 +1076,110 @@ export default {
   line-height: 1.3;
 }
 
+.compact-follow-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.compact-follow-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 14px;
+  align-items: center;
+  padding: 12px 14px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.compact-follow-item.overdue {
+  background: #fff7ed;
+  border-color: #fed7aa;
+}
+
+.follow-main {
+  min-width: 0;
+}
+
+.follow-main strong,
+.follow-main span,
+.follow-main em {
+  display: block;
+}
+
+.follow-main strong {
+  overflow: hidden;
+  color: #111827;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.follow-main span,
+.follow-main em {
+  margin-top: 4px;
+  color: #64748b;
+  font-size: 12px;
+  font-style: normal;
+}
+
+.follow-tags,
+.follow-actions,
+.card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.follow-actions {
+  justify-content: flex-end;
+}
+
+.compact-more {
+  margin-top: 10px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.mini-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.mini-list-item {
+  width: 100%;
+  padding: 10px 12px;
+  text-align: left;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.mini-list-item span,
+.mini-list-item em {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mini-list-item span {
+  color: #111827;
+  font-weight: 600;
+}
+
+.mini-list-item em,
+.mini-empty {
+  margin-top: 4px;
+  color: #64748b;
+  font-size: 12px;
+  font-style: normal;
+}
+
 .boss-metrics,
 .conversion-strip {
   display: grid;
@@ -1191,7 +1215,7 @@ export default {
 }
 
 .risk-grid div {
-  padding: 14px;
+  padding: 12px;
   background: #f8fafc;
   border: 1px solid #e5e7eb;
   border-radius: 6px;
@@ -1199,8 +1223,8 @@ export default {
 
 .risk-grid strong {
   display: block;
-  margin-top: 8px;
-  font-size: 24px;
+  margin-top: 6px;
+  font-size: 20px;
 }
 
 .stale-summary {
@@ -1246,6 +1270,10 @@ export default {
 
 @media (max-width: 960px) {
   .workbench-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .compact-follow-item {
     grid-template-columns: 1fr;
   }
 

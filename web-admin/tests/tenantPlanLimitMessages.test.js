@@ -50,6 +50,8 @@ test('CRM 页面接入套餐限制提示工具处理新增导入导出和老板�
   const leadsSource = readProjectFile('src/views/TenantLeads.vue')
   const customersSource = readProjectFile('src/views/TenantCustomers.vue')
   const workbenchSource = readProjectFile('src/views/SalesWorkbench.vue')
+  const opportunitiesSource = readProjectFile('src/views/TenantOpportunities.vue')
+  const teamReportsSource = readProjectFile('src/views/TenantTeamReports.vue')
 
   assert(leadsSource.includes("from '../utils/planLimitMessages'"))
   assert(leadsSource.includes("this.showPlanLimitError(error, '线索新增失败')"))
@@ -64,8 +66,9 @@ test('CRM 页面接入套餐限制提示工具处理新增导入导出和老板�
   assert(customersSource.includes("this.showPlanLimitError(error, this.editingContactId ? '联系人更新失败' : '联系人新增失败')"))
 
   assert(workbenchSource.includes("from '../utils/planLimitMessages'"))
-  assert(workbenchSource.includes("this.showPlanLimitError(error, '老板看板加载失败')"))
   assert(workbenchSource.includes("this.showPlanLimitError(error, '销售工作台加载失败')"))
   assert(workbenchSource.includes("this.showPlanLimitError(error, '跟进任务创建失败')"))
-  assert(workbenchSource.includes("this.showPlanLimitError(error, '商机创建失败')"))
+  assert(opportunitiesSource.includes("this.showPlanLimitError(error, '商机创建失败')"))
+  assert(teamReportsSource.includes('professionalLimited = true'))
+  assert(teamReportsSource.includes('fetchTenantBossDashboardSummary'))
 })
