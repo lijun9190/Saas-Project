@@ -146,6 +146,30 @@ public class PlatformMetricsQueryService {
     }
 
     /**
+     * 查询平台 CRM 留存摘要，按最近 7 天和前 7 天活跃信号聚合连续活跃和回流风险租户。
+     */
+    public Map<String, Object> platformRetentionSummary(List<Map<String, Object>> fallbackTenants) {
+        List<Tenant> tenants = loadTenants();
+        List<Map<String, Object>> tenantRows = useFallbackRows(tenants, fallbackTenants)
+                ? fallbackTenants : tenantMetricRows(tenants);
+        List<Lead> leads = loadLeads();
+        List<Customer> customers = loadCustomers();
+        RetentionWindow window = retentionWindow();
+        List<Map<String, Object>> retentionBuckets = tenantRetentionBuckets(tenantRows, leads, customers, window);
+        return row(
+                "recentWindowStart", window.recentStart.toString(),
+                "recentWindowEnd", window.recentEnd.toString(),
+                "previousWindowStart", window.previousStart.toString(),
+                "previousWindowEnd", window.previousEnd.toString(),
+                "recent7ActiveTenantCount", countRetentionRecentActive(retentionBuckets),
+                "previous7ActiveTenantCount", countRetentionPreviousActive(retentionBuckets),
+                "retainedTenantCount", countRetentionStatus(retentionBuckets, "retained"),
+                "reactivationRiskTenantCount", countRetentionStatus(retentionBuckets, "reactivation_risk"),
+                "tenantRetentionBuckets", retentionBuckets
+        );
+    }
+
+    /**
      * Mapper 在测试或演示模式下可能返回空集合；若调用方提供了兜底数据，则沿用原平台概览演示语义。
      */
     private boolean useFallbackRows(List<?> persistedRows, List<Map<String, Object>> fallbackRows) {
@@ -647,6 +671,126 @@ public class PlatformMetricsQueryService {
     }
 
     /**
+     * 按最近 7 天和前 7 天窗口给租户做留存分桶，输出编号、枚举状态和聚合计数。
+     */
+    private List<Map<String, Object>> tenantRetentionBuckets(List<Map<String, Object>> tenants,
+                                                             List<Lead> leads,
+                                                             List<Customer> customers,
+                                                             RetentionWindow window) {
+        Map<Long, RetentionSignal> signals = retentionSignalsByTenant(leads, customers, window);
+        List<Map<String, Object>> buckets = new ArrayList<>();
+        for (Map<String, Object> tenant : tenants) {
+            Long tenantId = safeNullableLong(tenant.get("tenantId"));
+            String tenantStatus = safeText(tenant.get("status"), "unknown");
+            RetentionSignal signal = tenantId == null ? null : signals.get(tenantId);
+            boolean recentActive = signal != null && signal.recentCount > 0;
+            boolean previousActive = signal != null && signal.previousCount > 0;
+            String retentionStatus;
+            String reasonCode;
+            if (!"active".equals(tenantStatus)) {
+                retentionStatus = "inactive";
+                reasonCode = "tenant_inactive";
+            } else if (recentActive && previousActive) {
+                retentionStatus = "retained";
+                reasonCode = "active_in_both_windows";
+            } else if (!recentActive && previousActive) {
+                retentionStatus = "reactivation_risk";
+                reasonCode = "previous_active_only";
+            } else if (recentActive) {
+                retentionStatus = "new_active";
+                reasonCode = "recent_active_only";
+            } else {
+                retentionStatus = "dormant";
+                reasonCode = "no_activity_in_both_windows";
+            }
+            buckets.add(row(
+                    "tenantId", tenantId,
+                    "retentionStatus", retentionStatus,
+                    "reasonCode", reasonCode,
+                    "recent7ActivityCount", signal == null ? 0L : signal.recentCount,
+                    "previous7ActivityCount", signal == null ? 0L : signal.previousCount
+            ));
+        }
+        return buckets;
+    }
+
+    /**
+     * 汇总租户在最近 7 天和前 7 天的 CRM 创建信号，避免留存摘要读取客户或线索明细。
+     */
+    private Map<Long, RetentionSignal> retentionSignalsByTenant(List<Lead> leads,
+                                                                List<Customer> customers,
+                                                                RetentionWindow window) {
+        Map<Long, RetentionSignal> signals = new LinkedHashMap<>();
+        for (Lead lead : safeLeads(leads)) {
+            addRetentionSignal(signals, lead.getTenantId(), createdDate(lead.getCreatedAt()), window);
+        }
+        for (Customer customer : safeCustomers(customers)) {
+            addRetentionSignal(signals, customer.getTenantId(), createdDate(customer.getCreatedAt()), window);
+        }
+        return signals;
+    }
+
+    /**
+     * 将单条 CRM 创建日期归入留存窗口，只保留租户聚合数量，不保存业务对象明细。
+     */
+    private void addRetentionSignal(Map<Long, RetentionSignal> signals,
+                                    Long tenantId,
+                                    LocalDate createdDate,
+                                    RetentionWindow window) {
+        if (tenantId == null || createdDate == null) {
+            return;
+        }
+        RetentionSignal signal = signals.computeIfAbsent(tenantId, key -> new RetentionSignal());
+        if (!createdDate.isBefore(window.recentStart) && !createdDate.isAfter(window.recentEnd)) {
+            signal.recentCount += 1;
+        } else if (!createdDate.isBefore(window.previousStart) && !createdDate.isAfter(window.previousEnd)) {
+            signal.previousCount += 1;
+        }
+    }
+
+    /**
+     * 计算留存窗口，最近 7 天包含今天，前 7 天为再往前的连续自然日。
+     */
+    private RetentionWindow retentionWindow() {
+        LocalDate today = LocalDate.now();
+        RetentionWindow window = new RetentionWindow();
+        window.recentEnd = today;
+        window.recentStart = today.minusDays(6);
+        window.previousEnd = today.minusDays(7);
+        window.previousStart = today.minusDays(13);
+        return window;
+    }
+
+    /**
+     * 统计最近 7 天活跃租户数，只计算仍处于 active 状态的租户。
+     */
+    private long countRetentionRecentActive(List<Map<String, Object>> buckets) {
+        return buckets.stream()
+                .filter(bucket -> "retained".equals(bucket.get("retentionStatus"))
+                        || "new_active".equals(bucket.get("retentionStatus")))
+                .count();
+    }
+
+    /**
+     * 统计前 7 天活跃租户数，只计算仍处于 active 状态的租户。
+     */
+    private long countRetentionPreviousActive(List<Map<String, Object>> buckets) {
+        return buckets.stream()
+                .filter(bucket -> "retained".equals(bucket.get("retentionStatus"))
+                        || "reactivation_risk".equals(bucket.get("retentionStatus")))
+                .count();
+    }
+
+    /**
+     * 统计留存分桶中的枚举状态数量。
+     */
+    private long countRetentionStatus(List<Map<String, Object>> buckets, String retentionStatus) {
+        return buckets.stream()
+                .filter(bucket -> retentionStatus.equals(bucket.get("retentionStatus")))
+                .count();
+    }
+
+    /**
      * 统计最近 7 天续费转化指标，只纳入 paid 且 orderType=renewal 的真实收入订单，时间按 paidAt 优先、createdAt 兜底。
      */
     private Map<String, Object> recent7RenewalMetrics(List<Map<String, Object>> orders) {
@@ -873,5 +1017,23 @@ public class PlatformMetricsQueryService {
     private static class CrmUsageBucket {
         private long leadCount;
         private long customerCount;
+    }
+
+    /**
+     * 留存摘要的窗口定义，避免在多处重复计算日期边界。
+     */
+    private static class RetentionWindow {
+        private LocalDate recentStart;
+        private LocalDate recentEnd;
+        private LocalDate previousStart;
+        private LocalDate previousEnd;
+    }
+
+    /**
+     * 租户留存信号桶，只保存两个窗口内的 CRM 聚合活跃次数。
+     */
+    private static class RetentionSignal {
+        private long recentCount;
+        private long previousCount;
     }
 }

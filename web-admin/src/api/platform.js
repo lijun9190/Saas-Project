@@ -15,6 +15,11 @@ export function fetchPlatformUsageTrendSummary() {
   return request.get('/api/platform/usage-trend/summary')
 }
 
+// 查询平台留存摘要，后端只返回日期区间、聚合数量、租户编号和枚举原因。
+export function fetchPlatformRetentionSummary() {
+  return request.get('/api/platform/retention/summary')
+}
+
 // 查询平台租户列表。
 export function fetchPlatformTenants() {
   return request.get('/api/platform/tenants')

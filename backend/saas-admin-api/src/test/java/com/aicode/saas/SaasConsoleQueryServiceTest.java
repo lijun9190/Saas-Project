@@ -5832,6 +5832,123 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台留存摘要来自真实 CRM 活跃信号，只输出区间、数量和脱敏租户编号。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildPlatformRetentionSummaryFromRealCrmMetrics() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<CustomerMapper> customerMapperProvider = mock(ObjectProvider.class);
+        LocalDate today = LocalDate.now();
+        Tenant retainedTenant = new Tenant(88L, "连续企业 password=secret");
+        Tenant riskTenant = new Tenant(89L, "回流风险企业 token=abc");
+        Tenant newActiveTenant = new Tenant(90L, "新活跃企业 jdbc:mysql://127.0.0.1/app");
+        Tenant inactiveTenant = new Tenant(91L, "停用企业");
+        inactiveTenant.changeStatus("inactive", "停用原因 select * from tenant");
+        Lead recentLead = new Lead(701L, 88L, "近期线索", "官网", 10L);
+        Customer previousCustomer = new Customer(801L, 88L, "前期客户", 10L, null, "联系人A");
+        Lead previousOnlyLead = new Lead(702L, 89L, "前期线索", "广告", 11L);
+        Customer recentOnlyCustomer = new Customer(802L, 90L, "近期客户", 12L, null, "联系人B");
+        Lead inactivePreviousLead = new Lead(703L, 91L, "停用线索", "展会", 13L);
+        Lead outsideLead = new Lead(704L, 89L, "过期线索", "展会", 11L);
+        ReflectionTestUtils.setField(recentLead, "createdAt", today.minusDays(1).atTime(9, 0));
+        ReflectionTestUtils.setField(previousCustomer, "createdAt", today.minusDays(9).atTime(10, 0));
+        ReflectionTestUtils.setField(previousOnlyLead, "createdAt", today.minusDays(8).atTime(11, 0));
+        ReflectionTestUtils.setField(recentOnlyCustomer, "createdAt", today.atTime(12, 0));
+        ReflectionTestUtils.setField(inactivePreviousLead, "createdAt", today.minusDays(8).atTime(13, 0));
+        ReflectionTestUtils.setField(outsideLead, "createdAt", today.minusDays(20).atTime(14, 0));
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(leadMapperProvider.getIfAvailable()).thenReturn(leadMapper);
+        when(customerMapperProvider.getIfAvailable()).thenReturn(customerMapper);
+        when(tenantMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                retainedTenant, riskTenant, newActiveTenant, inactiveTenant));
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                recentLead, previousOnlyLead, inactivePreviousLead, outsideLead));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                previousCustomer, recentOnlyCustomer));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), customerMapperProvider, leadMapperProvider,
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        Map<String, Object> summary = service.platformRetentionSummary();
+
+        assertEquals(today.minusDays(6).toString(), summary.get("recentWindowStart"));
+        assertEquals(today.toString(), summary.get("recentWindowEnd"));
+        assertEquals(today.minusDays(13).toString(), summary.get("previousWindowStart"));
+        assertEquals(today.minusDays(7).toString(), summary.get("previousWindowEnd"));
+        assertEquals(2L, summary.get("recent7ActiveTenantCount"));
+        assertEquals(2L, summary.get("previous7ActiveTenantCount"));
+        assertEquals(1L, summary.get("retainedTenantCount"));
+        assertEquals(1L, summary.get("reactivationRiskTenantCount"));
+        List<Map<String, Object>> buckets = (List<Map<String, Object>>) summary.get("tenantRetentionBuckets");
+        assertEquals(4, buckets.size());
+        assertEquals(88L, buckets.get(0).get("tenantId"));
+        assertEquals("retained", buckets.get(0).get("retentionStatus"));
+        assertEquals("active_in_both_windows", buckets.get(0).get("reasonCode"));
+        assertEquals(89L, buckets.get(1).get("tenantId"));
+        assertEquals("reactivation_risk", buckets.get(1).get("retentionStatus"));
+        assertEquals("previous_active_only", buckets.get(1).get("reasonCode"));
+        assertEquals(90L, buckets.get(2).get("tenantId"));
+        assertEquals("new_active", buckets.get(2).get("retentionStatus"));
+        assertEquals("recent_active_only", buckets.get(2).get("reasonCode"));
+        assertEquals(91L, buckets.get(3).get("tenantId"));
+        assertEquals("inactive", buckets.get(3).get("retentionStatus"));
+        assertEquals("tenant_inactive", buckets.get(3).get("reasonCode"));
+        String serialized = summary.toString().toLowerCase();
+        assertFalse(serialized.contains("近期线索"));
+        assertFalse(serialized.contains("前期客户"));
+        assertFalse(serialized.contains("联系人"));
+        assertFalse(serialized.contains("jdbc:mysql"));
+        assertFalse(serialized.contains("password"));
+        assertFalse(serialized.contains("token"));
+        assertFalse(serialized.contains("select "));
+    }
+
+    /**
+     * 验证平台查看留存摘要会写入脱敏审计，只记录区间和聚合数量。
+     */
+    @Test
+    void shouldWriteAuditWhenViewingPlatformRetentionSummary() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> summary = service.platformRetentionSummary(2L);
+
+        assertNotNull(summary.get("recentWindowStart"));
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(null, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("platform.retention_summary_viewed", auditLog.getAction());
+        String detail = auditLog.getDetail();
+        assertTrue(detail.contains("平台查看留存摘要"));
+        assertTrue(detail.contains("recentWindow="));
+        assertTrue(detail.contains("previousWindow="));
+        assertTrue(detail.contains("recent7ActiveTenantCount="));
+        assertTrue(detail.contains("previous7ActiveTenantCount="));
+        assertTrue(detail.contains("retainedTenantCount="));
+        assertTrue(detail.contains("reactivationRiskTenantCount="));
+        assertFalse(detail.contains("星河科技"));
+        assertFalse(detail.contains("真实客户"));
+        String lowerDetail = detail.toLowerCase();
+        assertFalse(lowerDetail.contains("jdbc:mysql"));
+        assertFalse(lowerDetail.contains("password"));
+        assertFalse(lowerDetail.contains("token"));
+        assertFalse(lowerDetail.contains("select "));
+    }
+
+    /**
      * 验证平台查看概览统计会写入平台审计，审计仅记录聚合数量摘要，不携带租户、订单或客户明细。
      */
     @Test

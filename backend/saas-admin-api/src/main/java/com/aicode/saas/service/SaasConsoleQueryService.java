@@ -7189,6 +7189,45 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 查询平台留存摘要，聚合最近 7 天和前 7 天 CRM 活跃租户，帮助运营识别连续使用和回流风险。
+     */
+    public Map<String, Object> platformRetentionSummary() {
+        PlatformMetricsQueryService metricsQueryService = platformMetricsQueryService;
+        if (metricsQueryService == null) {
+            // 单元测试直接 new 控制台服务时没有 Spring 注入，这里按同一组 Mapper 构造统计服务保持测试路径一致。
+            metricsQueryService = new PlatformMetricsQueryService(tenantMapperProvider, customerMapperProvider,
+                    leadMapperProvider, orderMapperProvider, auditLogMapperProvider);
+        }
+        List<Map<String, Object>> fallbackTenants = new ArrayList<>(demoTenants);
+        return metricsQueryService.platformRetentionSummary(fallbackTenants);
+    }
+
+    /**
+     * 查询平台留存摘要并记录查看审计，审计只保存区间、聚合数量和分桶数量。
+     */
+    public Map<String, Object> platformRetentionSummary(Long actorUserId) {
+        Map<String, Object> summary = platformRetentionSummary();
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.retention_summary_viewed",
+                    "平台查看留存摘要，" + platformRetentionSummaryAuditDetail(summary));
+        }
+        return summary;
+    }
+
+    /**
+     * 生成留存摘要审计详情，仅记录日期区间和聚合数量，不记录线索、客户或联系人明细。
+     */
+    private String platformRetentionSummaryAuditDetail(Map<String, Object> summary) {
+        return "recentWindow=" + summary.get("recentWindowStart") + "~" + summary.get("recentWindowEnd")
+                + "，previousWindow=" + summary.get("previousWindowStart") + "~" + summary.get("previousWindowEnd")
+                + "，recent7ActiveTenantCount=" + summary.get("recent7ActiveTenantCount")
+                + "，previous7ActiveTenantCount=" + summary.get("previous7ActiveTenantCount")
+                + "，retainedTenantCount=" + summary.get("retainedTenantCount")
+                + "，reactivationRiskTenantCount=" + summary.get("reactivationRiskTenantCount")
+                + "，bucketCount=" + listSize(summary.get("tenantRetentionBuckets"));
+    }
+
+    /**
      * 查询平台运营概览并记录查看审计，审计只保存聚合数量摘要，避免将租户、订单或客户明细二次写入日志。
      */
     public Map<String, Object> platformOverview(Long actorUserId) {

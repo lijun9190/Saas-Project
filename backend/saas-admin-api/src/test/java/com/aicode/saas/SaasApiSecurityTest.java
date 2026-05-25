@@ -1272,6 +1272,39 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台账号可以查看留存摘要，普通租户用户仍被平台后台边界拦截。
+     */
+    @Test
+    void shouldAllowPlatformUserToViewRetentionSummaryOnly() throws Exception {
+        String tenantToken = login("tenant-admin@example.com");
+        String platformToken = login("platform-admin@example.com");
+        when(tenantMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(new Tenant(88L, "真实企业A")));
+        Lead recentLead = new Lead(701L, 88L, "真实线索A", "官网", 10L);
+        Customer previousCustomer = new Customer(801L, 88L, "真实客户A", 10L, null, "联系人A");
+        ReflectionTestUtils.setField(recentLead, "createdAt", LocalDate.now().minusDays(1).atTime(9, 0));
+        ReflectionTestUtils.setField(previousCustomer, "createdAt", LocalDate.now().minusDays(8).atTime(10, 0));
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(recentLead));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(previousCustomer));
+
+        mockMvc.perform(get("/api/platform/retention/summary")
+                        .header("Authorization", "Bearer " + tenantToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/platform/retention/summary")
+                        .header("Authorization", "Bearer " + platformToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.recent7ActiveTenantCount").value(1))
+                .andExpect(jsonPath("$.data.previous7ActiveTenantCount").value(1))
+                .andExpect(jsonPath("$.data.retainedTenantCount").value(1))
+                .andExpect(jsonPath("$.data.tenantRetentionBuckets[0].tenantId").value(88))
+                .andExpect(jsonPath("$.data.tenantRetentionBuckets[0].retentionStatus").value("retained"))
+                .andExpect(jsonPath("$.data.tenantRetentionBuckets[0].name").doesNotExist())
+                .andExpect(jsonPath("$.data.tenantRetentionBuckets[0].customerName").doesNotExist())
+                .andExpect(jsonPath("$.data.tenantRetentionBuckets[0].contactName").doesNotExist());
+    }
+
+    /**
      * 验证平台账号可以确认生产健康告警，普通租户用户仍被平台后台边界拦截。
      */
     @Test

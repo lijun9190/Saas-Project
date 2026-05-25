@@ -61,6 +61,14 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 查询平台留存摘要，返回最近 7 天和前 7 天 CRM 活跃租户聚合分桶。
+     */
+    @GetMapping("/retention/summary")
+    public ApiResponse<Map<String, Object>> retentionSummary(Authentication authentication) {
+        return ApiResponse.success(queryService.platformRetentionSummary(CurrentUser.userId(authentication)));
+    }
+
+    /**
      * 查询平台生产健康检查快照，只读返回应用、数据库和订阅到期任务状态。
      */
     @GetMapping("/health")
