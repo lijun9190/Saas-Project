@@ -48,6 +48,22 @@ public class ProductionHealthAlertService {
     }
 
     /**
+     * 处理平台告警操作，确认保留活跃告警用于持续观察，关闭则从活跃列表移除。
+     */
+    public Map<String, Object> handleAlert(Long alertId, String operation) {
+        ProductionHealthAlertRecord record = findActiveAlert(alertId);
+        if (record == null) {
+            throw new IllegalArgumentException("生产健康告警不存在或已恢复");
+        }
+        Map<String, Object> row = alertRow(record);
+        row.put("operation", operation);
+        if ("close".equals(operation)) {
+            activeAlerts.remove(record.getSource());
+        }
+        return row;
+    }
+
+    /**
      * 只对需要平台介入的异常状态留痕，避免健康正常或未初始化状态反复生成无意义告警。
      */
     private void recordOrResolve(String source, String status, String errorSummary) {
@@ -91,16 +107,38 @@ public class ProductionHealthAlertService {
         records.sort(Comparator.comparing(ProductionHealthAlertRecord::getSource));
         List<Map<String, Object>> rows = new ArrayList<>();
         for (ProductionHealthAlertRecord record : records) {
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("id", record.getId());
-            row.put("source", record.getSource());
-            row.put("status", record.getStatus());
-            row.put("severity", record.getSeverity());
-            row.put("errorSummary", record.getErrorSummary());
-            row.put("occurredAt", record.getOccurredAt() == null ? null : record.getOccurredAt().toString());
-            rows.add(row);
+            rows.add(alertRow(record));
         }
         return rows;
+    }
+
+    /**
+     * 按告警编号查找当前活跃告警，避免调用方依赖内部来源键。
+     */
+    private ProductionHealthAlertRecord findActiveAlert(Long alertId) {
+        if (alertId == null) {
+            return null;
+        }
+        for (ProductionHealthAlertRecord record : activeAlerts.values()) {
+            if (alertId.equals(record.getId())) {
+                return record;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 将告警记录转换为对外安全字段，确保操作审计和健康快照使用同一脱敏摘要。
+     */
+    private Map<String, Object> alertRow(ProductionHealthAlertRecord record) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", record.getId());
+        row.put("source", record.getSource());
+        row.put("status", record.getStatus());
+        row.put("severity", record.getSeverity());
+        row.put("errorSummary", record.getErrorSummary());
+        row.put("occurredAt", record.getOccurredAt() == null ? null : record.getOccurredAt().toString());
+        return row;
     }
 
     /**

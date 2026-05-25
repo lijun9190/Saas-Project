@@ -1209,6 +1209,38 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台账号可以确认生产健康告警，普通租户用户仍被平台后台边界拦截。
+     */
+    @Test
+    void shouldAllowPlatformUserToAcknowledgeProductionHealthAlertOnly() throws Exception {
+        String tenantToken = login("tenant-admin@example.com");
+        String platformToken = login("platform-admin@example.com");
+        when(tenantMapper.selectCount(any(QueryWrapper.class))).thenThrow(new RuntimeException(
+                "连接失败 jdbc:mysql://127.0.0.1:3306/app?password=secret&token=abc select * from sys_user"));
+        mockMvc.perform(get("/api/platform/health")
+                        .header("Authorization", "Bearer " + platformToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.healthAlerts[0].id").value(1));
+
+        mockMvc.perform(patch("/api/platform/health/alerts/1")
+                        .header("Authorization", "Bearer " + tenantToken)
+                        .contentType("application/json")
+                        .content("{\"operation\":\"acknowledge\"}"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(patch("/api/platform/health/alerts/1")
+                        .header("Authorization", "Bearer " + platformToken)
+                        .contentType("application/json")
+                        .content("{\"operation\":\"acknowledge\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.alertId").value(1))
+                .andExpect(jsonPath("$.data.operation").value("acknowledge"))
+                .andExpect(jsonPath("$.data.source").value("database"))
+                .andExpect(jsonPath("$.data.severity").value("critical"));
+    }
+
+    /**
      * 验证平台账号可以读取支付回调对账摘要，用于小范围付费试用期间快速发现异常支付回调。
      */
     @Test

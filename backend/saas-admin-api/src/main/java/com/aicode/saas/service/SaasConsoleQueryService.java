@@ -7173,6 +7173,56 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 处理生产健康告警确认或关闭操作，并写入平台级脱敏操作审计，避免告警处置缺少持久追踪。
+     */
+    public Map<String, Object> platformHandleProductionHealthAlert(Long alertId, String operation, Long actorUserId) {
+        if (productionHealthAlertService == null) {
+            throw new IllegalStateException("生产健康告警服务不可用");
+        }
+        String normalizedOperation = normalizeHealthAlertOperation(operation);
+        Map<String, Object> alert = productionHealthAlertService.handleAlert(alertId, normalizedOperation);
+        writePlatformAuditLog(actorUserId, healthAlertAuditAction(normalizedOperation),
+                healthAlertAuditDetail(alert, normalizedOperation));
+        return row(
+                "alertId", alert.get("id"),
+                "operation", normalizedOperation,
+                "source", alert.get("source"),
+                "status", alert.get("status"),
+                "severity", alert.get("severity")
+        );
+    }
+
+    /**
+     * 规范化健康告警操作类型，只允许确认和关闭，避免任意前端字符串进入审计动作。
+     */
+    private String normalizeHealthAlertOperation(String operation) {
+        String normalized = operation == null ? "" : operation.trim().toLowerCase();
+        if ("acknowledge".equals(normalized) || "close".equals(normalized)) {
+            return normalized;
+        }
+        throw new IllegalArgumentException("生产健康告警操作类型不支持");
+    }
+
+    /**
+     * 将健康告警操作映射为稳定审计动作，便于平台操作历史检索。
+     */
+    private String healthAlertAuditAction(String operation) {
+        return "close".equals(operation) ? "platform.health_alert_closed" : "platform.health_alert_acknowledged";
+    }
+
+    /**
+     * 生成生产健康告警操作审计摘要，只记录编号、来源、级别、操作和已脱敏摘要。
+     */
+    private String healthAlertAuditDetail(Map<String, Object> alert, String operation) {
+        String actionName = "close".equals(operation) ? "关闭" : "确认";
+        return "平台" + actionName + "生产健康告警，alertId=" + alert.get("id")
+                + "，source=" + alert.get("source")
+                + "，severity=" + alert.get("severity")
+                + "，operation=" + operation
+                + "，summary=" + alert.get("errorSummary");
+    }
+
+    /**
      * 生成生产健康检查审计摘要，仅记录状态枚举和告警数量，不包含 errorSummary、SQL、连接串或业务数据。
      */
     private String platformHealthAuditSummary(Map<String, Object> health) {

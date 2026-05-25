@@ -53,6 +53,7 @@ import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.security.SecurityUsers;
 import com.aicode.saas.service.PlatformMetricsQueryService;
 import com.aicode.saas.service.PlanEntitlementService;
+import com.aicode.saas.service.ProductionHealthAlertService;
 import com.aicode.saas.service.SaasConsoleQueryService;
 import com.aicode.saas.service.SubscriptionExpiryJobMonitor;
 import com.aicode.saas.service.SubscriptionExpiryJobRun;
@@ -7046,6 +7047,101 @@ class SaasConsoleQueryServiceTest {
         assertFalse(errorSummary.contains("secret"));
         assertFalse(errorSummary.contains("select *"));
         assertTrue(errorSummary.contains("[redacted]"));
+    }
+
+    /**
+     * 验证平台确认生产健康告警会写入脱敏操作审计，避免告警处置只停留在临时健康快照中。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteAuditWhenAcknowledgingProductionHealthAlert() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(tenantMapper.selectCount(any(QueryWrapper.class))).thenThrow(new RuntimeException(
+                "连接失败 jdbc:mysql://127.0.0.1:3306/app?password=secret&token=abc select * from sys_user"));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+        Map<String, Object> health = service.platformProductionHealth();
+        List<Map<String, Object>> alerts = (List<Map<String, Object>>) health.get("healthAlerts");
+        Long alertId = Long.valueOf(String.valueOf(alerts.get(0).get("id")));
+
+        Map<String, Object> result = service.platformHandleProductionHealthAlert(alertId, "acknowledge", 2L);
+
+        assertEquals(alertId, result.get("alertId"));
+        assertEquals("acknowledge", result.get("operation"));
+        assertEquals("database", result.get("source"));
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(null, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("platform.health_alert_acknowledged", auditLog.getAction());
+        String detail = auditLog.getDetail();
+        assertTrue(detail.contains("平台确认生产健康告警"));
+        assertTrue(detail.contains("alertId=" + alertId));
+        assertTrue(detail.contains("source=database"));
+        assertTrue(detail.contains("severity=critical"));
+        assertTrue(detail.contains("operation=acknowledge"));
+        assertTrue(detail.contains("summary="));
+        String lowerDetail = detail.toLowerCase();
+        assertFalse(lowerDetail.contains("jdbc:mysql"));
+        assertFalse(lowerDetail.contains("password"));
+        assertFalse(lowerDetail.contains("token"));
+        assertFalse(lowerDetail.contains("secret"));
+        assertFalse(lowerDetail.contains("select "));
+    }
+
+    /**
+     * 验证平台关闭生产健康告警会写入关闭审计，并从当前活跃告警中移除。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteAuditWhenClosingProductionHealthAlert() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(tenantMapper.selectCount(any(QueryWrapper.class))).thenThrow(new RuntimeException(
+                "连接失败 jdbc:mysql://127.0.0.1:3306/app?password=secret&token=abc select * from sys_user"));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+        Map<String, Object> health = service.platformProductionHealth();
+        List<Map<String, Object>> alerts = (List<Map<String, Object>>) health.get("healthAlerts");
+        Long alertId = Long.valueOf(String.valueOf(alerts.get(0).get("id")));
+
+        Map<String, Object> result = service.platformHandleProductionHealthAlert(alertId, "close", 2L);
+
+        assertEquals(alertId, result.get("alertId"));
+        assertEquals("close", result.get("operation"));
+        assertEquals("database", result.get("source"));
+        ProductionHealthAlertService alertService = (ProductionHealthAlertService)
+                ReflectionTestUtils.getField(service, "productionHealthAlertService");
+        assertNotNull(alertService);
+        assertEquals(0, alertService.activeAlertCount());
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals("platform.health_alert_closed", auditLog.getAction());
+        String detail = auditLog.getDetail();
+        assertTrue(detail.contains("平台关闭生产健康告警"));
+        assertTrue(detail.contains("alertId=" + alertId));
+        assertTrue(detail.contains("operation=close"));
+        String lowerDetail = detail.toLowerCase();
+        assertFalse(lowerDetail.contains("jdbc:mysql"));
+        assertFalse(lowerDetail.contains("password"));
+        assertFalse(lowerDetail.contains("token"));
+        assertFalse(lowerDetail.contains("secret"));
+        assertFalse(lowerDetail.contains("select "));
     }
 
     /**

@@ -53,6 +53,18 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 处理平台生产健康告警确认或关闭操作，服务层负责写入脱敏平台审计。
+     */
+    @PatchMapping("/health/alerts/{alertId}")
+    public ApiResponse<Map<String, Object>> handleHealthAlert(Authentication authentication,
+                                                              @PathVariable Long alertId,
+                                                              @RequestBody Map<String, Object> body) {
+        String operation = body == null ? null : String.valueOf(body.get("operation"));
+        return ApiResponse.success(queryService.platformHandleProductionHealthAlert(alertId, operation,
+                CurrentUser.userId(authentication)));
+    }
+
+    /**
      * 查询平台租户列表。
      */
     @GetMapping("/tenants")
