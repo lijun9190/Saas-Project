@@ -1,11 +1,15 @@
 package com.aicode.saas;
 
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.service.PlanEntitlementService;
 import com.aicode.saas.service.SubscriptionExpiryJobMonitor;
 import com.aicode.saas.service.SubscriptionExpiryScheduler;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.Test;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.lang.reflect.Method;
 
@@ -55,6 +59,38 @@ class SubscriptionExpirySchedulerTest {
 
         verify(entitlementService).downgradeExpiredSubscriptionsWithSummary();
         assertTrue("SUCCESS".equals(jobMonitor.getLastRun().getStatus()));
+    }
+
+    /**
+     * 验证自动调度成功后写入与平台手动触发一致的脱敏批处理审计摘要，避免公开商用后批处理不可追溯。
+     */
+    @Test
+    void shouldWriteSanitizedAuditSummaryWhenScheduledDowngradeSucceeds() {
+        PlanEntitlementService entitlementService = mock(PlanEntitlementService.class);
+        SubscriptionExpiryJobMonitor jobMonitor = new SubscriptionExpiryJobMonitor();
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        when(entitlementService.downgradeExpiredSubscriptionsWithSummary())
+                .thenReturn(new PlanEntitlementService.SubscriptionDowngradeSummary(5, 4, 2, 1, 1));
+        SubscriptionExpiryScheduler scheduler = new SubscriptionExpiryScheduler(entitlementService, jobMonitor);
+        ReflectionTestUtils.setField(scheduler, "auditLogMapper", auditLogMapper);
+
+        scheduler.downgradeExpiredSubscriptions();
+
+        ArgumentCaptor<AuditLog> captor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(captor.capture());
+        AuditLog log = captor.getValue();
+        assertTrue(log.getTenantId() == null);
+        assertTrue(log.getActorUserId() == null);
+        assertTrue("subscription.expired_downgrade_triggered".equals(log.getAction()));
+        assertTrue(log.getDetail().contains("调度触发订阅到期降级"));
+        assertTrue(log.getDetail().contains("候选=5"));
+        assertTrue(log.getDetail().contains("处理=4"));
+        assertTrue(log.getDetail().contains("降级=2"));
+        assertTrue(log.getDetail().contains("修复=1"));
+        assertTrue(log.getDetail().contains("跳过=1"));
+        assertTrue(!log.getDetail().toLowerCase().contains("token"));
+        assertTrue(!log.getDetail().toLowerCase().contains("password"));
+        assertTrue(!log.getDetail().contains("密码"));
     }
 
     /**

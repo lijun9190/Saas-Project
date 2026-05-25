@@ -1,5 +1,8 @@
 package com.aicode.saas.service;
 
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -10,6 +13,8 @@ import org.springframework.stereotype.Component;
 public class SubscriptionExpiryScheduler {
     private final PlanEntitlementService entitlementService;
     private final SubscriptionExpiryJobMonitor jobMonitor;
+    @Autowired(required = false)
+    private AuditLogMapper auditLogMapper;
 
     /**
      * 注入套餐权益服务和任务观测服务，调度层只负责任务触发、失败观测和复用现有降级逻辑。
@@ -29,6 +34,23 @@ public class SubscriptionExpiryScheduler {
     )
     public void downgradeExpiredSubscriptions() {
         // 复用统一降级服务并记录最近一次运行快照，保证自动调度失败能被内测排查。
-        jobMonitor.observeDowngradeRun(entitlementService::downgradeExpiredSubscriptionsWithSummary);
+        PlanEntitlementService.SubscriptionDowngradeSummary summary =
+                jobMonitor.observeDowngradeRun(entitlementService::downgradeExpiredSubscriptionsWithSummary);
+        writeSchedulerAudit(summary);
+    }
+
+    /**
+     * 自动调度成功后写入平台级批处理审计摘要，统计口径与平台手动触发保持一致且不记录订阅明细。
+     */
+    private void writeSchedulerAudit(PlanEntitlementService.SubscriptionDowngradeSummary summary) {
+        if (auditLogMapper == null || summary == null) {
+            return;
+        }
+        auditLogMapper.insert(new AuditLog(null, null, null, "subscription.expired_downgrade_triggered",
+                "调度触发订阅到期降级，候选=" + summary.getCandidateCount()
+                        + "，处理=" + summary.getProcessedCount()
+                        + "，降级=" + summary.getDowngradedCount()
+                        + "，修复=" + summary.getRepairedCount()
+                        + "，跳过=" + summary.getSkippedCount()));
     }
 }
