@@ -95,6 +95,10 @@
               class="compact-follow-item"
               :class="{ overdue: task.overdue && task.status === 'pending' }"
             >
+              <span
+                class="follow-status-dot"
+                :class="{ overdue: task.overdue && task.status === 'pending' }"
+              ></span>
               <div class="follow-main">
                 <div class="follow-title-row">
                   <strong>{{ task.title }}</strong>
@@ -1079,27 +1083,38 @@ export default {
 }
 
 .compact-follow-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 12px;
+  overflow: hidden;
+  background: #fbfdff;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
 }
 
 .compact-follow-item {
-  display: flex;
-  min-height: 148px;
-  flex-direction: column;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: center;
   padding: 14px 16px;
-  background: #fbfdff;
-  border: 1px solid #e5e7eb;
-  border-left: 4px solid #3b82f6;
-  border-radius: 6px;
+  background: transparent;
+}
+
+.compact-follow-item + .compact-follow-item {
+  border-top: 1px solid #e5e7eb;
 }
 
 .compact-follow-item.overdue {
   background: #fff7ed;
-  border-color: #fed7aa;
-  border-left-color: #f97316;
+}
+
+.follow-status-dot {
+  width: 8px;
+  height: 36px;
+  background: #3b82f6;
+  border-radius: 999px;
+}
+
+.follow-status-dot.overdue {
+  background: #f97316;
 }
 
 .follow-main {
@@ -1146,9 +1161,7 @@ export default {
 }
 
 .follow-actions {
-  margin-top: auto;
-  padding-top: 8px;
-  border-top: 1px solid #e5e7eb;
+  min-width: 118px;
   justify-content: flex-end;
 }
 
@@ -1290,7 +1303,12 @@ export default {
   }
 
   .compact-follow-item {
-    grid-template-columns: 1fr;
+    grid-template-columns: 8px minmax(0, 1fr);
+  }
+
+  .follow-actions {
+    grid-column: 2;
+    justify-content: flex-start;
   }
 
   .boss-metrics,

@@ -203,9 +203,10 @@ test('销售工作台今日跟进整行展示，长期未跟进和商机推进�
 
   assert(source.includes('class="workbench-card action-card"'))
   assert(source.includes('class="compact-follow-list"'))
-  assert(source.includes('grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));'))
-  assert(source.includes('border-left: 4px solid #3b82f6;'))
-  assert(source.includes('margin-top: auto;'))
+  assert(source.includes('class="follow-status-dot"'))
+  assert(source.includes('.compact-follow-item + .compact-follow-item'))
+  assert(source.includes('grid-template-columns: 8px minmax(0, 1fr) auto;'))
+  assert(!source.includes('grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));'))
   assert(source.includes('visibleFollowTasks'))
   assert(source.includes('visibleStaleCustomers'))
   assert(source.includes('openCustomersPage'))
