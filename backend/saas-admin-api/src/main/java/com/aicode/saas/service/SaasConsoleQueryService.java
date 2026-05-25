@@ -7442,12 +7442,26 @@ public class SaasConsoleQueryService {
      */
     public Map<String, Object> exportPlatformUserOperationHistory(Long userId, String action,
                                                                   String startTime, String endTime) {
+        return exportPlatformUserOperationHistory(null, userId, action, startTime, endTime);
+    }
+
+    /**
+     * 导出平台账号操作历史并写入平台审计，审计只记录目标用户、脱敏筛选摘要和导出数量。
+     */
+    public Map<String, Object> exportPlatformUserOperationHistory(Long actorUserId, Long userId, String action,
+                                                                  String startTime, String endTime) {
         List<Map<String, Object>> rows = platformUserOperationHistory(userId, action, startTime, endTime);
-        return row(
+        Map<String, Object> result = row(
                 "filename", "platform-user-" + userId + "-operation-history.csv",
                 "content", platformUserOperationHistoryExportCsv(rows),
                 "count", rows.size()
         );
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.user_operation_history_exported",
+                    "平台导出用户操作历史，筛选=" + platformUserOperationHistoryExportFilterSummary(
+                            userId, action, startTime, endTime) + "，数量=" + rows.size());
+        }
+        return result;
     }
 
     /**
@@ -7518,6 +7532,18 @@ public class SaasConsoleQueryService {
                     .append(csvValue(row.get("actor"))).append('\n');
         }
         return content.toString();
+    }
+
+    /**
+     * 生成用户操作历史导出的脱敏筛选摘要，只记录目标编号、动作枚举和时间是否填写。
+     */
+    private String platformUserOperationHistoryExportFilterSummary(Long userId, String action,
+                                                                   String startTime, String endTime) {
+        String normalizedAction = optionalString(action);
+        return "targetUserId=" + userId
+                + "，action=" + (normalizedAction == null ? "全部" : normalizedAction)
+                + "，startTime=" + filledLabel(startTime)
+                + "，endTime=" + filledLabel(endTime);
     }
 
     /**

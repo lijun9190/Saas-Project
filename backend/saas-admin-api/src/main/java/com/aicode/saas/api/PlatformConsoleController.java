@@ -217,11 +217,13 @@ public class PlatformConsoleController {
      * 导出平台账号操作历史，沿用列表筛选条件并返回 CSV 文本给前端下载。
      */
     @GetMapping("/users/{userId}/operation-history/export")
-    public ApiResponse<Map<String, Object>> exportUserOperationHistory(@PathVariable Long userId,
+    public ApiResponse<Map<String, Object>> exportUserOperationHistory(Authentication authentication,
+                                                                       @PathVariable Long userId,
                                                                        @RequestParam(required = false) String action,
                                                                        @RequestParam(required = false) String startTime,
                                                                        @RequestParam(required = false) String endTime) {
-        return ApiResponse.success(queryService.exportPlatformUserOperationHistory(userId, action, startTime, endTime));
+        return ApiResponse.success(queryService.exportPlatformUserOperationHistory(CurrentUser.userId(authentication),
+                userId, action, startTime, endTime));
     }
 
     /**

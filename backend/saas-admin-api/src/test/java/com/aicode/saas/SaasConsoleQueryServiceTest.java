@@ -4539,6 +4539,55 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台用户操作历史导出会写入脱敏审计记录，避免用户关键操作导出缺少操作者追踪。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteAuditWhenExportingPlatformUserOperationHistory() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        UserAccount platformAccount = new UserAccount(10L, "真实运营", "real-platform@example.com", "[REDACTED]");
+        platformAccount.changeIdentity("platform", "platform_operator");
+        AuditLog roleLog = new AuditLog(301L, null, 2L, "user.role_changed",
+                "平台用户 10 角色由 platform_operator 更新为 platform_admin，passwordHash=[REDACTED]");
+        ReflectionTestUtils.setField(roleLog, "createdAt", LocalDateTime.of(2026, 5, 20, 10, 30));
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectById(10L)).thenReturn(platformAccount);
+        when(userAccountMapper.selectById(2L)).thenReturn(new UserAccount(2L, "平台管理员",
+                "platform-admin@example.com", "[REDACTED]"));
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(roleLog));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                userAccountMapperProvider, auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> export = service.exportPlatformUserOperationHistory(2L, 10L,
+                "user.role_changed", "2026-05-20", "2026-05-20");
+
+        assertEquals(1, export.get("count"));
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(null, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("platform.user_operation_history_exported", auditLog.getAction());
+        assertTrue(auditLog.getDetail().contains("平台导出用户操作历史"));
+        assertTrue(auditLog.getDetail().contains("targetUserId=10"));
+        assertTrue(auditLog.getDetail().contains("action=user.role_changed"));
+        assertTrue(auditLog.getDetail().contains("startTime=已填写"));
+        assertTrue(auditLog.getDetail().contains("endTime=已填写"));
+        assertTrue(auditLog.getDetail().contains("数量=1"));
+        assertFalse(auditLog.getDetail().toLowerCase().contains("passwordhash"));
+        assertFalse(auditLog.getDetail().toLowerCase().contains("token"));
+        assertFalse(auditLog.getDetail().toLowerCase().contains("jdbc:mysql"));
+        assertFalse(auditLog.getDetail().toLowerCase().contains("select "));
+        assertFalse(auditLog.getDetail().contains("real-platform@example.com"));
+    }
+
+    /**
      * 验证平台用户操作历史拒绝未知动作参数，避免任意审计动作被用户历史接口枚举。
      */
     @Test
