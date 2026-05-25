@@ -7376,6 +7376,20 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 查询平台账号操作历史并写入平台审计，用于追踪 P1 高敏只读入口的访问行为。
+     */
+    public List<Map<String, Object>> platformUserOperationHistory(Long actorUserId, Long userId, String action,
+                                                                  String startTime, String endTime) {
+        List<Map<String, Object>> rows = platformUserOperationHistory(userId, action, startTime, endTime);
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.user_operation_history_viewed",
+                    "平台查看用户操作历史，筛选=" + platformUserOperationHistoryFilterSummary(
+                            userId, action, startTime, endTime) + "，数量=" + rows.size());
+        }
+        return rows;
+    }
+
+    /**
      * 查询平台账号操作历史，支持按动作和时间筛选，筛选前仍校验目标账号属于平台账号。
      */
     public List<Map<String, Object>> platformUserOperationHistory(Long userId, String action,
@@ -7458,7 +7472,7 @@ public class SaasConsoleQueryService {
         );
         if (actorUserId != null) {
             writePlatformAuditLog(actorUserId, "platform.user_operation_history_exported",
-                    "平台导出用户操作历史，筛选=" + platformUserOperationHistoryExportFilterSummary(
+                    "平台导出用户操作历史，筛选=" + platformUserOperationHistoryFilterSummary(
                             userId, action, startTime, endTime) + "，数量=" + rows.size());
         }
         return result;
@@ -7537,8 +7551,8 @@ public class SaasConsoleQueryService {
     /**
      * 生成用户操作历史导出的脱敏筛选摘要，只记录目标编号、动作枚举和时间是否填写。
      */
-    private String platformUserOperationHistoryExportFilterSummary(Long userId, String action,
-                                                                   String startTime, String endTime) {
+    private String platformUserOperationHistoryFilterSummary(Long userId, String action,
+                                                             String startTime, String endTime) {
         String normalizedAction = optionalString(action);
         return "targetUserId=" + userId
                 + "，action=" + (normalizedAction == null ? "全部" : normalizedAction)
