@@ -5,6 +5,11 @@ export function fetchPlatformOverview() {
   return request.get('/api/platform/overview')
 }
 
+// 查询平台租户健康度摘要，后端只返回聚合数量、租户编号和枚举原因。
+export function fetchPlatformTenantHealthSummary() {
+  return request.get('/api/platform/tenant-health/summary')
+}
+
 // 查询平台租户列表。
 export function fetchPlatformTenants() {
   return request.get('/api/platform/tenants')

@@ -7112,6 +7112,44 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 查询平台租户健康度摘要，聚合活跃、风险和待跟进租户，用于公开商用后的运营分析入口。
+     */
+    public Map<String, Object> platformTenantHealthSummary() {
+        PlatformMetricsQueryService metricsQueryService = platformMetricsQueryService;
+        if (metricsQueryService == null) {
+            // 单元测试直接 new 控制台服务时没有 Spring 注入，这里按同一组 Mapper 构造统计服务保持测试路径一致。
+            metricsQueryService = new PlatformMetricsQueryService(tenantMapperProvider, customerMapperProvider,
+                    leadMapperProvider, orderMapperProvider, auditLogMapperProvider);
+        }
+        List<Map<String, Object>> fallbackTenants = new ArrayList<>(demoTenants);
+        List<Map<String, Object>> fallbackOrders = demoPlatformOrders(null, null);
+        return metricsQueryService.platformTenantHealthSummary(fallbackTenants, fallbackOrders);
+    }
+
+    /**
+     * 查询平台租户健康度摘要并记录查看审计，审计只保存聚合数量，不记录企业名称或订单明细。
+     */
+    public Map<String, Object> platformTenantHealthSummary(Long actorUserId) {
+        Map<String, Object> summary = platformTenantHealthSummary();
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.tenant_health_summary_viewed",
+                    "平台查看租户健康度摘要，" + platformTenantHealthSummaryAuditDetail(summary));
+        }
+        return summary;
+    }
+
+    /**
+     * 生成租户健康度摘要审计详情，仅记录聚合数量和分桶数量，不记录租户名称、订单号或客户资料。
+     */
+    private String platformTenantHealthSummaryAuditDetail(Map<String, Object> summary) {
+        return "tenantCount=" + summary.get("tenantCount")
+                + "，recent7ActiveTenantCount=" + summary.get("recent7ActiveTenantCount")
+                + "，riskTenantCount=" + summary.get("riskTenantCount")
+                + "，followUpTenantCount=" + summary.get("followUpTenantCount")
+                + "，bucketCount=" + listSize(summary.get("tenantHealthBuckets"));
+    }
+
+    /**
      * 查询平台运营概览并记录查看审计，审计只保存聚合数量摘要，避免将租户、订单或客户明细二次写入日志。
      */
     public Map<String, Object> platformOverview(Long actorUserId) {

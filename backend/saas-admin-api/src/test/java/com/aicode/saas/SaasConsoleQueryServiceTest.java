@@ -5621,6 +5621,102 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台租户健康度摘要来自租户和订单聚合，只输出编号、状态和数量，不暴露企业名称或订单明细。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildPlatformTenantHealthSummaryFromRealMetrics() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        Tenant recentlyPaidTenant = new Tenant(88L, "真实企业A");
+        Tenant followUpTenant = new Tenant(89L, "真实企业B");
+        Tenant inactiveTenant = new Tenant(90L, "真实企业C");
+        inactiveTenant.changeStatus("inactive", "欠费停用 password=secret token=abc");
+        Order recentPaidOrder = new Order(701L, 88L, "SO-PAID-701", "basic", "wechat", 9900);
+        recentPaidOrder.markPaid("wx-paid-701");
+        Order failedOrder = new Order(702L, 89L, "SO-FAIL-702", "professional", "wechat", 29900);
+        failedOrder.markFailed("wx-fail-702", "连接失败 jdbc:mysql://127.0.0.1:3306/app select * from orders");
+        LocalDateTime todayNoon = LocalDateTime.now().withHour(12).withMinute(0).withSecond(0).withNano(0);
+        ReflectionTestUtils.setField(recentPaidOrder, "paidAt", todayNoon.minusDays(1));
+        ReflectionTestUtils.setField(failedOrder, "createdAt", todayNoon.minusDays(1));
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(tenantMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                recentlyPaidTenant, followUpTenant, inactiveTenant));
+        when(orderMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(recentPaidOrder, failedOrder));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), orderMapperProvider, missingProvider());
+
+        Map<String, Object> summary = service.platformTenantHealthSummary();
+
+        assertEquals(3, summary.get("tenantCount"));
+        assertEquals(1L, summary.get("recent7ActiveTenantCount"));
+        assertEquals(2L, summary.get("riskTenantCount"));
+        assertEquals(1L, summary.get("followUpTenantCount"));
+        List<Map<String, Object>> buckets = (List<Map<String, Object>>) summary.get("tenantHealthBuckets");
+        assertEquals(3, buckets.size());
+        assertEquals(88L, buckets.get(0).get("tenantId"));
+        assertEquals("healthy", buckets.get(0).get("healthStatus"));
+        assertEquals("recent_paid", buckets.get(0).get("reasonCode"));
+        assertEquals(89L, buckets.get(1).get("tenantId"));
+        assertEquals("follow_up", buckets.get(1).get("healthStatus"));
+        assertEquals("payment_failed", buckets.get(1).get("reasonCode"));
+        assertEquals(90L, buckets.get(2).get("tenantId"));
+        assertEquals("risk", buckets.get(2).get("healthStatus"));
+        assertEquals("inactive", buckets.get(2).get("reasonCode"));
+        String serialized = summary.toString().toLowerCase();
+        assertFalse(serialized.contains("真实企业"));
+        assertFalse(serialized.contains("so-fail"));
+        assertFalse(serialized.contains("wx-fail"));
+        assertFalse(serialized.contains("jdbc:mysql"));
+        assertFalse(serialized.contains("password"));
+        assertFalse(serialized.contains("token"));
+        assertFalse(serialized.contains("select "));
+    }
+
+    /**
+     * 验证平台查看租户健康度摘要会写入脱敏审计，只记录聚合数量，不记录企业名称或订单明细。
+     */
+    @Test
+    void shouldWriteAuditWhenViewingPlatformTenantHealthSummary() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> summary = service.platformTenantHealthSummary(2L);
+
+        assertEquals(2, summary.get("tenantCount"));
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(null, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("platform.tenant_health_summary_viewed", auditLog.getAction());
+        String detail = auditLog.getDetail();
+        assertTrue(detail.contains("平台查看租户健康度摘要"));
+        assertTrue(detail.contains("tenantCount=2"));
+        assertTrue(detail.contains("recent7ActiveTenantCount="));
+        assertTrue(detail.contains("riskTenantCount="));
+        assertTrue(detail.contains("followUpTenantCount="));
+        assertFalse(detail.contains("星河科技"));
+        assertFalse(detail.contains("SO-DEMO"));
+        String lowerDetail = detail.toLowerCase();
+        assertFalse(lowerDetail.contains("jdbc:mysql"));
+        assertFalse(lowerDetail.contains("password"));
+        assertFalse(lowerDetail.contains("token"));
+        assertFalse(lowerDetail.contains("select "));
+    }
+
+    /**
      * 验证平台查看概览统计会写入平台审计，审计仅记录聚合数量摘要，不携带租户、订单或客户明细。
      */
     @Test

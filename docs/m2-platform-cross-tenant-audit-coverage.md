@@ -35,6 +35,7 @@
 | 平台用户管理 | 平台账号可创建、停用、重置密码和改角色。 | `user.created`、`user.status_changed`、`user.password_reset`、`user.role_changed` | 已覆盖 | P1 | 后续补统一复核入口和敏感操作二次确认。 |
 | 权限字典和角色管理 | 平台账号可调整 RBAC 能力，影响所有租户入口。 | 权限和角色变更审计 | 已覆盖 | P1 | 后续补权限变更差异摘要和回滚记录。 |
 | 平台概览统计 | 平台账号跨租户查看收入、租户和线索汇总。 | `platform.overview_viewed` | 已覆盖 | P2 | 保留概览查看审计脱敏回归；后续对导出、钻取和敏感维度增加更细审计。 |
+| 平台租户健康度摘要 | 平台账号跨租户查看活跃、风险和待跟进租户摘要。 | `platform.tenant_health_summary_viewed` | 已覆盖 | P2 | 保留健康度摘要查看审计脱敏回归；后续对租户钻取、导出或客户级明细增加更细审计。 |
 
 ## 4. 高风险缺口
 
@@ -42,7 +43,7 @@
 | --- | --- | --- | --- |
 | M2-AUDIT-001 | P2 | 订阅到期降级已统一平台手动触发和调度自动执行审计摘要，后续需保留回归。 | 保留统一订阅降级触发来源、批处理统计和审计动作的自动化测试。 |
 | M2-AUDIT-002 | P2 | 生产健康检查已写 `platform.health_viewed` 查看审计，后续需保留脱敏摘要回归。 | 保留健康状态、告警数量和敏感信息边界测试。 |
-| M2-AUDIT-003 | P2 | 平台概览统计已写 `platform.overview_viewed` 查看审计，平台租户列表已写 `platform.tenant_list_viewed` 查看审计，订阅到期列表已写查看和导出审计，支付对账汇总已写 `platform.payment_reconciliation_summary_viewed` 查看审计，健康告警确认和关闭已写平台操作审计。 | 下一轮优先补平台运营分析租户健康度摘要。 |
+| M2-AUDIT-003 | P2 | 平台概览统计已写 `platform.overview_viewed` 查看审计，平台租户列表已写 `platform.tenant_list_viewed` 查看审计，订阅到期列表已写查看和导出审计，支付对账汇总已写 `platform.payment_reconciliation_summary_viewed` 查看审计，健康告警确认和关闭已写平台操作审计，租户健康度摘要已写 `platform.tenant_health_summary_viewed`。 | 下一轮优先补运营分析留存或使用趋势最小切口。 |
 
 ## 5. 自动化和真实库证据
 

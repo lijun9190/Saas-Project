@@ -66,6 +66,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -1206,6 +1207,36 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.database.errorSummary", not(containsString("secret"))))
                 .andExpect(jsonPath("$.data.database.errorSummary", not(containsString("select *"))))
                 .andExpect(jsonPath("$.data.database.errorSummary", containsString("[REDACTED]")));
+    }
+
+    /**
+     * 验证平台账号可以查看租户健康度摘要，普通租户用户仍被平台后台边界拦截。
+     */
+    @Test
+    void shouldAllowPlatformUserToViewTenantHealthSummaryOnly() throws Exception {
+        String tenantToken = login("tenant-admin@example.com");
+        String platformToken = login("platform-admin@example.com");
+        when(tenantMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(new Tenant(88L, "真实企业A")));
+        Order recentPaidOrder = new Order(701L, 88L, "SO-PAID-701", "basic", "wechat", 9900);
+        recentPaidOrder.markPaid("wx-paid-701");
+        when(orderMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(recentPaidOrder));
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+
+        mockMvc.perform(get("/api/platform/tenant-health/summary")
+                        .header("Authorization", "Bearer " + tenantToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/platform/tenant-health/summary")
+                        .header("Authorization", "Bearer " + platformToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.tenantCount").value(1))
+                .andExpect(jsonPath("$.data.recent7ActiveTenantCount").value(1))
+                .andExpect(jsonPath("$.data.tenantHealthBuckets[0].tenantId").value(88))
+                .andExpect(jsonPath("$.data.tenantHealthBuckets[0].healthStatus").value("healthy"))
+                .andExpect(jsonPath("$.data.tenantHealthBuckets[0].reasonCode").value("recent_paid"))
+                .andExpect(jsonPath("$.data.tenantHealthBuckets[0].name").doesNotExist())
+                .andExpect(jsonPath("$.data.tenantHealthBuckets[0].orderNo").doesNotExist());
     }
 
     /**

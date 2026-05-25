@@ -99,6 +99,31 @@ public class PlatformMetricsQueryService {
     }
 
     /**
+     * 查询平台租户健康度摘要，按租户状态和最近 7 天订单信号聚合，不返回企业名称、联系人或订单明细。
+     */
+    public Map<String, Object> platformTenantHealthSummary(List<Map<String, Object>> fallbackTenants,
+                                                           List<Map<String, Object>> fallbackOrders) {
+        List<Tenant> tenants = loadTenants();
+        List<Order> orders = loadOrders();
+        List<Map<String, Object>> tenantRows = useFallbackRows(tenants, fallbackTenants)
+                ? fallbackTenants : tenantMetricRows(tenants);
+        List<Map<String, Object>> orderRows = useFallbackRows(orders, fallbackOrders)
+                ? fallbackOrders : orderMetricRows(orders);
+        Set<Long> recentPaidTenantIds = recentTenantIdsByOrderStatus(orderRows, "paid");
+        Set<Long> recentFailedTenantIds = recentTenantIdsByOrderStatus(orderRows, "failed");
+        Set<Long> recentPendingTenantIds = recentTenantIdsByOrderStatus(orderRows, "pending");
+        List<Map<String, Object>> buckets = tenantHealthBuckets(
+                tenantRows, recentPaidTenantIds, recentFailedTenantIds, recentPendingTenantIds);
+        return row(
+                "tenantCount", tenantRows.size(),
+                "recent7ActiveTenantCount", countHealthStatus(buckets, "healthy"),
+                "riskTenantCount", countRiskTenants(buckets, recentFailedTenantIds),
+                "followUpTenantCount", countHealthStatus(buckets, "follow_up"),
+                "tenantHealthBuckets", buckets
+        );
+    }
+
+    /**
      * Mapper 在测试或演示模式下可能返回空集合；若调用方提供了兜底数据，则沿用原平台概览演示语义。
      */
     private boolean useFallbackRows(List<?> persistedRows, List<Map<String, Object>> fallbackRows) {
@@ -348,6 +373,93 @@ public class PlatformMetricsQueryService {
             tenantIds.add(tenantId);
         }
         return tenantIds.size();
+    }
+
+    /**
+     * 按最近 7 天订单状态提取租户编号集合，供租户健康度分桶使用。
+     */
+    private Set<Long> recentTenantIdsByOrderStatus(List<Map<String, Object>> orders, String status) {
+        LocalDate today = LocalDate.now();
+        LocalDate startDate = today.minusDays(6);
+        Set<Long> tenantIds = new HashSet<>();
+        for (Map<String, Object> order : orders) {
+            if (!status.equals(order.get("status"))) {
+                continue;
+            }
+            LocalDate orderDate = orderDate(order);
+            Long tenantId = safeNullableLong(order.get("tenantId"));
+            if (tenantId == null || orderDate == null || orderDate.isBefore(startDate) || orderDate.isAfter(today)) {
+                continue;
+            }
+            tenantIds.add(tenantId);
+        }
+        return tenantIds;
+    }
+
+    /**
+     * 生成租户健康分桶，只输出脱敏租户编号、健康状态和枚举原因，不携带企业名称或订单号。
+     */
+    private List<Map<String, Object>> tenantHealthBuckets(List<Map<String, Object>> tenants,
+                                                          Set<Long> recentPaidTenantIds,
+                                                          Set<Long> recentFailedTenantIds,
+                                                          Set<Long> recentPendingTenantIds) {
+        List<Map<String, Object>> buckets = new ArrayList<>();
+        for (Map<String, Object> tenant : tenants) {
+            Long tenantId = safeNullableLong(tenant.get("tenantId"));
+            String tenantStatus = safeText(tenant.get("status"), "unknown");
+            String healthStatus;
+            String reasonCode;
+            if (!"active".equals(tenantStatus)) {
+                healthStatus = "risk";
+                reasonCode = "inactive";
+            } else if (tenantId != null && recentFailedTenantIds.contains(tenantId)) {
+                healthStatus = "follow_up";
+                reasonCode = "payment_failed";
+            } else if (tenantId != null && recentPendingTenantIds.contains(tenantId)) {
+                healthStatus = "follow_up";
+                reasonCode = "payment_pending";
+            } else if (tenantId != null && recentPaidTenantIds.contains(tenantId)) {
+                healthStatus = "healthy";
+                reasonCode = "recent_paid";
+            } else {
+                healthStatus = "follow_up";
+                reasonCode = "no_recent_paid";
+            }
+            buckets.add(row(
+                    "tenantId", tenantId,
+                    "healthStatus", healthStatus,
+                    "reasonCode", reasonCode,
+                    "recent7PaidOrderCount", tenantId == null ? 0L : recentOrderCount(tenantId, recentPaidTenantIds),
+                    "failedOrderCount", tenantId != null && recentFailedTenantIds.contains(tenantId) ? 1L : 0L
+            ));
+        }
+        return buckets;
+    }
+
+    /**
+     * 统计健康分桶中的状态数量。
+     */
+    private long countHealthStatus(List<Map<String, Object>> buckets, String healthStatus) {
+        return buckets.stream()
+                .filter(bucket -> healthStatus.equals(bucket.get("healthStatus")))
+                .count();
+    }
+
+    /**
+     * 统计需要运营识别的风险租户，包含停用租户和最近 7 天存在失败订单的租户。
+     */
+    private long countRiskTenants(List<Map<String, Object>> buckets, Set<Long> recentFailedTenantIds) {
+        return buckets.stream()
+                .filter(bucket -> "risk".equals(bucket.get("healthStatus"))
+                        || recentFailedTenantIds.contains(safeNullableLong(bucket.get("tenantId"))))
+                .count();
+    }
+
+    /**
+     * 当前健康摘要只需要判断租户是否有最近付费行为，按去重集合返回 0 或 1，后续明细报表再扩展订单数。
+     */
+    private long recentOrderCount(Long tenantId, Set<Long> tenantIds) {
+        return tenantIds.contains(tenantId) ? 1L : 0L;
     }
 
     /**
