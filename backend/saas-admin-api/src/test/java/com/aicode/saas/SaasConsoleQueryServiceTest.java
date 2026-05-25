@@ -3851,6 +3851,64 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台查看订阅到期列表会写入脱敏审计摘要，便于追踪高敏只读运营入口。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteAuditWhenViewingPlatformSubscriptionExpiries() {
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "北辰咨询"));
+        when(tenantMapper.selectById(89L)).thenReturn(new Tenant(89L, "星河科技"));
+        when(planMapper.selectById("professional"))
+                .thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        when(subscriptionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                subscriptionRecord(601L, 88L, "professional", LocalDateTime.now().minusDays(1)),
+                subscriptionRecord(602L, 89L, "professional", LocalDateTime.now().plusDays(3))
+        ));
+        SaasConsoleQueryService service = new SaasConsoleQueryService(mock(SecurityUsers.class), planMapperProvider,
+                tenantMapperProvider, missingProvider(), subscriptionMapperProvider, missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        List<Map<String, Object>> rows = service.platformSubscriptionExpiries(2L,
+                null, "professional", "北辰");
+
+        assertEquals(1, rows.size());
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(null, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("platform.subscription_expiry_list_viewed", auditLog.getAction());
+        String detail = auditLog.getDetail();
+        assertTrue(detail.contains("平台查看订阅到期列表"));
+        assertTrue(detail.contains("expiryStatus=全部"));
+        assertTrue(detail.contains("planCode=professional"));
+        assertTrue(detail.contains("keyword=已填写"));
+        assertTrue(detail.contains("count=1"));
+        assertTrue(detail.contains("expiredCount=1"));
+        assertTrue(detail.contains("expiringSoonCount=0"));
+        assertTrue(detail.contains("unknownCount=0"));
+        assertFalse(detail.contains("北辰"));
+        assertFalse(detail.contains("星河"));
+        assertFalse(detail.toLowerCase().contains("token"));
+        assertFalse(detail.toLowerCase().contains("password"));
+        assertFalse(detail.toLowerCase().contains("jdbc:mysql"));
+        assertFalse(detail.toLowerCase().contains("select "));
+        assertFalse(detail.toLowerCase().contains("providertradeno"));
+    }
+
+    /**
      * 验证订阅到期队列导出只输出运营字段，不包含支付流水、失败原因、密码或 Token 等敏感信息。
      */
     @Test

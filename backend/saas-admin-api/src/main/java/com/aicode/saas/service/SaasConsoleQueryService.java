@@ -6418,6 +6418,18 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 查询平台订阅到期运营队列并写入脱敏查看审计，只记录筛选摘要和状态数量，不记录租户名称。
+     */
+    public List<Map<String, Object>> platformSubscriptionExpiries(Long actorUserId, String expiryStatus,
+                                                                  String planCode, String keyword) {
+        List<Map<String, Object>> rows = platformSubscriptionExpiries(expiryStatus, planCode, keyword);
+        writePlatformAuditLog(actorUserId, "platform.subscription_expiry_list_viewed",
+                "平台查看订阅到期列表，筛选=" + subscriptionExpiryFilterSummary(expiryStatus, planCode, keyword)
+                        + "，" + subscriptionExpiryListAuditSummary(rows));
+        return rows;
+    }
+
+    /**
      * 导出平台订阅到期运营队列，CSV 只包含续费排查字段，不输出支付流水、失败原因或任何凭证信息。
      */
     public Map<String, Object> exportPlatformSubscriptionExpiries(String expiryStatus, String planCode, String keyword) {
@@ -6437,7 +6449,7 @@ public class SaasConsoleQueryService {
         );
         if (actorUserId != null) {
             writePlatformAuditLog(actorUserId, "platform.subscription_expiry_list_exported",
-                    "平台导出订阅到期列表，筛选=" + subscriptionExpiryExportFilterSummary(expiryStatus, planCode, keyword)
+                    "平台导出订阅到期列表，筛选=" + subscriptionExpiryFilterSummary(expiryStatus, planCode, keyword)
                             + "，数量=" + rows.size());
         }
         return result;
@@ -6616,13 +6628,43 @@ public class SaasConsoleQueryService {
     /**
      * 生成订阅到期导出的脱敏筛选摘要，关键字只记录是否填写，避免把租户名称或业务线索写入审计详情。
      */
-    private String subscriptionExpiryExportFilterSummary(String expiryStatus, String planCode, String keyword) {
+    private String subscriptionExpiryFilterSummary(String expiryStatus, String planCode, String keyword) {
         String normalizedExpiryStatus = normalizeSubscriptionExpiryFilter(expiryStatus);
         String normalizedPlanCode = optionalString(planCode);
         String normalizedKeyword = optionalString(keyword);
         return "expiryStatus=" + (normalizedExpiryStatus == null ? "全部" : normalizedExpiryStatus)
                 + "，planCode=" + (normalizedPlanCode == null ? "全部" : normalizedPlanCode)
                 + "，keyword=" + (normalizedKeyword == null ? "未填写" : "已填写");
+    }
+
+    /**
+     * 汇总订阅到期列表查看审计摘要，只记录返回数量和到期状态分布，避免把企业名称或支付排障字段写入审计。
+     */
+    private String subscriptionExpiryListAuditSummary(List<Map<String, Object>> rows) {
+        int count = rows == null ? 0 : rows.size();
+        long expiredCount = 0;
+        long expiringSoonCount = 0;
+        long unknownCount = 0;
+        long activeCount = 0;
+        if (rows != null) {
+            for (Map<String, Object> row : rows) {
+                String expiryStatus = optionalString(row.get("expiryStatus"));
+                if ("expired".equals(expiryStatus)) {
+                    expiredCount++;
+                } else if ("expiringSoon".equals(expiryStatus)) {
+                    expiringSoonCount++;
+                } else if ("unknown".equals(expiryStatus)) {
+                    unknownCount++;
+                } else if ("active".equals(expiryStatus)) {
+                    activeCount++;
+                }
+            }
+        }
+        return "count=" + count
+                + "，expiredCount=" + expiredCount
+                + "，expiringSoonCount=" + expiringSoonCount
+                + "，unknownCount=" + unknownCount
+                + "，activeCount=" + activeCount;
     }
 
     /**

@@ -64,10 +64,12 @@ public class PlatformConsoleController {
      * 查询平台订阅到期运营队列，支持按到期状态、套餐和租户关键字筛选。
      */
     @GetMapping("/subscription-expiries")
-    public ApiResponse<List<Map<String, Object>>> subscriptionExpiries(@RequestParam(required = false) String expiryStatus,
+    public ApiResponse<List<Map<String, Object>>> subscriptionExpiries(Authentication authentication,
+                                                                       @RequestParam(required = false) String expiryStatus,
                                                                        @RequestParam(required = false) String planCode,
                                                                        @RequestParam(required = false) String keyword) {
-        return ApiResponse.success(queryService.platformSubscriptionExpiries(expiryStatus, planCode, keyword));
+        return ApiResponse.success(queryService.platformSubscriptionExpiries(CurrentUser.userId(authentication),
+                expiryStatus, planCode, keyword));
     }
 
     /**
