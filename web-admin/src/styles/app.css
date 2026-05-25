@@ -10,7 +10,9 @@ body,
 
 .app-shell {
   display: flex;
-  min-height: 100%;
+  align-items: stretch;
+  min-height: 100vh;
+  background: linear-gradient(to right, #0f172a 0, #0f172a 220px, #f6f7fb 220px, #f6f7fb 100%);
 }
 
 .login-shell {

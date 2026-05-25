@@ -214,6 +214,7 @@ test('销售工作台今日跟进整行展示，长期未跟进和商机推进�
 test('应用侧边栏覆盖长页面滚动背景', () => {
   const source = readProjectFile('src/styles/app.css')
 
+  assert(source.includes('background: linear-gradient(to right, #0f172a 0, #0f172a 220px, #f6f7fb 220px, #f6f7fb 100%);'))
   assert(source.includes('.sidebar {'))
   assert(source.includes('position: sticky;'))
   assert(source.includes('top: 0;'))
