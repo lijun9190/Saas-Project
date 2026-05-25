@@ -6268,6 +6268,56 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台导出概览统计会写入脱敏审计，CSV 仅包含聚合指标、收入维度和趋势分桶。
+     */
+    @Test
+    void shouldExportPlatformOverviewWithAudit() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> export = service.exportPlatformOverview(2L);
+
+        assertEquals("platform-overview.csv", export.get("filename"));
+        assertEquals(7, export.get("count"));
+        String content = String.valueOf(export.get("content"));
+        assertTrue(content.contains("指标,数值"));
+        assertTrue(content.contains("租户数,2"));
+        assertTrue(content.contains("收入渠道,金额分,已支付订单数"));
+        assertTrue(content.contains("收入趋势日期,金额分,已支付订单数"));
+        String serialized = export.toString().toLowerCase();
+        assertFalse(serialized.contains("星河科技"));
+        assertFalse(serialized.contains("北辰咨询"));
+        assertFalse(serialized.contains("so-demo"));
+        assertFalse(serialized.contains("jdbc:mysql"));
+        assertFalse(serialized.contains("password"));
+        assertFalse(serialized.contains("token"));
+        assertFalse(serialized.contains("select "));
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(null, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("platform.overview_exported", auditLog.getAction());
+        String detail = auditLog.getDetail();
+        assertTrue(detail.contains("平台导出概览统计"));
+        assertTrue(detail.contains("tenantCount=2"));
+        assertTrue(detail.contains("revenueTrendDays=7"));
+        String lowerDetail = detail.toLowerCase();
+        assertFalse(lowerDetail.contains("星河科技"));
+        assertFalse(lowerDetail.contains("so-demo"));
+        assertFalse(lowerDetail.contains("jdbc:mysql"));
+        assertFalse(lowerDetail.contains("password"));
+        assertFalse(lowerDetail.contains("token"));
+        assertFalse(lowerDetail.contains("select "));
+    }
+
+    /**
      * 验证提醒效果统计按审计详情中的 tenantId 精确解析，避免 889 的提醒被 88 的续费订单误命中。
      */
     @Test

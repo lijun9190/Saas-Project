@@ -7463,6 +7463,69 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 导出平台概览统计，复用服务端聚合结果生成脱敏 CSV，并记录平台导出审计。
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> exportPlatformOverview(Long actorUserId) {
+        Map<String, Object> overview = platformOverview();
+        Object channelValue = overview.get("revenueByChannel");
+        Object planValue = overview.get("revenueByPlan");
+        Object trendValue = overview.get("revenueTrend");
+        List<Map<String, Object>> revenueByChannel = channelValue instanceof List
+                ? (List<Map<String, Object>>) channelValue : Collections.emptyList();
+        List<Map<String, Object>> revenueByPlan = planValue instanceof List
+                ? (List<Map<String, Object>>) planValue : Collections.emptyList();
+        List<Map<String, Object>> revenueTrend = trendValue instanceof List
+                ? (List<Map<String, Object>>) trendValue : Collections.emptyList();
+        Map<String, Object> result = row(
+                "filename", "platform-overview.csv",
+                "content", platformOverviewExportCsv(overview, revenueByChannel, revenueByPlan, revenueTrend),
+                "count", revenueTrend.size()
+        );
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.overview_exported",
+                    "平台导出概览统计，" + platformOverviewAuditSummary(overview));
+        }
+        return result;
+    }
+
+    /**
+     * 生成平台概览 CSV，只输出聚合指标、收入维度和趋势分桶，避免导出租户名称或订单明细。
+     */
+    private String platformOverviewExportCsv(Map<String, Object> overview,
+                                             List<Map<String, Object>> revenueByChannel,
+                                             List<Map<String, Object>> revenueByPlan,
+                                             List<Map<String, Object>> revenueTrend) {
+        StringBuilder content = new StringBuilder("指标,数值\n");
+        content.append("租户数,").append(csvValue(overview.get("tenantCount"))).append('\n')
+                .append("活跃租户数,").append(csvValue(overview.get("activeTenantCount"))).append('\n')
+                .append("已支付订单数,").append(csvValue(overview.get("paidOrderCount"))).append('\n')
+                .append("待支付订单数,").append(csvValue(overview.get("pendingOrderCount"))).append('\n')
+                .append("失败订单数,").append(csvValue(overview.get("failedOrderCount"))).append('\n')
+                .append("收入金额分,").append(csvValue(overview.get("revenueCent"))).append('\n')
+                .append("线索数,").append(csvValue(overview.get("leadCount"))).append('\n');
+        content.append("收入渠道,金额分,已支付订单数\n");
+        for (Map<String, Object> row : revenueByChannel) {
+            content.append(csvValue(row.get("channel"))).append(',')
+                    .append(csvValue(row.get("amountCent"))).append(',')
+                    .append(csvValue(row.get("paidOrderCount"))).append('\n');
+        }
+        content.append("收入套餐,金额分,已支付订单数\n");
+        for (Map<String, Object> row : revenueByPlan) {
+            content.append(csvValue(row.get("planCode"))).append(',')
+                    .append(csvValue(row.get("amountCent"))).append(',')
+                    .append(csvValue(row.get("paidOrderCount"))).append('\n');
+        }
+        content.append("收入趋势日期,金额分,已支付订单数\n");
+        for (Map<String, Object> row : revenueTrend) {
+            content.append(csvValue(row.get("date"))).append(',')
+                    .append(csvValue(row.get("amountCent"))).append(',')
+                    .append(csvValue(row.get("paidOrderCount"))).append('\n');
+        }
+        return content.toString();
+    }
+
+    /**
      * 查询平台生产健康快照，只返回应用、数据库依赖和订阅到期任务的非敏感状态，供运营排障入口只读展示。
      */
     public Map<String, Object> platformProductionHealth() {

@@ -27,7 +27,8 @@
 | 生产健康检查 | `GET /api/platform/health` | P1 必须写审计 | 已写 `platform.health_viewed`，只记录整体状态、数据库状态、订阅到期任务状态和告警数量。 | 保留健康检查查看审计脱敏回归；若增加异常详情或排障下载，继续按 P1 补充更细审计。 |
 | 生产健康告警活跃摘要 | `/api/platform/health` 中的 `healthAlerts` | P2 策略登记 | 当前只返回活跃告警摘要，不记录数据库连接串、SQL、密码或 Token。 | 告警导出、排障详情或批量下载时升级为 P1。 |
 | 生产健康告警操作 | `PATCH /api/platform/health/alerts/{alertId}` | P1 必须写审计 | 确认已写 `platform.health_alert_acknowledged`，关闭已写 `platform.health_alert_closed`，只记录告警编号、来源、级别、操作类型和脱敏摘要。 | 后续接入持久化告警表、导出或排障详情时继续补更细审计。 |
-| 平台概览统计 | `GET /api/platform/overview` | P1 必须写审计 | 已写 `platform.overview_viewed`，只记录租户数、订单数、线索数和聚合列表长度。 | 保留概览查看审计脱敏回归；增加收入钻取、租户钻取或导出时继续补更细审计。 |
+| 平台概览统计 | `GET /api/platform/overview` | P1 必须写审计 | 已写 `platform.overview_viewed`，只记录租户数、订单数、线索数和聚合列表长度。 | 保留概览查看审计脱敏回归；增加收入钻取或租户钻取时继续补更细审计。 |
+| 平台概览导出 | `GET /api/platform/overview/export` | P1 必须写审计 | 已写 `platform.overview_exported`，只记录租户数、订单数、收入维度数量和趋势分桶天数。 | 增加订单明细、租户明细或客户级明细导出时继续补更细审计。 |
 | 平台租户健康度摘要 | `GET /api/platform/tenant-health/summary` | P1 必须写审计 | 已写 `platform.tenant_health_summary_viewed`，只记录租户总数、最近活跃租户数、风险租户数、待跟进租户数和分桶数量。 | 增加租户钻取、联系人字段或客户级明细时继续补更细审计。 |
 | 平台租户健康度导出 | `GET /api/platform/tenant-health/export` | P1 必须写审计 | 已写 `platform.tenant_health_summary_exported`，只记录租户总数、最近活跃租户数、风险租户数、待跟进租户数和分桶数量。 | 增加订单明细、联系人字段或客户级明细导出时继续补更细审计。 |
 | 平台使用趋势摘要 | `GET /api/platform/usage-trend/summary` | P1 必须写审计 | 已写 `platform.usage_trend_summary_viewed`，只记录趋势天数、最近 7 天线索数、客户数、增长租户数、沉默租户数和分桶数量。 | 增加租户钻取、联系人字段、客户级明细或来源细分时继续补更细审计。 |
@@ -68,5 +69,5 @@
 
 - 本轮先完成高敏只读入口审计分层和自动化守卫，不直接给所有只读入口批量写审计。
 - 已有 P1 查看审计继续保留：`tenant.detail_viewed`、`order.detail_viewed`。
-- 订阅到期列表查看和导出、登录日志导出、平台用户操作历史、生产健康检查、生产健康告警操作、平台概览统计、平台租户健康度摘要、平台租户健康度导出、平台使用趋势摘要、平台使用趋势导出、平台留存摘要、平台留存导出、单租户留存钻取、平台租户列表和支付对账汇总已升级为 P1 审计，分别使用 `platform.subscription_expiry_list_viewed`、`platform.subscription_expiry_list_exported`、`platform.login_logs_exported`、`platform.user_operation_history_viewed`、`platform.user_operation_history_exported`、`platform.health_viewed`、`platform.health_alert_acknowledged`、`platform.health_alert_closed`、`platform.overview_viewed`、`platform.tenant_health_summary_viewed`、`platform.tenant_health_summary_exported`、`platform.usage_trend_summary_viewed`、`platform.usage_trend_summary_exported`、`platform.retention_summary_viewed`、`platform.retention_summary_exported`、`platform.tenant_retention_detail_viewed`、`platform.tenant_list_viewed`、`platform.payment_reconciliation_summary_viewed`。
+- 订阅到期列表查看和导出、登录日志导出、平台用户操作历史、生产健康检查、生产健康告警操作、平台概览统计、平台概览导出、平台租户健康度摘要、平台租户健康度导出、平台使用趋势摘要、平台使用趋势导出、平台留存摘要、平台留存导出、单租户留存钻取、平台租户列表和支付对账汇总已升级为 P1 审计，分别使用 `platform.subscription_expiry_list_viewed`、`platform.subscription_expiry_list_exported`、`platform.login_logs_exported`、`platform.user_operation_history_viewed`、`platform.user_operation_history_exported`、`platform.health_viewed`、`platform.health_alert_acknowledged`、`platform.health_alert_closed`、`platform.overview_viewed`、`platform.overview_exported`、`platform.tenant_health_summary_viewed`、`platform.tenant_health_summary_exported`、`platform.usage_trend_summary_viewed`、`platform.usage_trend_summary_exported`、`platform.retention_summary_viewed`、`platform.retention_summary_exported`、`platform.tenant_retention_detail_viewed`、`platform.tenant_list_viewed`、`platform.payment_reconciliation_summary_viewed`。
 - 支付对账汇总查看审计只记录回调总数、异常数量和状态聚合数量；后续一旦接入真实账单文件、导出或单笔异常详情，必须继续补更细审计。

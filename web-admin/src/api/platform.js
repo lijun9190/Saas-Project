@@ -5,6 +5,11 @@ export function fetchPlatformOverview() {
   return request.get('/api/platform/overview')
 }
 
+// 导出平台运营概览，后端只返回脱敏 CSV 聚合字段。
+export function exportPlatformOverview() {
+  return request.get('/api/platform/overview/export')
+}
+
 // 查询平台租户健康度摘要，后端只返回聚合数量、租户编号和枚举原因。
 export function fetchPlatformTenantHealthSummary() {
   return request.get('/api/platform/tenant-health/summary')

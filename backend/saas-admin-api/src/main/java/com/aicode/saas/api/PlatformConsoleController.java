@@ -45,6 +45,14 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 导出平台运营概览，返回跨租户经营聚合的脱敏 CSV 文本并写入平台审计。
+     */
+    @GetMapping("/overview/export")
+    public ApiResponse<Map<String, Object>> exportOverview(Authentication authentication) {
+        return ApiResponse.success(queryService.exportPlatformOverview(CurrentUser.userId(authentication)));
+    }
+
+    /**
      * 查询平台租户健康度摘要，用于运营识别活跃、风险和待跟进租户。
      */
     @GetMapping("/tenant-health/summary")

@@ -2836,6 +2836,30 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证平台账号可以导出平台概览，普通租户用户仍被平台后台边界拦截。
+     */
+    @Test
+    void shouldAllowPlatformUserToExportOverviewOnly() throws Exception {
+        String tenantToken = login("tenant-admin@example.com");
+        String platformToken = login("platform-admin@example.com");
+
+        mockMvc.perform(get("/api/platform/overview/export")
+                        .header("Authorization", "Bearer " + tenantToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/platform/overview/export")
+                        .header("Authorization", "Bearer " + platformToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.filename").value("platform-overview.csv"))
+                .andExpect(jsonPath("$.data.count").value(7))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.containsString("租户数,2")))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("星河科技"))))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("北辰咨询"))))
+                .andExpect(jsonPath("$.data.content").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("SO-DEMO"))));
+    }
+
+    /**
      * 验证平台运营可以创建演示租户，创建后租户数量会同步反映到平台概览。
      */
     @Test
