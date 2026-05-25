@@ -40,8 +40,8 @@ public class PlatformConsoleController {
      * 查询平台运营概览。
      */
     @GetMapping("/overview")
-    public ApiResponse<Map<String, Object>> overview() {
-        return ApiResponse.success(queryService.platformOverview());
+    public ApiResponse<Map<String, Object>> overview(Authentication authentication) {
+        return ApiResponse.success(queryService.platformOverview(CurrentUser.userId(authentication)));
     }
 
     /**

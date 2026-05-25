@@ -7032,6 +7032,32 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 查询平台运营概览并记录查看审计，审计只保存聚合数量摘要，避免将租户、订单或客户明细二次写入日志。
+     */
+    public Map<String, Object> platformOverview(Long actorUserId) {
+        Map<String, Object> overview = platformOverview();
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.overview_viewed",
+                    "平台查看概览统计，" + platformOverviewAuditSummary(overview));
+        }
+        return overview;
+    }
+
+    /**
+     * 生成平台概览查看审计摘要，仅记录数量和列表长度，不记录租户名称、订单号、客户资料或支付流水。
+     */
+    private String platformOverviewAuditSummary(Map<String, Object> overview) {
+        return "tenantCount=" + overview.get("tenantCount")
+                + "，paidOrderCount=" + overview.get("paidOrderCount")
+                + "，pendingOrderCount=" + overview.get("pendingOrderCount")
+                + "，failedOrderCount=" + overview.get("failedOrderCount")
+                + "，leadCount=" + overview.get("leadCount")
+                + "，revenueByChannelCount=" + listSize(overview.get("revenueByChannel"))
+                + "，revenueByPlanCount=" + listSize(overview.get("revenueByPlan"))
+                + "，revenueTrendDays=" + listSize(overview.get("revenueTrend"));
+    }
+
+    /**
      * 查询平台生产健康快照，只返回应用、数据库依赖和订阅到期任务的非敏感状态，供运营排障入口只读展示。
      */
     public Map<String, Object> platformProductionHealth() {

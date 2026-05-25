@@ -5497,6 +5497,47 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台查看概览统计会写入平台审计，审计仅记录聚合数量摘要，不携带租户、订单或客户明细。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteAuditWhenViewingPlatformOverview() {
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+
+        Map<String, Object> overview = service.platformOverview(2L);
+
+        assertEquals(2, overview.get("tenantCount"));
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(null, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("platform.overview_viewed", auditLog.getAction());
+        String detail = auditLog.getDetail();
+        assertTrue(detail.contains("平台查看概览统计"));
+        assertTrue(detail.contains("tenantCount=2"));
+        assertTrue(detail.contains("paidOrderCount=1"));
+        assertTrue(detail.contains("pendingOrderCount=1"));
+        assertTrue(detail.contains("revenueByChannelCount=1"));
+        assertTrue(detail.contains("revenueTrendDays=7"));
+        assertFalse(detail.contains("星河科技"));
+        assertFalse(detail.contains("北辰咨询"));
+        assertFalse(detail.contains("SO-DEMO"));
+        String lowerDetail = detail.toLowerCase();
+        assertFalse(lowerDetail.contains("password"));
+        assertFalse(lowerDetail.contains("token"));
+        assertFalse(lowerDetail.contains("jdbc:mysql"));
+        assertFalse(lowerDetail.contains("select "));
+    }
+
+    /**
      * 验证提醒效果统计按审计详情中的 tenantId 精确解析，避免 889 的提醒被 88 的续费订单误命中。
      */
     @Test
