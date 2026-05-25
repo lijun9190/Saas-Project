@@ -5179,6 +5179,47 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台导出登录日志会写入脱敏审计记录，避免 P1 敏感导出动作缺少操作者追踪。
+     */
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void shouldWriteAuditWhenExportingPlatformLoginLogs() {
+        LoginLogMapper loginLogMapper = mock(LoginLogMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(loginLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(new LoginLog(99L, 10L,
+                "r***@example.com", "tenant", "failed", "账号或密码错误", "10.0.0.8", "Mozilla/5.0")));
+        SecurityUsers securityUsers = mock(SecurityUsers.class);
+        SaasConsoleQueryService service = new SaasConsoleQueryService(securityUsers, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), auditLogMapperProvider, missingProvider(), missingProvider());
+        ReflectionTestUtils.setField(service, "loginLogMapper", loginLogMapper);
+
+        Map<String, Object> exportResult = service.exportPlatformLoginLogs(2L, "failed", "tenant",
+                "2026-05-18", "2026-05-19", "10.0.0.8");
+
+        assertEquals(1, exportResult.get("count"));
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals(null, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("platform.login_logs_exported", auditLog.getAction());
+        assertTrue(auditLog.getDetail().contains("平台导出登录日志"));
+        assertTrue(auditLog.getDetail().contains("loginResult=failed"));
+        assertTrue(auditLog.getDetail().contains("userType=tenant"));
+        assertTrue(auditLog.getDetail().contains("keyword=已填写"));
+        assertTrue(auditLog.getDetail().contains("数量=1"));
+        assertFalse(auditLog.getDetail().contains("10.0.0.8"));
+        assertFalse(auditLog.getDetail().toLowerCase().contains("token"));
+        assertFalse(auditLog.getDetail().toLowerCase().contains("password"));
+        assertFalse(auditLog.getDetail().toLowerCase().contains("jdbc:mysql"));
+        assertFalse(auditLog.getDetail().toLowerCase().contains("select "));
+        assertFalse(auditLog.getDetail().contains("密码"));
+    }
+
+    /**
      * 验证平台订单列表在 Mapper 可用时读取 billing_order 表，并补齐租户和套餐展示字段。
      */
     @Test

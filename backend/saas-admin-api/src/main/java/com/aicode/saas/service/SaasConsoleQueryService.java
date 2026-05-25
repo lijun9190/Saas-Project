@@ -8336,7 +8336,7 @@ public class SaasConsoleQueryService {
      */
     public Map<String, Object> exportPlatformLoginLogs(String loginResult, String userType,
                                                        String startTime, String endTime) {
-        return exportPlatformLoginLogs(loginResult, userType, startTime, endTime, null);
+        return exportPlatformLoginLogs(null, loginResult, userType, startTime, endTime, null);
     }
 
     /**
@@ -8344,12 +8344,26 @@ public class SaasConsoleQueryService {
      */
     public Map<String, Object> exportPlatformLoginLogs(String loginResult, String userType,
                                                        String startTime, String endTime, String keyword) {
+        return exportPlatformLoginLogs(null, loginResult, userType, startTime, endTime, keyword);
+    }
+
+    /**
+     * 导出平台登录日志并写入平台审计，审计只记录脱敏筛选摘要和导出数量。
+     */
+    public Map<String, Object> exportPlatformLoginLogs(Long actorUserId, String loginResult, String userType,
+                                                       String startTime, String endTime, String keyword) {
         List<Map<String, Object>> rows = loginLogs(loginResult, userType, startTime, endTime, keyword);
-        return row(
+        Map<String, Object> result = row(
                 "filename", "platform-login-logs.csv",
                 "content", loginLogExportCsv(rows),
                 "count", rows.size()
         );
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.login_logs_exported",
+                    "平台导出登录日志，筛选=" + loginLogExportFilterSummary(loginResult, userType,
+                            startTime, endTime, keyword) + "，数量=" + rows.size());
+        }
+        return result;
     }
 
     /**
@@ -8451,6 +8465,27 @@ public class SaasConsoleQueryService {
                     .append(csvValue(row.get("deviceFingerprint"))).append('\n');
         }
         return content.toString();
+    }
+
+    /**
+     * 生成登录日志导出的脱敏筛选摘要，时间和关键字只记录是否填写，避免把 IP、账号或设备指纹写入审计详情。
+     */
+    private String loginLogExportFilterSummary(String loginResult, String userType, String startTime,
+                                               String endTime, String keyword) {
+        String normalizedResult = optionalString(loginResult);
+        String normalizedUserType = optionalString(userType);
+        return "loginResult=" + (normalizedResult == null ? "全部" : normalizedResult)
+                + "，userType=" + (normalizedUserType == null ? "全部" : normalizedUserType)
+                + "，startTime=" + filledLabel(startTime)
+                + "，endTime=" + filledLabel(endTime)
+                + "，keyword=" + filledLabel(keyword);
+    }
+
+    /**
+     * 将敏感筛选值压缩为是否填写，减少审计日志二次泄露风险。
+     */
+    private String filledLabel(String value) {
+        return optionalString(value) == null ? "未填写" : "已填写";
     }
 
     /**
