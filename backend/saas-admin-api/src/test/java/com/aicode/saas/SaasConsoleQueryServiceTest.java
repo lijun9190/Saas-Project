@@ -387,6 +387,25 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台升级差价订单创建已拆到独立服务，避免订单金额校验、订单写入和审计继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegatePlatformTenantUpgradeOrderCreationToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformTenantUpgradeOrderService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class PlatformTenantUpgradeOrderService"));
+        assertTrue(serviceSource.contains("public Map<String, Object> createPlatformTenantUpgradeOrder"));
+        assertTrue(consoleSource.contains("platformTenantUpgradeOrderService().createPlatformTenantUpgradeOrder(actorUserId, tenantId, body)"));
+        assertFalse(consoleSource.contains("只有升级补差价允许创建支付订单"));
+        assertFalse(consoleSource.contains("order.upgrade_created"));
+    }
+
+    /**
      * 验证平台使用趋势摘要和导出已拆到独立服务，避免趋势 CSV 和审计摘要继续堆在巨型控制台服务。
      */
     @Test

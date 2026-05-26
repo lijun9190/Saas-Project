@@ -179,6 +179,8 @@ public class SaasConsoleQueryService {
     @Autowired(required = false)
     private PlatformTenantPlanChangePreviewService platformTenantPlanChangePreviewService;
     @Autowired(required = false)
+    private PlatformTenantUpgradeOrderService platformTenantUpgradeOrderService;
+    @Autowired(required = false)
     private PlatformRefundOperationService platformRefundOperationService;
     @Autowired(required = false)
     private SubscriptionExpiryJobMonitor subscriptionExpiryJobMonitor;
@@ -5752,19 +5754,7 @@ public class SaasConsoleQueryService {
      * 创建平台升级差价订单，订单金额复用服务端差价预览结果，避免前端传价影响真实账务。
      */
     public Map<String, Object> createPlatformTenantUpgradeOrder(Long actorUserId, Long tenantId, Map<String, Object> body) {
-        Map<String, Object> preview = previewPlatformTenantPlanChange(tenantId, body);
-        if (!"upgrade".equals(preview.get("changeType")) || ((Number) preview.get("dueAmountCent")).intValue() <= 0) {
-            throw new IllegalStateException("只有升级补差价允许创建支付订单");
-        }
-        String channel = String.valueOf(body.getOrDefault("channel", "manual"));
-        String targetPlanCode = String.valueOf(preview.get("targetPlanCode"));
-        int dueAmountCent = ((Number) preview.get("dueAmountCent")).intValue();
-        Order order = new Order(null, tenantId, nextOrderNo(), targetPlanCode, "upgrade", channel, dueAmountCent);
-        requireOrderMapper().insert(order);
-        writePlatformAuditLog(actorUserId, "order.upgrade_created",
-                "租户 " + tenantId + " 创建升级差价订单 " + order.getOrderNo()
-                        + "，目标套餐=" + targetPlanCode + "，金额=" + dueAmountCent);
-        return orderRow(order);
+        return platformTenantUpgradeOrderService().createPlatformTenantUpgradeOrder(actorUserId, tenantId, body);
     }
 
     /**
@@ -6094,6 +6084,18 @@ public class SaasConsoleQueryService {
             return platformTenantPlanChangePreviewService;
         }
         return new PlatformTenantPlanChangePreviewService(planMapperProvider, subscriptionMapperProvider);
+    }
+
+    /**
+     * 获取平台升级差价订单独立服务；单元测试直接构造控制台服务时复用当前 Provider 和订单号生成器。
+     */
+    private PlatformTenantUpgradeOrderService platformTenantUpgradeOrderService() {
+        if (platformTenantUpgradeOrderService != null) {
+            return platformTenantUpgradeOrderService;
+        }
+        return new PlatformTenantUpgradeOrderService(orderMapperProvider, tenantMapperProvider, planMapperProvider,
+                userAccountMapperProvider, auditLogMapperProvider, platformTenantPlanChangePreviewService(),
+                orderNoGenerator);
     }
 
     /**
