@@ -493,6 +493,26 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台审计日志查询已拆到独立服务，避免审计日志行转换、名称补齐和演示兜底继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegatePlatformAuditLogQueriesToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformAuditLogQueryService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class PlatformAuditLogQueryService"));
+        assertTrue(serviceSource.contains("public List<Map<String, Object>> auditLogs()"));
+        assertTrue(consoleSource.contains("platformAuditLogQueryService().auditLogs()"));
+        assertFalse(consoleSource.contains("private Map<String, Object> auditLogRow"));
+        assertFalse(consoleSource.contains("\"tenantName\", \"星河科技\""));
+        assertFalse(consoleSource.contains("\"subscription.manual_adjusted\", \"detail\", \"手动开通专业版\""));
+    }
+
+    /**
      * 验证平台使用趋势摘要和导出已拆到独立服务，避免趋势 CSV 和审计摘要继续堆在巨型控制台服务。
      */
     @Test

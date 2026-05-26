@@ -142,6 +142,8 @@ public class SaasConsoleQueryService {
     @Autowired(required = false)
     private PlatformLoginLogQueryService platformLoginLogQueryService;
     @Autowired(required = false)
+    private PlatformAuditLogQueryService platformAuditLogQueryService;
+    @Autowired(required = false)
     private PlatformUserOperationHistoryService platformUserOperationHistoryService;
     @Autowired(required = false)
     private PlatformTenantStatusHistoryService platformTenantStatusHistoryService;
@@ -7015,23 +7017,7 @@ public class SaasConsoleQueryService {
      * 查询审计日志列表，平台可按租户和动作追踪关键变更。
      */
     public List<Map<String, Object>> auditLogs() {
-        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
-        if (auditLogMapper != null) {
-            List<AuditLog> persistedLogs = auditLogMapper.selectList(new QueryWrapper<AuditLog>()
-                    .orderByDesc("created_at")
-                    .last("limit 50"));
-            if (persistedLogs != null && !persistedLogs.isEmpty()) {
-                List<Map<String, Object>> rows = new ArrayList<>();
-                for (AuditLog auditLog : persistedLogs) {
-                    rows.add(auditLogRow(auditLog));
-                }
-                return rows;
-            }
-        }
-        List<Map<String, Object>> rows = new ArrayList<>();
-        rows.add(row("tenantName", "星河科技", "actor", "林一", "action", "tenant.created", "detail", "创建企业空间"));
-        rows.add(row("tenantName", "北辰咨询", "actor", "平台管理员", "action", "subscription.manual_adjusted", "detail", "手动开通专业版"));
-        return rows;
+        return platformAuditLogQueryService().auditLogs();
     }
 
     /**
@@ -7084,19 +7070,15 @@ public class SaasConsoleQueryService {
         return new PlatformLoginLogQueryService(securityUsers, tenantMapperProvider, userAccountMapperProvider,
                 auditLogMapperProvider, loginLogMapper);
     }
+
     /**
-     * 将真实审计日志转换为平台后台展示字段，并用租户和用户表补齐可读名称。
+     * 获取平台审计日志查询独立服务；单元测试直接构造控制台服务时复用当前 Mapper。
      */
-    private Map<String, Object> auditLogRow(AuditLog auditLog) {
-        return row(
-                "id", auditLog.getId(),
-                "tenantId", auditLog.getTenantId(),
-                "tenantName", tenantName(auditLog.getTenantId()),
-                "actorUserId", auditLog.getActorUserId(),
-                "actor", actorName(auditLog.getActorUserId()),
-                "action", auditLog.getAction(),
-                "detail", auditLog.getDetail()
-        );
+    private PlatformAuditLogQueryService platformAuditLogQueryService() {
+        if (platformAuditLogQueryService != null) {
+            return platformAuditLogQueryService;
+        }
+        return new PlatformAuditLogQueryService(tenantMapperProvider, userAccountMapperProvider, auditLogMapperProvider);
     }
 
     /**
