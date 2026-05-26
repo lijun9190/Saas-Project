@@ -183,6 +183,8 @@ public class SaasConsoleQueryService {
     @Autowired(required = false)
     private PlatformTenantSubscriptionAdjustmentService platformTenantSubscriptionAdjustmentService;
     @Autowired(required = false)
+    private TenantBillingOrderCreationService tenantBillingOrderCreationService;
+    @Autowired(required = false)
     private PlatformRefundOperationService platformRefundOperationService;
     @Autowired(required = false)
     private SubscriptionExpiryJobMonitor subscriptionExpiryJobMonitor;
@@ -5742,43 +5744,14 @@ public class SaasConsoleQueryService {
      * 创建租户套餐订单，真实 Mapper 可用时写入 billing_order，金额始终来自服务端套餐配置。
      */
     public Map<String, Object> createTenantOrder(Long tenantId, Map<String, Object> body) {
-        String planCode = String.valueOf(body.getOrDefault("planCode", "free"));
-        String channel = String.valueOf(body.getOrDefault("channel", "manual"));
-        Plan plan = findPlan(planCode);
-        if (plan == null) {
-            throw new IllegalArgumentException("套餐不存在");
-        }
-        Order order = new Order(null, tenantId, nextOrderNo(), plan.getCode(), "purchase", channel, plan.getPriceCent());
-        OrderMapper orderMapper = orderMapperProvider.getIfAvailable();
-        if (orderMapper != null) {
-            orderMapper.insert(order);
-        }
-        return orderRow(order);
+        return tenantBillingOrderCreationService().createTenantOrder(tenantId, body);
     }
 
     /**
      * 创建租户续费订单，续费套餐只能来自当前订阅，避免前端伪造 planCode 造成续费金额被篡改。
      */
     public Map<String, Object> createTenantRenewalOrder(Long tenantId, Map<String, Object> body) {
-        SubscriptionMapper subscriptionMapper = requireSubscriptionMapper();
-        Subscription subscription = subscriptionMapper.selectOne(tenantScope(tenantId).subscriptionQuery());
-        if (subscription == null) {
-            throw new IllegalStateException("当前租户暂无可续费订阅");
-        }
-        String channel = String.valueOf(body.getOrDefault("channel", "manual"));
-        Plan plan = findPlan(subscription.getPlanCode());
-        if (plan == null) {
-            throw new IllegalArgumentException("套餐不存在");
-        }
-        Order order = new Order(null, tenantId, nextOrderNo(), plan.getCode(), "renewal", channel, plan.getPriceCent());
-        OrderMapper orderMapper = orderMapperProvider.getIfAvailable();
-        if (orderMapper != null) {
-            orderMapper.insert(order);
-        }
-        Map<String, Object> data = orderRow(order);
-        data.put("renewal", true);
-        enrichTenantPaymentOrder(data, order, subscription, plan);
-        return data;
+        return tenantBillingOrderCreationService().createTenantRenewalOrder(tenantId, body);
     }
 
     /**
@@ -5794,63 +5767,8 @@ public class SaasConsoleQueryService {
         Subscription subscription = loadActiveSubscription(tenantId);
         Plan plan = findPlan(order.getPlanCode());
         Map<String, Object> data = orderRow(order);
-        enrichTenantPaymentOrder(data, order, subscription, plan);
+        tenantBillingOrderCreationService().enrichTenantPaymentOrder(data, order, subscription, plan);
         return data;
-    }
-
-    /**
-     * 为租户支付页补充支付有效期、mock 支付单和续费预览；这些字段不落库，真实状态仍以订单和订阅表为准。
-     */
-    private void enrichTenantPaymentOrder(Map<String, Object> data, Order order, Subscription subscription, Plan plan) {
-        data.put("paymentExpiresAt", paymentExpiresAt(order));
-        data.put("paymentMock", paymentMock(order));
-        data.put("subscription", subscriptionRow(subscription));
-        if ("renewal".equals(normalizedOrderType(order))) {
-            data.put("renewal", true);
-            data.put("renewalPreview", renewalPreview(order, subscription, plan));
-        }
-    }
-
-    /**
-     * 计算 mock 支付有效期，当前阶段只展示过期时间，真正自动关单后续单独迭代。
-     */
-    private LocalDateTime paymentExpiresAt(Order order) {
-        LocalDateTime createdAt = order.getCreatedAt() == null ? LocalDateTime.now() : order.getCreatedAt();
-        return createdAt.plusMinutes(MOCK_PAYMENT_EXPIRE_MINUTES);
-    }
-
-    /**
-     * 构造支付页展示用的 mock 支付信息，不包含真实网关密钥、签名或 Token。
-     */
-    private Map<String, Object> paymentMock(Order order) {
-        String paymentNo = "MOCK-PAY-" + order.getOrderNo();
-        return row(
-                "provider", order.getChannel() + "_mock",
-                "channel", order.getChannel(),
-                "paymentNo", paymentNo,
-                "payeeName", "CRM SaaS 模拟收款方",
-                "paymentRemark", "续费订单 " + order.getOrderNo(),
-                "mockQrText", "MOCK_QR|" + order.getOrderNo() + "|" + order.getChannel() + "|" + order.getAmountCent(),
-                "realCharge", false,
-                "nextAction", "确认支付会走 mock 成功回调，不会真实扣款"
-        );
-    }
-
-    /**
-     * 计算续费支付完成后的预计到期时间，未过期订阅顺延，过期或历史空字段从当前时间重算。
-     */
-    private Map<String, Object> renewalPreview(Order order, Subscription subscription, Plan plan) {
-        LocalDateTime now = LocalDateTime.now();
-        LocalDateTime currentExpiresAt = subscription == null ? null : subscription.getExpiresAt();
-        LocalDateTime baseTime = currentExpiresAt != null && currentExpiresAt.isAfter(now) ? currentExpiresAt : now;
-        return row(
-                "planCode", order.getPlanCode(),
-                "planName", plan == null ? planName(order.getPlanCode()) : plan.getName(),
-                "currentExpiresAt", currentExpiresAt,
-                "renewDays", 30,
-                "expectedExpiresAt", baseTime.plusDays(30),
-                "billingNote", "支付完成后订阅将顺延 30 天"
-        );
     }
 
     /**
@@ -6088,6 +6006,18 @@ public class SaasConsoleQueryService {
         }
         return new PlatformTenantSubscriptionAdjustmentService(tenantMapperProvider, planMapperProvider,
                 subscriptionMapperProvider, auditLogMapperProvider);
+    }
+
+    /**
+     * 获取租户账单订单创建独立服务；单元测试直接构造控制台服务时复用当前 Provider 和订单号生成器。
+     */
+    private TenantBillingOrderCreationService tenantBillingOrderCreationService() {
+        if (tenantBillingOrderCreationService != null) {
+            return tenantBillingOrderCreationService;
+        }
+        return new TenantBillingOrderCreationService(orderMapperProvider, subscriptionMapperProvider,
+                tenantMapperProvider, planMapperProvider, userAccountMapperProvider, platformPlanQueryService(),
+                orderNoGenerator);
     }
 
     /**

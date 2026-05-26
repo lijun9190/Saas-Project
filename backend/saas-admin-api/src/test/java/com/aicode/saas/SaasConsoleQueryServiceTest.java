@@ -426,6 +426,28 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证租户下单和续费订单创建已拆到独立服务，避免订单创建、mock 支付载荷和续费预览继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegateTenantBillingOrderCreationToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/TenantBillingOrderCreationService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class TenantBillingOrderCreationService"));
+        assertTrue(serviceSource.contains("public Map<String, Object> createTenantOrder"));
+        assertTrue(serviceSource.contains("public Map<String, Object> createTenantRenewalOrder"));
+        assertTrue(consoleSource.contains("tenantBillingOrderCreationService().createTenantOrder(tenantId, body)"));
+        assertTrue(consoleSource.contains("tenantBillingOrderCreationService().createTenantRenewalOrder(tenantId, body)"));
+        assertFalse(consoleSource.contains("private Map<String, Object> renewalPreview"));
+        assertFalse(consoleSource.contains("private Map<String, Object> paymentMock"));
+        assertFalse(consoleSource.contains("private void enrichTenantPaymentOrder"));
+    }
+
+    /**
      * 验证平台使用趋势摘要和导出已拆到独立服务，避免趋势 CSV 和审计摘要继续堆在巨型控制台服务。
      */
     @Test
