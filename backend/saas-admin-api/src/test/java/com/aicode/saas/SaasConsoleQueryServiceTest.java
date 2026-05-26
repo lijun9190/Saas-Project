@@ -297,6 +297,30 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台租户健康度摘要和导出已拆到独立服务，避免健康分桶包装、CSV 和审计摘要继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegatePlatformTenantHealthSummaryToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformTenantHealthQueryService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class PlatformTenantHealthQueryService"));
+        assertTrue(serviceSource.contains("public Map<String, Object> platformTenantHealthSummary()"));
+        assertTrue(serviceSource.contains("public Map<String, Object> platformTenantHealthSummary(Long actorUserId)"));
+        assertTrue(serviceSource.contains("public Map<String, Object> exportPlatformTenantHealthSummary(Long actorUserId)"));
+        assertTrue(consoleSource.contains("platformTenantHealthQueryService().platformTenantHealthSummary()"));
+        assertTrue(consoleSource.contains("platformTenantHealthQueryService().platformTenantHealthSummary(actorUserId)"));
+        assertTrue(consoleSource.contains("platformTenantHealthQueryService().exportPlatformTenantHealthSummary(actorUserId)"));
+        assertFalse(consoleSource.contains("private String platformTenantHealthSummaryAuditDetail"));
+        assertFalse(consoleSource.contains("private String platformTenantHealthSummaryExportCsv"));
+        assertFalse(consoleSource.contains("private String platformTenantHealthSummaryExportAuditDetail"));
+    }
+
+    /**
      * 验证套餐列表在 Mapper 可用时优先读取 billing_plan 表，避免继续依赖硬编码演示数据。
      */
     @Test

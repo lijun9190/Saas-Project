@@ -170,6 +170,8 @@ public class SaasConsoleQueryService {
     @Autowired(required = false)
     private PlatformTenantDetailQueryService platformTenantDetailQueryService;
     @Autowired(required = false)
+    private PlatformTenantHealthQueryService platformTenantHealthQueryService;
+    @Autowired(required = false)
     private PlatformMetricsQueryService platformMetricsQueryService;
     @Autowired(required = false)
     private SubscriptionExpiryJobMonitor subscriptionExpiryJobMonitor;
@@ -6645,85 +6647,34 @@ public class SaasConsoleQueryService {
      * 查询平台租户健康度摘要，聚合活跃、风险和待跟进租户，用于公开商用后的运营分析入口。
      */
     public Map<String, Object> platformTenantHealthSummary() {
-        PlatformMetricsQueryService metricsQueryService = platformMetricsQueryService;
-        if (metricsQueryService == null) {
-            // 单元测试直接 new 控制台服务时没有 Spring 注入，这里按同一组 Mapper 构造统计服务保持测试路径一致。
-            metricsQueryService = new PlatformMetricsQueryService(tenantMapperProvider, customerMapperProvider,
-                    leadMapperProvider, orderMapperProvider, auditLogMapperProvider);
-        }
-        List<Map<String, Object>> fallbackTenants = new ArrayList<>(demoTenants);
-        List<Map<String, Object>> fallbackOrders = demoPlatformOrders(null, null);
-        return metricsQueryService.platformTenantHealthSummary(fallbackTenants, fallbackOrders);
+        return platformTenantHealthQueryService().platformTenantHealthSummary();
     }
 
     /**
      * 查询平台租户健康度摘要并记录查看审计，审计只保存聚合数量，不记录企业名称或订单明细。
      */
     public Map<String, Object> platformTenantHealthSummary(Long actorUserId) {
-        Map<String, Object> summary = platformTenantHealthSummary();
-        if (actorUserId != null) {
-            writePlatformAuditLog(actorUserId, "platform.tenant_health_summary_viewed",
-                    "平台查看租户健康度摘要，" + platformTenantHealthSummaryAuditDetail(summary));
-        }
-        return summary;
-    }
-
-    /**
-     * 生成租户健康度摘要审计详情，仅记录聚合数量和分桶数量，不记录租户名称、订单号或客户资料。
-     */
-    private String platformTenantHealthSummaryAuditDetail(Map<String, Object> summary) {
-        return "tenantCount=" + summary.get("tenantCount")
-                + "，recent7ActiveTenantCount=" + summary.get("recent7ActiveTenantCount")
-                + "，riskTenantCount=" + summary.get("riskTenantCount")
-                + "，followUpTenantCount=" + summary.get("followUpTenantCount")
-                + "，bucketCount=" + listSize(summary.get("tenantHealthBuckets"));
+        return platformTenantHealthQueryService().platformTenantHealthSummary(actorUserId);
     }
 
     /**
      * 导出平台租户健康度摘要，复用服务端聚合结果生成脱敏 CSV，并记录平台导出审计。
      */
-    @SuppressWarnings("unchecked")
     public Map<String, Object> exportPlatformTenantHealthSummary(Long actorUserId) {
-        Map<String, Object> summary = platformTenantHealthSummary();
-        Object bucketsValue = summary.get("tenantHealthBuckets");
-        List<Map<String, Object>> buckets = bucketsValue instanceof List
-                ? (List<Map<String, Object>>) bucketsValue : Collections.emptyList();
-        Map<String, Object> result = row(
-                "filename", "platform-tenant-health-summary.csv",
-                "content", platformTenantHealthSummaryExportCsv(buckets),
-                "count", buckets.size()
-        );
-        if (actorUserId != null) {
-            writePlatformAuditLog(actorUserId, "platform.tenant_health_summary_exported",
-                    "平台导出租户健康度摘要，" + platformTenantHealthSummaryExportAuditDetail(summary));
-        }
-        return result;
+        return platformTenantHealthQueryService().exportPlatformTenantHealthSummary(actorUserId);
     }
 
     /**
-     * 生成平台租户健康度 CSV，只包含健康分桶枚举和聚合订单数量，不携带订单号或支付流水。
+     * 获取平台租户健康度独立服务；单元测试直接构造控制台服务时复用当前 Provider 和演示兜底。
      */
-    private String platformTenantHealthSummaryExportCsv(List<Map<String, Object>> buckets) {
-        StringBuilder content = new StringBuilder("租户编号,健康状态,原因,最近7天付费订单数,失败订单数\n");
-        for (Map<String, Object> bucket : buckets) {
-            content.append(csvValue(bucket.get("tenantId"))).append(',')
-                    .append(csvValue(bucket.get("healthStatus"))).append(',')
-                    .append(csvValue(bucket.get("reasonCode"))).append(',')
-                    .append(csvValue(bucket.get("recent7PaidOrderCount"))).append(',')
-                    .append(csvValue(bucket.get("failedOrderCount"))).append('\n');
+    private PlatformTenantHealthQueryService platformTenantHealthQueryService() {
+        if (platformTenantHealthQueryService != null) {
+            return platformTenantHealthQueryService;
         }
-        return content.toString();
-    }
-
-    /**
-     * 生成平台租户健康度导出审计详情，只记录聚合数量，不写租户名称、订单号或支付凭证。
-     */
-    private String platformTenantHealthSummaryExportAuditDetail(Map<String, Object> summary) {
-        return "tenantCount=" + summary.get("tenantCount")
-                + "，recent7ActiveTenantCount=" + summary.get("recent7ActiveTenantCount")
-                + "，riskTenantCount=" + summary.get("riskTenantCount")
-                + "，followUpTenantCount=" + summary.get("followUpTenantCount")
-                + "，bucketCount=" + listSize(summary.get("tenantHealthBuckets"));
+        return new PlatformTenantHealthQueryService(tenantMapperProvider, customerMapperProvider, leadMapperProvider,
+                orderMapperProvider, auditLogMapperProvider, platformMetricsQueryService,
+                () -> new ArrayList<>(demoTenants),
+                () -> demoPlatformOrders(null, null));
     }
 
     /**
