@@ -156,6 +156,8 @@ public class SaasConsoleQueryService {
     @Autowired(required = false)
     private PlatformUserOperationHistoryService platformUserOperationHistoryService;
     @Autowired(required = false)
+    private PlatformTenantStatusHistoryService platformTenantStatusHistoryService;
+    @Autowired(required = false)
     private PlatformMetricsQueryService platformMetricsQueryService;
     @Autowired(required = false)
     private SubscriptionExpiryJobMonitor subscriptionExpiryJobMonitor;
@@ -6891,181 +6893,38 @@ public class SaasConsoleQueryService {
     }
 
     /**
-     * 查询平台租户状态变更历史，先确认企业存在，再从平台级审计日志中按动作和详情前缀读取最近记录。
+     * 查询平台租户状态变更历史，保持控制台服务公开入口兼容，具体逻辑委托独立服务。
      */
     public List<Map<String, Object>> platformTenantStatusHistory(Long tenantId) {
-        return platformTenantStatusHistory(tenantId, null, null, null);
+        return platformTenantStatusHistoryService().platformTenantStatusHistory(tenantId);
     }
 
     /**
-     * 查询平台租户状态变更历史，支持按目标状态和时间范围筛选，筛选前仍先校验企业存在。
+     * 查询平台租户状态变更历史，支持按目标状态和时间范围筛选，具体逻辑委托独立服务。
      */
     public List<Map<String, Object>> platformTenantStatusHistory(Long tenantId, String status,
                                                                 String startTime, String endTime) {
-        TenantMapper tenantMapper = requireTenantMapper();
-        Tenant tenant = tenantMapper.selectById(tenantId);
-        if (tenant == null) {
-            throw new IllegalArgumentException("企业不存在");
-        }
-        String normalizedStatus = normalizeTenantStatusHistoryStatus(status);
-        LocalDateTime parsedStartTime = parseTenantStatusHistoryTime(startTime, false);
-        LocalDateTime parsedEndTime = parseTenantStatusHistoryTime(endTime, true);
-        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
-        if (auditLogMapper == null) {
-            return new ArrayList<>();
-        }
-        String detailPrefix = tenantStatusHistoryDetailPrefix(tenantId);
-        QueryWrapper<AuditLog> query = new QueryWrapper<AuditLog>()
-                .eq("action", "tenant.status_changed")
-                // 历史平台审计 tenant_id 为空，只能依赖稳定详情前缀定位目标租户，避免改变既有写入语义。
-                .likeRight("detail", detailPrefix);
-        if (normalizedStatus != null) {
-            query.like("detail", tenantStatusHistoryStatusText(normalizedStatus));
-        }
-        if (parsedStartTime != null) {
-            query.ge("created_at", parsedStartTime);
-        }
-        if (parsedEndTime != null) {
-            query.le("created_at", parsedEndTime);
-        }
-        List<AuditLog> logs = auditLogMapper.selectList(query
-                .orderByDesc("created_at")
-                .last("limit 200"));
-        List<Map<String, Object>> rows = new ArrayList<>();
-        if (logs == null) {
-            return rows;
-        }
-        for (AuditLog log : logs) {
-            if (!isTenantStatusHistoryLog(log, detailPrefix)) {
-                continue;
-            }
-            if (!isTenantStatusHistoryLogInRange(log, normalizedStatus, parsedStartTime, parsedEndTime)) {
-                continue;
-            }
-            rows.add(platformTenantStatusHistoryRow(tenantId, log));
-            if (rows.size() >= 20) {
-                break;
-            }
-        }
-        return rows;
+        return platformTenantStatusHistoryService().platformTenantStatusHistory(tenantId, status, startTime, endTime);
     }
 
     /**
-     * 导出平台租户状态变更历史，复用列表筛选结果和脱敏详情，避免导出绕过敏感信息保护。
+     * 导出平台租户状态变更历史，保持历史调用签名兼容，具体逻辑委托独立服务。
      */
     public Map<String, Object> exportPlatformTenantStatusHistory(Long tenantId, String status,
                                                                  String startTime, String endTime) {
-        List<Map<String, Object>> rows = platformTenantStatusHistory(tenantId, status, startTime, endTime);
-        return row(
-                "filename", "platform-tenant-" + tenantId + "-status-history.csv",
-                "content", platformTenantStatusHistoryExportCsv(rows),
-                "count", rows.size()
-        );
+        return platformTenantStatusHistoryService().exportPlatformTenantStatusHistory(tenantId, status,
+                startTime, endTime);
     }
 
     /**
-     * 校验租户状态历史的状态筛选值，空值表示不筛选，非空只允许系统状态枚举。
+     * 获取平台租户状态历史独立服务；单元测试直接构造控制台服务时复用当前 Provider。
      */
-    private String normalizeTenantStatusHistoryStatus(String status) {
-        String normalizedStatus = optionalString(status);
-        if (normalizedStatus == null) {
-            return null;
+    private PlatformTenantStatusHistoryService platformTenantStatusHistoryService() {
+        if (platformTenantStatusHistoryService != null) {
+            return platformTenantStatusHistoryService;
         }
-        if ("active".equals(normalizedStatus) || "inactive".equals(normalizedStatus)) {
-            return normalizedStatus;
-        }
-        throw new IllegalArgumentException("租户状态历史状态只能是 active 或 inactive");
-    }
-
-    /**
-     * 解析租户状态历史时间筛选参数，兼容日期和 ISO LocalDateTime 字符串。
-     */
-    private LocalDateTime parseTenantStatusHistoryTime(String value, boolean endOfDay) {
-        String normalizedValue = optionalString(value);
-        if (normalizedValue == null) {
-            return null;
-        }
-        try {
-            if (normalizedValue.length() == 10) {
-                LocalDate date = LocalDate.parse(normalizedValue);
-                return endOfDay ? date.atTime(23, 59, 59) : date.atStartOfDay();
-            }
-            return LocalDateTime.parse(normalizedValue.replace(" ", "T"));
-        } catch (DateTimeParseException ex) {
-            throw new IllegalArgumentException("租户状态历史时间格式不正确");
-        }
-    }
-
-    /**
-     * 生成详情中的状态筛选片段，复用既有审计详情格式而不改变历史写入语义。
-     */
-    private String tenantStatusHistoryStatusText(String status) {
-        return "状态更新为 " + status;
-    }
-
-    /**
-     * 在内存中再次应用状态和时间筛选，保证测试桩或数据库方言差异不会放宽响应边界。
-     */
-    private boolean isTenantStatusHistoryLogInRange(AuditLog log, String status,
-                                                   LocalDateTime startTime, LocalDateTime endTime) {
-        if (log == null) {
-            return false;
-        }
-        if (status != null && (log.getDetail() == null || !log.getDetail().contains(tenantStatusHistoryStatusText(status)))) {
-            return false;
-        }
-        LocalDateTime createdAt = log.getCreatedAt();
-        if (startTime != null && (createdAt == null || createdAt.isBefore(startTime))) {
-            return false;
-        }
-        return endTime == null || (createdAt != null && !createdAt.isAfter(endTime));
-    }
-
-    /**
-     * 生成平台租户状态历史 CSV，详情字段来自展示行，确保导出内容复用统一脱敏结果。
-     */
-    private String platformTenantStatusHistoryExportCsv(List<Map<String, Object>> rows) {
-        StringBuilder content = new StringBuilder("时间,动作,详情,操作者\n");
-        for (Map<String, Object> row : rows) {
-            content.append(csvValue(row.get("createdAt"))).append(',')
-                    .append(csvValue(row.get("action"))).append(',')
-                    .append(csvValue(row.get("detail"))).append(',')
-                    .append(csvValue(row.get("actor"))).append('\n');
-        }
-        return content.toString();
-    }
-
-    /**
-     * 生成租户状态历史审计详情前缀，末尾空格用于避免租户 88 误匹配 889。
-     */
-    private String tenantStatusHistoryDetailPrefix(Long tenantId) {
-        return "平台租户 " + tenantId + " ";
-    }
-
-    /**
-     * 对 Mapper 返回的审计日志做兜底过滤，防止测试桩或历史脏数据绕过 SQL 条件进入响应。
-     */
-    private boolean isTenantStatusHistoryLog(AuditLog log, String detailPrefix) {
-        return log != null
-                && "tenant.status_changed".equals(log.getAction())
-                && log.getDetail() != null
-                && log.getDetail().startsWith(detailPrefix);
-    }
-
-    /**
-     * 将租户状态变更审计转换为接口展示字段，只返回非敏感的动作、详情、操作者和时间。
-     */
-    private Map<String, Object> platformTenantStatusHistoryRow(Long tenantId, AuditLog log) {
-        return row(
-                "id", log.getId(),
-                "tenantId", tenantId,
-                "action", log.getAction(),
-                "actionLabel", "状态变更",
-                "detail", sanitizedAuditDetail(log.getDetail()),
-                "actorUserId", log.getActorUserId(),
-                "actor", nullableActorName(log.getActorUserId()),
-                "createdAt", log.getCreatedAt()
-        );
+        return new PlatformTenantStatusHistoryService(securityUsers, tenantMapperProvider, userAccountMapperProvider,
+                auditLogMapperProvider);
     }
 
     /**

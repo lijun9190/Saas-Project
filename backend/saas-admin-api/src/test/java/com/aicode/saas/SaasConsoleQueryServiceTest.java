@@ -144,6 +144,28 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台租户状态历史查询和导出已拆到独立服务，避免租户运营审计逻辑继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegatePlatformTenantStatusHistoryToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformTenantStatusHistoryService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class PlatformTenantStatusHistoryService"));
+        assertTrue(serviceSource.contains("public List<Map<String, Object>> platformTenantStatusHistory"));
+        assertTrue(serviceSource.contains("public Map<String, Object> exportPlatformTenantStatusHistory"));
+        assertTrue(consoleSource.contains("platformTenantStatusHistoryService().platformTenantStatusHistory"));
+        assertTrue(consoleSource.contains("platformTenantStatusHistoryService().exportPlatformTenantStatusHistory"));
+        assertFalse(consoleSource.contains("private String platformTenantStatusHistoryExportCsv"));
+        assertFalse(consoleSource.contains("private boolean isTenantStatusHistoryLog("));
+        assertFalse(consoleSource.contains("private Map<String, Object> platformTenantStatusHistoryRow"));
+    }
+
+    /**
      * 验证套餐列表在 Mapper 可用时优先读取 billing_plan 表，避免继续依赖硬编码演示数据。
      */
     @Test
