@@ -365,6 +365,28 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台租户套餐变更预览已拆到独立服务，避免补差价计算和生效策略继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegatePlatformTenantPlanChangePreviewToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformTenantPlanChangePreviewService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class PlatformTenantPlanChangePreviewService"));
+        assertTrue(serviceSource.contains("public Map<String, Object> previewPlatformTenantPlanChange"));
+        assertTrue(consoleSource.contains("platformTenantPlanChangePreviewService().previewPlatformTenantPlanChange(tenantId, body)"));
+        assertFalse(consoleSource.contains("private int remainingSubscriptionDays"));
+        assertFalse(consoleSource.contains("private String planChangeType"));
+        assertFalse(consoleSource.contains("private int planChangeDueAmountCent"));
+        assertFalse(consoleSource.contains("private String planChangeEffectivePolicy"));
+        assertFalse(consoleSource.contains("private String planChangeBillingNote"));
+    }
+
+    /**
      * 验证平台使用趋势摘要和导出已拆到独立服务，避免趋势 CSV 和审计摘要继续堆在巨型控制台服务。
      */
     @Test
