@@ -344,6 +344,27 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台套餐列表已拆到独立服务，避免套餐展示行和演示套餐兜底继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegatePlatformPlanQueriesToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformPlanQueryService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class PlatformPlanQueryService"));
+        assertTrue(serviceSource.contains("public List<Map<String, Object>> plans()"));
+        assertTrue(serviceSource.contains("public Plan findPlan(String planCode)"));
+        assertTrue(consoleSource.contains("platformPlanQueryService().plans()"));
+        assertTrue(consoleSource.contains("platformPlanQueryService().findPlan(planCode)"));
+        assertFalse(consoleSource.contains("private List<Map<String, Object>> demoPlans"));
+        assertFalse(consoleSource.contains("private Map<String, Object> planRow"));
+    }
+
+    /**
      * 验证平台使用趋势摘要和导出已拆到独立服务，避免趋势 CSV 和审计摘要继续堆在巨型控制台服务。
      */
     @Test
