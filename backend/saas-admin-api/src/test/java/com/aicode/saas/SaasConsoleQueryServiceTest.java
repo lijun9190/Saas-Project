@@ -398,6 +398,31 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台订单详情已拆到独立服务，避免支付回调轨迹、处理时间线和退款轨迹继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegatePlatformOrderDetailToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformOrderQueryService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class PlatformOrderQueryService"));
+        assertTrue(serviceSource.contains("public Map<String, Object> platformOrderDetail(String orderNo)"));
+        assertTrue(serviceSource.contains("public Map<String, Object> platformOrderDetail(Long actorUserId, String orderNo)"));
+        assertTrue(consoleSource.contains("platformOrderQueryService().platformOrderDetail(orderNo)"));
+        assertTrue(consoleSource.contains("platformOrderQueryService().platformOrderDetail(actorUserId, orderNo)"));
+        assertFalse(consoleSource.contains("private List<Map<String, Object>> orderHandlingTimeline"));
+        assertFalse(consoleSource.contains("private Map<String, Object> orderHandlingTimelineRow"));
+        assertFalse(consoleSource.contains("private List<Map<String, Object>> paymentCallbackRows"));
+        assertFalse(consoleSource.contains("private Map<String, Object> paymentCallbackRow"));
+        assertFalse(consoleSource.contains("private List<Map<String, Object>> refundRecordRows"));
+        assertFalse(consoleSource.contains("private Map<String, Object> orderHandlingRecordRow"));
+    }
+
+    /**
      * 验证套餐列表在 Mapper 可用时优先读取 billing_plan 表，避免继续依赖硬编码演示数据。
      */
     @Test

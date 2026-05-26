@@ -178,6 +178,8 @@ public class SaasConsoleQueryService {
     @Autowired(required = false)
     private PlatformTrialOperationChecklistService platformTrialOperationChecklistService;
     @Autowired(required = false)
+    private PlatformOrderQueryService platformOrderQueryService;
+    @Autowired(required = false)
     private PlatformMetricsQueryService platformMetricsQueryService;
     @Autowired(required = false)
     private SubscriptionExpiryJobMonitor subscriptionExpiryJobMonitor;
@@ -7391,117 +7393,26 @@ public class SaasConsoleQueryService {
      * 查询平台订单详情，聚合订单主信息、支付回调轨迹和退款记录，支撑异常订单排查和人工处理。
      */
     public Map<String, Object> platformOrderDetail(String orderNo) {
-        String normalizedOrderNo = stringValue(orderNo, "订单号不能为空");
-        OrderMapper orderMapper = requireOrderMapper();
-        Order order = orderMapper.selectOne(new QueryWrapper<Order>().eq("order_no", normalizedOrderNo));
-        if (order == null) {
-            throw new IllegalArgumentException("订单不存在");
-        }
-        Map<String, Object> detail = orderRow(order);
-        detail.put("paymentCallbacks", paymentCallbackRows(normalizedOrderNo));
-        detail.put("handlingTimeline", orderHandlingTimeline(normalizedOrderNo));
-        detail.put("refundRecords", refundRecordRows(normalizedOrderNo));
-        return detail;
+        return platformOrderQueryService().platformOrderDetail(orderNo);
     }
 
     /**
      * 查询平台订单详情并写入查看审计，审计详情只记录操作者和订单号，避免支付流水、失败原因等敏感排障字段进入审计摘要。
      */
     public Map<String, Object> platformOrderDetail(Long actorUserId, String orderNo) {
-        Map<String, Object> detail = platformOrderDetail(orderNo);
-        String normalizedOrderNo = String.valueOf(detail.get("orderNo"));
-        writePlatformAuditLog(actorUserId, "order.detail_viewed", "平台查看订单 " + normalizedOrderNo + " 详情");
-        return detail;
+        return platformOrderQueryService().platformOrderDetail(actorUserId, orderNo);
     }
 
     /**
-     * 查询异常订单人工处理时间线，复用平台审计日志避免在订单表中堆叠非结构化历史。
+     * 获取平台订单查询独立服务；单元测试直接构造控制台服务时复用当前 Mapper。
      */
-    private List<Map<String, Object>> orderHandlingTimeline(String orderNo) {
-        List<Map<String, Object>> rows = new ArrayList<>();
-        if (orderHandlingRecordMapper != null) {
-            List<OrderHandlingRecord> records = orderHandlingRecordMapper.selectList(
-                    new QueryWrapper<OrderHandlingRecord>()
-                            .eq("order_no", orderNo)
-                            .orderByDesc("created_at"));
-            if (records != null) {
-                for (OrderHandlingRecord record : records) {
-                    rows.add(orderHandlingRecordRow(record));
-                }
-            }
-            return rows;
+    private PlatformOrderQueryService platformOrderQueryService() {
+        if (platformOrderQueryService != null) {
+            return platformOrderQueryService;
         }
-        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
-        if (auditLogMapper == null) {
-            return rows;
-        }
-        List<AuditLog> logs = auditLogMapper.selectList(new QueryWrapper<AuditLog>()
-                .eq("action", "order.handling_updated")
-                .like("detail", orderNo)
-                .orderByDesc("created_at"));
-        if (logs == null) {
-            return rows;
-        }
-        for (AuditLog log : logs) {
-            rows.add(orderHandlingTimelineRow(log));
-        }
-        return rows;
-    }
-
-    /**
-     * 将订单处理审计转换为详情时间线字段，前端只展示排障所需的处理人、动作和说明。
-     */
-    private Map<String, Object> orderHandlingTimelineRow(AuditLog log) {
-        return row(
-                "id", log.getId(),
-                "actorUserId", log.getActorUserId(),
-                "actor", nullableActorName(log.getActorUserId()),
-                "action", log.getAction(),
-                "detail", log.getDetail(),
-                "handlingStatus", null,
-                "handlingNote", log.getDetail(),
-                "createdAt", log.getCreatedAt()
-        );
-    }
-
-    /**
-     * 读取订单支付回调轨迹，回调表不可用时返回空列表，不影响订单主详情展示。
-     */
-    private List<Map<String, Object>> paymentCallbackRows(String orderNo) {
-        List<Map<String, Object>> rows = new ArrayList<>();
-        if (paymentCallbackRecordMapper == null) {
-            return rows;
-        }
-        List<PaymentCallbackRecord> callbacks = paymentCallbackRecordMapper.selectList(
-                new QueryWrapper<PaymentCallbackRecord>()
-                        .eq("order_no", orderNo)
-                        .orderByDesc("created_at"));
-        if (callbacks == null) {
-            return rows;
-        }
-        for (PaymentCallbackRecord callback : callbacks) {
-            rows.add(paymentCallbackRow(callback));
-        }
-        return rows;
-    }
-
-    /**
-     * 将支付回调记录转换为平台详情字段，只展示排障所需的交易元数据和处理结果。
-     */
-    private Map<String, Object> paymentCallbackRow(PaymentCallbackRecord callback) {
-        return row(
-                "id", callback.getId(),
-                "tenantId", callback.getTenantId(),
-                "orderNo", callback.getOrderNo(),
-                "channel", callback.getChannel(),
-                "callbackStatus", callback.getCallbackStatus(),
-                "providerTradeNo", callback.getProviderTradeNo(),
-                "failureReason", callback.getFailureReason(),
-                "rawSource", callback.getRawSource(),
-                "handledResult", callback.getHandledResult(),
-                "callbackKey", callback.getCallbackKey(),
-                "reconciliationStatus", callback.getReconciliationStatus()
-        );
+        return new PlatformOrderQueryService(orderMapperProvider, tenantMapperProvider, planMapperProvider,
+                userAccountMapperProvider, auditLogMapperProvider, paymentCallbackRecordMapper, refundRecordMapper,
+                orderHandlingRecordMapper);
     }
 
     /**
@@ -7544,42 +7455,6 @@ public class SaasConsoleQueryService {
         }
         return new PlatformTrialOperationChecklistService(orderMapperProvider, subscriptionMapperProvider,
                 paymentCallbackRecordMapper, refundRecordMapper);
-    }
-
-    /**
-     * 读取订单退款轨迹，退款表不可用时返回空列表，避免影响订单详情主信息和支付回调排查。
-     */
-    private List<Map<String, Object>> refundRecordRows(String orderNo) {
-        List<Map<String, Object>> rows = new ArrayList<>();
-        if (refundRecordMapper == null) {
-            return rows;
-        }
-        List<RefundRecord> records = refundRecordMapper.selectList(new QueryWrapper<RefundRecord>()
-                .eq("order_no", orderNo)
-                .orderByDesc("created_at"));
-        if (records == null) {
-            return rows;
-        }
-        for (RefundRecord record : records) {
-            rows.add(refundRecordRow(record));
-        }
-        return rows;
-    }
-
-    /**
-     * 将结构化订单处理历史转换为前端详情时间线字段，保留处理结果、说明和操作人。
-     */
-    private Map<String, Object> orderHandlingRecordRow(OrderHandlingRecord record) {
-        return row(
-                "id", record.getId(),
-                "tenantId", record.getTenantId(),
-                "orderNo", record.getOrderNo(),
-                "handlingStatus", record.getHandlingStatus(),
-                "handlingNote", record.getHandlingNote(),
-                "operatorUserId", record.getOperatorUserId(),
-                "actor", nullableActorName(record.getOperatorUserId()),
-                "createdAt", record.getCreatedAt()
-        );
     }
 
     /**
