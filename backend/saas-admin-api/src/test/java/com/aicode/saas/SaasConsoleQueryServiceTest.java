@@ -275,6 +275,28 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台租户详情已拆到独立服务，避免单租户运营聚合、订阅摘要和近期订单继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegatePlatformTenantDetailToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformTenantDetailQueryService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class PlatformTenantDetailQueryService"));
+        assertTrue(serviceSource.contains("public Map<String, Object> platformTenantDetail(Long tenantId)"));
+        assertTrue(serviceSource.contains("public Map<String, Object> platformTenantDetail(Long actorUserId, Long tenantId)"));
+        assertTrue(consoleSource.contains("platformTenantDetailQueryService().platformTenantDetail(tenantId)"));
+        assertTrue(consoleSource.contains("platformTenantDetailQueryService().platformTenantDetail(actorUserId, tenantId)"));
+        assertFalse(consoleSource.contains("private Map<String, Object> platformTenantDetailRow"));
+        assertFalse(consoleSource.contains("private Map<String, Object> platformTenantSubscriptionRow"));
+        assertFalse(consoleSource.contains("private List<Map<String, Object>> recentTenantOrders"));
+    }
+
+    /**
      * 验证套餐列表在 Mapper 可用时优先读取 billing_plan 表，避免继续依赖硬编码演示数据。
      */
     @Test

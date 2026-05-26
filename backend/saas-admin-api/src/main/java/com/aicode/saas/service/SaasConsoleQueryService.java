@@ -168,6 +168,8 @@ public class SaasConsoleQueryService {
     @Autowired(required = false)
     private PlatformTenantListQueryService platformTenantListQueryService;
     @Autowired(required = false)
+    private PlatformTenantDetailQueryService platformTenantDetailQueryService;
+    @Autowired(required = false)
     private PlatformMetricsQueryService platformMetricsQueryService;
     @Autowired(required = false)
     private SubscriptionExpiryJobMonitor subscriptionExpiryJobMonitor;
@@ -6290,70 +6292,26 @@ public class SaasConsoleQueryService {
      * 查询平台租户详情，聚合企业资料、订阅权益、使用量和近期订单，支撑平台运营单租户排查。
      */
     public Map<String, Object> platformTenantDetail(Long tenantId) {
-        return platformTenantDetailRow(tenantId);
+        return platformTenantDetailQueryService().platformTenantDetail(tenantId);
     }
 
     /**
      * 查询平台租户详情并写入查看审计，跨租户读取需要保留平台操作者和目标租户编号。
      */
     public Map<String, Object> platformTenantDetail(Long actorUserId, Long tenantId) {
-        Map<String, Object> detail = platformTenantDetailRow(tenantId);
-        writePlatformAuditLog(actorUserId, "tenant.detail_viewed", "平台查看租户 " + tenantId + " 详情");
-        return detail;
+        return platformTenantDetailQueryService().platformTenantDetail(actorUserId, tenantId);
     }
 
     /**
-     * 聚合平台租户详情数据，供详情查询和审计包装方法复用。
+     * 获取平台租户详情独立服务；单元测试直接构造控制台服务时复用当前 Provider。
      */
-    private Map<String, Object> platformTenantDetailRow(Long tenantId) {
-        TenantMapper tenantMapper = requireTenantMapper();
-        Tenant tenant = tenantMapper.selectById(tenantId);
-        if (tenant == null) {
-            throw new IllegalArgumentException("企业不存在");
+    private PlatformTenantDetailQueryService platformTenantDetailQueryService() {
+        if (platformTenantDetailQueryService != null) {
+            return platformTenantDetailQueryService;
         }
-        Subscription subscription = loadActiveSubscription(tenantId);
-        Plan plan = loadPlan(subscription);
-        int customerLimit = plan == null ? 20 : plan.getCustomerLimit();
-        return row(
-                "tenantId", tenant.getId(),
-                "name", tenant.getName(),
-                "status", tenant.getStatus(),
-                "statusReason", tenant.getStatusReason(),
-                "industry", tenant.getIndustry(),
-                "companySize", tenant.getCompanySize(),
-                "contactName", tenant.getContactName(),
-                "contactPhone", tenant.getContactPhone(),
-                "contactEmail", tenant.getContactEmail(),
-                "address", tenant.getAddress(),
-                "memberCount", countTenantMembers(tenantId),
-                "customerUsage", countCustomers(tenantId),
-                "customerLimit", customerLimit,
-                "leadCount", countLeads(tenantId),
-                "subscription", platformTenantSubscriptionRow(subscription, plan),
-                "recentOrders", recentTenantOrders(tenantId)
-        );
-    }
-
-    /**
-     * 生成平台租户详情中的订阅摘要，套餐缺失时保留免费版兜底，避免详情页空指针。
-     */
-    private Map<String, Object> platformTenantSubscriptionRow(Subscription subscription, Plan plan) {
-        if (subscription == null) {
-            return row("subscriptionId", null, "planCode", "free", "planName", "免费版",
-                    "status", "inactive", "source", "none", "expiresAt", null,
-                    "expiryStatus", "unknown", "remainingDays", null);
-        }
-        return row(
-                "subscriptionId", subscription.getId(),
-                "tenantId", subscription.getTenantId(),
-                "planCode", subscription.getPlanCode(),
-                "planName", plan == null ? "套餐-" + subscription.getPlanCode() : plan.getName(),
-                "status", subscription.getStatus(),
-                "source", subscription.getSource(),
-                "expiresAt", subscription.getExpiresAt(),
-                "expiryStatus", subscriptionExpiryStatus(subscription),
-                "remainingDays", subscriptionRemainingDays(subscription)
-        );
+        return new PlatformTenantDetailQueryService(planMapperProvider, tenantMapperProvider, tenantMemberMapperProvider,
+                subscriptionMapperProvider, customerMapperProvider, leadMapperProvider, userAccountMapperProvider,
+                auditLogMapperProvider, orderMapperProvider);
     }
 
     /**
@@ -6580,27 +6538,6 @@ public class SaasConsoleQueryService {
         }
         long days = ChronoUnit.DAYS.between(LocalDate.now(), subscription.getExpiresAt().toLocalDate());
         return Math.max(0L, days);
-    }
-
-    /**
-     * 查询平台租户详情中的近期订单，只按目标租户读取，避免详情页泄露其他企业订单。
-     */
-    private List<Map<String, Object>> recentTenantOrders(Long tenantId) {
-        OrderMapper orderMapper = orderMapperProvider.getIfAvailable();
-        if (orderMapper == null) {
-            return new ArrayList<>();
-        }
-        List<Order> orders = orderMapper.selectList(tenantScope(tenantId).orderQuery()
-                .orderByDesc("created_at")
-                .last("limit 5"));
-        List<Map<String, Object>> rows = new ArrayList<>();
-        if (orders == null) {
-            return rows;
-        }
-        for (Order order : orders) {
-            rows.add(orderRow(order));
-        }
-        return rows;
     }
 
     /**
