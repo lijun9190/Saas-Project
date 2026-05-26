@@ -8,15 +8,15 @@
 
 > 每次开始迭代时，优先阅读并执行本区块。本区块只能保留一个下一轮任务，且必须是一次迭代内可完成、可验证、可合并的小任务。
 
-任务编号：`8.75`
+任务编号：`8.76`
 
-任务名称：SaasConsoleQueryService 第二十二个后端服务拆分最小切口。
+任务名称：SaasConsoleQueryService 第二十三个后端服务拆分最小切口。
 
-任务目标：延续 8.54、8.55、8.56、8.57、8.58、8.59、8.60、8.61、8.62、8.63、8.64、8.65、8.66、8.67、8.68、8.69、8.70、8.71、8.72、8.73、8.74 的渐进拆分模式，继续选择一个平台只读或写入边界，从 `SaasConsoleQueryService` 中拆出第二十二个独立服务。
+任务目标：延续 8.54、8.55、8.56、8.57、8.58、8.59、8.60、8.61、8.62、8.63、8.64、8.65、8.66、8.67、8.68、8.69、8.70、8.71、8.72、8.73、8.74、8.75 的渐进拆分模式，继续选择一个平台只读或写入边界，从 `SaasConsoleQueryService` 中拆出第二十三个独立服务。
 
 本次范围：
 
-- `[待做]` 优先选择平台套餐订阅写入辅助或其他平台运营边界中的一个低风险切口，不一次性大拆。
+- `[待做]` 优先选择平台订单支付回调、租户下单续费或其他计费运营边界中的一个低风险切口，不一次性大拆。
 - `[待做]` 先补目标测试或结构守卫，确保拆分后接口响应、审计、权限和脱敏边界不变。
 - `[待做]` 新增独立 Service 时遵守中文类注释、方法注释和 UTF-8 编码要求。
 - `[待做]` 更新计划并说明后续继续拆分的模块顺序。
@@ -325,6 +325,10 @@
 - `[已完成]` 新增 `PlatformTenantUpgradeOrderService`，将平台升级差价订单创建、服务端预览校验、订单写入和审计从 `SaasConsoleQueryService` 中拆出。
 - `[已完成]` `SaasConsoleQueryService` 保留原有升级差价订单公开方法签名并代理独立服务，继续保证订单金额只来自服务端套餐变更预览结果。
 - `[已完成]` 增加结构守卫，确认巨型控制台服务不再保留升级差价订单金额校验、订单创建和升级订单审计内部实现。
+- 任务编号：`8.75`
+- `[已完成]` 新增 `PlatformTenantSubscriptionAdjustmentService`，将平台手动调整租户订阅、租户和套餐校验、订阅写入、返回行转换和租户审计从 `SaasConsoleQueryService` 中拆出。
+- `[已完成]` `SaasConsoleQueryService` 保留原有手动调整订阅公开方法签名并代理独立服务，继续强制按服务端租户边界查询订阅。
+- `[已完成]` 增加结构守卫，确认巨型控制台服务不再保留手动订阅新建、激活更新和人工调整审计详情拼接内部实现。
 
 ## 当前定位
 
@@ -442,7 +446,7 @@ M2 必须重点补齐：
 
 > 实际执行范围仍只以上方“下一轮具体迭代任务”为准。
 
-1. `8.75` `SaasConsoleQueryService` 第二十二个后端服务拆分最小切口。
+1. `8.76` `SaasConsoleQueryService` 第二十三个后端服务拆分最小切口。
 2. 根据 M2 公开商用后优化要求，继续补完整备份恢复演练、团队数据权限或报表体验最小切口。
 3. 首批小团队试用前，由用户手动启动前端后补浏览器页面复验观察记录。
 4. M2 后续继续推进 CI 真实库测试、统一跨租户审计补齐和运营分析。
@@ -474,12 +478,12 @@ M2 必须重点补齐：
 - 真实 MySQL 集成测试默认跳过；涉及租户隔离、负责人边界、导入导出、商机、任务、套餐容量和审计数据时，应在具备非敏感测试库参数后显式运行。
 - 用户已明确说明前后端由用户手动启动，默认不主动启动服务。
 
-## 本轮迭代总结：平台升级差价订单服务拆分
+## 本轮迭代总结：平台租户订阅调整服务拆分
 
 ### 1. 线索进入与线索池
 
 - 本轮完成内容：未改线索入口、导入导出或租户范围条件。
-- 本轮验证情况：`SaasConsoleQueryServiceTest` 全量通过，确认控制台服务既有行为未被平台升级差价订单服务拆分破坏。
+- 本轮验证情况：`SaasConsoleQueryServiceTest` 全量通过，确认控制台服务既有行为未被平台租户订阅调整服务拆分破坏。
 - 未完成事项：筛选条件保存、真实 MySQL 合并联调、逐行选择和冲突行下载仍未完成。
 - 下一步优先事项：线索能力后续继续按原计划补真实库联调。
 
@@ -493,7 +497,7 @@ M2 必须重点补齐：
 ### 3. 线索跟进与转客户
 
 - 本轮完成内容：未改线索跟进、转客户或待办生成规则。
-- 本轮验证情况：`SaasConsoleQueryServiceTest` 全量通过，确认平台升级差价订单服务拆分未影响跟进任务相关控制台行为。
+- 本轮验证情况：`SaasConsoleQueryServiceTest` 全量通过，确认平台租户订阅调整服务拆分未影响跟进任务相关控制台行为。
 - 未完成事项：更细的线索状态流转、长时间未跟进提醒和提醒频率控制仍未完成。
 - 下一步优先事项：后续继续补线索状态驱动提醒规则。
 
@@ -520,14 +524,14 @@ M2 必须重点补齐：
 
 ### 7. 团队管理、权限和套餐差异
 
-- 本轮完成内容：未改团队权限模型；平台升级差价订单创建已迁入独立服务，保留团队数据权限作为公开商用后优化项。架构治理继续按低风险服务边界拆分巨型类。
+- 本轮完成内容：未改团队权限模型；平台手动调整租户订阅已迁入独立服务，保留团队数据权限作为公开商用后优化项。架构治理继续按低风险服务边界拆分巨型类。
 - 本轮验证情况：`SaasConsoleQueryServiceTest` 全量通过，未执行真实多角色权限联调。
 - 未完成事项：成员邀请注册闭环、部门/团队数据权限、团队趋势和更完整报表访问体验仍未完成。
 - 下一步优先事项：后续在服务拆分稳定后继续补团队数据权限最小切口。
 
 ### 8. 销售报表、审计和演示数据
 
-- 本轮完成内容：新增 `PlatformTenantUpgradeOrderService`，将平台升级差价订单创建、服务端套餐变更预览校验、订单写入、订单行转换和升级订单审计从 `SaasConsoleQueryService` 拆出；原控制台服务保留公开方法并代理独立服务，订单金额继续只取服务端预览结果，避免前端传价影响真实账务。
-- 本轮验证情况：先运行结构守卫并确认失败，再实现拆分；已运行 `mvn -f backend\pom.xml -pl saas-admin-api -Dtest=SaasConsoleQueryServiceTest#shouldDelegatePlatformTenantUpgradeOrderCreationToDedicatedService+shouldCreateUpgradePlanChangeOrderWithServerCalculatedAmount+shouldRejectUpgradeOrderForDowngradePlanChange test` 和 `mvn -f backend\pom.xml -pl saas-admin-api -Dtest=SaasConsoleQueryServiceTest test`，最终 `250` 个用例通过。未重新运行完整模块测试；此前完整模块测试已发现 `SaasApiSecurityTest` 中 18 个既有断言失败，主要仍期待 `updateById/deleteById`，而当前服务实现已使用租户范围 `update/delete`，本轮未修改这些 CRM 写入入口。未运行真实 MySQL 门禁，因为本轮只做服务拆分并保持接口、升级差价订单金额来源和审计动作口径不变。
-- 未完成事项：`SaasConsoleQueryService` 仍有 8582 行，尚未完成整体巨型服务治理；完整备份恢复演练、部门团队数据权限、图表化报表和报表钻取仍作为公开商用后优化项保留。
-- 下一步优先事项：执行 `8.75`，继续拆出第二十二个低风险服务，优先考虑平台套餐订阅写入辅助或其他平台运营边界。
+- 本轮完成内容：新增 `PlatformTenantSubscriptionAdjustmentService`，将平台手动调整租户订阅、租户和套餐校验、服务端租户边界订阅查询、订阅新建/激活更新、返回行转换和租户审计从 `SaasConsoleQueryService` 拆出；原控制台服务保留公开方法并代理独立服务，继续支持平台运营处理线下续费或补偿开通。
+- 本轮验证情况：先运行结构守卫并确认失败，再实现拆分；已运行 `mvn -f backend\pom.xml -pl saas-admin-api -Dtest=SaasConsoleQueryServiceTest#shouldDelegateManualTenantSubscriptionAdjustmentToDedicatedService test`、`mvn -f backend\pom.xml -pl saas-admin-api -Dtest=SaasConsoleQueryServiceTest#shouldDelegateManualTenantSubscriptionAdjustmentToDedicatedService+shouldManuallyAdjustTenantSubscriptionAndWriteAuditLog test` 和 `mvn -f backend\pom.xml -pl saas-admin-api -Dtest=SaasConsoleQueryServiceTest test`，最终 `251` 个用例通过。未重新运行完整模块测试；此前完整模块测试已发现 `SaasApiSecurityTest` 中 18 个既有断言失败，主要仍期待 `updateById/deleteById`，而当前服务实现已使用租户范围 `update/delete`，本轮未修改这些 CRM 写入入口。未运行真实 MySQL 门禁，因为本轮只做服务拆分并保持接口、订阅调整写入口径和审计动作不变。
+- 未完成事项：`SaasConsoleQueryService` 仍有 8574 行，尚未完成整体巨型服务治理；完整备份恢复演练、部门团队数据权限、图表化报表和报表钻取仍作为公开商用后优化项保留。
+- 下一步优先事项：执行 `8.76`，继续拆出第二十三个低风险服务，优先考虑平台订单支付回调、租户下单续费或其他计费运营边界。

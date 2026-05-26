@@ -406,6 +406,26 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台手动调整租户订阅已拆到独立服务，避免套餐校验、订阅写入和租户审计继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegateManualTenantSubscriptionAdjustmentToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformTenantSubscriptionAdjustmentService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class PlatformTenantSubscriptionAdjustmentService"));
+        assertTrue(serviceSource.contains("public Map<String, Object> manualAdjustTenantSubscription"));
+        assertTrue(consoleSource.contains("platformTenantSubscriptionAdjustmentService().manualAdjustTenantSubscription(actorUserId, tenantId, body)"));
+        assertFalse(consoleSource.contains("new Subscription(null, tenantId, planCode, \"manual\")"));
+        assertFalse(consoleSource.contains("subscription.activate(planCode, \"manual\")"));
+        assertFalse(consoleSource.contains("平台手动调整租户 \" + tenantId + \" 套餐为 \" + planCode"));
+    }
+
+    /**
      * 验证平台使用趋势摘要和导出已拆到独立服务，避免趋势 CSV 和审计摘要继续堆在巨型控制台服务。
      */
     @Test

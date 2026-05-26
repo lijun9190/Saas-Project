@@ -181,6 +181,8 @@ public class SaasConsoleQueryService {
     @Autowired(required = false)
     private PlatformTenantUpgradeOrderService platformTenantUpgradeOrderService;
     @Autowired(required = false)
+    private PlatformTenantSubscriptionAdjustmentService platformTenantSubscriptionAdjustmentService;
+    @Autowired(required = false)
     private PlatformRefundOperationService platformRefundOperationService;
     @Autowired(required = false)
     private SubscriptionExpiryJobMonitor subscriptionExpiryJobMonitor;
@@ -5719,28 +5721,7 @@ public class SaasConsoleQueryService {
      * 平台手动调整租户订阅，真实写入订阅表并记录租户审计，便于运营处理线下续费或补偿开通。
      */
     public Map<String, Object> manualAdjustTenantSubscription(Long actorUserId, Long tenantId, Map<String, Object> body) {
-        String planCode = stringValue(body.get("planCode"), "套餐编码不能为空");
-        String reason = stringValue(body.get("reason"), "手动调整原因不能为空");
-        TenantMapper tenantMapper = requireTenantMapper();
-        if (tenantMapper.selectById(tenantId) == null) {
-            throw new IllegalArgumentException("租户不存在");
-        }
-        PlanMapper planMapper = requirePlanMapper();
-        if (planMapper.selectById(planCode) == null) {
-            throw new IllegalArgumentException("套餐不存在");
-        }
-        SubscriptionMapper subscriptionMapper = requireSubscriptionMapper();
-        Subscription subscription = subscriptionMapper.selectOne(tenantScope(tenantId).subscriptionQuery());
-        if (subscription == null) {
-            subscription = new Subscription(null, tenantId, planCode, "manual");
-            subscriptionMapper.insert(subscription);
-        } else {
-            subscription.activate(planCode, "manual");
-            subscriptionMapper.updateById(subscription);
-        }
-        writeTenantAuditLog(tenantId, actorUserId, "subscription.manual_adjusted",
-                "平台手动调整租户 " + tenantId + " 套餐为 " + planCode + "，原因=" + reason);
-        return subscriptionRow(subscription);
+        return platformTenantSubscriptionAdjustmentService().manualAdjustTenantSubscription(actorUserId, tenantId, body);
     }
 
     /**
@@ -6096,6 +6077,17 @@ public class SaasConsoleQueryService {
         return new PlatformTenantUpgradeOrderService(orderMapperProvider, tenantMapperProvider, planMapperProvider,
                 userAccountMapperProvider, auditLogMapperProvider, platformTenantPlanChangePreviewService(),
                 orderNoGenerator);
+    }
+
+    /**
+     * 获取平台手动调整租户订阅独立服务；单元测试直接构造控制台服务时复用当前 Provider。
+     */
+    private PlatformTenantSubscriptionAdjustmentService platformTenantSubscriptionAdjustmentService() {
+        if (platformTenantSubscriptionAdjustmentService != null) {
+            return platformTenantSubscriptionAdjustmentService;
+        }
+        return new PlatformTenantSubscriptionAdjustmentService(tenantMapperProvider, planMapperProvider,
+                subscriptionMapperProvider, auditLogMapperProvider);
     }
 
     /**
