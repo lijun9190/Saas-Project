@@ -210,6 +210,27 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台概览查看和导出已拆到独立服务，避免概览 CSV 和审计摘要继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegatePlatformOverviewQueriesToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformOverviewQueryService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class PlatformOverviewQueryService"));
+        assertTrue(serviceSource.contains("public Map<String, Object> platformOverview"));
+        assertTrue(serviceSource.contains("public Map<String, Object> exportPlatformOverview"));
+        assertTrue(consoleSource.contains("platformOverviewQueryService().platformOverview"));
+        assertTrue(consoleSource.contains("platformOverviewQueryService().exportPlatformOverview"));
+        assertFalse(consoleSource.contains("private String platformOverviewAuditSummary"));
+        assertFalse(consoleSource.contains("private String platformOverviewExportCsv"));
+    }
+
+    /**
      * 验证套餐列表在 Mapper 可用时优先读取 billing_plan 表，避免继续依赖硬编码演示数据。
      */
     @Test
