@@ -186,6 +186,8 @@ public class SaasConsoleQueryService {
     @Autowired(required = false)
     private TenantPaymentResultService tenantPaymentResultService;
     @Autowired(required = false)
+    private TenantPendingOrderAutoCloseService tenantPendingOrderAutoCloseService;
+    @Autowired(required = false)
     private PlatformRefundOperationService platformRefundOperationService;
     @Autowired(required = false)
     private SubscriptionExpiryJobMonitor subscriptionExpiryJobMonitor;
@@ -5776,49 +5778,14 @@ public class SaasConsoleQueryService {
      * 扫描并关闭超过 mock 支付有效期的待支付订单，供定时任务和后续平台手动入口复用。
      */
     public Map<String, Object> closeExpiredPendingBillingOrders() {
-        return closeExpiredPendingBillingOrders(LocalDateTime.now());
+        return tenantPendingOrderAutoCloseService().closeExpiredPendingBillingOrders();
     }
 
     /**
      * 按指定时间关闭过期待支付订单；仅处理 pending 订单，避免已支付或失败订单被自动流程回退。
      */
     public Map<String, Object> closeExpiredPendingBillingOrders(LocalDateTime now) {
-        LocalDateTime effectiveNow = now == null ? LocalDateTime.now() : now;
-        OrderMapper orderMapper = requireOrderMapper();
-        List<Order> orders = orderMapper.selectList(new QueryWrapper<Order>().eq("status", "pending"));
-        if (orders == null) {
-            orders = new ArrayList<>();
-        }
-        List<String> closedOrderNos = new ArrayList<>();
-        for (Order order : orders) {
-            if (!isExpiredPendingBillingOrder(order, effectiveNow)) {
-                continue;
-            }
-            order.markClosed("支付超时自动关单");
-            orderMapper.updateById(order);
-            closedOrderNos.add(order.getOrderNo());
-        }
-        if (!closedOrderNos.isEmpty()) {
-            writePlatformAuditLog(null, "order.auto_closed",
-                    "自动关闭过期待支付订单 " + closedOrderNos.size() + " 笔，订单=" + String.join(",", closedOrderNos));
-        }
-        return row(
-                "checkedCount", orders.size(),
-                "closedCount", closedOrderNos.size(),
-                "paymentExpireMinutes", MOCK_PAYMENT_EXPIRE_MINUTES,
-                "closedOrderNos", closedOrderNos
-        );
-    }
-
-    /**
-     * 判断订单是否超过 mock 支付有效期，缺少创建时间的历史脏数据先跳过，避免误关单。
-     */
-    private boolean isExpiredPendingBillingOrder(Order order, LocalDateTime now) {
-        if (order == null || !"pending".equals(order.getStatus()) || order.getCreatedAt() == null) {
-            return false;
-        }
-        LocalDateTime expiresAt = order.getCreatedAt().plusMinutes(MOCK_PAYMENT_EXPIRE_MINUTES);
-        return !expiresAt.isAfter(now);
+        return tenantPendingOrderAutoCloseService().closeExpiredPendingBillingOrders(now);
     }
 
     /**
@@ -5932,6 +5899,16 @@ public class SaasConsoleQueryService {
         }
         return new TenantPaymentResultService(orderMapperProvider, subscriptionMapperProvider, tenantMapperProvider,
                 planMapperProvider, userAccountMapperProvider, auditLogMapperProvider, paymentCallbackRecordMapper);
+    }
+
+    /**
+     * 获取过期待支付订单自动关单独立服务；单元测试直接构造控制台服务时复用当前 Mapper。
+     */
+    private TenantPendingOrderAutoCloseService tenantPendingOrderAutoCloseService() {
+        if (tenantPendingOrderAutoCloseService != null) {
+            return tenantPendingOrderAutoCloseService;
+        }
+        return new TenantPendingOrderAutoCloseService(orderMapperProvider, auditLogMapperProvider);
     }
 
     /**

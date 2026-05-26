@@ -471,6 +471,28 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证过期待支付订单自动关单已拆到独立服务，避免扫描、过期判断和平台审计继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegateExpiredPendingBillingOrderAutoCloseToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/TenantPendingOrderAutoCloseService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class TenantPendingOrderAutoCloseService"));
+        assertTrue(serviceSource.contains("public Map<String, Object> closeExpiredPendingBillingOrders()"));
+        assertTrue(serviceSource.contains("public Map<String, Object> closeExpiredPendingBillingOrders(LocalDateTime now)"));
+        assertTrue(consoleSource.contains("tenantPendingOrderAutoCloseService().closeExpiredPendingBillingOrders()"));
+        assertTrue(consoleSource.contains("tenantPendingOrderAutoCloseService().closeExpiredPendingBillingOrders(now)"));
+        assertFalse(consoleSource.contains("private boolean isExpiredPendingBillingOrder"));
+        assertFalse(consoleSource.contains("支付超时自动关单"));
+        assertFalse(consoleSource.contains("order.auto_closed"));
+    }
+
+    /**
      * 验证平台使用趋势摘要和导出已拆到独立服务，避免趋势 CSV 和审计摘要继续堆在巨型控制台服务。
      */
     @Test
