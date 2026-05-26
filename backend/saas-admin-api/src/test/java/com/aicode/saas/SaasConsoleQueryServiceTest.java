@@ -321,6 +321,29 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台生产健康只读快照已拆到独立服务，避免数据库探针和订阅到期任务快照继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegatePlatformProductionHealthToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformProductionHealthQueryService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class PlatformProductionHealthQueryService"));
+        assertTrue(serviceSource.contains("public Map<String, Object> platformProductionHealth()"));
+        assertTrue(serviceSource.contains("public Map<String, Object> platformProductionHealth(Long actorUserId)"));
+        assertTrue(consoleSource.contains("platformProductionHealthQueryService().platformProductionHealth()"));
+        assertTrue(consoleSource.contains("platformProductionHealthQueryService().platformProductionHealth(actorUserId)"));
+        assertFalse(consoleSource.contains("private Map<String, Object> subscriptionExpiryJobHealth"));
+        assertFalse(consoleSource.contains("private Map<String, Object> databaseHealth"));
+        assertFalse(consoleSource.contains("private String platformHealthAuditSummary"));
+        assertFalse(consoleSource.contains("private String sanitizeHealthErrorSummary"));
+    }
+
+    /**
      * 验证平台使用趋势摘要和导出已拆到独立服务，避免趋势 CSV 和审计摘要继续堆在巨型控制台服务。
      */
     @Test
