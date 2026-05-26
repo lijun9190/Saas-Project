@@ -532,6 +532,30 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台用户管理已拆到独立服务，避免用户列表、创建、改密、改角色和启停用继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegatePlatformUserManagementToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformUserManagementService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class PlatformUserManagementService"));
+        assertTrue(serviceSource.contains("public List<Map<String, Object>> platformUsers()"));
+        assertTrue(serviceSource.contains("public Map<String, Object> createPlatformUser"));
+        assertTrue(serviceSource.contains("public Map<String, Object> updatePlatformUsersStatus"));
+        assertTrue(consoleSource.contains("platformUserManagementService().platformUsers(status, keyword)"));
+        assertTrue(consoleSource.contains("platformUserManagementService().createPlatformUser(actorUserId, body)"));
+        assertTrue(consoleSource.contains("platformUserManagementService().updatePlatformUsersStatus(actorUserId, body)"));
+        assertFalse(consoleSource.contains("private List<Map<String, Object>> filterPlatformUsers"));
+        assertFalse(consoleSource.contains("private Map<String, Object> userAccountRow"));
+        assertFalse(consoleSource.contains("private String normalizePlatformUserPassword"));
+    }
+
+    /**
      * 验证平台使用趋势摘要和导出已拆到独立服务，避免趋势 CSV 和审计摘要继续堆在巨型控制台服务。
      */
     @Test
