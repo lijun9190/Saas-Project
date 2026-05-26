@@ -375,6 +375,29 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台试用运营检查清单已拆到独立服务，避免订单、回调、退款和订阅风险统计继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegatePlatformTrialOperationChecklistToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformTrialOperationChecklistService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class PlatformTrialOperationChecklistService"));
+        assertTrue(serviceSource.contains("public Map<String, Object> platformTrialOperationChecklist()"));
+        assertTrue(consoleSource.contains("platformTrialOperationChecklistService().platformTrialOperationChecklist()"));
+        assertFalse(consoleSource.contains("private List<Order> loadRecentPlatformOrders"));
+        assertFalse(consoleSource.contains("private List<PaymentCallbackRecord> loadPaymentCallbacksForChecklist"));
+        assertFalse(consoleSource.contains("private List<RefundRecord> loadRefundsForChecklist"));
+        assertFalse(consoleSource.contains("private List<Subscription> loadSubscriptionsForChecklist"));
+        assertFalse(consoleSource.contains("private int countFailedPendingOrders"));
+        assertFalse(consoleSource.contains("private int countExpiringPaidSubscriptions"));
+    }
+
+    /**
      * 验证套餐列表在 Mapper 可用时优先读取 billing_plan 表，避免继续依赖硬编码演示数据。
      */
     @Test
