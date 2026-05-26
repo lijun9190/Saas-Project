@@ -172,6 +172,8 @@ public class SaasConsoleQueryService {
     @Autowired(required = false)
     private PlatformTenantHealthQueryService platformTenantHealthQueryService;
     @Autowired(required = false)
+    private PlatformUsageTrendQueryService platformUsageTrendQueryService;
+    @Autowired(required = false)
     private PlatformMetricsQueryService platformMetricsQueryService;
     @Autowired(required = false)
     private SubscriptionExpiryJobMonitor subscriptionExpiryJobMonitor;
@@ -6681,98 +6683,33 @@ public class SaasConsoleQueryService {
      * 查询平台使用趋势摘要，聚合最近 7 天 CRM 使用量和租户活跃分桶，避免平台运营直接读取客户明细。
      */
     public Map<String, Object> platformUsageTrendSummary() {
-        PlatformMetricsQueryService metricsQueryService = platformMetricsQueryService;
-        if (metricsQueryService == null) {
-            // 单元测试直接 new 控制台服务时没有 Spring 注入，这里按同一组 Mapper 构造统计服务保持测试路径一致。
-            metricsQueryService = new PlatformMetricsQueryService(tenantMapperProvider, customerMapperProvider,
-                    leadMapperProvider, orderMapperProvider, auditLogMapperProvider);
-        }
-        List<Map<String, Object>> fallbackTenants = new ArrayList<>(demoTenants);
-        return metricsQueryService.platformUsageTrendSummary(fallbackTenants);
+        return platformUsageTrendQueryService().platformUsageTrendSummary();
     }
 
     /**
      * 查询平台使用趋势摘要并记录查看审计，审计只保存聚合数量和列表长度，不记录线索、客户或联系人明细。
      */
     public Map<String, Object> platformUsageTrendSummary(Long actorUserId) {
-        Map<String, Object> summary = platformUsageTrendSummary();
-        if (actorUserId != null) {
-            writePlatformAuditLog(actorUserId, "platform.usage_trend_summary_viewed",
-                    "平台查看使用趋势摘要，" + platformUsageTrendSummaryAuditDetail(summary));
-        }
-        return summary;
-    }
-
-    /**
-     * 生成使用趋势摘要审计详情，仅记录趋势天数、聚合数量和分桶数量，不记录客户资料或线索明细。
-     */
-    private String platformUsageTrendSummaryAuditDetail(Map<String, Object> summary) {
-        return "trendDays=" + summary.get("trendDays")
-                + "，recent7LeadCount=" + summary.get("recent7LeadCount")
-                + "，recent7CustomerCount=" + summary.get("recent7CustomerCount")
-                + "，growthTenantCount=" + summary.get("growthTenantCount")
-                + "，silentTenantCount=" + summary.get("silentTenantCount")
-                + "，trendBucketCount=" + listSize(summary.get("usageTrend"))
-                + "，tenantBucketCount=" + listSize(summary.get("tenantUsageBuckets"));
+        return platformUsageTrendQueryService().platformUsageTrendSummary(actorUserId);
     }
 
     /**
      * 导出平台使用趋势摘要，复用服务端聚合结果生成脱敏 CSV，并记录平台导出审计。
      */
-    @SuppressWarnings("unchecked")
     public Map<String, Object> exportPlatformUsageTrendSummary(Long actorUserId) {
-        Map<String, Object> summary = platformUsageTrendSummary();
-        Object trendValue = summary.get("usageTrend");
-        Object bucketsValue = summary.get("tenantUsageBuckets");
-        List<Map<String, Object>> trend = trendValue instanceof List
-                ? (List<Map<String, Object>>) trendValue : Collections.emptyList();
-        List<Map<String, Object>> buckets = bucketsValue instanceof List
-                ? (List<Map<String, Object>>) bucketsValue : Collections.emptyList();
-        Map<String, Object> result = row(
-                "filename", "platform-usage-trend-summary.csv",
-                "content", platformUsageTrendSummaryExportCsv(trend, buckets),
-                "count", buckets.size()
-        );
-        if (actorUserId != null) {
-            writePlatformAuditLog(actorUserId, "platform.usage_trend_summary_exported",
-                    "平台导出使用趋势摘要，" + platformUsageTrendSummaryExportAuditDetail(summary));
-        }
-        return result;
+        return platformUsageTrendQueryService().exportPlatformUsageTrendSummary(actorUserId);
     }
 
     /**
-     * 生成平台使用趋势 CSV，只包含日期聚合和租户使用分桶，不携带客户、线索或联系人明细。
+     * 获取平台使用趋势独立服务；单元测试直接构造控制台服务时复用当前 Provider 和演示兜底。
      */
-    private String platformUsageTrendSummaryExportCsv(List<Map<String, Object>> trend,
-                                                      List<Map<String, Object>> buckets) {
-        StringBuilder content = new StringBuilder("日期,线索数,客户数\n");
-        for (Map<String, Object> day : trend) {
-            content.append(csvValue(day.get("date"))).append(',')
-                    .append(csvValue(day.get("leadCount"))).append(',')
-                    .append(csvValue(day.get("customerCount"))).append('\n');
+    private PlatformUsageTrendQueryService platformUsageTrendQueryService() {
+        if (platformUsageTrendQueryService != null) {
+            return platformUsageTrendQueryService;
         }
-        content.append("租户编号,使用状态,原因,最近7天线索数,最近7天客户数\n");
-        for (Map<String, Object> bucket : buckets) {
-            content.append(csvValue(bucket.get("tenantId"))).append(',')
-                    .append(csvValue(bucket.get("usageStatus"))).append(',')
-                    .append(csvValue(bucket.get("reasonCode"))).append(',')
-                    .append(csvValue(bucket.get("recent7LeadCount"))).append(',')
-                    .append(csvValue(bucket.get("recent7CustomerCount"))).append('\n');
-        }
-        return content.toString();
-    }
-
-    /**
-     * 生成平台使用趋势导出审计详情，只记录趋势天数和聚合数量，不写业务对象明细或底层查询信息。
-     */
-    private String platformUsageTrendSummaryExportAuditDetail(Map<String, Object> summary) {
-        return "trendDays=" + summary.get("trendDays")
-                + "，recent7LeadCount=" + summary.get("recent7LeadCount")
-                + "，recent7CustomerCount=" + summary.get("recent7CustomerCount")
-                + "，growthTenantCount=" + summary.get("growthTenantCount")
-                + "，silentTenantCount=" + summary.get("silentTenantCount")
-                + "，trendBucketCount=" + listSize(summary.get("usageTrend"))
-                + "，tenantBucketCount=" + listSize(summary.get("tenantUsageBuckets"));
+        return new PlatformUsageTrendQueryService(tenantMapperProvider, customerMapperProvider, leadMapperProvider,
+                orderMapperProvider, auditLogMapperProvider, platformMetricsQueryService,
+                () -> new ArrayList<>(demoTenants));
     }
 
     /**

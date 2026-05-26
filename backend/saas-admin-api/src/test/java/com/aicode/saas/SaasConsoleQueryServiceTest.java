@@ -321,6 +321,30 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台使用趋势摘要和导出已拆到独立服务，避免趋势 CSV 和审计摘要继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegatePlatformUsageTrendSummaryToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformUsageTrendQueryService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class PlatformUsageTrendQueryService"));
+        assertTrue(serviceSource.contains("public Map<String, Object> platformUsageTrendSummary()"));
+        assertTrue(serviceSource.contains("public Map<String, Object> platformUsageTrendSummary(Long actorUserId)"));
+        assertTrue(serviceSource.contains("public Map<String, Object> exportPlatformUsageTrendSummary(Long actorUserId)"));
+        assertTrue(consoleSource.contains("platformUsageTrendQueryService().platformUsageTrendSummary()"));
+        assertTrue(consoleSource.contains("platformUsageTrendQueryService().platformUsageTrendSummary(actorUserId)"));
+        assertTrue(consoleSource.contains("platformUsageTrendQueryService().exportPlatformUsageTrendSummary(actorUserId)"));
+        assertFalse(consoleSource.contains("private String platformUsageTrendSummaryAuditDetail"));
+        assertFalse(consoleSource.contains("private String platformUsageTrendSummaryExportCsv"));
+        assertFalse(consoleSource.contains("private String platformUsageTrendSummaryExportAuditDetail"));
+    }
+
+    /**
      * 验证套餐列表在 Mapper 可用时优先读取 billing_plan 表，避免继续依赖硬编码演示数据。
      */
     @Test
