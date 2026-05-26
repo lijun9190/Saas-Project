@@ -122,6 +122,28 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台用户操作历史查询和导出已拆到独立服务，避免账号运营审计逻辑继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegatePlatformUserOperationHistoryToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformUserOperationHistoryService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class PlatformUserOperationHistoryService"));
+        assertTrue(serviceSource.contains("public List<Map<String, Object>> platformUserOperationHistory"));
+        assertTrue(serviceSource.contains("public Map<String, Object> exportPlatformUserOperationHistory"));
+        assertTrue(consoleSource.contains("platformUserOperationHistoryService().platformUserOperationHistory"));
+        assertTrue(consoleSource.contains("platformUserOperationHistoryService().exportPlatformUserOperationHistory"));
+        assertFalse(consoleSource.contains("private String platformUserOperationHistoryExportCsv"));
+        assertFalse(consoleSource.contains("private boolean isPlatformUserOperationLogForTarget"));
+        assertFalse(consoleSource.contains("private Map<String, Object> platformUserOperationHistoryRow"));
+    }
+
+    /**
      * 验证套餐列表在 Mapper 可用时优先读取 billing_plan 表，避免继续依赖硬编码演示数据。
      */
     @Test
