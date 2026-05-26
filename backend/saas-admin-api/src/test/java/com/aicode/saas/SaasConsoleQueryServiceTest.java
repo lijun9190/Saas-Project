@@ -448,6 +448,29 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证租户支付结果处理已拆到独立服务，避免支付状态机、订阅激活和回调记录继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegateTenantPaymentResultHandlingToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/TenantPaymentResultService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class TenantPaymentResultService"));
+        assertTrue(serviceSource.contains("public Map<String, Object> markTenantOrderPaid"));
+        assertTrue(serviceSource.contains("public Map<String, Object> markTenantOrderFailed"));
+        assertTrue(consoleSource.contains("tenantPaymentResultService().markTenantOrderPaid(tenantId, actorUserId, orderNo, body)"));
+        assertTrue(consoleSource.contains("tenantPaymentResultService().markTenantOrderFailed(tenantId, actorUserId, orderNo, body)"));
+        assertFalse(consoleSource.contains("private String resolvePaymentCallbackHandledResult"));
+        assertFalse(consoleSource.contains("private void writePaymentCallbackRecord"));
+        assertFalse(consoleSource.contains("private Subscription activateSubscription"));
+        assertFalse(consoleSource.contains("private Subscription loadSubscriptionForPaymentResult"));
+    }
+
+    /**
      * 验证平台使用趋势摘要和导出已拆到独立服务，避免趋势 CSV 和审计摘要继续堆在巨型控制台服务。
      */
     @Test
