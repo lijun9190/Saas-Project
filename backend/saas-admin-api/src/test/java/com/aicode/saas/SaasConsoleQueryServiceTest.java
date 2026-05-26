@@ -231,6 +231,28 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台支付对账汇总已拆到独立服务，避免支付运营聚合和审计摘要继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegatePaymentReconciliationSummaryToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformPaymentReconciliationQueryService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class PlatformPaymentReconciliationQueryService"));
+        assertTrue(serviceSource.contains("public Map<String, Object> platformPaymentReconciliationSummary()"));
+        assertTrue(serviceSource.contains("public Map<String, Object> platformPaymentReconciliationSummary(Long actorUserId)"));
+        assertTrue(consoleSource.contains("platformPaymentReconciliationQueryService().platformPaymentReconciliationSummary()"));
+        assertTrue(consoleSource.contains("platformPaymentReconciliationQueryService().platformPaymentReconciliationSummary(actorUserId)"));
+        assertFalse(consoleSource.contains("private String paymentReconciliationSummaryAuditDetail"));
+        assertFalse(consoleSource.contains("private String normalizedReconciliationStatus"));
+        assertFalse(consoleSource.contains("private Map<String, Object> paymentReconciliationIssueRow"));
+    }
+
+    /**
      * 验证套餐列表在 Mapper 可用时优先读取 billing_plan 表，避免继续依赖硬编码演示数据。
      */
     @Test

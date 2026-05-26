@@ -164,6 +164,8 @@ public class SaasConsoleQueryService {
     @Autowired(required = false)
     private PlatformOverviewQueryService platformOverviewQueryService;
     @Autowired(required = false)
+    private PlatformPaymentReconciliationQueryService platformPaymentReconciliationQueryService;
+    @Autowired(required = false)
     private PlatformMetricsQueryService platformMetricsQueryService;
     @Autowired(required = false)
     private SubscriptionExpiryJobMonitor subscriptionExpiryJobMonitor;
@@ -7819,54 +7821,24 @@ public class SaasConsoleQueryService {
      * 汇总平台支付回调对账状态，先提供状态扫描和异常清单，后续再接入真实支付渠道账单文件。
      */
     public Map<String, Object> platformPaymentReconciliationSummary() {
-        Map<String, Object> statusCounts = row("matched", 0, "duplicate", 0, "conflict", 0, "pending", 0);
-        List<Map<String, Object>> issueCallbacks = new ArrayList<>();
-        if (paymentCallbackRecordMapper == null) {
-            return row("totalCallbackCount", 0,
-                    "issueCallbackCount", 0,
-                    "statusCounts", statusCounts,
-                    "issueCallbacks", issueCallbacks);
-        }
-        List<PaymentCallbackRecord> callbacks = paymentCallbackRecordMapper.selectList(
-                new QueryWrapper<PaymentCallbackRecord>().orderByDesc("created_at"));
-        if (callbacks == null) {
-            callbacks = new ArrayList<>();
-        }
-        for (PaymentCallbackRecord callback : callbacks) {
-            String status = normalizedReconciliationStatus(callback.getReconciliationStatus());
-            statusCounts.put(status, ((Number) statusCounts.get(status)).intValue() + 1);
-            if (!"matched".equals(status)) {
-                issueCallbacks.add(paymentReconciliationIssueRow(callback, status));
-            }
-        }
-        return row("totalCallbackCount", callbacks.size(),
-                "issueCallbackCount", issueCallbacks.size(),
-                "statusCounts", statusCounts,
-                "issueCallbacks", issueCallbacks);
+        return platformPaymentReconciliationQueryService().platformPaymentReconciliationSummary();
     }
 
     /**
      * 查询平台支付对账汇总并写入脱敏查看审计，只记录数量和状态分布，避免支付流水和订单明细进入审计。
      */
     public Map<String, Object> platformPaymentReconciliationSummary(Long actorUserId) {
-        Map<String, Object> summary = platformPaymentReconciliationSummary();
-        writePlatformAuditLog(actorUserId, "platform.payment_reconciliation_summary_viewed",
-                "平台查看支付对账汇总，" + paymentReconciliationSummaryAuditDetail(summary));
-        return summary;
+        return platformPaymentReconciliationQueryService().platformPaymentReconciliationSummary(actorUserId);
     }
 
     /**
-     * 生成支付对账汇总审计摘要，只保留聚合计数，不记录订单号、第三方流水、失败原因或原始回调来源。
+     * 获取平台支付对账查询独立服务；单元测试直接构造控制台服务时复用当前 Mapper 和审计 Provider。
      */
-    @SuppressWarnings("unchecked")
-    private String paymentReconciliationSummaryAuditDetail(Map<String, Object> summary) {
-        Map<String, Object> statusCounts = (Map<String, Object>) summary.get("statusCounts");
-        return "totalCallbackCount=" + safeLong(summary.get("totalCallbackCount"))
-                + "，issueCallbackCount=" + safeLong(summary.get("issueCallbackCount"))
-                + "，matchedCount=" + safeLong(statusCounts == null ? null : statusCounts.get("matched"))
-                + "，duplicateCount=" + safeLong(statusCounts == null ? null : statusCounts.get("duplicate"))
-                + "，conflictCount=" + safeLong(statusCounts == null ? null : statusCounts.get("conflict"))
-                + "，pendingCount=" + safeLong(statusCounts == null ? null : statusCounts.get("pending"));
+    private PlatformPaymentReconciliationQueryService platformPaymentReconciliationQueryService() {
+        if (platformPaymentReconciliationQueryService != null) {
+            return platformPaymentReconciliationQueryService;
+        }
+        return new PlatformPaymentReconciliationQueryService(paymentCallbackRecordMapper, auditLogMapperProvider);
     }
 
     /**
@@ -7901,33 +7873,6 @@ public class SaasConsoleQueryService {
                 "expiringSubscriptionCount", expiringSubscriptionCount,
                 "expiredSubscriptionCount", expiredSubscriptionCount,
                 "riskItems", riskItems
-        );
-    }
-
-    /**
-     * 将对账状态收敛到平台支持的四类，未知状态按待核对处理。
-     */
-    private String normalizedReconciliationStatus(String status) {
-        if ("matched".equals(status) || "duplicate".equals(status) || "conflict".equals(status) || "pending".equals(status)) {
-            return status;
-        }
-        return "pending";
-    }
-
-    /**
-     * 构造需要运营关注的回调摘要，不返回支付流水和原始回调来源，避免摘要页暴露过多排障细节。
-     */
-    private Map<String, Object> paymentReconciliationIssueRow(PaymentCallbackRecord callback, String status) {
-        return row(
-                "id", callback.getId(),
-                "tenantId", callback.getTenantId(),
-                "orderNo", callback.getOrderNo(),
-                "channel", callback.getChannel(),
-                "callbackStatus", callback.getCallbackStatus(),
-                "failureReason", callback.getFailureReason(),
-                "handledResult", callback.getHandledResult(),
-                "reconciliationStatus", status,
-                "createdAt", callback.getCreatedAt()
         );
     }
 
@@ -7996,7 +7941,8 @@ public class SaasConsoleQueryService {
     private int countIssueCallbacks(List<PaymentCallbackRecord> callbacks) {
         int count = 0;
         for (PaymentCallbackRecord callback : callbacks) {
-            if (!"matched".equals(normalizedReconciliationStatus(callback.getReconciliationStatus()))) {
+            if (!"matched".equals(PlatformPaymentReconciliationQueryService
+                    .normalizedReconciliationStatus(callback.getReconciliationStatus()))) {
                 count++;
             }
         }
