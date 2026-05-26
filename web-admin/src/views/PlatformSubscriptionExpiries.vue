@@ -167,6 +167,7 @@ import {
   recordPlatformSubscriptionExpiryBatchReminder,
   recordPlatformSubscriptionExpiryReminder
 } from '../api/platform'
+import { downloadCsvFile } from '../utils/csvDownload'
 
 function createDefaultFilters() {
   return {
@@ -237,20 +238,11 @@ export default {
       try {
         const response = await exportPlatformSubscriptionExpiries(this.buildFilters())
         const exportResult = response.data.data
-        this.downloadCsvFile(exportResult.filename, exportResult.content)
+        downloadCsvFile(exportResult.filename, exportResult.content, 'platform-subscription-expiries.csv')
         this.$message.success(`已导出 ${exportResult.count} 条订阅到期记录`)
       } finally {
         this.exporting = false
       }
-    },
-    downloadCsvFile(filename, content) {
-      const blob = new Blob([`\uFEFF${content}`], { type: 'text/csv;charset=utf-8;' })
-      const url = window.URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = filename || 'platform-subscription-expiries.csv'
-      link.click()
-      window.URL.revokeObjectURL(url)
     },
     openReminderDialog(row) {
       this.currentReminderTenant = row

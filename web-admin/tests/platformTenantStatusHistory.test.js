@@ -99,6 +99,7 @@ test('平台租户详情关闭或重新打开时清理上一租户状态历史',
 
 test('平台租户状态历史按状态和时间范围传参并使用后端内容导出 CSV', () => {
   const source = readProjectFile('src/views/PlatformTenants.vue')
+  const csvDownloadSource = readProjectFile('src/utils/csvDownload.js')
 
   assert(source.includes('buildStatusHistoryParams'))
   assert(source.includes('status: this.statusHistoryFilters.status || undefined'))
@@ -108,9 +109,10 @@ test('平台租户状态历史按状态和时间范围传参并使用后端内�
   assert(source.includes('resetTenantStatusHistoryFilters'))
   assert(source.includes('exportTenantStatusHistory'))
   assert(source.includes('exportPlatformTenantStatusHistory(this.currentDetailTenantId, this.buildStatusHistoryParams())'))
-  assert(source.includes('downloadCsvFile(exportResult.filename, exportResult.content)'))
-  assert(source.includes('window.URL.createObjectURL'))
-  assert(source.includes('link.download = filename ||'))
+  assert(source.includes("import { downloadCsvFile } from '../utils/csvDownload'"))
+  assert(source.includes("downloadCsvFile(exportResult.filename, exportResult.content, 'platform-tenant-status-history.csv')"))
+  assert(csvDownloadSource.includes('window.URL.createObjectURL'))
+  assert(csvDownloadSource.includes("link.download = filename || fallbackFilename || 'export.csv'"))
   assert(source.includes('已导出'))
 })
 

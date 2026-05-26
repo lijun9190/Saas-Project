@@ -89,6 +89,7 @@
 
 <script>
 import { exportPlatformLoginLogs, fetchPlatformLoginLogs } from '../api/platform'
+import { downloadCsvFile } from '../utils/csvDownload'
 
 function createDefaultFilters() {
   return {
@@ -154,13 +155,7 @@ export default {
       try {
         const response = await exportPlatformLoginLogs(this.buildLoginLogParams())
         const data = response.data.data
-        const blob = new Blob([`\uFEFF${data.content}`], { type: 'text/csv;charset=utf-8;' })
-        const url = window.URL.createObjectURL(blob)
-        const link = document.createElement('a')
-        link.href = url
-        link.download = data.filename
-        link.click()
-        window.URL.revokeObjectURL(url)
+        downloadCsvFile(data.filename, data.content, 'platform-login-logs.csv')
         this.$message.success(`已导出 ${data.count} 条登录日志`)
       } finally {
         this.exporting = false

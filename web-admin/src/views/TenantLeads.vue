@@ -512,6 +512,7 @@ import {
   updateTenantLead
 } from '../api/tenant'
 import buttonPermissionHelper from '../utils/buttonPermissions'
+import { downloadCsvFile } from '../utils/csvDownload'
 import { buildPlanLimitMessageFromError } from '../utils/planLimitMessages'
 
 export default {
@@ -716,13 +717,7 @@ export default {
       try {
         const response = await exportTenantLeads()
         const data = response.data.data
-        const blob = new Blob([`\uFEFF${data.content}`], { type: 'text/csv;charset=utf-8;' })
-        const url = window.URL.createObjectURL(blob)
-        const link = document.createElement('a')
-        link.href = url
-        link.download = data.filename
-        link.click()
-        window.URL.revokeObjectURL(url)
+        downloadCsvFile(data.filename, data.content, 'tenant-leads.csv')
         this.$message.success(`已导出 ${data.count} 条线索`)
       } catch (error) {
         this.showPlanLimitError(error, '线索导出失败')

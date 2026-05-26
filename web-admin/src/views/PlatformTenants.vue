@@ -250,6 +250,7 @@ import {
   createPlatformTenantUpgradeOrder,
   updatePlatformTenantStatus
 } from '../api/platform'
+import { downloadCsvFile } from '../utils/csvDownload'
 
 // 生成租户状态历史筛选默认值，关闭或切换租户时避免沿用上一租户筛选条件。
 function createDefaultStatusHistoryFilters() {
@@ -271,17 +272,6 @@ function normalizeStatusHistoryRecords(payload) {
     return payload.list
   }
   return []
-}
-
-// 按后端返回的文件名和内容生成 CSV 下载，内容由服务端完成敏感字段脱敏。
-function downloadCsvFile(filename, content) {
-  const blob = new Blob([`\uFEFF${content || ''}`], { type: 'text/csv;charset=utf-8;' })
-  const url = window.URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename || 'platform-tenant-status-history.csv'
-  link.click()
-  window.URL.revokeObjectURL(url)
 }
 
 export default {
@@ -480,7 +470,7 @@ export default {
       try {
         const response = await exportPlatformTenantStatusHistory(this.currentDetailTenantId, this.buildStatusHistoryParams())
         const exportResult = response.data.data || {}
-        downloadCsvFile(exportResult.filename, exportResult.content)
+        downloadCsvFile(exportResult.filename, exportResult.content, 'platform-tenant-status-history.csv')
         this.$message.success(`已导出 ${exportResult.count || 0} 条状态变更历史`)
       } finally {
         this.statusHistoryExportLoading = false

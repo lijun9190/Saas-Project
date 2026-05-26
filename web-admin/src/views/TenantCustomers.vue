@@ -304,6 +304,7 @@ import {
   updateTenantCustomer
 } from '../api/tenant'
 import buttonPermissionHelper from '../utils/buttonPermissions'
+import { downloadCsvFile } from '../utils/csvDownload'
 import { buildPlanLimitMessageFromError } from '../utils/planLimitMessages'
 
 export default {
@@ -421,13 +422,7 @@ export default {
       try {
         const response = await exportTenantCustomers()
         const data = response.data.data
-        const blob = new Blob([`\uFEFF${data.content}`], { type: 'text/csv;charset=utf-8;' })
-        const url = window.URL.createObjectURL(blob)
-        const link = document.createElement('a')
-        link.href = url
-        link.download = data.filename
-        link.click()
-        window.URL.revokeObjectURL(url)
+        downloadCsvFile(data.filename, data.content, 'tenant-customers.csv')
         this.$message.success(`已导出 ${data.count} 条客户`)
       } catch (error) {
         this.showPlanLimitError(error, '客户导出失败')
@@ -588,13 +583,7 @@ export default {
       try {
         const response = await exportTenantCustomerContacts(this.customerDetail.id)
         const data = response.data.data
-        const blob = new Blob([`\uFEFF${data.content}`], { type: 'text/csv;charset=utf-8;' })
-        const url = window.URL.createObjectURL(blob)
-        const link = document.createElement('a')
-        link.href = url
-        link.download = data.filename
-        link.click()
-        window.URL.revokeObjectURL(url)
+        downloadCsvFile(data.filename, data.content, 'tenant-customer-contacts.csv')
         this.$message.success(`已导出 ${data.count} 条联系人`)
       } catch (error) {
         this.showPlanLimitError(error, '联系人导出失败')

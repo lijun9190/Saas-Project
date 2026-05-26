@@ -214,6 +214,7 @@ import {
   updatePlatformUserRole,
   updatePlatformUsersStatus
 } from '../api/platform'
+import { downloadCsvFile } from '../utils/csvDownload'
 
 // 生成平台用户筛选默认值，避免重置时保留旧查询条件。
 function createDefaultFilters() {
@@ -273,17 +274,6 @@ function normalizeHistoryRecords(payload) {
     return payload.list
   }
   return []
-}
-
-// 按后端返回的文件名和内容生成 CSV 下载，内容由服务端完成敏感字段脱敏。
-function downloadCsvFile(filename, content) {
-  const blob = new Blob([`\uFEFF${content || ''}`], { type: 'text/csv;charset=utf-8;' })
-  const url = window.URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename || 'platform-user-operation-history.csv'
-  link.click()
-  window.URL.revokeObjectURL(url)
 }
 
 export default {
@@ -546,7 +536,7 @@ export default {
       try {
         const response = await exportPlatformUserOperationHistory(this.historyTarget.userId, this.buildHistoryParams())
         const exportResult = response.data.data || {}
-        downloadCsvFile(exportResult.filename, exportResult.content)
+        downloadCsvFile(exportResult.filename, exportResult.content, 'platform-user-operation-history.csv')
         this.$message.success(`已导出 ${exportResult.count || 0} 条操作历史`)
       } finally {
         this.historyExportLoading = false

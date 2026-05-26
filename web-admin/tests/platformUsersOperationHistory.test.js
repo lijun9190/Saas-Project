@@ -84,6 +84,7 @@ test('平台用户操作历史关闭后清理状态且不展示敏感字段', ()
 
 test('平台用户操作历史按动作和时间范围传参并使用后端内容导出 CSV', () => {
   const source = readProjectFile('src/views/PlatformUsers.vue')
+  const csvDownloadSource = readProjectFile('src/utils/csvDownload.js')
 
   assert(source.includes('buildHistoryParams'))
   assert(source.includes('action: this.historyFilters.action || undefined'))
@@ -91,8 +92,9 @@ test('平台用户操作历史按动作和时间范围传参并使用后端内�
   assert(source.includes('endTime: range[1] || undefined'))
   assert(source.includes('fetchPlatformUserOperationHistory(this.historyTarget.userId, this.buildHistoryParams())'))
   assert(source.includes('exportPlatformUserOperationHistory(this.historyTarget.userId, this.buildHistoryParams())'))
-  assert(source.includes('downloadCsvFile(exportResult.filename, exportResult.content)'))
-  assert(source.includes('window.URL.createObjectURL'))
-  assert(source.includes('link.download = filename ||'))
+  assert(source.includes("import { downloadCsvFile } from '../utils/csvDownload'"))
+  assert(source.includes("downloadCsvFile(exportResult.filename, exportResult.content, 'platform-user-operation-history.csv')"))
+  assert(csvDownloadSource.includes('window.URL.createObjectURL'))
+  assert(csvDownloadSource.includes("link.download = filename || fallbackFilename || 'export.csv'"))
   assert(source.includes('已导出'))
 })
