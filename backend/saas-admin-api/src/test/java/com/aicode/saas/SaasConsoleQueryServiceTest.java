@@ -345,6 +345,36 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台留存摘要、导出和单租户钻取已拆到独立服务，避免留存 CSV、审计摘要和租户加载继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegatePlatformRetentionToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformRetentionQueryService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class PlatformRetentionQueryService"));
+        assertTrue(serviceSource.contains("public Map<String, Object> platformRetentionSummary()"));
+        assertTrue(serviceSource.contains("public Map<String, Object> platformRetentionSummary(Long actorUserId)"));
+        assertTrue(serviceSource.contains("public Map<String, Object> exportPlatformRetentionSummary(Long actorUserId)"));
+        assertTrue(serviceSource.contains("public Map<String, Object> platformTenantRetentionDetail(Long tenantId)"));
+        assertTrue(serviceSource.contains("public Map<String, Object> platformTenantRetentionDetail(Long actorUserId, Long tenantId)"));
+        assertTrue(consoleSource.contains("platformRetentionQueryService().platformRetentionSummary()"));
+        assertTrue(consoleSource.contains("platformRetentionQueryService().platformRetentionSummary(actorUserId)"));
+        assertTrue(consoleSource.contains("platformRetentionQueryService().exportPlatformRetentionSummary(actorUserId)"));
+        assertTrue(consoleSource.contains("platformRetentionQueryService().platformTenantRetentionDetail(tenantId)"));
+        assertTrue(consoleSource.contains("platformRetentionQueryService().platformTenantRetentionDetail(actorUserId, tenantId)"));
+        assertFalse(consoleSource.contains("private String platformRetentionSummaryAuditDetail"));
+        assertFalse(consoleSource.contains("private String platformRetentionSummaryExportCsv"));
+        assertFalse(consoleSource.contains("private String platformRetentionSummaryExportAuditDetail"));
+        assertFalse(consoleSource.contains("private String platformTenantRetentionDetailAuditDetail"));
+        assertFalse(consoleSource.contains("private Tenant loadTenantForRetentionDetail"));
+    }
+
+    /**
      * 验证套餐列表在 Mapper 可用时优先读取 billing_plan 表，避免继续依赖硬编码演示数据。
      */
     @Test
