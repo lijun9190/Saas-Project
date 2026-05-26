@@ -11,7 +11,10 @@ import com.aicode.saas.module.billing.mapper.PlanMapper;
 import com.aicode.saas.module.billing.mapper.RefundRecordMapper;
 import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
 import com.aicode.saas.module.billing.model.Order;
+import com.aicode.saas.module.billing.model.OrderHandlingRecord;
+import com.aicode.saas.module.billing.model.PaymentCallbackRecord;
 import com.aicode.saas.module.billing.model.Plan;
+import com.aicode.saas.module.billing.model.RefundRecord;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
@@ -49,6 +52,7 @@ import com.aicode.saas.module.tenant.mapper.TenantMapper;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.Tenant;
 import com.aicode.saas.module.tenant.model.TenantMember;
+import com.aicode.saas.security.SecurityUserRecord;
 import com.aicode.saas.security.SecurityUsers;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
@@ -58,6 +62,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -76,6 +81,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * 控制台查询服务，提供租户后台和平台后台首批可展示数据。
@@ -90,6 +97,14 @@ public class SaasConsoleQueryService {
     private static final int DEFAULT_CUSTOMER_PRIORITY_SCORE_WEIGHT = 65;
     private static final int DEFAULT_CUSTOMER_UNFOLLOWED_SCORE_WEIGHT = 20;
     private static final int DEFAULT_CUSTOMER_OPPORTUNITY_SCORE_WEIGHT = 35;
+    private static final int HEALTH_ERROR_SUMMARY_LIMIT = 160;
+    private static final Pattern HEALTH_JDBC_URL_PATTERN = Pattern.compile("jdbc:[^\\s]+", Pattern.CASE_INSENSITIVE);
+    private static final Pattern HEALTH_SQL_DETAIL_PATTERN = Pattern.compile(
+            "\\b(select|insert|update|delete|drop|truncate)\\b\\s+[^\\r\\n;]+",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern HEALTH_SENSITIVE_PAIR_PATTERN = Pattern.compile(
+            "(password|passwd|pwd|token|secret|api[_-]?key|private[_-]?key)\\s*=\\s*[^\\s&;]+",
+            Pattern.CASE_INSENSITIVE);
 
     private final SecurityUsers securityUsers;
     private final ObjectProvider<PlanMapper> planMapperProvider;
@@ -139,59 +154,7 @@ public class SaasConsoleQueryService {
     @Autowired(required = false)
     private PlatformLoginLogQueryService platformLoginLogQueryService;
     @Autowired(required = false)
-    private PlatformAuditLogQueryService platformAuditLogQueryService;
-    @Autowired(required = false)
-    private PlatformUserManagementService platformUserManagementService;
-    @Autowired(required = false)
-    private PlatformUserOperationHistoryService platformUserOperationHistoryService;
-    @Autowired(required = false)
-    private PlatformTenantStatusHistoryService platformTenantStatusHistoryService;
-    @Autowired(required = false)
-    private PlatformSubscriptionExpiryReminderHistoryService platformSubscriptionExpiryReminderHistoryService;
-    @Autowired(required = false)
-    private PlatformSubscriptionExpiryQueryService platformSubscriptionExpiryQueryService;
-    @Autowired(required = false)
-    private PlatformOverviewQueryService platformOverviewQueryService;
-    @Autowired(required = false)
-    private PlatformPaymentReconciliationQueryService platformPaymentReconciliationQueryService;
-    @Autowired(required = false)
-    private PlatformTenantListQueryService platformTenantListQueryService;
-    @Autowired(required = false)
-    private PlatformTenantDetailQueryService platformTenantDetailQueryService;
-    @Autowired(required = false)
-    private PlatformTenantHealthQueryService platformTenantHealthQueryService;
-    @Autowired(required = false)
-    private PlatformUsageTrendQueryService platformUsageTrendQueryService;
-    @Autowired(required = false)
-    private PlatformRetentionQueryService platformRetentionQueryService;
-    @Autowired(required = false)
-    private PlatformTrialOperationChecklistService platformTrialOperationChecklistService;
-    @Autowired(required = false)
-    private PlatformOrderQueryService platformOrderQueryService;
-    @Autowired(required = false)
-    private PlatformOrderHandlingOperationService platformOrderHandlingOperationService;
-    @Autowired(required = false)
     private PlatformMetricsQueryService platformMetricsQueryService;
-    @Autowired(required = false)
-    private PlatformProductionHealthQueryService platformProductionHealthQueryService;
-    @Autowired(required = false)
-    private PlatformPlanQueryService platformPlanQueryService;
-    @Autowired(required = false)
-    private PlatformTenantPlanChangePreviewService platformTenantPlanChangePreviewService;
-    @Autowired(required = false)
-    private PlatformTenantUpgradeOrderService platformTenantUpgradeOrderService;
-    @Autowired(required = false)
-    private PlatformTenantSubscriptionAdjustmentService platformTenantSubscriptionAdjustmentService;
-    @Autowired(required = false)
-    private TenantBillingOrderCreationService tenantBillingOrderCreationService;
-    @Autowired(required = false)
-    private TenantBillingOrderDetailService tenantBillingOrderDetailService;
-    @Autowired(required = false)
-    private TenantPaymentResultService tenantPaymentResultService;
-    @Autowired(required = false)
-    private TenantPendingOrderAutoCloseService tenantPendingOrderAutoCloseService;
-    @Autowired(required = false)
-    private PlatformRefundOperationService platformRefundOperationService;
     @Autowired(required = false)
     private SubscriptionExpiryJobMonitor subscriptionExpiryJobMonitor;
     @Autowired(required = false)
@@ -5701,7 +5664,18 @@ public class SaasConsoleQueryService {
      * 查询套餐列表，供租户订阅页和平台套餐配置页复用。
      */
     public List<Map<String, Object>> plans() {
-        return platformPlanQueryService().plans();
+        PlanMapper planMapper = planMapperProvider.getIfAvailable();
+        if (planMapper != null) {
+            List<Plan> persistedPlans = planMapper.selectList(null);
+            if (persistedPlans != null && !persistedPlans.isEmpty()) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                for (Plan plan : persistedPlans) {
+                    rows.add(planRow(plan));
+                }
+                return rows;
+            }
+        }
+        return demoPlans();
     }
 
     /**
@@ -5722,77 +5696,453 @@ public class SaasConsoleQueryService {
         plan.updateDefinition(name, priceCent, memberLimit, customerLimit, exportEnabled, analyticsEnabled);
         planMapper.updateById(plan);
         writePlatformAuditLog(actorUserId, "plan.updated", planUpdateAuditDetail(plan));
-        return platformPlanQueryService().planRow(plan);
+        return planRow(plan);
     }
 
     /**
      * 平台手动调整租户订阅，真实写入订阅表并记录租户审计，便于运营处理线下续费或补偿开通。
      */
     public Map<String, Object> manualAdjustTenantSubscription(Long actorUserId, Long tenantId, Map<String, Object> body) {
-        return platformTenantSubscriptionAdjustmentService().manualAdjustTenantSubscription(actorUserId, tenantId, body);
+        String planCode = stringValue(body.get("planCode"), "套餐编码不能为空");
+        String reason = stringValue(body.get("reason"), "手动调整原因不能为空");
+        TenantMapper tenantMapper = requireTenantMapper();
+        if (tenantMapper.selectById(tenantId) == null) {
+            throw new IllegalArgumentException("租户不存在");
+        }
+        PlanMapper planMapper = requirePlanMapper();
+        if (planMapper.selectById(planCode) == null) {
+            throw new IllegalArgumentException("套餐不存在");
+        }
+        SubscriptionMapper subscriptionMapper = requireSubscriptionMapper();
+        Subscription subscription = subscriptionMapper.selectOne(tenantScope(tenantId).subscriptionQuery());
+        if (subscription == null) {
+            subscription = new Subscription(null, tenantId, planCode, "manual");
+            subscriptionMapper.insert(subscription);
+        } else {
+            subscription.activate(planCode, "manual");
+            subscriptionMapper.updateById(subscription);
+        }
+        writeTenantAuditLog(tenantId, actorUserId, "subscription.manual_adjusted",
+                "平台手动调整租户 " + tenantId + " 套餐为 " + planCode + "，原因=" + reason);
+        return subscriptionRow(subscription);
     }
 
     /**
      * 预览租户套餐升级或降级的最小差价规则，金额只来自服务端套餐和订阅，不接受前端报价。
      */
     public Map<String, Object> previewPlatformTenantPlanChange(Long tenantId, Map<String, Object> body) {
-        return platformTenantPlanChangePreviewService().previewPlatformTenantPlanChange(tenantId, body);
+        String targetPlanCode = stringValue(body.get("targetPlanCode"), "目标套餐不能为空");
+        Subscription subscription = requireSubscriptionMapper().selectOne(tenantScope(tenantId).subscriptionQuery()
+                .eq("status", "active"));
+        if (subscription == null) {
+            throw new IllegalStateException("当前租户暂无有效订阅");
+        }
+        PlanMapper planMapper = requirePlanMapper();
+        Plan currentPlan = planMapper.selectById(subscription.getPlanCode());
+        Plan targetPlan = planMapper.selectById(targetPlanCode);
+        if (currentPlan == null) {
+            throw new IllegalStateException("当前套餐不存在");
+        }
+        if (targetPlan == null) {
+            throw new IllegalArgumentException("目标套餐不存在");
+        }
+        int remainingDays = remainingSubscriptionDays(subscription, currentPlan);
+        String changeType = planChangeType(currentPlan, targetPlan);
+        int dueAmountCent = planChangeDueAmountCent(currentPlan, targetPlan, remainingDays, changeType);
+        String effectivePolicy = planChangeEffectivePolicy(changeType);
+        return row(
+                "tenantId", tenantId,
+                "currentPlanCode", currentPlan.getCode(),
+                "currentPlanName", currentPlan.getName(),
+                "currentPriceCent", currentPlan.getPriceCent(),
+                "targetPlanCode", targetPlan.getCode(),
+                "targetPlanName", targetPlan.getName(),
+                "targetPriceCent", targetPlan.getPriceCent(),
+                "remainingDays", remainingDays,
+                "changeType", changeType,
+                "dueAmountCent", dueAmountCent,
+                "refundAmountCent", 0,
+                "effectivePolicy", effectivePolicy,
+                "billingNote", planChangeBillingNote(changeType)
+        );
+    }
+
+    /**
+     * 计算当前订阅剩余天数，免费版无到期时间时按一个完整试用周期估算差价。
+     */
+    private int remainingSubscriptionDays(Subscription subscription, Plan currentPlan) {
+        if (subscription.getExpiresAt() == null) {
+            return "free".equals(currentPlan.getCode()) ? 30 : 0;
+        }
+        long days = ChronoUnit.DAYS.between(LocalDate.now(), subscription.getExpiresAt().toLocalDate());
+        return (int) Math.max(0, Math.min(30, days));
+    }
+
+    /**
+     * 根据服务端套餐价格判断套餐变更方向，用于决定补款、降级或无变化策略。
+     */
+    private String planChangeType(Plan currentPlan, Plan targetPlan) {
+        if (currentPlan.getCode().equals(targetPlan.getCode()) || currentPlan.getPriceCent() == targetPlan.getPriceCent()) {
+            return "no_change";
+        }
+        return targetPlan.getPriceCent() > currentPlan.getPriceCent() ? "upgrade" : "downgrade";
+    }
+
+    /**
+     * 计算升级应补金额，降级不自动退款，避免小范围人工运营阶段出现无审核退款。
+     */
+    private int planChangeDueAmountCent(Plan currentPlan, Plan targetPlan, int remainingDays, String changeType) {
+        if (!"upgrade".equals(changeType)) {
+            return 0;
+        }
+        if (remainingDays <= 0 || "free".equals(currentPlan.getCode())) {
+            return targetPlan.getPriceCent();
+        }
+        int priceDiff = targetPlan.getPriceCent() - currentPlan.getPriceCent();
+        return (int) Math.ceil(priceDiff * remainingDays / 30.0d);
+    }
+
+    /**
+     * 返回套餐变更生效策略，升级需支付后立即生效，降级只做到期后生效提示。
+     */
+    private String planChangeEffectivePolicy(String changeType) {
+        if ("upgrade".equals(changeType)) {
+            return "immediate_after_payment";
+        }
+        if ("downgrade".equals(changeType)) {
+            return "after_current_period";
+        }
+        return "unchanged";
+    }
+
+    /**
+     * 生成平台可读的账务说明，帮助运营在人工沟通时解释金额来源。
+     */
+    private String planChangeBillingNote(String changeType) {
+        if ("upgrade".equals(changeType)) {
+            return "升级按当前订阅剩余天数补差价";
+        }
+        if ("downgrade".equals(changeType)) {
+            return "降级不自动退款，如需退款必须走人工退款记录";
+        }
+        return "套餐未变化，无需补差价";
     }
 
     /**
      * 创建平台升级差价订单，订单金额复用服务端差价预览结果，避免前端传价影响真实账务。
      */
     public Map<String, Object> createPlatformTenantUpgradeOrder(Long actorUserId, Long tenantId, Map<String, Object> body) {
-        return platformTenantUpgradeOrderService().createPlatformTenantUpgradeOrder(actorUserId, tenantId, body);
+        Map<String, Object> preview = previewPlatformTenantPlanChange(tenantId, body);
+        if (!"upgrade".equals(preview.get("changeType")) || ((Number) preview.get("dueAmountCent")).intValue() <= 0) {
+            throw new IllegalStateException("只有升级补差价允许创建支付订单");
+        }
+        String channel = String.valueOf(body.getOrDefault("channel", "manual"));
+        String targetPlanCode = String.valueOf(preview.get("targetPlanCode"));
+        int dueAmountCent = ((Number) preview.get("dueAmountCent")).intValue();
+        Order order = new Order(null, tenantId, nextOrderNo(), targetPlanCode, "upgrade", channel, dueAmountCent);
+        requireOrderMapper().insert(order);
+        writePlatformAuditLog(actorUserId, "order.upgrade_created",
+                "租户 " + tenantId + " 创建升级差价订单 " + order.getOrderNo()
+                        + "，目标套餐=" + targetPlanCode + "，金额=" + dueAmountCent);
+        return orderRow(order);
     }
 
     /**
      * 创建租户套餐订单，真实 Mapper 可用时写入 billing_order，金额始终来自服务端套餐配置。
      */
     public Map<String, Object> createTenantOrder(Long tenantId, Map<String, Object> body) {
-        return tenantBillingOrderCreationService().createTenantOrder(tenantId, body);
+        String planCode = String.valueOf(body.getOrDefault("planCode", "free"));
+        String channel = String.valueOf(body.getOrDefault("channel", "manual"));
+        Plan plan = findPlan(planCode);
+        if (plan == null) {
+            throw new IllegalArgumentException("套餐不存在");
+        }
+        Order order = new Order(null, tenantId, nextOrderNo(), plan.getCode(), "purchase", channel, plan.getPriceCent());
+        OrderMapper orderMapper = orderMapperProvider.getIfAvailable();
+        if (orderMapper != null) {
+            orderMapper.insert(order);
+        }
+        return orderRow(order);
     }
 
     /**
      * 创建租户续费订单，续费套餐只能来自当前订阅，避免前端伪造 planCode 造成续费金额被篡改。
      */
     public Map<String, Object> createTenantRenewalOrder(Long tenantId, Map<String, Object> body) {
-        return tenantBillingOrderCreationService().createTenantRenewalOrder(tenantId, body);
+        SubscriptionMapper subscriptionMapper = requireSubscriptionMapper();
+        Subscription subscription = subscriptionMapper.selectOne(tenantScope(tenantId).subscriptionQuery());
+        if (subscription == null) {
+            throw new IllegalStateException("当前租户暂无可续费订阅");
+        }
+        String channel = String.valueOf(body.getOrDefault("channel", "manual"));
+        Plan plan = findPlan(subscription.getPlanCode());
+        if (plan == null) {
+            throw new IllegalArgumentException("套餐不存在");
+        }
+        Order order = new Order(null, tenantId, nextOrderNo(), plan.getCode(), "renewal", channel, plan.getPriceCent());
+        OrderMapper orderMapper = orderMapperProvider.getIfAvailable();
+        if (orderMapper != null) {
+            orderMapper.insert(order);
+        }
+        Map<String, Object> data = orderRow(order);
+        data.put("renewal", true);
+        enrichTenantPaymentOrder(data, order, subscription, plan);
+        return data;
     }
 
     /**
      * 查询当前租户内指定账单订单，订单号和租户编号联合限定，避免租户通过订单号读取其他企业订单。
      */
     public Map<String, Object> tenantBillingOrderDetail(Long tenantId, String orderNo) {
-        return tenantBillingOrderDetailService().tenantBillingOrderDetail(tenantId, orderNo);
+        String normalizedOrderNo = stringValue(orderNo, "订单号不能为空");
+        Order order = requireOrderMapper().selectOne(tenantScope(tenantId).orderQuery()
+                .eq("order_no", normalizedOrderNo));
+        if (order == null) {
+            throw new IllegalArgumentException("订单不存在");
+        }
+        Subscription subscription = loadActiveSubscription(tenantId);
+        Plan plan = findPlan(order.getPlanCode());
+        Map<String, Object> data = orderRow(order);
+        enrichTenantPaymentOrder(data, order, subscription, plan);
+        return data;
+    }
+
+    /**
+     * 为租户支付页补充支付有效期、mock 支付单和续费预览；这些字段不落库，真实状态仍以订单和订阅表为准。
+     */
+    private void enrichTenantPaymentOrder(Map<String, Object> data, Order order, Subscription subscription, Plan plan) {
+        data.put("paymentExpiresAt", paymentExpiresAt(order));
+        data.put("paymentMock", paymentMock(order));
+        data.put("subscription", subscriptionRow(subscription));
+        if ("renewal".equals(normalizedOrderType(order))) {
+            data.put("renewal", true);
+            data.put("renewalPreview", renewalPreview(order, subscription, plan));
+        }
+    }
+
+    /**
+     * 计算 mock 支付有效期，当前阶段只展示过期时间，真正自动关单后续单独迭代。
+     */
+    private LocalDateTime paymentExpiresAt(Order order) {
+        LocalDateTime createdAt = order.getCreatedAt() == null ? LocalDateTime.now() : order.getCreatedAt();
+        return createdAt.plusMinutes(MOCK_PAYMENT_EXPIRE_MINUTES);
+    }
+
+    /**
+     * 构造支付页展示用的 mock 支付信息，不包含真实网关密钥、签名或 Token。
+     */
+    private Map<String, Object> paymentMock(Order order) {
+        String paymentNo = "MOCK-PAY-" + order.getOrderNo();
+        return row(
+                "provider", order.getChannel() + "_mock",
+                "channel", order.getChannel(),
+                "paymentNo", paymentNo,
+                "payeeName", "CRM SaaS 模拟收款方",
+                "paymentRemark", "续费订单 " + order.getOrderNo(),
+                "mockQrText", "MOCK_QR|" + order.getOrderNo() + "|" + order.getChannel() + "|" + order.getAmountCent(),
+                "realCharge", false,
+                "nextAction", "确认支付会走 mock 成功回调，不会真实扣款"
+        );
+    }
+
+    /**
+     * 计算续费支付完成后的预计到期时间，未过期订阅顺延，过期或历史空字段从当前时间重算。
+     */
+    private Map<String, Object> renewalPreview(Order order, Subscription subscription, Plan plan) {
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime currentExpiresAt = subscription == null ? null : subscription.getExpiresAt();
+        LocalDateTime baseTime = currentExpiresAt != null && currentExpiresAt.isAfter(now) ? currentExpiresAt : now;
+        return row(
+                "planCode", order.getPlanCode(),
+                "planName", plan == null ? planName(order.getPlanCode()) : plan.getName(),
+                "currentExpiresAt", currentExpiresAt,
+                "renewDays", 30,
+                "expectedExpiresAt", baseTime.plusDays(30),
+                "billingNote", "支付完成后订阅将顺延 30 天"
+        );
     }
 
     /**
      * 扫描并关闭超过 mock 支付有效期的待支付订单，供定时任务和后续平台手动入口复用。
      */
     public Map<String, Object> closeExpiredPendingBillingOrders() {
-        return tenantPendingOrderAutoCloseService().closeExpiredPendingBillingOrders();
+        return closeExpiredPendingBillingOrders(LocalDateTime.now());
     }
 
     /**
      * 按指定时间关闭过期待支付订单；仅处理 pending 订单，避免已支付或失败订单被自动流程回退。
      */
     public Map<String, Object> closeExpiredPendingBillingOrders(LocalDateTime now) {
-        return tenantPendingOrderAutoCloseService().closeExpiredPendingBillingOrders(now);
+        LocalDateTime effectiveNow = now == null ? LocalDateTime.now() : now;
+        OrderMapper orderMapper = requireOrderMapper();
+        List<Order> orders = orderMapper.selectList(new QueryWrapper<Order>().eq("status", "pending"));
+        if (orders == null) {
+            orders = new ArrayList<>();
+        }
+        List<String> closedOrderNos = new ArrayList<>();
+        for (Order order : orders) {
+            if (!isExpiredPendingBillingOrder(order, effectiveNow)) {
+                continue;
+            }
+            order.markClosed("支付超时自动关单");
+            orderMapper.updateById(order);
+            closedOrderNos.add(order.getOrderNo());
+        }
+        if (!closedOrderNos.isEmpty()) {
+            writePlatformAuditLog(null, "order.auto_closed",
+                    "自动关闭过期待支付订单 " + closedOrderNos.size() + " 笔，订单=" + String.join(",", closedOrderNos));
+        }
+        return row(
+                "checkedCount", orders.size(),
+                "closedCount", closedOrderNos.size(),
+                "paymentExpireMinutes", MOCK_PAYMENT_EXPIRE_MINUTES,
+                "closedOrderNos", closedOrderNos
+        );
+    }
+
+    /**
+     * 判断订单是否超过 mock 支付有效期，缺少创建时间的历史脏数据先跳过，避免误关单。
+     */
+    private boolean isExpiredPendingBillingOrder(Order order, LocalDateTime now) {
+        if (order == null || !"pending".equals(order.getStatus()) || order.getCreatedAt() == null) {
+            return false;
+        }
+        LocalDateTime expiresAt = order.getCreatedAt().plusMinutes(MOCK_PAYMENT_EXPIRE_MINUTES);
+        return !expiresAt.isAfter(now);
     }
 
     /**
      * 模拟订单支付成功，更新订单状态并激活当前租户订阅，作为接入真实支付前的业务闭环。
      */
     public Map<String, Object> markTenantOrderPaid(Long tenantId, Long actorUserId, String orderNo, Map<String, Object> body) {
-        return tenantPaymentResultService().markTenantOrderPaid(tenantId, actorUserId, orderNo, body);
+        OrderMapper orderMapper = requireOrderMapper();
+        SubscriptionMapper subscriptionMapper = requireSubscriptionMapper();
+        Order order = orderMapper.selectOne(tenantScope(tenantId).orderQuery()
+                .eq("order_no", orderNo));
+        if (order == null) {
+            throw new IllegalArgumentException("订单不存在");
+        }
+        String providerTradeNo = String.valueOf(body.getOrDefault("providerTradeNo", "manual-" + orderNo));
+        String handledResult = resolvePaymentCallbackHandledResult(order.getStatus(), "paid");
+        writePaymentCallbackRecord(order, "paid", providerTradeNo, null,
+                "tenant_mock_success", handledResult);
+        if ("paid".equals(order.getStatus())) {
+            // 支付平台可能重复回调，已支付订单只返回当前订阅，避免重复写账务状态。
+            Subscription subscription = loadSubscriptionForPaymentResult(subscriptionMapper, order.getTenantId());
+            Map<String, Object> data = orderRow(order);
+            data.put("providerTradeNo", order.getProviderTradeNo());
+            data.put("subscription", subscriptionRow(subscription));
+            data.put("handledResult", handledResult);
+            return data;
+        }
+        order.markPaid(providerTradeNo);
+        orderMapper.updateById(order);
+        Subscription subscription = activateSubscription(subscriptionMapper, order.getTenantId(), order.getPlanCode());
+        writeTenantAuditLog(tenantId, actorUserId, "payment.succeeded",
+                "订单 " + orderNo + " 支付成功，开通套餐 " + order.getPlanCode());
+        Map<String, Object> data = orderRow(order);
+        data.put("providerTradeNo", order.getProviderTradeNo());
+        data.put("subscription", subscriptionRow(subscription));
+        data.put("handledResult", handledResult);
+        return data;
     }
 
     /**
      * 模拟订单支付失败，更新订单失败状态并写入失败支付审计，作为异常订单处理的轻量闭环。
      */
     public Map<String, Object> markTenantOrderFailed(Long tenantId, Long actorUserId, String orderNo, Map<String, Object> body) {
-        return tenantPaymentResultService().markTenantOrderFailed(tenantId, actorUserId, orderNo, body);
+        OrderMapper orderMapper = requireOrderMapper();
+        Order order = orderMapper.selectOne(tenantScope(tenantId).orderQuery()
+                .eq("order_no", orderNo));
+        if (order == null) {
+            throw new IllegalArgumentException("订单不存在");
+        }
+        String providerTradeNo = String.valueOf(body.getOrDefault("providerTradeNo", "failed-" + orderNo));
+        String failureReason = optionalString(body.get("reason"));
+        if (failureReason == null) {
+            failureReason = "支付失败";
+        }
+        String handledResult = resolvePaymentCallbackHandledResult(order.getStatus(), "failed");
+        writePaymentCallbackRecord(order, "failed", providerTradeNo, failureReason,
+                "tenant_mock_failed", handledResult);
+        if ("paid".equals(order.getStatus()) || "failed".equals(order.getStatus())) {
+            // 已支付订单不能被失败回调回滚；已失败订单重复失败回调保持幂等。
+            Map<String, Object> data = orderRow(order);
+            data.put("handledResult", handledResult);
+            return data;
+        }
+        order.markFailed(providerTradeNo, failureReason);
+        orderMapper.updateById(order);
+        writeTenantAuditLog(tenantId, actorUserId, "payment.failed",
+                "订单 " + orderNo + " 支付失败，原因=" + failureReason);
+        Map<String, Object> data = orderRow(order);
+        data.put("handledResult", handledResult);
+        return data;
+    }
+
+    /**
+     * 支付成功后续费租户订阅，已有订阅按当前到期时间或当前时间延长 30 天，暂无订阅则创建新记录。
+     */
+    private Subscription activateSubscription(SubscriptionMapper subscriptionMapper, Long tenantId, String planCode) {
+        Subscription subscription = subscriptionMapper.selectOne(tenantScope(tenantId).subscriptionQuery());
+        if (subscription == null) {
+            subscription = new Subscription(null, tenantId, planCode, "payment");
+            subscriptionMapper.insert(subscription);
+            return subscription;
+        }
+        // 支付成功只在订单首次进入 paid 时调用；重复 paid 回调会走只读路径，避免幂等场景重复续期。
+        subscription.renewByPayment(planCode);
+        subscriptionMapper.updateById(subscription);
+        return subscription;
+    }
+
+    /**
+     * 读取支付结果对应订阅，重复回调只查询不写入，避免破坏支付幂等性。
+     */
+    private Subscription loadSubscriptionForPaymentResult(SubscriptionMapper subscriptionMapper, Long tenantId) {
+        Subscription subscription = subscriptionMapper.selectOne(tenantScope(tenantId).subscriptionQuery());
+        if (subscription == null) {
+            throw new IllegalStateException("已支付订单缺少订阅记录");
+        }
+        return subscription;
+    }
+
+    /**
+     * 将订阅实体转换为接口返回字段，便于前端支付后刷新当前套餐状态。
+     */
+    private Map<String, Object> subscriptionRow(Subscription subscription) {
+        return row(
+                "subscriptionId", subscription.getId(),
+                "tenantId", subscription.getTenantId(),
+                "planCode", subscription.getPlanCode(),
+                "status", subscription.getStatus(),
+                "source", subscription.getSource(),
+                "expiresAt", subscription.getExpiresAt(),
+                "expiryStatus", subscriptionExpiryStatus(subscription),
+                "remainingDays", subscriptionRemainingDays(subscription)
+        );
+    }
+
+    /**
+     * 获取订单 Mapper，支付成功必须真实更新订单，避免只返回前端假状态。
+     */
+    private OrderMapper requireOrderMapper() {
+        OrderMapper orderMapper = orderMapperProvider.getIfAvailable();
+        if (orderMapper == null) {
+            throw new IllegalStateException("订单查询组件不可用");
+        }
+        return orderMapper;
+    }
+
+    /**
+     * 获取订阅 Mapper，支付成功必须真实激活订阅权益。
+     */
+    private SubscriptionMapper requireSubscriptionMapper() {
+        SubscriptionMapper subscriptionMapper = subscriptionMapperProvider.getIfAvailable();
+        if (subscriptionMapper == null) {
+            throw new IllegalStateException("订阅查询组件不可用");
+        }
+        return subscriptionMapper;
     }
 
     /**
@@ -5807,98 +6157,34 @@ public class SaasConsoleQueryService {
     }
 
     /**
-     * 获取平台套餐查询独立服务；单元测试直接构造控制台服务时复用当前套餐 Mapper Provider。
-     */
-    private PlatformPlanQueryService platformPlanQueryService() {
-        if (platformPlanQueryService != null) {
-            return platformPlanQueryService;
-        }
-        return new PlatformPlanQueryService(planMapperProvider);
-    }
-
-    /**
-     * 获取平台租户套餐变更预览独立服务；单元测试直接构造控制台服务时复用套餐和订阅 Provider。
-     */
-    private PlatformTenantPlanChangePreviewService platformTenantPlanChangePreviewService() {
-        if (platformTenantPlanChangePreviewService != null) {
-            return platformTenantPlanChangePreviewService;
-        }
-        return new PlatformTenantPlanChangePreviewService(planMapperProvider, subscriptionMapperProvider);
-    }
-
-    /**
-     * 获取平台升级差价订单独立服务；单元测试直接构造控制台服务时复用当前 Provider 和订单号生成器。
-     */
-    private PlatformTenantUpgradeOrderService platformTenantUpgradeOrderService() {
-        if (platformTenantUpgradeOrderService != null) {
-            return platformTenantUpgradeOrderService;
-        }
-        return new PlatformTenantUpgradeOrderService(orderMapperProvider, tenantMapperProvider, planMapperProvider,
-                userAccountMapperProvider, auditLogMapperProvider, platformTenantPlanChangePreviewService(),
-                orderNoGenerator);
-    }
-
-    /**
-     * 获取平台手动调整租户订阅独立服务；单元测试直接构造控制台服务时复用当前 Provider。
-     */
-    private PlatformTenantSubscriptionAdjustmentService platformTenantSubscriptionAdjustmentService() {
-        if (platformTenantSubscriptionAdjustmentService != null) {
-            return platformTenantSubscriptionAdjustmentService;
-        }
-        return new PlatformTenantSubscriptionAdjustmentService(tenantMapperProvider, planMapperProvider,
-                subscriptionMapperProvider, auditLogMapperProvider);
-    }
-
-    /**
-     * 获取租户账单订单创建独立服务；单元测试直接构造控制台服务时复用当前 Provider 和订单号生成器。
-     */
-    private TenantBillingOrderCreationService tenantBillingOrderCreationService() {
-        if (tenantBillingOrderCreationService != null) {
-            return tenantBillingOrderCreationService;
-        }
-        return new TenantBillingOrderCreationService(orderMapperProvider, subscriptionMapperProvider,
-                tenantMapperProvider, planMapperProvider, userAccountMapperProvider, platformPlanQueryService(),
-                orderNoGenerator);
-    }
-
-    /**
-     * 获取租户账单订单详情独立服务；单元测试直接构造控制台服务时复用当前 Provider 和支付页组装服务。
-     */
-    private TenantBillingOrderDetailService tenantBillingOrderDetailService() {
-        if (tenantBillingOrderDetailService != null) {
-            return tenantBillingOrderDetailService;
-        }
-        return new TenantBillingOrderDetailService(orderMapperProvider, subscriptionMapperProvider,
-                tenantMapperProvider, planMapperProvider, userAccountMapperProvider, platformPlanQueryService(),
-                tenantBillingOrderCreationService());
-    }
-
-    /**
-     * 获取租户支付结果独立服务；单元测试直接构造控制台服务时复用当前 Mapper 和回调记录组件。
-     */
-    private TenantPaymentResultService tenantPaymentResultService() {
-        if (tenantPaymentResultService != null) {
-            return tenantPaymentResultService;
-        }
-        return new TenantPaymentResultService(orderMapperProvider, subscriptionMapperProvider, tenantMapperProvider,
-                planMapperProvider, userAccountMapperProvider, auditLogMapperProvider, paymentCallbackRecordMapper);
-    }
-
-    /**
-     * 获取过期待支付订单自动关单独立服务；单元测试直接构造控制台服务时复用当前 Mapper。
-     */
-    private TenantPendingOrderAutoCloseService tenantPendingOrderAutoCloseService() {
-        if (tenantPendingOrderAutoCloseService != null) {
-            return tenantPendingOrderAutoCloseService;
-        }
-        return new TenantPendingOrderAutoCloseService(orderMapperProvider, auditLogMapperProvider);
-    }
-
-    /**
-     * 按套餐编码查询服务端套餐定义，保留代理入口以确认套餐查询逻辑仍由独立服务承载。
+     * 按套餐编码查询服务端套餐定义，优先读取真实套餐表，缺失时使用演示套餐兜底。
      */
     private Plan findPlan(String planCode) {
-        return platformPlanQueryService().findPlan(planCode);
+        PlanMapper planMapper = planMapperProvider.getIfAvailable();
+        if (planMapper != null) {
+            Plan plan = planMapper.selectById(planCode);
+            if (plan != null) {
+                return plan;
+            }
+        }
+        for (Map<String, Object> demoPlan : demoPlans()) {
+            if (planCode.equals(demoPlan.get("code"))) {
+                return new Plan(
+                        String.valueOf(demoPlan.get("code")),
+                        String.valueOf(demoPlan.get("name")),
+                        (Integer) demoPlan.get("priceCent"),
+                        (Integer) demoPlan.get("memberLimit"),
+                        (Integer) demoPlan.get("customerLimit"),
+                        (Integer) demoPlan.get("leadLimit"),
+                        Boolean.TRUE.equals(demoPlan.get("exportEnabled")),
+                        Boolean.TRUE.equals(demoPlan.get("analyticsEnabled")),
+                        (Integer) demoPlan.get("monthlyExportLimit"),
+                        (Integer) demoPlan.get("automationRuleLimit"),
+                        String.valueOf(demoPlan.get("reportLevel"))
+                );
+            }
+        }
+        return null;
     }
 
     /**
@@ -5906,6 +6192,42 @@ public class SaasConsoleQueryService {
      */
     private String nextOrderNo() {
         return "SO" + System.currentTimeMillis() + orderNoGenerator.incrementAndGet();
+    }
+
+    /**
+     * 返回演示套餐数据，作为数据库未启用或套餐表尚未初始化时的页面兜底。
+     */
+    private List<Map<String, Object>> demoPlans() {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        rows.add(row("code", "free", "name", "免费版", "priceCent", 0, "memberLimit", 3, "customerLimit", 20,
+                "leadLimit", 50, "exportEnabled", false, "analyticsEnabled", false,
+                "monthlyExportLimit", 0, "automationRuleLimit", 0, "reportLevel", "none"));
+        rows.add(row("code", "basic", "name", "基础版", "priceCent", 9900, "memberLimit", 20, "customerLimit", 500,
+                "leadLimit", 2000, "exportEnabled", true, "analyticsEnabled", false,
+                "monthlyExportLimit", 20, "automationRuleLimit", 3, "reportLevel", "basic"));
+        rows.add(row("code", "professional", "name", "专业版", "priceCent", 29900, "memberLimit", 100, "customerLimit", 5000,
+                "leadLimit", 20000, "exportEnabled", true, "analyticsEnabled", true,
+                "monthlyExportLimit", 200, "automationRuleLimit", 20, "reportLevel", "advanced"));
+        return rows;
+    }
+
+    /**
+     * 将套餐实体转换为前端页面需要的统一字段结构。
+     */
+    private Map<String, Object> planRow(Plan plan) {
+        return row(
+                "code", plan.getCode(),
+                "name", plan.getName(),
+                "priceCent", plan.getPriceCent(),
+                "memberLimit", plan.getMemberLimit(),
+                "customerLimit", plan.getCustomerLimit(),
+                "leadLimit", plan.getLeadLimit(),
+                "exportEnabled", plan.isExportEnabled(),
+                "analyticsEnabled", plan.isAnalyticsEnabled(),
+                "monthlyExportLimit", plan.getMonthlyExportLimit(),
+                "automationRuleLimit", plan.getAutomationRuleLimit(),
+                "reportLevel", plan.getReportLevel()
+        );
     }
 
     /**
@@ -5929,94 +6251,211 @@ public class SaasConsoleQueryService {
      * 查询平台租户列表，平台运营可跨租户查看但必须通过平台权限校验。
      */
     public List<Map<String, Object>> platformTenants() {
-        return platformTenantListQueryService().platformTenants();
+        TenantMapper tenantMapper = tenantMapperProvider.getIfAvailable();
+        if (tenantMapper != null) {
+            List<Tenant> persistedTenants = tenantMapper.selectList(new QueryWrapper<Tenant>().orderByDesc("created_at"));
+            if (persistedTenants != null && !persistedTenants.isEmpty()) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                for (Tenant tenant : persistedTenants) {
+                    rows.add(platformTenantRow(tenant));
+                }
+                return rows;
+            }
+        }
+        return new ArrayList<>(demoTenants);
     }
 
     /**
      * 查询平台租户列表并写入脱敏查看审计，只记录数量和状态分布，避免租户名称进入审计详情。
      */
     public List<Map<String, Object>> platformTenants(Long actorUserId) {
-        return platformTenantListQueryService().platformTenants(actorUserId);
+        List<Map<String, Object>> rows = platformTenants();
+        writePlatformAuditLog(actorUserId, "platform.tenant_list_viewed",
+                "平台查看租户列表，" + platformTenantListAuditSummary(rows));
+        return rows;
     }
 
     /**
-     * 获取平台租户列表独立服务；单元测试直接构造控制台服务时复用当前 Provider 和演示租户列表。
+     * 汇总平台租户列表审计摘要，仅保留枚举和数量，避免跨租户列表中的企业名称、联系人或订单信息被写入审计。
      */
-    private PlatformTenantListQueryService platformTenantListQueryService() {
-        if (platformTenantListQueryService != null) {
-            return platformTenantListQueryService;
+    private String platformTenantListAuditSummary(List<Map<String, Object>> rows) {
+        int count = rows == null ? 0 : rows.size();
+        long activeCount = 0;
+        long inactiveCount = 0;
+        long paidPlanCount = 0;
+        if (rows != null) {
+            for (Map<String, Object> row : rows) {
+                String status = optionalString(row.get("status"));
+                if ("active".equals(status)) {
+                    activeCount++;
+                } else if ("inactive".equals(status)) {
+                    inactiveCount++;
+                }
+                String planCode = optionalString(row.get("planCode"));
+                if (planCode != null && !"free".equals(planCode)) {
+                    paidPlanCount++;
+                }
+            }
         }
-        return new PlatformTenantListQueryService(planMapperProvider, tenantMapperProvider, subscriptionMapperProvider,
-                customerMapperProvider, auditLogMapperProvider, demoTenants);
+        return "count=" + count
+                + "，activeCount=" + activeCount
+                + "，inactiveCount=" + inactiveCount
+                + "，paidPlanCount=" + paidPlanCount;
+    }
+
+    /**
+     * 将真实租户记录转换为平台租户列表字段，并聚合当前订阅和客户用量。
+     */
+    private Map<String, Object> platformTenantRow(Tenant tenant) {
+        Subscription subscription = loadActiveSubscription(tenant.getId());
+        Plan plan = loadPlan(subscription);
+        String planCode = subscription == null ? "free" : subscription.getPlanCode();
+        int customerLimit = plan == null ? 20 : plan.getCustomerLimit();
+        return row(
+                "tenantId", tenant.getId(),
+                "name", tenant.getName(),
+                "planCode", planCode,
+                "planName", plan == null ? "免费版" : plan.getName(),
+                "status", tenant.getStatus(),
+                "statusReason", tenant.getStatusReason(),
+                "usage", countCustomers(tenant.getId()) + "/" + customerLimit
+        );
     }
 
     /**
      * 查询平台租户详情，聚合企业资料、订阅权益、使用量和近期订单，支撑平台运营单租户排查。
      */
     public Map<String, Object> platformTenantDetail(Long tenantId) {
-        return platformTenantDetailQueryService().platformTenantDetail(tenantId);
+        return platformTenantDetailRow(tenantId);
     }
 
     /**
      * 查询平台租户详情并写入查看审计，跨租户读取需要保留平台操作者和目标租户编号。
      */
     public Map<String, Object> platformTenantDetail(Long actorUserId, Long tenantId) {
-        return platformTenantDetailQueryService().platformTenantDetail(actorUserId, tenantId);
+        Map<String, Object> detail = platformTenantDetailRow(tenantId);
+        writePlatformAuditLog(actorUserId, "tenant.detail_viewed", "平台查看租户 " + tenantId + " 详情");
+        return detail;
     }
 
     /**
-     * 获取平台租户详情独立服务；单元测试直接构造控制台服务时复用当前 Provider。
+     * 聚合平台租户详情数据，供详情查询和审计包装方法复用。
      */
-    private PlatformTenantDetailQueryService platformTenantDetailQueryService() {
-        if (platformTenantDetailQueryService != null) {
-            return platformTenantDetailQueryService;
+    private Map<String, Object> platformTenantDetailRow(Long tenantId) {
+        TenantMapper tenantMapper = requireTenantMapper();
+        Tenant tenant = tenantMapper.selectById(tenantId);
+        if (tenant == null) {
+            throw new IllegalArgumentException("企业不存在");
         }
-        return new PlatformTenantDetailQueryService(planMapperProvider, tenantMapperProvider, tenantMemberMapperProvider,
-                subscriptionMapperProvider, customerMapperProvider, leadMapperProvider, userAccountMapperProvider,
-                auditLogMapperProvider, orderMapperProvider);
+        Subscription subscription = loadActiveSubscription(tenantId);
+        Plan plan = loadPlan(subscription);
+        int customerLimit = plan == null ? 20 : plan.getCustomerLimit();
+        return row(
+                "tenantId", tenant.getId(),
+                "name", tenant.getName(),
+                "status", tenant.getStatus(),
+                "statusReason", tenant.getStatusReason(),
+                "industry", tenant.getIndustry(),
+                "companySize", tenant.getCompanySize(),
+                "contactName", tenant.getContactName(),
+                "contactPhone", tenant.getContactPhone(),
+                "contactEmail", tenant.getContactEmail(),
+                "address", tenant.getAddress(),
+                "memberCount", countTenantMembers(tenantId),
+                "customerUsage", countCustomers(tenantId),
+                "customerLimit", customerLimit,
+                "leadCount", countLeads(tenantId),
+                "subscription", platformTenantSubscriptionRow(subscription, plan),
+                "recentOrders", recentTenantOrders(tenantId)
+        );
     }
 
     /**
-     * 查询平台订阅到期运营队列，保持控制台服务公开入口兼容，具体逻辑委托独立服务。
+     * 生成平台租户详情中的订阅摘要，套餐缺失时保留免费版兜底，避免详情页空指针。
+     */
+    private Map<String, Object> platformTenantSubscriptionRow(Subscription subscription, Plan plan) {
+        if (subscription == null) {
+            return row("subscriptionId", null, "planCode", "free", "planName", "免费版",
+                    "status", "inactive", "source", "none", "expiresAt", null,
+                    "expiryStatus", "unknown", "remainingDays", null);
+        }
+        return row(
+                "subscriptionId", subscription.getId(),
+                "tenantId", subscription.getTenantId(),
+                "planCode", subscription.getPlanCode(),
+                "planName", plan == null ? "套餐-" + subscription.getPlanCode() : plan.getName(),
+                "status", subscription.getStatus(),
+                "source", subscription.getSource(),
+                "expiresAt", subscription.getExpiresAt(),
+                "expiryStatus", subscriptionExpiryStatus(subscription),
+                "remainingDays", subscriptionRemainingDays(subscription)
+        );
+    }
+
+    /**
+     * 查询平台订阅到期运营队列，默认只返回已到期、即将到期和待核对订阅，便于运营集中处理续费风险。
      */
     public List<Map<String, Object>> platformSubscriptionExpiries(String expiryStatus, String planCode, String keyword) {
-        return platformSubscriptionExpiryQueryService().platformSubscriptionExpiries(expiryStatus, planCode, keyword);
+        String normalizedExpiryStatus = normalizeSubscriptionExpiryFilter(expiryStatus);
+        String normalizedPlanCode = optionalString(planCode);
+        String normalizedKeyword = optionalString(keyword);
+        SubscriptionMapper subscriptionMapper = subscriptionMapperProvider.getIfAvailable();
+        if (subscriptionMapper == null) {
+            return filterPlatformSubscriptionExpiryRows(demoPlatformSubscriptionExpiries(),
+                    normalizedExpiryStatus, normalizedPlanCode, normalizedKeyword);
+        }
+        QueryWrapper<Subscription> query = new QueryWrapper<Subscription>()
+                .eq("status", "active")
+                .orderByAsc("expires_at");
+        if (normalizedPlanCode != null) {
+            query.eq("plan_code", normalizedPlanCode);
+        }
+        List<Subscription> subscriptions = subscriptionMapper.selectList(query);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (subscriptions != null) {
+            for (Subscription subscription : subscriptions) {
+                rows.add(platformSubscriptionExpiryRow(subscription));
+            }
+        }
+        return filterPlatformSubscriptionExpiryRows(rows, normalizedExpiryStatus, normalizedPlanCode, normalizedKeyword);
     }
 
     /**
-     * 查询平台订阅到期运营队列并写入脱敏查看审计，具体逻辑委托独立服务。
+     * 查询平台订阅到期运营队列并写入脱敏查看审计，只记录筛选摘要和状态数量，不记录租户名称。
      */
     public List<Map<String, Object>> platformSubscriptionExpiries(Long actorUserId, String expiryStatus,
                                                                   String planCode, String keyword) {
-        return platformSubscriptionExpiryQueryService().platformSubscriptionExpiries(actorUserId, expiryStatus,
-                planCode, keyword);
+        List<Map<String, Object>> rows = platformSubscriptionExpiries(expiryStatus, planCode, keyword);
+        writePlatformAuditLog(actorUserId, "platform.subscription_expiry_list_viewed",
+                "平台查看订阅到期列表，筛选=" + subscriptionExpiryFilterSummary(expiryStatus, planCode, keyword)
+                        + "，" + subscriptionExpiryListAuditSummary(rows));
+        return rows;
     }
 
     /**
-     * 导出平台订阅到期运营队列，保持历史调用签名兼容，具体逻辑委托独立服务。
+     * 导出平台订阅到期运营队列，CSV 只包含续费排查字段，不输出支付流水、失败原因或任何凭证信息。
      */
     public Map<String, Object> exportPlatformSubscriptionExpiries(String expiryStatus, String planCode, String keyword) {
-        return platformSubscriptionExpiryQueryService().exportPlatformSubscriptionExpiries(expiryStatus, planCode, keyword);
+        return exportPlatformSubscriptionExpiries(null, expiryStatus, planCode, keyword);
     }
 
     /**
-     * 导出平台订阅到期运营队列并写入平台审计，具体逻辑委托独立服务。
+     * 导出平台订阅到期运营队列并写入平台审计，审计只记录脱敏筛选摘要和导出数量。
      */
     public Map<String, Object> exportPlatformSubscriptionExpiries(Long actorUserId, String expiryStatus,
                                                                   String planCode, String keyword) {
-        return platformSubscriptionExpiryQueryService().exportPlatformSubscriptionExpiries(actorUserId, expiryStatus,
-                planCode, keyword);
-    }
-
-    /**
-     * 获取平台订阅到期查询独立服务；单元测试直接构造控制台服务时复用当前 Provider。
-     */
-    private PlatformSubscriptionExpiryQueryService platformSubscriptionExpiryQueryService() {
-        if (platformSubscriptionExpiryQueryService != null) {
-            return platformSubscriptionExpiryQueryService;
+        List<Map<String, Object>> rows = platformSubscriptionExpiries(expiryStatus, planCode, keyword);
+        Map<String, Object> result = row(
+                "filename", "platform-subscription-expiries.csv",
+                "content", platformSubscriptionExpiryExportCsv(rows),
+                "count", rows.size()
+        );
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.subscription_expiry_list_exported",
+                    "平台导出订阅到期列表，筛选=" + subscriptionExpiryFilterSummary(expiryStatus, planCode, keyword)
+                            + "，数量=" + rows.size());
         }
-        return new PlatformSubscriptionExpiryQueryService(securityUsers, planMapperProvider, tenantMapperProvider,
-                subscriptionMapperProvider, auditLogMapperProvider);
+        return result;
     }
 
     /**
@@ -6099,21 +6538,165 @@ public class SaasConsoleQueryService {
     }
 
     /**
-     * 查询指定租户最近订阅到期提醒历史，保持控制台服务公开入口兼容，具体逻辑委托独立服务。
+     * 查询指定租户最近订阅到期提醒历史，复用平台审计日志，不新增提醒历史表。
      */
     public List<Map<String, Object>> platformSubscriptionExpiryReminderHistory(Long tenantId) {
-        return platformSubscriptionExpiryReminderHistoryService().platformSubscriptionExpiryReminderHistory(tenantId);
+        Tenant tenant = requireTenantForPlatformAction(tenantId);
+        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
+        if (auditLogMapper == null) {
+            return new ArrayList<>();
+        }
+        String singlePrefix = subscriptionReminderDetailPrefix(tenant.getId(), false);
+        String batchPrefix = subscriptionReminderDetailPrefix(tenant.getId(), true);
+        QueryWrapper<AuditLog> query = new QueryWrapper<AuditLog>()
+                .eq("action", "subscription.expiry_reminded")
+                // tenantId 后跟中文逗号，避免 tenantId=88 误匹配 tenantId=889。
+                .and(wrapper -> wrapper.likeRight("detail", singlePrefix).or().likeRight("detail", batchPrefix))
+                .orderByDesc("created_at")
+                .last("limit 100");
+        List<AuditLog> logs = auditLogMapper.selectList(query);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (logs == null) {
+            return rows;
+        }
+        for (AuditLog log : logs) {
+            if (!isSubscriptionReminderHistoryLog(log, singlePrefix, batchPrefix)) {
+                continue;
+            }
+            rows.add(platformSubscriptionExpiryReminderHistoryRow(tenant.getId(), log));
+            if (rows.size() >= 20) {
+                break;
+            }
+        }
+        return rows;
     }
 
     /**
-     * 获取平台订阅到期提醒历史独立服务；单元测试直接构造控制台服务时复用当前 Provider。
+     * 将订阅记录转换为平台到期运营字段，只包含租户、套餐和到期状态等安全排查信息。
      */
-    private PlatformSubscriptionExpiryReminderHistoryService platformSubscriptionExpiryReminderHistoryService() {
-        if (platformSubscriptionExpiryReminderHistoryService != null) {
-            return platformSubscriptionExpiryReminderHistoryService;
+    private Map<String, Object> platformSubscriptionExpiryRow(Subscription subscription) {
+        Tenant tenant = loadTenantForDisplay(subscription.getTenantId());
+        String expiryStatus = subscriptionExpiryStatus(subscription);
+        return row(
+                "subscriptionId", subscription.getId(),
+                "tenantId", subscription.getTenantId(),
+                "tenantName", tenant == null ? "租户-" + subscription.getTenantId() : tenant.getName(),
+                "tenantStatus", tenant == null ? "unknown" : tenant.getStatus(),
+                "planCode", subscription.getPlanCode(),
+                "planName", planName(subscription.getPlanCode()),
+                "subscriptionStatus", subscription.getStatus(),
+                "expiryStatus", expiryStatus,
+                "remainingDays", subscriptionRemainingDays(subscription),
+                "expiresAt", subscription.getExpiresAt()
+        );
+    }
+
+    /**
+     * 统一过滤订阅到期行，默认隐藏正常订阅，只保留需要运营处理的续费风险。
+     */
+    private List<Map<String, Object>> filterPlatformSubscriptionExpiryRows(List<Map<String, Object>> rows,
+                                                                           String expiryStatus,
+                                                                           String planCode,
+                                                                           String keyword) {
+        return rows.stream()
+                .filter(row -> expiryStatus == null
+                        ? !"active".equals(row.get("expiryStatus"))
+                        : expiryStatus.equals(row.get("expiryStatus")))
+                .filter(row -> planCode == null || planCode.equals(row.get("planCode")))
+                .filter(row -> keyword == null
+                        || containsKeyword(row.get("tenantName"), keyword.toLowerCase())
+                        || containsKeyword(row.get("tenantId"), keyword.toLowerCase()))
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * 生成订阅到期队列导出 CSV，字段限定在运营可见范围内。
+     */
+    private String platformSubscriptionExpiryExportCsv(List<Map<String, Object>> rows) {
+        StringBuilder content = new StringBuilder("租户ID,租户名称,租户状态,套餐编码,套餐名称,订阅状态,到期状态,剩余天数,到期时间\n");
+        for (Map<String, Object> row : rows) {
+            content.append(csvValue(row.get("tenantId"))).append(',')
+                    .append(csvValue(row.get("tenantName"))).append(',')
+                    .append(csvValue(row.get("tenantStatus"))).append(',')
+                    .append(csvValue(row.get("planCode"))).append(',')
+                    .append(csvValue(row.get("planName"))).append(',')
+                    .append(csvValue(row.get("subscriptionStatus"))).append(',')
+                    .append(csvValue(row.get("expiryStatus"))).append(',')
+                    .append(csvValue(row.get("remainingDays"))).append(',')
+                    .append(csvValue(row.get("expiresAt"))).append('\n');
         }
-        return new PlatformSubscriptionExpiryReminderHistoryService(securityUsers, tenantMapperProvider,
-                userAccountMapperProvider, auditLogMapperProvider);
+        return content.toString();
+    }
+
+    /**
+     * 生成订阅到期导出的脱敏筛选摘要，关键字只记录是否填写，避免把租户名称或业务线索写入审计详情。
+     */
+    private String subscriptionExpiryFilterSummary(String expiryStatus, String planCode, String keyword) {
+        String normalizedExpiryStatus = normalizeSubscriptionExpiryFilter(expiryStatus);
+        String normalizedPlanCode = optionalString(planCode);
+        String normalizedKeyword = optionalString(keyword);
+        return "expiryStatus=" + (normalizedExpiryStatus == null ? "全部" : normalizedExpiryStatus)
+                + "，planCode=" + (normalizedPlanCode == null ? "全部" : normalizedPlanCode)
+                + "，keyword=" + (normalizedKeyword == null ? "未填写" : "已填写");
+    }
+
+    /**
+     * 汇总订阅到期列表查看审计摘要，只记录返回数量和到期状态分布，避免把企业名称或支付排障字段写入审计。
+     */
+    private String subscriptionExpiryListAuditSummary(List<Map<String, Object>> rows) {
+        int count = rows == null ? 0 : rows.size();
+        long expiredCount = 0;
+        long expiringSoonCount = 0;
+        long unknownCount = 0;
+        long activeCount = 0;
+        if (rows != null) {
+            for (Map<String, Object> row : rows) {
+                String expiryStatus = optionalString(row.get("expiryStatus"));
+                if ("expired".equals(expiryStatus)) {
+                    expiredCount++;
+                } else if ("expiringSoon".equals(expiryStatus)) {
+                    expiringSoonCount++;
+                } else if ("unknown".equals(expiryStatus)) {
+                    unknownCount++;
+                } else if ("active".equals(expiryStatus)) {
+                    activeCount++;
+                }
+            }
+        }
+        return "count=" + count
+                + "，expiredCount=" + expiredCount
+                + "，expiringSoonCount=" + expiringSoonCount
+                + "，unknownCount=" + unknownCount
+                + "，activeCount=" + activeCount;
+    }
+
+    /**
+     * 数据库不可用时返回少量演示订阅到期行，保证平台菜单在演示环境仍可打开。
+     */
+    private List<Map<String, Object>> demoPlatformSubscriptionExpiries() {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        rows.add(row("subscriptionId", 601L, "tenantId", 1L, "tenantName", "星河科技", "tenantStatus", "active",
+                "planCode", "free", "planName", "免费版", "subscriptionStatus", "active",
+                "expiryStatus", "expiringSoon", "remainingDays", 3L, "expiresAt", LocalDateTime.now().plusDays(3)));
+        rows.add(row("subscriptionId", 602L, "tenantId", 2L, "tenantName", "北辰咨询", "tenantStatus", "active",
+                "planCode", "professional", "planName", "专业版", "subscriptionStatus", "active",
+                "expiryStatus", "unknown", "remainingDays", null, "expiresAt", null));
+        return rows;
+    }
+
+    /**
+     * 规范化订阅到期状态筛选，只接受平台工作台已定义的状态枚举。
+     */
+    private String normalizeSubscriptionExpiryFilter(String value) {
+        String status = optionalString(value);
+        if (status == null) {
+            return null;
+        }
+        if ("active".equals(status) || "expiringSoon".equals(status)
+                || "expired".equals(status) || "unknown".equals(status)) {
+            return status;
+        }
+        throw new IllegalArgumentException("订阅到期状态无效");
     }
 
     /**
@@ -6129,6 +6712,70 @@ public class SaasConsoleQueryService {
             return channel;
         }
         throw new IllegalArgumentException("提醒方式无效");
+    }
+
+    /**
+     * 生成订阅到期提醒审计详情前缀，tenantId 后固定接中文逗号，保证按租户精确匹配。
+     */
+    private String subscriptionReminderDetailPrefix(Long tenantId, boolean batch) {
+        return (batch ? "订阅到期批量提醒 tenantId=" : "订阅到期提醒 tenantId=") + tenantId + "，";
+    }
+
+    /**
+     * 对 Mapper 查询结果做内存兜底过滤，避免测试桩、历史脏数据或数据库 LIKE 差异放宽租户边界。
+     */
+    private boolean isSubscriptionReminderHistoryLog(AuditLog log, String singlePrefix, String batchPrefix) {
+        return log != null
+                && "subscription.expiry_reminded".equals(log.getAction())
+                && log.getDetail() != null
+                && (log.getDetail().startsWith(singlePrefix) || log.getDetail().startsWith(batchPrefix));
+    }
+
+    /**
+     * 将提醒审计转换为平台弹窗展示字段，只返回时间、渠道、备注摘要和操作者等脱敏运营信息。
+     */
+    private Map<String, Object> platformSubscriptionExpiryReminderHistoryRow(Long tenantId, AuditLog log) {
+        String detail = sanitizedAuditDetail(log.getDetail());
+        return row(
+                "id", log.getId(),
+                "tenantId", tenantId,
+                "channel", extractAuditDetailValue(detail, "channel="),
+                "noteSummary", summarizeReminderNote(extractAuditDetailValue(detail, "note=")),
+                "actorUserId", log.getActorUserId(),
+                "actor", nullableActorName(log.getActorUserId()),
+                "createdAt", log.getCreatedAt()
+        );
+    }
+
+    /**
+     * 从结构化审计摘要中提取指定字段值，字段之间使用中文逗号分隔。
+     */
+    private String extractAuditDetailValue(String detail, String key) {
+        if (detail == null) {
+            return null;
+        }
+        int start = detail.indexOf(key);
+        if (start < 0) {
+            return null;
+        }
+        int valueStart = start + key.length();
+        int valueEnd = detail.indexOf("，", valueStart);
+        if (valueEnd < 0) {
+            valueEnd = detail.length();
+        }
+        String value = detail.substring(valueStart, valueEnd).trim();
+        return value.isEmpty() ? null : value;
+    }
+
+    /**
+     * 截断提醒备注摘要，避免运营输入的长文本撑爆列表，同时复用敏感审计兜底脱敏。
+     */
+    private String summarizeReminderNote(String note) {
+        String sanitizedNote = sanitizedAuditDetail(note);
+        if (sanitizedNote == null) {
+            return null;
+        }
+        return sanitizedNote.length() > 80 ? sanitizedNote.substring(0, 80) + "..." : sanitizedNote;
     }
 
     /**
@@ -6203,6 +6850,27 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 查询平台租户详情中的近期订单，只按目标租户读取，避免详情页泄露其他企业订单。
+     */
+    private List<Map<String, Object>> recentTenantOrders(Long tenantId) {
+        OrderMapper orderMapper = orderMapperProvider.getIfAvailable();
+        if (orderMapper == null) {
+            return new ArrayList<>();
+        }
+        List<Order> orders = orderMapper.selectList(tenantScope(tenantId).orderQuery()
+                .orderByDesc("created_at")
+                .last("limit 5"));
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (orders == null) {
+            return rows;
+        }
+        for (Order order : orders) {
+            rows.add(orderRow(order));
+        }
+        return rows;
+    }
+
+    /**
      * 平台启用或停用企业租户，跨租户运营动作必须记录平台审计，便于追踪封禁和恢复来源。
      */
     public Map<String, Object> updatePlatformTenantStatus(Long actorUserId, Long tenantId, Map<String, Object> body) {
@@ -6217,42 +6885,185 @@ public class SaasConsoleQueryService {
         tenantMapper.updateById(tenant);
         writePlatformAuditLog(actorUserId, "tenant.status_changed",
                 "平台租户 " + tenantId + " 状态更新为 " + status + statusReasonAuditSuffix(statusReason));
-        return platformTenantListQueryService().platformTenantRow(tenant);
+        return platformTenantRow(tenant);
     }
 
     /**
-     * 查询平台租户状态变更历史，保持控制台服务公开入口兼容，具体逻辑委托独立服务。
+     * 查询平台租户状态变更历史，先确认企业存在，再从平台级审计日志中按动作和详情前缀读取最近记录。
      */
     public List<Map<String, Object>> platformTenantStatusHistory(Long tenantId) {
-        return platformTenantStatusHistoryService().platformTenantStatusHistory(tenantId);
+        return platformTenantStatusHistory(tenantId, null, null, null);
     }
 
     /**
-     * 查询平台租户状态变更历史，支持按目标状态和时间范围筛选，具体逻辑委托独立服务。
+     * 查询平台租户状态变更历史，支持按目标状态和时间范围筛选，筛选前仍先校验企业存在。
      */
     public List<Map<String, Object>> platformTenantStatusHistory(Long tenantId, String status,
                                                                 String startTime, String endTime) {
-        return platformTenantStatusHistoryService().platformTenantStatusHistory(tenantId, status, startTime, endTime);
+        TenantMapper tenantMapper = requireTenantMapper();
+        Tenant tenant = tenantMapper.selectById(tenantId);
+        if (tenant == null) {
+            throw new IllegalArgumentException("企业不存在");
+        }
+        String normalizedStatus = normalizeTenantStatusHistoryStatus(status);
+        LocalDateTime parsedStartTime = parseTenantStatusHistoryTime(startTime, false);
+        LocalDateTime parsedEndTime = parseTenantStatusHistoryTime(endTime, true);
+        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
+        if (auditLogMapper == null) {
+            return new ArrayList<>();
+        }
+        String detailPrefix = tenantStatusHistoryDetailPrefix(tenantId);
+        QueryWrapper<AuditLog> query = new QueryWrapper<AuditLog>()
+                .eq("action", "tenant.status_changed")
+                // 历史平台审计 tenant_id 为空，只能依赖稳定详情前缀定位目标租户，避免改变既有写入语义。
+                .likeRight("detail", detailPrefix);
+        if (normalizedStatus != null) {
+            query.like("detail", tenantStatusHistoryStatusText(normalizedStatus));
+        }
+        if (parsedStartTime != null) {
+            query.ge("created_at", parsedStartTime);
+        }
+        if (parsedEndTime != null) {
+            query.le("created_at", parsedEndTime);
+        }
+        List<AuditLog> logs = auditLogMapper.selectList(query
+                .orderByDesc("created_at")
+                .last("limit 200"));
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (logs == null) {
+            return rows;
+        }
+        for (AuditLog log : logs) {
+            if (!isTenantStatusHistoryLog(log, detailPrefix)) {
+                continue;
+            }
+            if (!isTenantStatusHistoryLogInRange(log, normalizedStatus, parsedStartTime, parsedEndTime)) {
+                continue;
+            }
+            rows.add(platformTenantStatusHistoryRow(tenantId, log));
+            if (rows.size() >= 20) {
+                break;
+            }
+        }
+        return rows;
     }
 
     /**
-     * 导出平台租户状态变更历史，保持历史调用签名兼容，具体逻辑委托独立服务。
+     * 导出平台租户状态变更历史，复用列表筛选结果和脱敏详情，避免导出绕过敏感信息保护。
      */
     public Map<String, Object> exportPlatformTenantStatusHistory(Long tenantId, String status,
                                                                  String startTime, String endTime) {
-        return platformTenantStatusHistoryService().exportPlatformTenantStatusHistory(tenantId, status,
-                startTime, endTime);
+        List<Map<String, Object>> rows = platformTenantStatusHistory(tenantId, status, startTime, endTime);
+        return row(
+                "filename", "platform-tenant-" + tenantId + "-status-history.csv",
+                "content", platformTenantStatusHistoryExportCsv(rows),
+                "count", rows.size()
+        );
     }
 
     /**
-     * 获取平台租户状态历史独立服务；单元测试直接构造控制台服务时复用当前 Provider。
+     * 校验租户状态历史的状态筛选值，空值表示不筛选，非空只允许系统状态枚举。
      */
-    private PlatformTenantStatusHistoryService platformTenantStatusHistoryService() {
-        if (platformTenantStatusHistoryService != null) {
-            return platformTenantStatusHistoryService;
+    private String normalizeTenantStatusHistoryStatus(String status) {
+        String normalizedStatus = optionalString(status);
+        if (normalizedStatus == null) {
+            return null;
         }
-        return new PlatformTenantStatusHistoryService(securityUsers, tenantMapperProvider, userAccountMapperProvider,
-                auditLogMapperProvider);
+        if ("active".equals(normalizedStatus) || "inactive".equals(normalizedStatus)) {
+            return normalizedStatus;
+        }
+        throw new IllegalArgumentException("租户状态历史状态只能是 active 或 inactive");
+    }
+
+    /**
+     * 解析租户状态历史时间筛选参数，兼容日期和 ISO LocalDateTime 字符串。
+     */
+    private LocalDateTime parseTenantStatusHistoryTime(String value, boolean endOfDay) {
+        String normalizedValue = optionalString(value);
+        if (normalizedValue == null) {
+            return null;
+        }
+        try {
+            if (normalizedValue.length() == 10) {
+                LocalDate date = LocalDate.parse(normalizedValue);
+                return endOfDay ? date.atTime(23, 59, 59) : date.atStartOfDay();
+            }
+            return LocalDateTime.parse(normalizedValue.replace(" ", "T"));
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException("租户状态历史时间格式不正确");
+        }
+    }
+
+    /**
+     * 生成详情中的状态筛选片段，复用既有审计详情格式而不改变历史写入语义。
+     */
+    private String tenantStatusHistoryStatusText(String status) {
+        return "状态更新为 " + status;
+    }
+
+    /**
+     * 在内存中再次应用状态和时间筛选，保证测试桩或数据库方言差异不会放宽响应边界。
+     */
+    private boolean isTenantStatusHistoryLogInRange(AuditLog log, String status,
+                                                   LocalDateTime startTime, LocalDateTime endTime) {
+        if (log == null) {
+            return false;
+        }
+        if (status != null && (log.getDetail() == null || !log.getDetail().contains(tenantStatusHistoryStatusText(status)))) {
+            return false;
+        }
+        LocalDateTime createdAt = log.getCreatedAt();
+        if (startTime != null && (createdAt == null || createdAt.isBefore(startTime))) {
+            return false;
+        }
+        return endTime == null || (createdAt != null && !createdAt.isAfter(endTime));
+    }
+
+    /**
+     * 生成平台租户状态历史 CSV，详情字段来自展示行，确保导出内容复用统一脱敏结果。
+     */
+    private String platformTenantStatusHistoryExportCsv(List<Map<String, Object>> rows) {
+        StringBuilder content = new StringBuilder("时间,动作,详情,操作者\n");
+        for (Map<String, Object> row : rows) {
+            content.append(csvValue(row.get("createdAt"))).append(',')
+                    .append(csvValue(row.get("action"))).append(',')
+                    .append(csvValue(row.get("detail"))).append(',')
+                    .append(csvValue(row.get("actor"))).append('\n');
+        }
+        return content.toString();
+    }
+
+    /**
+     * 生成租户状态历史审计详情前缀，末尾空格用于避免租户 88 误匹配 889。
+     */
+    private String tenantStatusHistoryDetailPrefix(Long tenantId) {
+        return "平台租户 " + tenantId + " ";
+    }
+
+    /**
+     * 对 Mapper 返回的审计日志做兜底过滤，防止测试桩或历史脏数据绕过 SQL 条件进入响应。
+     */
+    private boolean isTenantStatusHistoryLog(AuditLog log, String detailPrefix) {
+        return log != null
+                && "tenant.status_changed".equals(log.getAction())
+                && log.getDetail() != null
+                && log.getDetail().startsWith(detailPrefix);
+    }
+
+    /**
+     * 将租户状态变更审计转换为接口展示字段，只返回非敏感的动作、详情、操作者和时间。
+     */
+    private Map<String, Object> platformTenantStatusHistoryRow(Long tenantId, AuditLog log) {
+        return row(
+                "id", log.getId(),
+                "tenantId", tenantId,
+                "action", log.getAction(),
+                "actionLabel", "状态变更",
+                "detail", sanitizedAuditDetail(log.getDetail()),
+                "actorUserId", log.getActorUserId(),
+                "actor", nullableActorName(log.getActorUserId()),
+                "createdAt", log.getCreatedAt()
+        );
     }
 
     /**
@@ -6298,7 +7109,7 @@ public class SaasConsoleQueryService {
         }
         // 统计服务负责真实 Mapper 单次查询；这里仅提供演示兜底，避免重复查询消耗测试桩或放大数据库开销。
         List<Map<String, Object>> fallbackTenants = new ArrayList<>(demoTenants);
-        List<Map<String, Object>> fallbackOrders = platformOrderQueryService().platformOrderFallbackRows();
+        List<Map<String, Object>> fallbackOrders = demoPlatformOrders(null, null);
         long fallbackLeadCount = 0L;
         return metricsQueryService.platformOverview(fallbackTenants, fallbackOrders, fallbackLeadCount);
     }
@@ -6307,163 +7118,448 @@ public class SaasConsoleQueryService {
      * 查询平台租户健康度摘要，聚合活跃、风险和待跟进租户，用于公开商用后的运营分析入口。
      */
     public Map<String, Object> platformTenantHealthSummary() {
-        return platformTenantHealthQueryService().platformTenantHealthSummary();
+        PlatformMetricsQueryService metricsQueryService = platformMetricsQueryService;
+        if (metricsQueryService == null) {
+            // 单元测试直接 new 控制台服务时没有 Spring 注入，这里按同一组 Mapper 构造统计服务保持测试路径一致。
+            metricsQueryService = new PlatformMetricsQueryService(tenantMapperProvider, customerMapperProvider,
+                    leadMapperProvider, orderMapperProvider, auditLogMapperProvider);
+        }
+        List<Map<String, Object>> fallbackTenants = new ArrayList<>(demoTenants);
+        List<Map<String, Object>> fallbackOrders = demoPlatformOrders(null, null);
+        return metricsQueryService.platformTenantHealthSummary(fallbackTenants, fallbackOrders);
     }
 
     /**
      * 查询平台租户健康度摘要并记录查看审计，审计只保存聚合数量，不记录企业名称或订单明细。
      */
     public Map<String, Object> platformTenantHealthSummary(Long actorUserId) {
-        return platformTenantHealthQueryService().platformTenantHealthSummary(actorUserId);
+        Map<String, Object> summary = platformTenantHealthSummary();
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.tenant_health_summary_viewed",
+                    "平台查看租户健康度摘要，" + platformTenantHealthSummaryAuditDetail(summary));
+        }
+        return summary;
+    }
+
+    /**
+     * 生成租户健康度摘要审计详情，仅记录聚合数量和分桶数量，不记录租户名称、订单号或客户资料。
+     */
+    private String platformTenantHealthSummaryAuditDetail(Map<String, Object> summary) {
+        return "tenantCount=" + summary.get("tenantCount")
+                + "，recent7ActiveTenantCount=" + summary.get("recent7ActiveTenantCount")
+                + "，riskTenantCount=" + summary.get("riskTenantCount")
+                + "，followUpTenantCount=" + summary.get("followUpTenantCount")
+                + "，bucketCount=" + listSize(summary.get("tenantHealthBuckets"));
     }
 
     /**
      * 导出平台租户健康度摘要，复用服务端聚合结果生成脱敏 CSV，并记录平台导出审计。
      */
+    @SuppressWarnings("unchecked")
     public Map<String, Object> exportPlatformTenantHealthSummary(Long actorUserId) {
-        return platformTenantHealthQueryService().exportPlatformTenantHealthSummary(actorUserId);
+        Map<String, Object> summary = platformTenantHealthSummary();
+        Object bucketsValue = summary.get("tenantHealthBuckets");
+        List<Map<String, Object>> buckets = bucketsValue instanceof List
+                ? (List<Map<String, Object>>) bucketsValue : Collections.emptyList();
+        Map<String, Object> result = row(
+                "filename", "platform-tenant-health-summary.csv",
+                "content", platformTenantHealthSummaryExportCsv(buckets),
+                "count", buckets.size()
+        );
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.tenant_health_summary_exported",
+                    "平台导出租户健康度摘要，" + platformTenantHealthSummaryExportAuditDetail(summary));
+        }
+        return result;
     }
 
     /**
-     * 获取平台租户健康度独立服务；单元测试直接构造控制台服务时复用当前 Provider 和演示兜底。
+     * 生成平台租户健康度 CSV，只包含健康分桶枚举和聚合订单数量，不携带订单号或支付流水。
      */
-    private PlatformTenantHealthQueryService platformTenantHealthQueryService() {
-        if (platformTenantHealthQueryService != null) {
-            return platformTenantHealthQueryService;
+    private String platformTenantHealthSummaryExportCsv(List<Map<String, Object>> buckets) {
+        StringBuilder content = new StringBuilder("租户编号,健康状态,原因,最近7天付费订单数,失败订单数\n");
+        for (Map<String, Object> bucket : buckets) {
+            content.append(csvValue(bucket.get("tenantId"))).append(',')
+                    .append(csvValue(bucket.get("healthStatus"))).append(',')
+                    .append(csvValue(bucket.get("reasonCode"))).append(',')
+                    .append(csvValue(bucket.get("recent7PaidOrderCount"))).append(',')
+                    .append(csvValue(bucket.get("failedOrderCount"))).append('\n');
         }
-        return new PlatformTenantHealthQueryService(tenantMapperProvider, customerMapperProvider, leadMapperProvider,
-                orderMapperProvider, auditLogMapperProvider, platformMetricsQueryService,
-                () -> new ArrayList<>(demoTenants),
-                () -> platformOrderQueryService().platformOrderFallbackRows());
+        return content.toString();
+    }
+
+    /**
+     * 生成平台租户健康度导出审计详情，只记录聚合数量，不写租户名称、订单号或支付凭证。
+     */
+    private String platformTenantHealthSummaryExportAuditDetail(Map<String, Object> summary) {
+        return "tenantCount=" + summary.get("tenantCount")
+                + "，recent7ActiveTenantCount=" + summary.get("recent7ActiveTenantCount")
+                + "，riskTenantCount=" + summary.get("riskTenantCount")
+                + "，followUpTenantCount=" + summary.get("followUpTenantCount")
+                + "，bucketCount=" + listSize(summary.get("tenantHealthBuckets"));
     }
 
     /**
      * 查询平台使用趋势摘要，聚合最近 7 天 CRM 使用量和租户活跃分桶，避免平台运营直接读取客户明细。
      */
     public Map<String, Object> platformUsageTrendSummary() {
-        return platformUsageTrendQueryService().platformUsageTrendSummary();
+        PlatformMetricsQueryService metricsQueryService = platformMetricsQueryService;
+        if (metricsQueryService == null) {
+            // 单元测试直接 new 控制台服务时没有 Spring 注入，这里按同一组 Mapper 构造统计服务保持测试路径一致。
+            metricsQueryService = new PlatformMetricsQueryService(tenantMapperProvider, customerMapperProvider,
+                    leadMapperProvider, orderMapperProvider, auditLogMapperProvider);
+        }
+        List<Map<String, Object>> fallbackTenants = new ArrayList<>(demoTenants);
+        return metricsQueryService.platformUsageTrendSummary(fallbackTenants);
     }
 
     /**
      * 查询平台使用趋势摘要并记录查看审计，审计只保存聚合数量和列表长度，不记录线索、客户或联系人明细。
      */
     public Map<String, Object> platformUsageTrendSummary(Long actorUserId) {
-        return platformUsageTrendQueryService().platformUsageTrendSummary(actorUserId);
+        Map<String, Object> summary = platformUsageTrendSummary();
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.usage_trend_summary_viewed",
+                    "平台查看使用趋势摘要，" + platformUsageTrendSummaryAuditDetail(summary));
+        }
+        return summary;
+    }
+
+    /**
+     * 生成使用趋势摘要审计详情，仅记录趋势天数、聚合数量和分桶数量，不记录客户资料或线索明细。
+     */
+    private String platformUsageTrendSummaryAuditDetail(Map<String, Object> summary) {
+        return "trendDays=" + summary.get("trendDays")
+                + "，recent7LeadCount=" + summary.get("recent7LeadCount")
+                + "，recent7CustomerCount=" + summary.get("recent7CustomerCount")
+                + "，growthTenantCount=" + summary.get("growthTenantCount")
+                + "，silentTenantCount=" + summary.get("silentTenantCount")
+                + "，trendBucketCount=" + listSize(summary.get("usageTrend"))
+                + "，tenantBucketCount=" + listSize(summary.get("tenantUsageBuckets"));
     }
 
     /**
      * 导出平台使用趋势摘要，复用服务端聚合结果生成脱敏 CSV，并记录平台导出审计。
      */
+    @SuppressWarnings("unchecked")
     public Map<String, Object> exportPlatformUsageTrendSummary(Long actorUserId) {
-        return platformUsageTrendQueryService().exportPlatformUsageTrendSummary(actorUserId);
+        Map<String, Object> summary = platformUsageTrendSummary();
+        Object trendValue = summary.get("usageTrend");
+        Object bucketsValue = summary.get("tenantUsageBuckets");
+        List<Map<String, Object>> trend = trendValue instanceof List
+                ? (List<Map<String, Object>>) trendValue : Collections.emptyList();
+        List<Map<String, Object>> buckets = bucketsValue instanceof List
+                ? (List<Map<String, Object>>) bucketsValue : Collections.emptyList();
+        Map<String, Object> result = row(
+                "filename", "platform-usage-trend-summary.csv",
+                "content", platformUsageTrendSummaryExportCsv(trend, buckets),
+                "count", buckets.size()
+        );
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.usage_trend_summary_exported",
+                    "平台导出使用趋势摘要，" + platformUsageTrendSummaryExportAuditDetail(summary));
+        }
+        return result;
     }
 
     /**
-     * 获取平台使用趋势独立服务；单元测试直接构造控制台服务时复用当前 Provider 和演示兜底。
+     * 生成平台使用趋势 CSV，只包含日期聚合和租户使用分桶，不携带客户、线索或联系人明细。
      */
-    private PlatformUsageTrendQueryService platformUsageTrendQueryService() {
-        if (platformUsageTrendQueryService != null) {
-            return platformUsageTrendQueryService;
+    private String platformUsageTrendSummaryExportCsv(List<Map<String, Object>> trend,
+                                                      List<Map<String, Object>> buckets) {
+        StringBuilder content = new StringBuilder("日期,线索数,客户数\n");
+        for (Map<String, Object> day : trend) {
+            content.append(csvValue(day.get("date"))).append(',')
+                    .append(csvValue(day.get("leadCount"))).append(',')
+                    .append(csvValue(day.get("customerCount"))).append('\n');
         }
-        return new PlatformUsageTrendQueryService(tenantMapperProvider, customerMapperProvider, leadMapperProvider,
-                orderMapperProvider, auditLogMapperProvider, platformMetricsQueryService,
-                () -> new ArrayList<>(demoTenants));
+        content.append("租户编号,使用状态,原因,最近7天线索数,最近7天客户数\n");
+        for (Map<String, Object> bucket : buckets) {
+            content.append(csvValue(bucket.get("tenantId"))).append(',')
+                    .append(csvValue(bucket.get("usageStatus"))).append(',')
+                    .append(csvValue(bucket.get("reasonCode"))).append(',')
+                    .append(csvValue(bucket.get("recent7LeadCount"))).append(',')
+                    .append(csvValue(bucket.get("recent7CustomerCount"))).append('\n');
+        }
+        return content.toString();
+    }
+
+    /**
+     * 生成平台使用趋势导出审计详情，只记录趋势天数和聚合数量，不写业务对象明细或底层查询信息。
+     */
+    private String platformUsageTrendSummaryExportAuditDetail(Map<String, Object> summary) {
+        return "trendDays=" + summary.get("trendDays")
+                + "，recent7LeadCount=" + summary.get("recent7LeadCount")
+                + "，recent7CustomerCount=" + summary.get("recent7CustomerCount")
+                + "，growthTenantCount=" + summary.get("growthTenantCount")
+                + "，silentTenantCount=" + summary.get("silentTenantCount")
+                + "，trendBucketCount=" + listSize(summary.get("usageTrend"))
+                + "，tenantBucketCount=" + listSize(summary.get("tenantUsageBuckets"));
     }
 
     /**
      * 查询平台留存摘要，聚合最近 7 天和前 7 天 CRM 活跃租户，帮助运营识别连续使用和回流风险。
      */
     public Map<String, Object> platformRetentionSummary() {
-        return platformRetentionQueryService().platformRetentionSummary();
+        PlatformMetricsQueryService metricsQueryService = platformMetricsQueryService;
+        if (metricsQueryService == null) {
+            // 单元测试直接 new 控制台服务时没有 Spring 注入，这里按同一组 Mapper 构造统计服务保持测试路径一致。
+            metricsQueryService = new PlatformMetricsQueryService(tenantMapperProvider, customerMapperProvider,
+                    leadMapperProvider, orderMapperProvider, auditLogMapperProvider);
+        }
+        List<Map<String, Object>> fallbackTenants = new ArrayList<>(demoTenants);
+        return metricsQueryService.platformRetentionSummary(fallbackTenants);
     }
 
     /**
      * 查询平台留存摘要并记录查看审计，审计只保存区间、聚合数量和分桶数量。
      */
     public Map<String, Object> platformRetentionSummary(Long actorUserId) {
-        return platformRetentionQueryService().platformRetentionSummary(actorUserId);
+        Map<String, Object> summary = platformRetentionSummary();
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.retention_summary_viewed",
+                    "平台查看留存摘要，" + platformRetentionSummaryAuditDetail(summary));
+        }
+        return summary;
+    }
+
+    /**
+     * 生成留存摘要审计详情，仅记录日期区间和聚合数量，不记录线索、客户或联系人明细。
+     */
+    private String platformRetentionSummaryAuditDetail(Map<String, Object> summary) {
+        return "recentWindow=" + summary.get("recentWindowStart") + "~" + summary.get("recentWindowEnd")
+                + "，previousWindow=" + summary.get("previousWindowStart") + "~" + summary.get("previousWindowEnd")
+                + "，recent7ActiveTenantCount=" + summary.get("recent7ActiveTenantCount")
+                + "，previous7ActiveTenantCount=" + summary.get("previous7ActiveTenantCount")
+                + "，retainedTenantCount=" + summary.get("retainedTenantCount")
+                + "，reactivationRiskTenantCount=" + summary.get("reactivationRiskTenantCount")
+                + "，bucketCount=" + listSize(summary.get("tenantRetentionBuckets"));
     }
 
     /**
      * 导出平台留存摘要，复用服务端聚合结果生成脱敏 CSV，并记录平台导出审计。
      */
+    @SuppressWarnings("unchecked")
     public Map<String, Object> exportPlatformRetentionSummary(Long actorUserId) {
-        return platformRetentionQueryService().exportPlatformRetentionSummary(actorUserId);
+        Map<String, Object> summary = platformRetentionSummary();
+        Object bucketsValue = summary.get("tenantRetentionBuckets");
+        List<Map<String, Object>> buckets = bucketsValue instanceof List
+                ? (List<Map<String, Object>>) bucketsValue : Collections.emptyList();
+        Map<String, Object> result = row(
+                "filename", "platform-retention-summary.csv",
+                "content", platformRetentionSummaryExportCsv(summary, buckets),
+                "count", buckets.size()
+        );
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.retention_summary_exported",
+                    "平台导出留存摘要，" + platformRetentionSummaryExportAuditDetail(summary, buckets.size()));
+        }
+        return result;
+    }
+
+    /**
+     * 生成平台留存摘要 CSV，只包含租户编号、枚举状态、原因和聚合数量，避免导出客户或联系人明细。
+     */
+    private String platformRetentionSummaryExportCsv(Map<String, Object> summary, List<Map<String, Object>> buckets) {
+        String recentWindow = summary.get("recentWindowStart") + "~" + summary.get("recentWindowEnd");
+        String previousWindow = summary.get("previousWindowStart") + "~" + summary.get("previousWindowEnd");
+        StringBuilder content = new StringBuilder("租户编号,留存状态,原因,最近7天活跃数,前7天活跃数,最近窗口,前期窗口\n");
+        for (Map<String, Object> bucket : buckets) {
+            content.append(csvValue(bucket.get("tenantId"))).append(',')
+                    .append(csvValue(bucket.get("retentionStatus"))).append(',')
+                    .append(csvValue(bucket.get("reasonCode"))).append(',')
+                    .append(csvValue(bucket.get("recent7ActivityCount"))).append(',')
+                    .append(csvValue(bucket.get("previous7ActivityCount"))).append(',')
+                    .append(csvValue(recentWindow)).append(',')
+                    .append(csvValue(previousWindow)).append('\n');
+        }
+        return content.toString();
+    }
+
+    /**
+     * 生成平台留存摘要导出审计详情，只记录区间和导出数量，不写租户名称、客户资料或底层查询信息。
+     */
+    private String platformRetentionSummaryExportAuditDetail(Map<String, Object> summary, int count) {
+        return "recentWindow=" + summary.get("recentWindowStart") + "~" + summary.get("recentWindowEnd")
+                + "，previousWindow=" + summary.get("previousWindowStart") + "~" + summary.get("previousWindowEnd")
+                + "，count=" + count
+                + "，retainedTenantCount=" + summary.get("retainedTenantCount")
+                + "，reactivationRiskTenantCount=" + summary.get("reactivationRiskTenantCount");
     }
 
     /**
      * 查询单租户留存钻取，返回目标租户的留存区间、聚合数量和枚举原因，不返回客户或线索明细。
      */
     public Map<String, Object> platformTenantRetentionDetail(Long tenantId) {
-        return platformRetentionQueryService().platformTenantRetentionDetail(tenantId);
+        Tenant tenant = loadTenantForRetentionDetail(tenantId);
+        PlatformMetricsQueryService metricsQueryService = platformMetricsQueryService;
+        if (metricsQueryService == null) {
+            // 单元测试直接 new 控制台服务时没有 Spring 注入，这里按同一组 Mapper 构造统计服务保持测试路径一致。
+            metricsQueryService = new PlatformMetricsQueryService(tenantMapperProvider, customerMapperProvider,
+                    leadMapperProvider, orderMapperProvider, auditLogMapperProvider);
+        }
+        return metricsQueryService.platformTenantRetentionDetail(tenantId, tenant.getStatus(), null, null);
     }
 
     /**
      * 查询单租户留存钻取并记录查看审计，审计只保存目标租户编号、留存状态和聚合数量。
      */
     public Map<String, Object> platformTenantRetentionDetail(Long actorUserId, Long tenantId) {
-        return platformRetentionQueryService().platformTenantRetentionDetail(actorUserId, tenantId);
-    }
-
-    /**
-     * 获取平台留存独立服务；单元测试直接构造控制台服务时复用当前 Provider 和演示兜底。
-     */
-    private PlatformRetentionQueryService platformRetentionQueryService() {
-        if (platformRetentionQueryService != null) {
-            return platformRetentionQueryService;
+        Map<String, Object> detail = platformTenantRetentionDetail(tenantId);
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.tenant_retention_detail_viewed",
+                    "平台查看租户留存钻取，" + platformTenantRetentionDetailAuditDetail(detail));
         }
-        return new PlatformRetentionQueryService(tenantMapperProvider, customerMapperProvider, leadMapperProvider,
-                orderMapperProvider, auditLogMapperProvider, platformMetricsQueryService,
-                () -> new ArrayList<>(demoTenants));
+        return detail;
     }
 
     /**
-     * 查询平台运营概览并记录查看审计，具体逻辑委托独立服务。
+     * 生成单租户留存钻取审计详情，仅记录编号、区间、聚合数量和枚举状态。
+     */
+    private String platformTenantRetentionDetailAuditDetail(Map<String, Object> detail) {
+        return "tenantId=" + detail.get("tenantId")
+                + "，recentWindow=" + detail.get("recentWindowStart") + "~" + detail.get("recentWindowEnd")
+                + "，previousWindow=" + detail.get("previousWindowStart") + "~" + detail.get("previousWindowEnd")
+                + "，retentionStatus=" + detail.get("retentionStatus")
+                + "，reasonCode=" + detail.get("reasonCode")
+                + "，recent7ActivityCount=" + detail.get("recent7ActivityCount")
+                + "，previous7ActivityCount=" + detail.get("previous7ActivityCount");
+    }
+
+    /**
+     * 加载留存钻取目标租户，只使用状态参与计算，避免把租户名称或联系人带入钻取结果。
+     */
+    private Tenant loadTenantForRetentionDetail(Long tenantId) {
+        TenantMapper tenantMapper = requireTenantMapper();
+        Tenant tenant = tenantMapper.selectById(tenantId);
+        if (tenant == null) {
+            throw new IllegalArgumentException("企业不存在");
+        }
+        return tenant;
+    }
+
+    /**
+     * 查询平台运营概览并记录查看审计，审计只保存聚合数量摘要，避免将租户、订单或客户明细二次写入日志。
      */
     public Map<String, Object> platformOverview(Long actorUserId) {
-        return platformOverviewQueryService().platformOverview(actorUserId, this::platformOverview);
-    }
-
-    /**
-     * 导出平台概览统计，保持控制台服务公开入口兼容，具体逻辑委托独立服务。
-     */
-    public Map<String, Object> exportPlatformOverview(Long actorUserId) {
-        return platformOverviewQueryService().exportPlatformOverview(actorUserId, this::platformOverview);
-    }
-
-    /**
-     * 获取平台概览查询独立服务；单元测试直接构造控制台服务时复用当前 Provider。
-     */
-    private PlatformOverviewQueryService platformOverviewQueryService() {
-        if (platformOverviewQueryService != null) {
-            return platformOverviewQueryService;
+        Map<String, Object> overview = platformOverview();
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.overview_viewed",
+                    "平台查看概览统计，" + platformOverviewAuditSummary(overview));
         }
-        return new PlatformOverviewQueryService(securityUsers, auditLogMapperProvider);
+        return overview;
+    }
+
+    /**
+     * 生成平台概览查看审计摘要，仅记录数量和列表长度，不记录租户名称、订单号、客户资料或支付流水。
+     */
+    private String platformOverviewAuditSummary(Map<String, Object> overview) {
+        return "tenantCount=" + overview.get("tenantCount")
+                + "，paidOrderCount=" + overview.get("paidOrderCount")
+                + "，pendingOrderCount=" + overview.get("pendingOrderCount")
+                + "，failedOrderCount=" + overview.get("failedOrderCount")
+                + "，leadCount=" + overview.get("leadCount")
+                + "，revenueByChannelCount=" + listSize(overview.get("revenueByChannel"))
+                + "，revenueByPlanCount=" + listSize(overview.get("revenueByPlan"))
+                + "，revenueTrendDays=" + listSize(overview.get("revenueTrend"));
+    }
+
+    /**
+     * 导出平台概览统计，复用服务端聚合结果生成脱敏 CSV，并记录平台导出审计。
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> exportPlatformOverview(Long actorUserId) {
+        Map<String, Object> overview = platformOverview();
+        Object channelValue = overview.get("revenueByChannel");
+        Object planValue = overview.get("revenueByPlan");
+        Object trendValue = overview.get("revenueTrend");
+        List<Map<String, Object>> revenueByChannel = channelValue instanceof List
+                ? (List<Map<String, Object>>) channelValue : Collections.emptyList();
+        List<Map<String, Object>> revenueByPlan = planValue instanceof List
+                ? (List<Map<String, Object>>) planValue : Collections.emptyList();
+        List<Map<String, Object>> revenueTrend = trendValue instanceof List
+                ? (List<Map<String, Object>>) trendValue : Collections.emptyList();
+        Map<String, Object> result = row(
+                "filename", "platform-overview.csv",
+                "content", platformOverviewExportCsv(overview, revenueByChannel, revenueByPlan, revenueTrend),
+                "count", revenueTrend.size()
+        );
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.overview_exported",
+                    "平台导出概览统计，" + platformOverviewAuditSummary(overview));
+        }
+        return result;
+    }
+
+    /**
+     * 生成平台概览 CSV，只输出聚合指标、收入维度和趋势分桶，避免导出租户名称或订单明细。
+     */
+    private String platformOverviewExportCsv(Map<String, Object> overview,
+                                             List<Map<String, Object>> revenueByChannel,
+                                             List<Map<String, Object>> revenueByPlan,
+                                             List<Map<String, Object>> revenueTrend) {
+        StringBuilder content = new StringBuilder("指标,数值\n");
+        content.append("租户数,").append(csvValue(overview.get("tenantCount"))).append('\n')
+                .append("活跃租户数,").append(csvValue(overview.get("activeTenantCount"))).append('\n')
+                .append("已支付订单数,").append(csvValue(overview.get("paidOrderCount"))).append('\n')
+                .append("待支付订单数,").append(csvValue(overview.get("pendingOrderCount"))).append('\n')
+                .append("失败订单数,").append(csvValue(overview.get("failedOrderCount"))).append('\n')
+                .append("收入金额分,").append(csvValue(overview.get("revenueCent"))).append('\n')
+                .append("线索数,").append(csvValue(overview.get("leadCount"))).append('\n');
+        content.append("收入渠道,金额分,已支付订单数\n");
+        for (Map<String, Object> row : revenueByChannel) {
+            content.append(csvValue(row.get("channel"))).append(',')
+                    .append(csvValue(row.get("amountCent"))).append(',')
+                    .append(csvValue(row.get("paidOrderCount"))).append('\n');
+        }
+        content.append("收入套餐,金额分,已支付订单数\n");
+        for (Map<String, Object> row : revenueByPlan) {
+            content.append(csvValue(row.get("planCode"))).append(',')
+                    .append(csvValue(row.get("amountCent"))).append(',')
+                    .append(csvValue(row.get("paidOrderCount"))).append('\n');
+        }
+        content.append("收入趋势日期,金额分,已支付订单数\n");
+        for (Map<String, Object> row : revenueTrend) {
+            content.append(csvValue(row.get("date"))).append(',')
+                    .append(csvValue(row.get("amountCent"))).append(',')
+                    .append(csvValue(row.get("paidOrderCount"))).append('\n');
+        }
+        return content.toString();
     }
 
     /**
      * 查询平台生产健康快照，只返回应用、数据库依赖和订阅到期任务的非敏感状态，供运营排障入口只读展示。
      */
     public Map<String, Object> platformProductionHealth() {
-        return platformProductionHealthQueryService().platformProductionHealth();
+        Map<String, Object> application = row(
+                "status", "UP",
+                "checkedAt", LocalDateTime.now().toString()
+        );
+        Map<String, Object> database = databaseHealth();
+        Map<String, Object> subscriptionExpiryJob = subscriptionExpiryJobHealth();
+        String status = "DOWN".equals(database.get("status")) || "UNKNOWN".equals(database.get("status"))
+                || "FAILED".equals(subscriptionExpiryJob.get("status")) ? "DEGRADED" : "UP";
+        List<Map<String, Object>> healthAlerts = productionHealthAlertService == null
+                ? new ArrayList<>() : productionHealthAlertService.recordSnapshot(database, subscriptionExpiryJob);
+        return row(
+                "status", status,
+                "application", application,
+                "database", database,
+                "subscriptionExpiryJob", subscriptionExpiryJob,
+                "healthAlerts", healthAlerts
+        );
     }
 
     /**
      * 查询平台生产健康快照并记录查看审计，审计只保留聚合状态，避免把底层异常或连接信息二次写入日志。
      */
     public Map<String, Object> platformProductionHealth(Long actorUserId) {
-        return platformProductionHealthQueryService().platformProductionHealth(actorUserId);
-    }
-
-    /**
-     * 获取平台生产健康查询独立服务；单元测试直接构造控制台服务时复用当前监控器和告警服务。
-     */
-    private PlatformProductionHealthQueryService platformProductionHealthQueryService() {
-        if (platformProductionHealthQueryService != null) {
-            return platformProductionHealthQueryService;
+        Map<String, Object> health = platformProductionHealth();
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.health_viewed",
+                    "平台查看生产健康检查，" + platformHealthAuditSummary(health));
         }
-        return new PlatformProductionHealthQueryService(tenantMapperProvider, auditLogMapperProvider,
-                subscriptionExpiryJobMonitor, productionHealthAlertService);
+        return health;
     }
 
     /**
@@ -6514,6 +7610,114 @@ public class SaasConsoleQueryService {
                 + "，severity=" + alert.get("severity")
                 + "，operation=" + operation
                 + "，summary=" + alert.get("errorSummary");
+    }
+
+    /**
+     * 生成生产健康检查审计摘要，仅记录状态枚举和告警数量，不包含 errorSummary、SQL、连接串或业务数据。
+     */
+    private String platformHealthAuditSummary(Map<String, Object> health) {
+        Map<String, Object> database = mapValue(health.get("database"));
+        Map<String, Object> subscriptionExpiryJob = mapValue(health.get("subscriptionExpiryJob"));
+        return "status=" + health.get("status")
+                + "，databaseStatus=" + database.get("status")
+                + "，subscriptionExpiryJobStatus=" + subscriptionExpiryJob.get("status")
+                + "，alertCount=" + listSize(health.get("healthAlerts"));
+    }
+
+    /**
+     * 将健康快照中的嵌套对象安全转换为 Map，异常结构按空对象处理，避免审计拼接抛出二次异常。
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> mapValue(Object value) {
+        return value instanceof Map ? (Map<String, Object>) value : new LinkedHashMap<>();
+    }
+
+    /**
+     * 统计健康告警列表数量，非列表结构按 0 处理，避免异常数据影响只读健康检查返回。
+     */
+    private int listSize(Object value) {
+        return value instanceof List ? ((List<?>) value).size() : 0;
+    }
+
+    /**
+     * 执行数据库最小只读探针，只验证 Mapper 与数据库链路可用，不返回连接串、SQL 或业务数据。
+     */
+    private Map<String, Object> databaseHealth() {
+        TenantMapper tenantMapper = tenantMapperProvider.getIfAvailable();
+        if (tenantMapper == null) {
+            return row(
+                    "status", "UNKNOWN",
+                    "checkedAt", LocalDateTime.now().toString(),
+                    "errorSummary", "TenantMapper unavailable"
+            );
+        }
+        try {
+            tenantMapper.selectCount(new QueryWrapper<Tenant>().last("LIMIT 1"));
+            return row(
+                    "status", "UP",
+                    "checkedAt", LocalDateTime.now().toString(),
+                    "errorSummary", null
+            );
+        } catch (RuntimeException ex) {
+            return row(
+                    "status", "DOWN",
+                    "checkedAt", LocalDateTime.now().toString(),
+                    "errorSummary", sanitizeHealthErrorSummary(ex)
+            );
+        }
+    }
+
+    /**
+     * 转换订阅到期任务最近运行快照，只暴露批处理统计和脱敏错误摘要，不返回租户或订阅明细。
+     */
+    private Map<String, Object> subscriptionExpiryJobHealth() {
+        if (subscriptionExpiryJobMonitor == null || subscriptionExpiryJobMonitor.getLastRun() == null) {
+            return row(
+                    "status", "UNKNOWN",
+                    "startedAt", null,
+                    "finishedAt", null,
+                    "candidateCount", 0,
+                    "processedCount", 0,
+                    "downgradedCount", 0,
+                    "repairedCount", 0,
+                    "skippedCount", 0,
+                    "errorType", null,
+                    "errorSummary", null
+            );
+        }
+        SubscriptionExpiryJobRun lastRun = subscriptionExpiryJobMonitor.getLastRun();
+        return row(
+                "status", lastRun.getStatus(),
+                "startedAt", lastRun.getStartedAt() == null ? null : lastRun.getStartedAt().toString(),
+                "finishedAt", lastRun.getFinishedAt() == null ? null : lastRun.getFinishedAt().toString(),
+                "candidateCount", lastRun.getCandidateCount(),
+                "processedCount", lastRun.getProcessedCount(),
+                "downgradedCount", lastRun.getDowngradedCount(),
+                "repairedCount", lastRun.getRepairedCount(),
+                "skippedCount", lastRun.getSkippedCount(),
+                "errorType", lastRun.getErrorType(),
+                "errorSummary", lastRun.getErrorSummary()
+        );
+    }
+
+    /**
+     * 脱敏健康检查错误摘要，避免生产排障入口泄露数据库地址、密码、Token、密钥或 SQL 明细。
+     */
+    private String sanitizeHealthErrorSummary(Throwable error) {
+        if (error == null) {
+            return null;
+        }
+        String message = error.getMessage();
+        String summary = error.getClass().getSimpleName() + ": " + (message == null ? "" : message);
+        summary = summary.replaceAll("[\\r\\n\\t]+", " ");
+        summary = HEALTH_JDBC_URL_PATTERN.matcher(summary).replaceAll("[REDACTED]");
+        summary = HEALTH_SQL_DETAIL_PATTERN.matcher(summary).replaceAll("[REDACTED]");
+        summary = HEALTH_SENSITIVE_PAIR_PATTERN.matcher(summary).replaceAll("[REDACTED]");
+        summary = summary.trim();
+        if (summary.length() <= HEALTH_ERROR_SUMMARY_LIMIT) {
+            return summary;
+        }
+        return summary.substring(0, HEALTH_ERROR_SUMMARY_LIMIT - 3) + "...";
     }
 
     /**
@@ -6577,111 +7781,444 @@ public class SaasConsoleQueryService {
      * 查询平台用户列表，隐藏密码摘要等敏感字段。
      */
     public List<Map<String, Object>> platformUsers() {
-        return platformUserManagementService().platformUsers();
+        return platformUsers(null, null);
     }
 
     /**
      * 查询平台用户列表，支持按状态筛选和按姓名、邮箱关键字搜索。
      */
     public List<Map<String, Object>> platformUsers(String status, String keyword) {
-        return platformUserManagementService().platformUsers(status, keyword);
+        String normalizedStatus = optionalString(status);
+        String normalizedKeyword = optionalString(keyword);
+        UserAccountMapper userAccountMapper = userAccountMapperProvider.getIfAvailable();
+        if (userAccountMapper != null) {
+            QueryWrapper<UserAccount> query = new QueryWrapper<UserAccount>().orderByDesc("created_at");
+            if (normalizedStatus != null) {
+                query.eq("status", normalizedStatus);
+            }
+            if (normalizedKeyword != null) {
+                // 搜索只在平台用户基础字段内展开，避免本轮把查询语义扩散到更多关联表。
+                query.and(wrapper -> wrapper.like("name", normalizedKeyword).or().like("email", normalizedKeyword));
+            }
+            List<UserAccount> persistedUsers = userAccountMapper.selectList(query);
+            if (persistedUsers != null && !persistedUsers.isEmpty()) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                for (UserAccount account : persistedUsers) {
+                    rows.add(userAccountRow(account));
+                }
+                return filterPlatformUsers(rows, normalizedStatus, normalizedKeyword);
+            }
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (SecurityUserRecord record : securityUsers.listUsers()) {
+            rows.add(row("userId", record.getUserId(), "email", record.getEmail(), "name", record.getName(),
+                    "userType", record.getUserType(), "roleCode", record.getRoleCode(), "status", "active"));
+        }
+        return filterPlatformUsers(rows, normalizedStatus, normalizedKeyword);
     }
 
     /**
      * 平台创建可登录账号，当前先补齐平台运营账号创建闭环，避免生成未绑定企业的租户空账号。
      */
     public Map<String, Object> createPlatformUser(Long actorUserId, Map<String, Object> body) {
-        return platformUserManagementService().createPlatformUser(actorUserId, body);
+        String name = stringValue(body.get("name"), "用户姓名不能为空");
+        String email = normalizePlatformUserEmail(body.get("email"));
+        String password = normalizePlatformUserPassword(body.get("password"));
+        String roleCode = normalizePlatformRole(body.get("roleCode"));
+        UserAccountMapper userAccountMapper = requireUserAccountMapper();
+        UserAccount existingAccount = userAccountMapper.selectOne(new QueryWrapper<UserAccount>().eq("email", email));
+        if (existingAccount != null) {
+            throw new IllegalStateException("邮箱已注册");
+        }
+        UserAccount account = new UserAccount(null, name, email, new BCryptPasswordEncoder().encode(password));
+        account.changeIdentity("platform", roleCode);
+        userAccountMapper.insert(account);
+        writePlatformAuditLog(actorUserId, "user.created",
+                "平台用户 " + account.getId() + " 已创建，邮箱=" + email + "，角色=" + roleCode);
+        return userAccountRow(account);
     }
 
     /**
      * 平台重置用户密码，只保存 BCrypt 摘要并记录脱敏审计，结果不返回密码或密码摘要。
      */
     public Map<String, Object> resetPlatformUserPassword(Long actorUserId, Long userId, Map<String, Object> body) {
-        return platformUserManagementService().resetPlatformUserPassword(actorUserId, userId, body);
+        String password = normalizePlatformUserPassword(body.get("password"));
+        UserAccountMapper userAccountMapper = requireUserAccountMapper();
+        UserAccount account = userAccountMapper.selectById(userId);
+        if (account == null) {
+            throw new IllegalArgumentException("用户账号不存在");
+        }
+        // 平台改密只落库加密摘要，审计日志只记录动作和目标用户，避免明文密码或摘要外泄。
+        account.resetPasswordHash(new BCryptPasswordEncoder().encode(password));
+        userAccountMapper.updateById(account);
+        writePlatformAuditLog(actorUserId, "user.password_reset",
+                "平台用户 " + userId + " 密码已重置");
+        return userAccountRow(account);
     }
 
     /**
      * 平台变更运营账号角色，只允许真实平台账号在平台角色白名单内切换。
      */
     public Map<String, Object> updatePlatformUserRole(Long actorUserId, Long userId, Map<String, Object> body) {
-        return platformUserManagementService().updatePlatformUserRole(actorUserId, userId, body);
+        String roleCode = normalizeRequiredPlatformRole(body.get("roleCode"));
+        UserAccountMapper userAccountMapper = requireUserAccountMapper();
+        UserAccount account = userAccountMapper.selectById(userId);
+        if (account == null) {
+            throw new IllegalArgumentException("用户账号不存在");
+        }
+        if (!"platform".equals(account.getUserType())) {
+            throw new IllegalArgumentException("只能修改平台用户角色");
+        }
+        String oldRoleCode = account.getRoleCode();
+        account.changeRole(roleCode);
+        userAccountMapper.updateById(account);
+        writePlatformAuditLog(actorUserId, "user.role_changed",
+                "平台用户 " + userId + " 角色由 " + oldRoleCode + " 更新为 " + roleCode);
+        return userAccountRow(account);
+    }
+
+    /**
+     * 统一过滤平台用户列表，保证真实查询和演示兜底路径拥有一致的筛选与搜索语义。
+     */
+    private List<Map<String, Object>> filterPlatformUsers(List<Map<String, Object>> rows,
+                                                          String normalizedStatus,
+                                                          String normalizedKeyword) {
+        if (normalizedStatus != null) {
+            rows = rows.stream()
+                    .filter(item -> normalizedStatus.equals(item.get("status")))
+                    .collect(Collectors.toList());
+        }
+        if (normalizedKeyword != null) {
+            String loweredKeyword = normalizedKeyword.toLowerCase();
+            rows = rows.stream()
+                    .filter(item -> containsKeyword(item.get("name"), loweredKeyword)
+                            || containsKeyword(item.get("email"), loweredKeyword))
+                    .collect(Collectors.toList());
+        }
+        return rows;
+    }
+
+    /**
+     * 将真实用户账号转换为平台用户列表字段，明确排除 password_hash 等敏感字段。
+     */
+    private Map<String, Object> userAccountRow(UserAccount account) {
+        return row(
+                "userId", account.getId(),
+                "email", account.getEmail(),
+                "name", account.getName(),
+                "userType", account.getUserType(),
+                "roleCode", account.getRoleCode(),
+                "status", account.getStatus()
+        );
     }
 
     /**
      * 平台启用或停用用户账号，状态变更后登录服务会按 sys_user.status 拦截禁用账号。
      */
     public Map<String, Object> updatePlatformUserStatus(Long actorUserId, Long userId, Map<String, Object> body) {
-        return platformUserManagementService().updatePlatformUserStatus(actorUserId, userId, body);
+        String status = normalizePlatformUserStatus(body.get("status"));
+        UserAccountMapper userAccountMapper = requireUserAccountMapper();
+        UserAccount account = userAccountMapper.selectById(userId);
+        if (account == null) {
+            throw new IllegalArgumentException("用户账号不存在");
+        }
+        account.changeStatus(status);
+        userAccountMapper.updateById(account);
+        writePlatformAuditLog(actorUserId, "user.status_changed",
+                "平台用户 " + userId + " 状态更新为 " + status);
+        return userAccountRow(account);
     }
 
     /**
      * 平台批量启用或停用用户账号，批量动作统一记录一条平台审计日志。
      */
     public Map<String, Object> updatePlatformUsersStatus(Long actorUserId, Map<String, Object> body) {
-        return platformUserManagementService().updatePlatformUsersStatus(actorUserId, body);
-    }
-
-    /**
-     * 获取平台用户管理独立服务；单元测试直接构造控制台服务时复用当前 Mapper Provider。
-     */
-    private PlatformUserManagementService platformUserManagementService() {
-        if (platformUserManagementService != null) {
-            return platformUserManagementService;
+        List<Long> userIds = longListValue(body.get("userIds"), "用户列表不能为空");
+        String status = normalizePlatformUserStatus(body.get("status"));
+        UserAccountMapper userAccountMapper = requireUserAccountMapper();
+        for (Long userId : userIds) {
+            UserAccount account = userAccountMapper.selectById(userId);
+            if (account == null) {
+                throw new IllegalArgumentException("用户账号不存在");
+            }
+            account.changeStatus(status);
+            userAccountMapper.updateById(account);
         }
-        return new PlatformUserManagementService(securityUsers, userAccountMapperProvider, auditLogMapperProvider);
+        writePlatformAuditLog(actorUserId, "user.status_changed_batch",
+                "批量更新平台用户状态为 " + status + "，用户=" + joinUserIds(userIds));
+        return row(
+                "updatedCount", userIds.size(),
+                "status", status,
+                "userIds", userIds
+        );
     }
 
     /**
-     * 查询平台账号操作历史，保持控制台服务公开入口兼容，具体逻辑委托独立服务。
+     * 查询平台账号操作历史，先校验目标账号真实存在且属于平台用户，再按审计日志聚合最近操作。
      */
     public List<Map<String, Object>> platformUserOperationHistory(Long userId) {
-        return platformUserOperationHistoryService().platformUserOperationHistory(userId);
+        return platformUserOperationHistory(userId, null, null, null);
     }
 
     /**
-     * 查询平台账号操作历史并写入平台审计，具体逻辑委托独立服务。
+     * 查询平台账号操作历史并写入平台审计，用于追踪 P1 高敏只读入口的访问行为。
      */
     public List<Map<String, Object>> platformUserOperationHistory(Long actorUserId, Long userId, String action,
                                                                   String startTime, String endTime) {
-        return platformUserOperationHistoryService().platformUserOperationHistory(actorUserId, userId, action,
-                startTime, endTime);
+        List<Map<String, Object>> rows = platformUserOperationHistory(userId, action, startTime, endTime);
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.user_operation_history_viewed",
+                    "平台查看用户操作历史，筛选=" + platformUserOperationHistoryFilterSummary(
+                            userId, action, startTime, endTime) + "，数量=" + rows.size());
+        }
+        return rows;
     }
 
     /**
-     * 查询平台账号操作历史，支持按动作和时间筛选，具体逻辑委托独立服务。
+     * 查询平台账号操作历史，支持按动作和时间筛选，筛选前仍校验目标账号属于平台账号。
      */
     public List<Map<String, Object>> platformUserOperationHistory(Long userId, String action,
                                                                   String startTime, String endTime) {
-        return platformUserOperationHistoryService().platformUserOperationHistory(userId, action, startTime, endTime);
+        UserAccountMapper userAccountMapper = requireUserAccountMapper();
+        UserAccount account = userAccountMapper.selectById(userId);
+        if (account == null) {
+            throw new IllegalArgumentException("用户账号不存在");
+        }
+        if (!"platform".equals(account.getUserType())) {
+            throw new IllegalArgumentException("只能查看平台用户操作历史");
+        }
+        String normalizedAction = normalizePlatformUserOperationAction(action);
+        LocalDateTime parsedStartTime = parsePlatformUserOperationHistoryTime(startTime, false);
+        LocalDateTime parsedEndTime = parsePlatformUserOperationHistoryTime(endTime, true);
+        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
+        if (auditLogMapper == null) {
+            return new ArrayList<>();
+        }
+        List<AuditLog> logs;
+        try {
+            QueryWrapper<AuditLog> query = new QueryWrapper<AuditLog>()
+                    .in("action", "user.created", "user.password_reset", "user.role_changed",
+                            "user.status_changed", "user.status_changed_batch");
+            if (normalizedAction != null) {
+                query.eq("action", normalizedAction);
+            }
+            if (parsedStartTime != null) {
+                query.ge("created_at", parsedStartTime);
+            }
+            if (parsedEndTime != null) {
+                query.le("created_at", parsedEndTime);
+            }
+            logs = auditLogMapper.selectList(query
+                    .orderByDesc("created_at")
+                    .last("limit 200"));
+        } catch (RuntimeException ex) {
+            // 操作历史是平台用户详情的辅助信息，真实审计表异常时降级为空列表，避免把 SQL 或堆栈暴露给前端。
+            log.warn("平台用户操作历史查询失败，已返回空列表: userId={}, errorType={}",
+                    userId, ex.getClass().getSimpleName());
+            return new ArrayList<>();
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (logs == null) {
+            return rows;
+        }
+        for (AuditLog log : logs) {
+            if (!isPlatformUserOperationLogForTarget(log, userId)) {
+                continue;
+            }
+            if (!isPlatformUserOperationLogInRange(log, normalizedAction, parsedStartTime, parsedEndTime)) {
+                continue;
+            }
+            rows.add(platformUserOperationHistoryRow(log));
+            if (rows.size() >= 50) {
+                break;
+            }
+        }
+        return rows;
     }
 
     /**
-     * 导出平台账号操作历史，保持历史调用签名兼容，具体逻辑委托独立服务。
+     * 导出平台账号操作历史，CSV 字段只包含脱敏详情和运营排查所需的基础信息。
      */
     public Map<String, Object> exportPlatformUserOperationHistory(Long userId, String action,
                                                                   String startTime, String endTime) {
-        return platformUserOperationHistoryService().exportPlatformUserOperationHistory(userId, action, startTime, endTime);
+        return exportPlatformUserOperationHistory(null, userId, action, startTime, endTime);
     }
 
     /**
-     * 导出平台账号操作历史并写入平台审计，具体逻辑委托独立服务。
+     * 导出平台账号操作历史并写入平台审计，审计只记录目标用户、脱敏筛选摘要和导出数量。
      */
     public Map<String, Object> exportPlatformUserOperationHistory(Long actorUserId, Long userId, String action,
                                                                   String startTime, String endTime) {
-        return platformUserOperationHistoryService().exportPlatformUserOperationHistory(actorUserId, userId, action,
-                startTime, endTime);
+        List<Map<String, Object>> rows = platformUserOperationHistory(userId, action, startTime, endTime);
+        Map<String, Object> result = row(
+                "filename", "platform-user-" + userId + "-operation-history.csv",
+                "content", platformUserOperationHistoryExportCsv(rows),
+                "count", rows.size()
+        );
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.user_operation_history_exported",
+                    "平台导出用户操作历史，筛选=" + platformUserOperationHistoryFilterSummary(
+                            userId, action, startTime, endTime) + "，数量=" + rows.size());
+        }
+        return result;
     }
 
     /**
-     * 获取平台用户操作历史独立服务；单元测试直接构造控制台服务时复用当前 Provider。
+     * 校验平台账号操作历史动作参数，只允许账号运营相关审计动作进入该查询入口。
      */
-    private PlatformUserOperationHistoryService platformUserOperationHistoryService() {
-        if (platformUserOperationHistoryService != null) {
-            return platformUserOperationHistoryService;
+    private String normalizePlatformUserOperationAction(String action) {
+        String normalizedAction = optionalString(action);
+        if (normalizedAction == null) {
+            return null;
         }
-        return new PlatformUserOperationHistoryService(securityUsers, userAccountMapperProvider, auditLogMapperProvider);
+        if ("user.created".equals(normalizedAction)
+                || "user.password_reset".equals(normalizedAction)
+                || "user.role_changed".equals(normalizedAction)
+                || "user.status_changed".equals(normalizedAction)
+                || "user.status_changed_batch".equals(normalizedAction)) {
+            return normalizedAction;
+        }
+        throw new IllegalArgumentException("平台用户操作类型不正确");
     }
+
+    /**
+     * 解析平台账号操作历史时间参数，沿用项目日期或日期时间字符串的解析方式。
+     */
+    private LocalDateTime parsePlatformUserOperationHistoryTime(String value, boolean endOfDay) {
+        String normalizedValue = optionalString(value);
+        if (normalizedValue == null) {
+            return null;
+        }
+        try {
+            if (normalizedValue.length() == 10) {
+                LocalDate date = LocalDate.parse(normalizedValue);
+                return endOfDay ? date.atTime(23, 59, 59) : date.atStartOfDay();
+            }
+            return LocalDateTime.parse(normalizedValue.replace(" ", "T"));
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException("平台用户操作历史时间格式不正确");
+        }
+    }
+
+    /**
+     * 在内存中再次应用筛选条件，保证单元测试和数据库方言差异下的结果边界一致。
+     */
+    private boolean isPlatformUserOperationLogInRange(AuditLog log, String action,
+                                                      LocalDateTime startTime, LocalDateTime endTime) {
+        if (log == null) {
+            return false;
+        }
+        if (action != null && !action.equals(log.getAction())) {
+            return false;
+        }
+        LocalDateTime createdAt = log.getCreatedAt();
+        if (startTime != null && (createdAt == null || createdAt.isBefore(startTime))) {
+            return false;
+        }
+        return endTime == null || (createdAt != null && !createdAt.isAfter(endTime));
+    }
+
+    /**
+     * 生成平台账号操作历史 CSV，详情字段来自统一脱敏后的展示行，避免导出绕过敏感信息保护。
+     */
+    private String platformUserOperationHistoryExportCsv(List<Map<String, Object>> rows) {
+        StringBuilder content = new StringBuilder("时间,动作,动作标签,详情,操作者\n");
+        for (Map<String, Object> row : rows) {
+            content.append(csvValue(row.get("createdAt"))).append(',')
+                    .append(csvValue(row.get("action"))).append(',')
+                    .append(csvValue(row.get("actionLabel"))).append(',')
+                    .append(csvValue(row.get("detail"))).append(',')
+                    .append(csvValue(row.get("actor"))).append('\n');
+        }
+        return content.toString();
+    }
+
+    /**
+     * 生成用户操作历史导出的脱敏筛选摘要，只记录目标编号、动作枚举和时间是否填写。
+     */
+    private String platformUserOperationHistoryFilterSummary(Long userId, String action,
+                                                             String startTime, String endTime) {
+        String normalizedAction = optionalString(action);
+        return "targetUserId=" + userId
+                + "，action=" + (normalizedAction == null ? "全部" : normalizedAction)
+                + "，startTime=" + filledLabel(startTime)
+                + "，endTime=" + filledLabel(endTime);
+    }
+
+    /**
+     * 将敏感筛选值压缩为是否填写，减少审计日志二次泄露风险。
+     */
+    private String filledLabel(String value) {
+        return optionalString(value) == null ? "未填写" : "已填写";
+    }
+
+    /**
+     * 判断平台用户操作审计是否指向目标用户，单人操作匹配“平台用户 {id}”，批量操作匹配“用户=1,2,3”。
+     */
+    private boolean isPlatformUserOperationLogForTarget(AuditLog log, Long userId) {
+        if (log == null || log.getAction() == null || log.getDetail() == null) {
+            return false;
+        }
+        if ("user.status_changed_batch".equals(log.getAction())) {
+            return batchUserOperationContains(log.getDetail(), userId);
+        }
+        return log.getDetail().contains("平台用户 " + userId + " ");
+    }
+
+    /**
+     * 从批量状态变更审计摘要中解析用户编号列表，避免用户 1 误匹配用户 10。
+     */
+    private boolean batchUserOperationContains(String detail, Long userId) {
+        int start = detail.indexOf("用户=");
+        if (start < 0) {
+            return false;
+        }
+        String userIdsText = detail.substring(start + "用户=".length());
+        for (String value : userIdsText.split(",")) {
+            if (String.valueOf(userId).equals(value.trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 将平台用户操作审计转换为前端展示字段，只返回动作、操作者和脱敏后的审计摘要。
+     */
+    private Map<String, Object> platformUserOperationHistoryRow(AuditLog log) {
+        return row(
+                "id", log.getId(),
+                "action", log.getAction(),
+                "actionLabel", platformUserOperationActionLabel(log.getAction()),
+                "detail", sanitizedAuditDetail(log.getDetail()),
+                "actorUserId", log.getActorUserId(),
+                "actor", nullableActorName(log.getActorUserId()),
+                "createdAt", log.getCreatedAt()
+        );
+    }
+
+    /**
+     * 将平台用户审计动作转换为运营可读文案，减少前端重复维护动作字典。
+     */
+    private String platformUserOperationActionLabel(String action) {
+        if ("user.created".equals(action)) {
+            return "创建账号";
+        }
+        if ("user.password_reset".equals(action)) {
+            return "重置密码";
+        }
+        if ("user.role_changed".equals(action)) {
+            return "调整角色";
+        }
+        if ("user.status_changed".equals(action)) {
+            return "启停用";
+        }
+        if ("user.status_changed_batch".equals(action)) {
+            return "批量启停用";
+        }
+        return action;
+    }
+
     /**
      * 对异常审计摘要做兜底脱敏，避免历史脏日志中的密码摘要、Token 或密钥出现在接口响应。
      */
@@ -6705,14 +8242,65 @@ public class SaasConsoleQueryService {
      * 查询平台订单列表，展示支付和订阅运营状态。
      */
     public List<Map<String, Object>> platformOrders() {
-        return platformOrderQueryService().platformOrders();
+        return platformOrders(null, null);
     }
 
     /**
      * 查询平台订单列表，支持按交易状态和处理状态筛选，便于运营聚焦异常订单。
      */
     public List<Map<String, Object>> platformOrders(String status, String handlingStatus) {
-        return platformOrderQueryService().platformOrders(status, handlingStatus);
+        String normalizedStatus = optionalString(status);
+        String normalizedHandlingStatus = optionalString(handlingStatus);
+        OrderMapper orderMapper = orderMapperProvider.getIfAvailable();
+        if (orderMapper != null) {
+            QueryWrapper<Order> query = new QueryWrapper<Order>().orderByDesc("created_at");
+            if (normalizedStatus != null) {
+                query.eq("status", normalizedStatus);
+            }
+            if (normalizedHandlingStatus != null) {
+                query.eq("handling_status", normalizedHandlingStatus);
+            }
+            List<Order> persistedOrders = orderMapper.selectList(query);
+            if (persistedOrders != null && !persistedOrders.isEmpty()) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                for (Order order : persistedOrders) {
+                    rows.add(orderRow(order));
+                }
+                return filterPlatformOrders(rows, normalizedStatus, normalizedHandlingStatus);
+            }
+        }
+        return demoPlatformOrders(normalizedStatus, normalizedHandlingStatus);
+    }
+
+    /**
+     * 返回平台订单演示兜底数据，供订单列表和概览统计在无真实订单表时保持一致口径。
+     */
+    private List<Map<String, Object>> demoPlatformOrders(String status, String handlingStatus) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        rows.add(row("orderNo", "SO-DEMO-001", "tenantName", "星河科技", "planName", "基础版",
+                "status", "pending", "handlingStatus", "pending", "handlingNote", null));
+        rows.add(row("orderNo", "SO-DEMO-002", "tenantName", "北辰咨询", "planName", "专业版",
+                "status", "paid", "handlingStatus", "pending", "handlingNote", null));
+        return filterPlatformOrders(rows, status, handlingStatus);
+    }
+
+    /**
+     * 统一过滤平台订单列表，保证真实查询和演示兜底路径拥有一致的筛选语义。
+     */
+    private List<Map<String, Object>> filterPlatformOrders(List<Map<String, Object>> rows,
+                                                           String normalizedStatus,
+                                                           String normalizedHandlingStatus) {
+        if (normalizedStatus != null) {
+            rows = rows.stream()
+                    .filter(item -> normalizedStatus.equals(item.get("status")))
+                    .collect(Collectors.toList());
+        }
+        if (normalizedHandlingStatus != null) {
+            rows = rows.stream()
+                    .filter(item -> normalizedHandlingStatus.equals(item.get("handlingStatus")))
+                    .collect(Collectors.toList());
+        }
+        return rows;
     }
 
     /**
@@ -6759,110 +8347,552 @@ public class SaasConsoleQueryService {
      * 查询平台订单详情，聚合订单主信息、支付回调轨迹和退款记录，支撑异常订单排查和人工处理。
      */
     public Map<String, Object> platformOrderDetail(String orderNo) {
-        return platformOrderQueryService().platformOrderDetail(orderNo);
+        String normalizedOrderNo = stringValue(orderNo, "订单号不能为空");
+        OrderMapper orderMapper = requireOrderMapper();
+        Order order = orderMapper.selectOne(new QueryWrapper<Order>().eq("order_no", normalizedOrderNo));
+        if (order == null) {
+            throw new IllegalArgumentException("订单不存在");
+        }
+        Map<String, Object> detail = orderRow(order);
+        detail.put("paymentCallbacks", paymentCallbackRows(normalizedOrderNo));
+        detail.put("handlingTimeline", orderHandlingTimeline(normalizedOrderNo));
+        detail.put("refundRecords", refundRecordRows(normalizedOrderNo));
+        return detail;
     }
 
     /**
      * 查询平台订单详情并写入查看审计，审计详情只记录操作者和订单号，避免支付流水、失败原因等敏感排障字段进入审计摘要。
      */
     public Map<String, Object> platformOrderDetail(Long actorUserId, String orderNo) {
-        return platformOrderQueryService().platformOrderDetail(actorUserId, orderNo);
+        Map<String, Object> detail = platformOrderDetail(orderNo);
+        String normalizedOrderNo = String.valueOf(detail.get("orderNo"));
+        writePlatformAuditLog(actorUserId, "order.detail_viewed", "平台查看订单 " + normalizedOrderNo + " 详情");
+        return detail;
     }
 
     /**
-     * 获取平台订单查询独立服务；单元测试直接构造控制台服务时复用当前 Mapper。
+     * 查询异常订单人工处理时间线，复用平台审计日志避免在订单表中堆叠非结构化历史。
      */
-    private PlatformOrderQueryService platformOrderQueryService() {
-        if (platformOrderQueryService != null) {
-            return platformOrderQueryService;
+    private List<Map<String, Object>> orderHandlingTimeline(String orderNo) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (orderHandlingRecordMapper != null) {
+            List<OrderHandlingRecord> records = orderHandlingRecordMapper.selectList(
+                    new QueryWrapper<OrderHandlingRecord>()
+                            .eq("order_no", orderNo)
+                            .orderByDesc("created_at"));
+            if (records != null) {
+                for (OrderHandlingRecord record : records) {
+                    rows.add(orderHandlingRecordRow(record));
+                }
+            }
+            return rows;
         }
-        return new PlatformOrderQueryService(orderMapperProvider, tenantMapperProvider, planMapperProvider,
-                userAccountMapperProvider, auditLogMapperProvider, paymentCallbackRecordMapper, refundRecordMapper,
-                orderHandlingRecordMapper);
+        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
+        if (auditLogMapper == null) {
+            return rows;
+        }
+        List<AuditLog> logs = auditLogMapper.selectList(new QueryWrapper<AuditLog>()
+                .eq("action", "order.handling_updated")
+                .like("detail", orderNo)
+                .orderByDesc("created_at"));
+        if (logs == null) {
+            return rows;
+        }
+        for (AuditLog log : logs) {
+            rows.add(orderHandlingTimelineRow(log));
+        }
+        return rows;
+    }
+
+    /**
+     * 将订单处理审计转换为详情时间线字段，前端只展示排障所需的处理人、动作和说明。
+     */
+    private Map<String, Object> orderHandlingTimelineRow(AuditLog log) {
+        return row(
+                "id", log.getId(),
+                "actorUserId", log.getActorUserId(),
+                "actor", nullableActorName(log.getActorUserId()),
+                "action", log.getAction(),
+                "detail", log.getDetail(),
+                "handlingStatus", null,
+                "handlingNote", log.getDetail(),
+                "createdAt", log.getCreatedAt()
+        );
+    }
+
+    /**
+     * 读取订单支付回调轨迹，回调表不可用时返回空列表，不影响订单主详情展示。
+     */
+    private List<Map<String, Object>> paymentCallbackRows(String orderNo) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (paymentCallbackRecordMapper == null) {
+            return rows;
+        }
+        List<PaymentCallbackRecord> callbacks = paymentCallbackRecordMapper.selectList(
+                new QueryWrapper<PaymentCallbackRecord>()
+                        .eq("order_no", orderNo)
+                        .orderByDesc("created_at"));
+        if (callbacks == null) {
+            return rows;
+        }
+        for (PaymentCallbackRecord callback : callbacks) {
+            rows.add(paymentCallbackRow(callback));
+        }
+        return rows;
+    }
+
+    /**
+     * 将支付回调记录转换为平台详情字段，只展示排障所需的交易元数据和处理结果。
+     */
+    private Map<String, Object> paymentCallbackRow(PaymentCallbackRecord callback) {
+        return row(
+                "id", callback.getId(),
+                "tenantId", callback.getTenantId(),
+                "orderNo", callback.getOrderNo(),
+                "channel", callback.getChannel(),
+                "callbackStatus", callback.getCallbackStatus(),
+                "providerTradeNo", callback.getProviderTradeNo(),
+                "failureReason", callback.getFailureReason(),
+                "rawSource", callback.getRawSource(),
+                "handledResult", callback.getHandledResult(),
+                "callbackKey", callback.getCallbackKey(),
+                "reconciliationStatus", callback.getReconciliationStatus()
+        );
     }
 
     /**
      * 汇总平台支付回调对账状态，先提供状态扫描和异常清单，后续再接入真实支付渠道账单文件。
      */
     public Map<String, Object> platformPaymentReconciliationSummary() {
-        return platformPaymentReconciliationQueryService().platformPaymentReconciliationSummary();
+        Map<String, Object> statusCounts = row("matched", 0, "duplicate", 0, "conflict", 0, "pending", 0);
+        List<Map<String, Object>> issueCallbacks = new ArrayList<>();
+        if (paymentCallbackRecordMapper == null) {
+            return row("totalCallbackCount", 0,
+                    "issueCallbackCount", 0,
+                    "statusCounts", statusCounts,
+                    "issueCallbacks", issueCallbacks);
+        }
+        List<PaymentCallbackRecord> callbacks = paymentCallbackRecordMapper.selectList(
+                new QueryWrapper<PaymentCallbackRecord>().orderByDesc("created_at"));
+        if (callbacks == null) {
+            callbacks = new ArrayList<>();
+        }
+        for (PaymentCallbackRecord callback : callbacks) {
+            String status = normalizedReconciliationStatus(callback.getReconciliationStatus());
+            statusCounts.put(status, ((Number) statusCounts.get(status)).intValue() + 1);
+            if (!"matched".equals(status)) {
+                issueCallbacks.add(paymentReconciliationIssueRow(callback, status));
+            }
+        }
+        return row("totalCallbackCount", callbacks.size(),
+                "issueCallbackCount", issueCallbacks.size(),
+                "statusCounts", statusCounts,
+                "issueCallbacks", issueCallbacks);
     }
 
     /**
      * 查询平台支付对账汇总并写入脱敏查看审计，只记录数量和状态分布，避免支付流水和订单明细进入审计。
      */
     public Map<String, Object> platformPaymentReconciliationSummary(Long actorUserId) {
-        return platformPaymentReconciliationQueryService().platformPaymentReconciliationSummary(actorUserId);
+        Map<String, Object> summary = platformPaymentReconciliationSummary();
+        writePlatformAuditLog(actorUserId, "platform.payment_reconciliation_summary_viewed",
+                "平台查看支付对账汇总，" + paymentReconciliationSummaryAuditDetail(summary));
+        return summary;
     }
 
     /**
-     * 获取平台支付对账查询独立服务；单元测试直接构造控制台服务时复用当前 Mapper 和审计 Provider。
+     * 生成支付对账汇总审计摘要，只保留聚合计数，不记录订单号、第三方流水、失败原因或原始回调来源。
      */
-    private PlatformPaymentReconciliationQueryService platformPaymentReconciliationQueryService() {
-        if (platformPaymentReconciliationQueryService != null) {
-            return platformPaymentReconciliationQueryService;
-        }
-        return new PlatformPaymentReconciliationQueryService(paymentCallbackRecordMapper, auditLogMapperProvider);
+    @SuppressWarnings("unchecked")
+    private String paymentReconciliationSummaryAuditDetail(Map<String, Object> summary) {
+        Map<String, Object> statusCounts = (Map<String, Object>) summary.get("statusCounts");
+        return "totalCallbackCount=" + safeLong(summary.get("totalCallbackCount"))
+                + "，issueCallbackCount=" + safeLong(summary.get("issueCallbackCount"))
+                + "，matchedCount=" + safeLong(statusCounts == null ? null : statusCounts.get("matched"))
+                + "，duplicateCount=" + safeLong(statusCounts == null ? null : statusCounts.get("duplicate"))
+                + "，conflictCount=" + safeLong(statusCounts == null ? null : statusCounts.get("conflict"))
+                + "，pendingCount=" + safeLong(statusCounts == null ? null : statusCounts.get("pending"));
     }
 
     /**
      * 汇总小范围付费试用运营检查项，帮助平台运营集中发现订阅、支付、退款和异常订单风险。
      */
     public Map<String, Object> platformTrialOperationChecklist() {
-        return platformTrialOperationChecklistService().platformTrialOperationChecklist();
+        List<Order> orders = loadRecentPlatformOrders();
+        List<PaymentCallbackRecord> callbacks = loadPaymentCallbacksForChecklist();
+        List<RefundRecord> refunds = loadRefundsForChecklist();
+        List<Subscription> subscriptions = loadSubscriptionsForChecklist();
+
+        int failedPendingOrderCount = countFailedPendingOrders(orders);
+        int issueCallbackCount = countIssueCallbacks(callbacks);
+        int pendingRefundReviewCount = countPendingRefundReviews(refunds);
+        int needsInfoRefundCount = countRefundStatus(refunds, "needs_info");
+        int expiringSubscriptionCount = countExpiringPaidSubscriptions(subscriptions, 7, false);
+        int expiredSubscriptionCount = countExpiringPaidSubscriptions(subscriptions, 0, true);
+
+        List<Map<String, Object>> riskItems = new ArrayList<>();
+        riskItems.add(row("key", "failedPendingOrders", "label", "待处理失败订单", "count", failedPendingOrderCount));
+        riskItems.add(row("key", "issueCallbacks", "label", "异常支付回调", "count", issueCallbackCount));
+        riskItems.add(row("key", "pendingRefundReviews", "label", "待审核退款", "count", pendingRefundReviewCount));
+        riskItems.add(row("key", "needsInfoRefunds", "label", "待补材料退款", "count", needsInfoRefundCount));
+        riskItems.add(row("key", "expiringSubscriptions", "label", "7天内到期订阅", "count", expiringSubscriptionCount));
+        riskItems.add(row("key", "expiredSubscriptions", "label", "已过期付费订阅", "count", expiredSubscriptionCount));
+
+        return row(
+                "failedPendingOrderCount", failedPendingOrderCount,
+                "issueCallbackCount", issueCallbackCount,
+                "pendingRefundReviewCount", pendingRefundReviewCount,
+                "needsInfoRefundCount", needsInfoRefundCount,
+                "expiringSubscriptionCount", expiringSubscriptionCount,
+                "expiredSubscriptionCount", expiredSubscriptionCount,
+                "riskItems", riskItems
+        );
     }
 
     /**
-     * 获取平台试用运营检查独立服务；单元测试直接构造控制台服务时复用当前 Mapper。
+     * 将对账状态收敛到平台支持的四类，未知状态按待核对处理。
      */
-    private PlatformTrialOperationChecklistService platformTrialOperationChecklistService() {
-        if (platformTrialOperationChecklistService != null) {
-            return platformTrialOperationChecklistService;
+    private String normalizedReconciliationStatus(String status) {
+        if ("matched".equals(status) || "duplicate".equals(status) || "conflict".equals(status) || "pending".equals(status)) {
+            return status;
         }
-        return new PlatformTrialOperationChecklistService(orderMapperProvider, subscriptionMapperProvider,
-                paymentCallbackRecordMapper, refundRecordMapper);
+        return "pending";
     }
 
     /**
-     * 获取平台退款操作独立服务；单元测试直接构造控制台服务时复用当前 Mapper 和审计 Provider。
+     * 构造需要运营关注的回调摘要，不返回支付流水和原始回调来源，避免摘要页暴露过多排障细节。
      */
-    private PlatformRefundOperationService platformRefundOperationService() {
-        if (platformRefundOperationService != null) {
-            return platformRefundOperationService;
-        }
-        return new PlatformRefundOperationService(orderMapperProvider, auditLogMapperProvider, refundRecordMapper);
+    private Map<String, Object> paymentReconciliationIssueRow(PaymentCallbackRecord callback, String status) {
+        return row(
+                "id", callback.getId(),
+                "tenantId", callback.getTenantId(),
+                "orderNo", callback.getOrderNo(),
+                "channel", callback.getChannel(),
+                "callbackStatus", callback.getCallbackStatus(),
+                "failureReason", callback.getFailureReason(),
+                "handledResult", callback.getHandledResult(),
+                "reconciliationStatus", status,
+                "createdAt", callback.getCreatedAt()
+        );
     }
 
     /**
-     * 获取平台异常订单处理独立服务；单元测试直接构造控制台服务时复用当前 Mapper 和审计 Provider。
+     * 读取近期平台订单用于运营检查，Mapper 不可用时返回空列表，避免摘要接口阻断平台首页。
      */
-    private PlatformOrderHandlingOperationService platformOrderHandlingOperationService() {
-        if (platformOrderHandlingOperationService != null) {
-            return platformOrderHandlingOperationService;
+    private List<Order> loadRecentPlatformOrders() {
+        OrderMapper orderMapper = orderMapperProvider.getIfAvailable();
+        if (orderMapper == null) {
+            return new ArrayList<>();
         }
-        return new PlatformOrderHandlingOperationService(orderMapperProvider, tenantMapperProvider, planMapperProvider,
-                userAccountMapperProvider, auditLogMapperProvider, orderHandlingRecordMapper);
+        List<Order> orders = orderMapper.selectList(new QueryWrapper<Order>().orderByDesc("created_at").last("limit 200"));
+        return orders == null ? new ArrayList<>() : orders;
+    }
+
+    /**
+     * 读取支付回调用于检查异常对账状态，摘要只统计状态数量，不暴露原始回调。
+     */
+    private List<PaymentCallbackRecord> loadPaymentCallbacksForChecklist() {
+        if (paymentCallbackRecordMapper == null) {
+            return new ArrayList<>();
+        }
+        List<PaymentCallbackRecord> callbacks = paymentCallbackRecordMapper.selectList(new QueryWrapper<PaymentCallbackRecord>());
+        return callbacks == null ? new ArrayList<>() : callbacks;
+    }
+
+    /**
+     * 读取退款记录用于检查待审核和待补材料状态，退款详情仍由订单详情接口展示。
+     */
+    private List<RefundRecord> loadRefundsForChecklist() {
+        if (refundRecordMapper == null) {
+            return new ArrayList<>();
+        }
+        List<RefundRecord> refunds = refundRecordMapper.selectList(new QueryWrapper<RefundRecord>());
+        return refunds == null ? new ArrayList<>() : refunds;
+    }
+
+    /**
+     * 读取订阅记录用于检查付费订阅到期风险，免费版不计入付费试用风险。
+     */
+    private List<Subscription> loadSubscriptionsForChecklist() {
+        SubscriptionMapper subscriptionMapper = subscriptionMapperProvider.getIfAvailable();
+        if (subscriptionMapper == null) {
+            return new ArrayList<>();
+        }
+        List<Subscription> subscriptions = subscriptionMapper.selectList(new QueryWrapper<Subscription>());
+        return subscriptions == null ? new ArrayList<>() : subscriptions;
+    }
+
+    /**
+     * 统计仍未人工处理的失败订单，帮助平台运营优先处理支付失败或异常订单。
+     */
+    private int countFailedPendingOrders(List<Order> orders) {
+        int count = 0;
+        for (Order order : orders) {
+            if ("failed".equals(order.getStatus()) && "pending".equals(order.getHandlingStatus())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * 统计非匹配支付回调，重复、冲突和待核对都需要平台运营关注。
+     */
+    private int countIssueCallbacks(List<PaymentCallbackRecord> callbacks) {
+        int count = 0;
+        for (PaymentCallbackRecord callback : callbacks) {
+            if (!"matched".equals(normalizedReconciliationStatus(callback.getReconciliationStatus()))) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * 统计仍停留在渠道结果状态的退款记录，这类记录尚未形成平台审核结论。
+     */
+    private int countPendingRefundReviews(List<RefundRecord> refunds) {
+        int count = 0;
+        for (RefundRecord refund : refunds) {
+            if ("succeeded".equals(refund.getRefundStatus()) || "failed".equals(refund.getRefundStatus())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * 统计指定退款状态数量，用于突出待补材料等需要继续跟进的审核结果。
+     */
+    private int countRefundStatus(List<RefundRecord> refunds, String status) {
+        int count = 0;
+        for (RefundRecord refund : refunds) {
+            if (status.equals(refund.getRefundStatus())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * 统计付费订阅到期风险，过期统计和即将到期统计分开，避免运营优先级混淆。
+     */
+    private int countExpiringPaidSubscriptions(List<Subscription> subscriptions, int days, boolean expiredOnly) {
+        int count = 0;
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime boundary = now.plusDays(days);
+        for (Subscription subscription : subscriptions) {
+            if (!"active".equals(subscription.getStatus()) || "free".equals(subscription.getPlanCode())
+                    || subscription.getExpiresAt() == null) {
+                continue;
+            }
+            if (expiredOnly && subscription.getExpiresAt().isBefore(now)) {
+                count++;
+            }
+            if (!expiredOnly && !subscription.getExpiresAt().isBefore(now)
+                    && !subscription.getExpiresAt().isAfter(boundary)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * 读取订单退款轨迹，退款表不可用时返回空列表，避免影响订单详情主信息和支付回调排查。
+     */
+    private List<Map<String, Object>> refundRecordRows(String orderNo) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (refundRecordMapper == null) {
+            return rows;
+        }
+        List<RefundRecord> records = refundRecordMapper.selectList(new QueryWrapper<RefundRecord>()
+                .eq("order_no", orderNo)
+                .orderByDesc("created_at"));
+        if (records == null) {
+            return rows;
+        }
+        for (RefundRecord record : records) {
+            rows.add(refundRecordRow(record));
+        }
+        return rows;
+    }
+
+    /**
+     * 将结构化订单处理历史转换为前端详情时间线字段，保留处理结果、说明和操作人。
+     */
+    private Map<String, Object> orderHandlingRecordRow(OrderHandlingRecord record) {
+        return row(
+                "id", record.getId(),
+                "tenantId", record.getTenantId(),
+                "orderNo", record.getOrderNo(),
+                "handlingStatus", record.getHandlingStatus(),
+                "handlingNote", record.getHandlingNote(),
+                "operatorUserId", record.getOperatorUserId(),
+                "actor", nullableActorName(record.getOperatorUserId()),
+                "createdAt", record.getCreatedAt()
+        );
     }
 
     /**
      * 平台标记失败订单为已处理或忽略，记录人工处理结果并写入平台审计日志。
      */
     public Map<String, Object> updatePlatformOrderHandlingStatus(Long actorUserId, String orderNo, Map<String, Object> body) {
-        return platformOrderHandlingOperationService().updatePlatformOrderHandlingStatus(actorUserId, orderNo, body);
+        String handlingStatus = normalizeOrderHandlingStatus(body.get("handlingStatus"));
+        String handlingNote = stringValue(body.get("handlingNote"), "处理备注不能为空");
+        OrderMapper orderMapper = requireOrderMapper();
+        Order order = orderMapper.selectOne(new QueryWrapper<Order>().eq("order_no", orderNo));
+        if (order == null) {
+            throw new IllegalArgumentException("订单不存在");
+        }
+        if (!"failed".equals(order.getStatus())) {
+            throw new IllegalStateException("只有失败订单允许进入处理流程");
+        }
+        order.updateHandling(handlingStatus, handlingNote, actorUserId);
+        orderMapper.updateById(order);
+        insertOrderHandlingRecord(order, handlingStatus, handlingNote, actorUserId);
+        writePlatformAuditLog(actorUserId, "order.handling_updated",
+                "订单 " + orderNo + " 处理状态更新为 " + handlingStatus + "，备注=" + handlingNote);
+        return orderRow(order);
+    }
+
+    /**
+     * 写入结构化订单处理历史；Mapper 不可用时保留订单主表和审计日志路径，兼容无数据库测试场景。
+     */
+    private void insertOrderHandlingRecord(Order order, String handlingStatus, String handlingNote, Long actorUserId) {
+        if (orderHandlingRecordMapper == null) {
+            return;
+        }
+        orderHandlingRecordMapper.insert(new OrderHandlingRecord(null, order.getTenantId(), order.getOrderNo(),
+                handlingStatus, handlingNote, actorUserId));
     }
 
     /**
      * 平台记录人工退款结果，退款不直连支付渠道但必须结构化落库并写入平台审计。
      */
     public Map<String, Object> recordPlatformOrderRefund(Long actorUserId, String orderNo, Map<String, Object> body) {
-        return platformRefundOperationService().recordPlatformOrderRefund(actorUserId, orderNo, body);
+        String normalizedOrderNo = stringValue(orderNo, "订单号不能为空");
+        int refundAmountCent = positiveIntValue(body.get("refundAmountCent"), "退款金额不能为空", "退款金额必须大于 0");
+        String refundStatus = normalizeRefundStatus(body.get("refundStatus"));
+        String reason = stringValue(body.get("reason"), "退款原因不能为空");
+        Order order = requireOrderMapper().selectOne(new QueryWrapper<Order>().eq("order_no", normalizedOrderNo));
+        if (order == null) {
+            throw new IllegalArgumentException("订单不存在");
+        }
+        if (!"paid".equals(order.getStatus())) {
+            throw new IllegalStateException("只有已支付订单允许记录退款");
+        }
+        if (refundAmountCent > order.getAmountCent()) {
+            throw new IllegalArgumentException("退款金额不能超过订单金额");
+        }
+        RefundRecord record = new RefundRecord(null, order.getTenantId(), order.getOrderNo(),
+                refundAmountCent, refundStatus, reason, actorUserId);
+        requireRefundRecordMapper().insert(record);
+        // 退款审计只记录业务必要信息，不写入支付平台流水号或其他凭证，避免运营日志泄露敏感信息。
+        writePlatformAuditLog(actorUserId, "order.refund_recorded",
+                "订单 " + order.getOrderNo() + " 记录退款，金额=" + refundAmountCent
+                        + "，状态=" + refundStatus + "，原因=" + reason);
+        return refundRecordRow(record);
     }
 
     /**
      * 平台审核退款记录，复用退款状态承载最小审核流转，并写入审计避免人工退款过程失去追踪。
      */
     public Map<String, Object> reviewPlatformRefund(Long actorUserId, Long refundId, Map<String, Object> body) {
-        return platformRefundOperationService().reviewPlatformRefund(actorUserId, refundId, body);
+        if (refundId == null) {
+            throw new IllegalArgumentException("退款记录编号不能为空");
+        }
+        String reviewStatus = normalizeRefundReviewStatus(body.get("reviewStatus"));
+        String reviewNote = stringValue(body.get("reviewNote"), "审核说明不能为空");
+        RefundRecordMapper mapper = requireRefundRecordMapper();
+        RefundRecord record = mapper.selectById(refundId);
+        if (record == null) {
+            throw new IllegalArgumentException("退款记录不存在");
+        }
+        String updatedReason = refundReviewReason(record.getReason(), reviewNote);
+        // 审核流转只更新退款状态和说明，不改订单金额或支付流水，避免人工审核影响资金对账口径。
+        mapper.update(null, new UpdateWrapper<RefundRecord>()
+                .eq("id", refundId)
+                .set("refund_status", reviewStatus)
+                .set("reason", updatedReason));
+        writePlatformAuditLog(actorUserId, "order.refund_reviewed",
+                "退款记录 " + refundId + " 审核为 " + reviewStatus
+                        + "，订单=" + record.getOrderNo() + "，说明=" + reviewNote);
+        return row(
+                "id", record.getId(),
+                "tenantId", record.getTenantId(),
+                "orderNo", record.getOrderNo(),
+                "refundAmountCent", record.getRefundAmountCent(),
+                "refundStatus", reviewStatus,
+                "reason", updatedReason,
+                "operatorUserId", record.getOperatorUserId(),
+                "reviewerUserId", actorUserId,
+                "createdAt", record.getCreatedAt()
+        );
+    }
+
+    /**
+     * 获取退款记录 Mapper，人工退款必须真实落库，不能只写入订单备注。
+     */
+    private RefundRecordMapper requireRefundRecordMapper() {
+        if (refundRecordMapper == null) {
+            throw new IllegalStateException("退款记录组件不可用");
+        }
+        return refundRecordMapper;
+    }
+
+    /**
+     * 将退款记录转换为平台订单详情可复用字段。
+     */
+    private Map<String, Object> refundRecordRow(RefundRecord record) {
+        return row(
+                "id", record.getId(),
+                "tenantId", record.getTenantId(),
+                "orderNo", record.getOrderNo(),
+                "refundAmountCent", record.getRefundAmountCent(),
+                "refundStatus", record.getRefundStatus(),
+                "reason", record.getReason(),
+                "operatorUserId", record.getOperatorUserId(),
+                "createdAt", record.getCreatedAt()
+        );
+    }
+
+    /**
+     * 合并原始退款原因和审核说明，避免最小闭环阶段新增字段，同时让订单详情能追踪最新审核结论。
+     */
+    private String refundReviewReason(String originalReason, String reviewNote) {
+        String reason = originalReason == null ? "" : originalReason.trim();
+        if (reason.isEmpty()) {
+            return "审核说明：" + reviewNote;
+        }
+        return reason + "；审核说明：" + reviewNote;
+    }
+
+    /**
+     * 统一判定本次支付回调对订单主状态的处理结果，便于成功和失败回调共用同一套状态机规则。
+     */
+    private String resolvePaymentCallbackHandledResult(String currentStatus, String callbackStatus) {
+        if ("paid".equals(callbackStatus)) {
+            return "paid".equals(currentStatus) ? "idempotent_ignored" : "state_changed";
+        }
+        if ("paid".equals(currentStatus)) {
+            return "rejected_paid_terminal";
+        }
+        if ("failed".equals(currentStatus)) {
+            return "idempotent_ignored";
+        }
+        return "state_changed";
+    }
+
+    /**
+     * 写入支付回调记录，保留每次成功、失败、幂等忽略和终态拒绝的处理留痕。
+     */
+    private void writePaymentCallbackRecord(Order order, String callbackStatus, String providerTradeNo,
+                                            String failureReason, String rawSource, String handledResult) {
+        if (paymentCallbackRecordMapper == null) {
+            return;
+        }
+        paymentCallbackRecordMapper.insert(new PaymentCallbackRecord(null, order.getTenantId(), order.getOrderNo(),
+                order.getChannel(), callbackStatus, providerTradeNo, failureReason, rawSource, handledResult));
     }
 
     /**
@@ -6881,7 +8911,23 @@ public class SaasConsoleQueryService {
      * 查询审计日志列表，平台可按租户和动作追踪关键变更。
      */
     public List<Map<String, Object>> auditLogs() {
-        return platformAuditLogQueryService().auditLogs();
+        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
+        if (auditLogMapper != null) {
+            List<AuditLog> persistedLogs = auditLogMapper.selectList(new QueryWrapper<AuditLog>()
+                    .orderByDesc("created_at")
+                    .last("limit 50"));
+            if (persistedLogs != null && !persistedLogs.isEmpty()) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                for (AuditLog auditLog : persistedLogs) {
+                    rows.add(auditLogRow(auditLog));
+                }
+                return rows;
+            }
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        rows.add(row("tenantName", "星河科技", "actor", "林一", "action", "tenant.created", "detail", "创建企业空间"));
+        rows.add(row("tenantName", "北辰咨询", "actor", "平台管理员", "action", "subscription.manual_adjusted", "detail", "手动开通专业版"));
+        return rows;
     }
 
     /**
@@ -6934,15 +8980,19 @@ public class SaasConsoleQueryService {
         return new PlatformLoginLogQueryService(securityUsers, tenantMapperProvider, userAccountMapperProvider,
                 auditLogMapperProvider, loginLogMapper);
     }
-
     /**
-     * 获取平台审计日志查询独立服务；单元测试直接构造控制台服务时复用当前 Mapper。
+     * 将真实审计日志转换为平台后台展示字段，并用租户和用户表补齐可读名称。
      */
-    private PlatformAuditLogQueryService platformAuditLogQueryService() {
-        if (platformAuditLogQueryService != null) {
-            return platformAuditLogQueryService;
-        }
-        return new PlatformAuditLogQueryService(tenantMapperProvider, userAccountMapperProvider, auditLogMapperProvider);
+    private Map<String, Object> auditLogRow(AuditLog auditLog) {
+        return row(
+                "id", auditLog.getId(),
+                "tenantId", auditLog.getTenantId(),
+                "tenantName", tenantName(auditLog.getTenantId()),
+                "actorUserId", auditLog.getActorUserId(),
+                "actor", actorName(auditLog.getActorUserId()),
+                "action", auditLog.getAction(),
+                "detail", auditLog.getDetail()
+        );
     }
 
     /**
@@ -7023,6 +9073,17 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 规范化平台用户启停状态，只允许写入登录服务可识别的账号状态。
+     */
+    private String normalizePlatformUserStatus(Object value) {
+        String status = optionalString(value);
+        if ("active".equals(status) || "inactive".equals(status)) {
+            return status;
+        }
+        throw new IllegalArgumentException("用户状态只能是 active 或 inactive");
+    }
+
+    /**
      * 规范化平台租户启停状态，只允许运营写入系统识别的企业状态。
      */
     private String normalizePlatformTenantStatus(Object value) {
@@ -7031,6 +9092,113 @@ public class SaasConsoleQueryService {
             return status;
         }
         throw new IllegalArgumentException("租户状态只能是 active 或 inactive");
+    }
+
+    /**
+     * 规范化平台用户邮箱，统一转为小写并要求满足基础邮箱格式，避免平台侧录入重复或脏账号。
+     */
+    private String normalizePlatformUserEmail(Object value) {
+        String email = stringValue(value, "邮箱不能为空").toLowerCase();
+        if (!email.matches("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")) {
+            throw new IllegalArgumentException("邮箱格式不正确");
+        }
+        return email;
+    }
+
+    /**
+     * 校验平台创建账号的初始密码长度，避免平台后台直接生成明显不安全的默认密码。
+     */
+    private String normalizePlatformUserPassword(Object value) {
+        String password = stringValue(value, "密码不能为空");
+        if (password.length() < 6) {
+            throw new IllegalArgumentException("密码长度不能少于 6 位");
+        }
+        return password;
+    }
+
+    /**
+     * 规范化平台账号角色，当前只开放平台管理员和平台运营两个运营后台身份。
+     */
+    private String normalizePlatformRole(Object value) {
+        String roleCode = optionalString(value);
+        if (roleCode == null) {
+            return "platform_operator";
+        }
+        if ("platform_admin".equals(roleCode) || "platform_operator".equals(roleCode)) {
+            return roleCode;
+        }
+        throw new IllegalArgumentException("平台角色无效");
+    }
+
+    /**
+     * 规范化平台角色变更请求，角色变更必须显式提交目标角色，避免空请求产生默认降级。
+     */
+    private String normalizeRequiredPlatformRole(Object value) {
+        String roleCode = optionalString(value);
+        if (roleCode == null) {
+            throw new IllegalArgumentException("平台角色不能为空");
+        }
+        return normalizePlatformRole(roleCode);
+    }
+
+    /**
+     * 规范化异常订单处理状态，只允许平台记录已处理或忽略两种结果。
+     */
+    private String normalizeOrderHandlingStatus(Object value) {
+        String handlingStatus = optionalString(value);
+        if ("resolved".equals(handlingStatus) || "ignored".equals(handlingStatus)) {
+            return handlingStatus;
+        }
+        throw new IllegalArgumentException("处理状态只能是 resolved 或 ignored");
+    }
+
+    /**
+     * 规范化人工退款结果，记录渠道结果和平台审核流转状态，支撑小范围付费试用人工运营。
+     */
+    private String normalizeRefundStatus(Object value) {
+        String refundStatus = optionalString(value);
+        if ("succeeded".equals(refundStatus) || "failed".equals(refundStatus)
+                || "approved".equals(refundStatus) || "rejected".equals(refundStatus)
+                || "needs_info".equals(refundStatus)) {
+            return refundStatus;
+        }
+        throw new IllegalArgumentException("退款状态只能是 succeeded、failed、approved、rejected 或 needs_info");
+    }
+
+    /**
+     * 规范化平台退款审核状态，审核入口只允许写入三类人工决策状态。
+     */
+    private String normalizeRefundReviewStatus(Object value) {
+        String reviewStatus = optionalString(value);
+        if ("approved".equals(reviewStatus) || "rejected".equals(reviewStatus) || "needs_info".equals(reviewStatus)) {
+            return reviewStatus;
+        }
+        throw new IllegalArgumentException("退款审核状态只能是 approved、rejected 或 needs_info");
+    }
+
+    /**
+     * 读取批量用户编号列表，平台批量操作必须明确目标用户集合。
+     */
+    private List<Long> longListValue(Object value, String message) {
+        if (!(value instanceof List) || ((List<?>) value).isEmpty()) {
+            throw new IllegalArgumentException(message);
+        }
+        List<?> rawValues = (List<?>) value;
+        List<Long> userIds = new ArrayList<>();
+        for (Object rawValue : rawValues) {
+            userIds.add(longValue(rawValue, message));
+        }
+        return userIds;
+    }
+
+    /**
+     * 判断文本是否包含关键字，统一做小写比较以兼容演示数据过滤。
+     */
+    private boolean containsKeyword(Object value, String loweredKeyword) {
+        if (value == null) {
+            return false;
+        }
+        return String.valueOf(value).toLowerCase().contains(loweredKeyword);
     }
 
     /**
@@ -8110,6 +10278,13 @@ public class SaasConsoleQueryService {
             return followType;
         }
         throw new IllegalArgumentException("跟进类型只能是 note、phone、wechat 或 meeting");
+    }
+
+    /**
+     * 拼接批量状态变更用户编号，便于平台审计追踪本次影响范围。
+     */
+    private String joinUserIds(List<Long> userIds) {
+        return userIds.stream().map(String::valueOf).collect(Collectors.joining(","));
     }
 
     private Map<String, Object> row(Object... values) {
