@@ -166,6 +166,27 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台订阅到期提醒历史已拆到独立服务，避免续费运营追踪逻辑继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegateSubscriptionExpiryReminderHistoryToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformSubscriptionExpiryReminderHistoryService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class PlatformSubscriptionExpiryReminderHistoryService"));
+        assertTrue(serviceSource.contains("public List<Map<String, Object>> platformSubscriptionExpiryReminderHistory"));
+        assertTrue(consoleSource.contains("platformSubscriptionExpiryReminderHistoryService().platformSubscriptionExpiryReminderHistory"));
+        assertFalse(consoleSource.contains("private String subscriptionReminderDetailPrefix"));
+        assertFalse(consoleSource.contains("private boolean isSubscriptionReminderHistoryLog"));
+        assertFalse(consoleSource.contains("private Map<String, Object> platformSubscriptionExpiryReminderHistoryRow"));
+        assertFalse(consoleSource.contains("private String summarizeReminderNote"));
+    }
+
+    /**
      * 验证套餐列表在 Mapper 可用时优先读取 billing_plan 表，避免继续依赖硬编码演示数据。
      */
     @Test

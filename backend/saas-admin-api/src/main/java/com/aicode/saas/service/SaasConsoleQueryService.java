@@ -158,6 +158,8 @@ public class SaasConsoleQueryService {
     @Autowired(required = false)
     private PlatformTenantStatusHistoryService platformTenantStatusHistoryService;
     @Autowired(required = false)
+    private PlatformSubscriptionExpiryReminderHistoryService platformSubscriptionExpiryReminderHistoryService;
+    @Autowired(required = false)
     private PlatformMetricsQueryService platformMetricsQueryService;
     @Autowired(required = false)
     private SubscriptionExpiryJobMonitor subscriptionExpiryJobMonitor;
@@ -6542,37 +6544,21 @@ public class SaasConsoleQueryService {
     }
 
     /**
-     * 查询指定租户最近订阅到期提醒历史，复用平台审计日志，不新增提醒历史表。
+     * 查询指定租户最近订阅到期提醒历史，保持控制台服务公开入口兼容，具体逻辑委托独立服务。
      */
     public List<Map<String, Object>> platformSubscriptionExpiryReminderHistory(Long tenantId) {
-        Tenant tenant = requireTenantForPlatformAction(tenantId);
-        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
-        if (auditLogMapper == null) {
-            return new ArrayList<>();
+        return platformSubscriptionExpiryReminderHistoryService().platformSubscriptionExpiryReminderHistory(tenantId);
+    }
+
+    /**
+     * 获取平台订阅到期提醒历史独立服务；单元测试直接构造控制台服务时复用当前 Provider。
+     */
+    private PlatformSubscriptionExpiryReminderHistoryService platformSubscriptionExpiryReminderHistoryService() {
+        if (platformSubscriptionExpiryReminderHistoryService != null) {
+            return platformSubscriptionExpiryReminderHistoryService;
         }
-        String singlePrefix = subscriptionReminderDetailPrefix(tenant.getId(), false);
-        String batchPrefix = subscriptionReminderDetailPrefix(tenant.getId(), true);
-        QueryWrapper<AuditLog> query = new QueryWrapper<AuditLog>()
-                .eq("action", "subscription.expiry_reminded")
-                // tenantId 后跟中文逗号，避免 tenantId=88 误匹配 tenantId=889。
-                .and(wrapper -> wrapper.likeRight("detail", singlePrefix).or().likeRight("detail", batchPrefix))
-                .orderByDesc("created_at")
-                .last("limit 100");
-        List<AuditLog> logs = auditLogMapper.selectList(query);
-        List<Map<String, Object>> rows = new ArrayList<>();
-        if (logs == null) {
-            return rows;
-        }
-        for (AuditLog log : logs) {
-            if (!isSubscriptionReminderHistoryLog(log, singlePrefix, batchPrefix)) {
-                continue;
-            }
-            rows.add(platformSubscriptionExpiryReminderHistoryRow(tenant.getId(), log));
-            if (rows.size() >= 20) {
-                break;
-            }
-        }
-        return rows;
+        return new PlatformSubscriptionExpiryReminderHistoryService(securityUsers, tenantMapperProvider,
+                userAccountMapperProvider, auditLogMapperProvider);
     }
 
     /**
@@ -6716,70 +6702,6 @@ public class SaasConsoleQueryService {
             return channel;
         }
         throw new IllegalArgumentException("提醒方式无效");
-    }
-
-    /**
-     * 生成订阅到期提醒审计详情前缀，tenantId 后固定接中文逗号，保证按租户精确匹配。
-     */
-    private String subscriptionReminderDetailPrefix(Long tenantId, boolean batch) {
-        return (batch ? "订阅到期批量提醒 tenantId=" : "订阅到期提醒 tenantId=") + tenantId + "，";
-    }
-
-    /**
-     * 对 Mapper 查询结果做内存兜底过滤，避免测试桩、历史脏数据或数据库 LIKE 差异放宽租户边界。
-     */
-    private boolean isSubscriptionReminderHistoryLog(AuditLog log, String singlePrefix, String batchPrefix) {
-        return log != null
-                && "subscription.expiry_reminded".equals(log.getAction())
-                && log.getDetail() != null
-                && (log.getDetail().startsWith(singlePrefix) || log.getDetail().startsWith(batchPrefix));
-    }
-
-    /**
-     * 将提醒审计转换为平台弹窗展示字段，只返回时间、渠道、备注摘要和操作者等脱敏运营信息。
-     */
-    private Map<String, Object> platformSubscriptionExpiryReminderHistoryRow(Long tenantId, AuditLog log) {
-        String detail = sanitizedAuditDetail(log.getDetail());
-        return row(
-                "id", log.getId(),
-                "tenantId", tenantId,
-                "channel", extractAuditDetailValue(detail, "channel="),
-                "noteSummary", summarizeReminderNote(extractAuditDetailValue(detail, "note=")),
-                "actorUserId", log.getActorUserId(),
-                "actor", nullableActorName(log.getActorUserId()),
-                "createdAt", log.getCreatedAt()
-        );
-    }
-
-    /**
-     * 从结构化审计摘要中提取指定字段值，字段之间使用中文逗号分隔。
-     */
-    private String extractAuditDetailValue(String detail, String key) {
-        if (detail == null) {
-            return null;
-        }
-        int start = detail.indexOf(key);
-        if (start < 0) {
-            return null;
-        }
-        int valueStart = start + key.length();
-        int valueEnd = detail.indexOf("，", valueStart);
-        if (valueEnd < 0) {
-            valueEnd = detail.length();
-        }
-        String value = detail.substring(valueStart, valueEnd).trim();
-        return value.isEmpty() ? null : value;
-    }
-
-    /**
-     * 截断提醒备注摘要，避免运营输入的长文本撑爆列表，同时复用敏感审计兜底脱敏。
-     */
-    private String summarizeReminderNote(String note) {
-        String sanitizedNote = sanitizedAuditDetail(note);
-        if (sanitizedNote == null) {
-            return null;
-        }
-        return sanitizedNote.length() > 80 ? sanitizedNote.substring(0, 80) + "..." : sanitizedNote;
     }
 
     /**
