@@ -487,6 +487,25 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台异常订单处理已拆到独立服务，避免处理状态流转、历史写入和审计继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegatePlatformOrderHandlingOperationsToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformOrderHandlingOperationService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class PlatformOrderHandlingOperationService"));
+        assertTrue(serviceSource.contains("public Map<String, Object> updatePlatformOrderHandlingStatus"));
+        assertTrue(consoleSource.contains("platformOrderHandlingOperationService().updatePlatformOrderHandlingStatus(actorUserId, orderNo, body)"));
+        assertFalse(consoleSource.contains("private void insertOrderHandlingRecord"));
+        assertFalse(consoleSource.contains("private String normalizeOrderHandlingStatus"));
+    }
+
+    /**
      * 验证平台退款记录和审核操作已拆到独立服务，避免人工退款写入和审核流转继续堆在巨型控制台服务。
      */
     @Test

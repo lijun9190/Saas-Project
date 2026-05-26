@@ -11,7 +11,6 @@ import com.aicode.saas.module.billing.mapper.PlanMapper;
 import com.aicode.saas.module.billing.mapper.RefundRecordMapper;
 import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
 import com.aicode.saas.module.billing.model.Order;
-import com.aicode.saas.module.billing.model.OrderHandlingRecord;
 import com.aicode.saas.module.billing.model.PaymentCallbackRecord;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
@@ -169,6 +168,8 @@ public class SaasConsoleQueryService {
     private PlatformTrialOperationChecklistService platformTrialOperationChecklistService;
     @Autowired(required = false)
     private PlatformOrderQueryService platformOrderQueryService;
+    @Autowired(required = false)
+    private PlatformOrderHandlingOperationService platformOrderHandlingOperationService;
     @Autowired(required = false)
     private PlatformMetricsQueryService platformMetricsQueryService;
     @Autowired(required = false)
@@ -7234,36 +7235,21 @@ public class SaasConsoleQueryService {
     }
 
     /**
-     * 平台标记失败订单为已处理或忽略，记录人工处理结果并写入平台审计日志。
+     * 获取平台异常订单处理独立服务；单元测试直接构造控制台服务时复用当前 Mapper 和审计 Provider。
      */
-    public Map<String, Object> updatePlatformOrderHandlingStatus(Long actorUserId, String orderNo, Map<String, Object> body) {
-        String handlingStatus = normalizeOrderHandlingStatus(body.get("handlingStatus"));
-        String handlingNote = stringValue(body.get("handlingNote"), "处理备注不能为空");
-        OrderMapper orderMapper = requireOrderMapper();
-        Order order = orderMapper.selectOne(new QueryWrapper<Order>().eq("order_no", orderNo));
-        if (order == null) {
-            throw new IllegalArgumentException("订单不存在");
+    private PlatformOrderHandlingOperationService platformOrderHandlingOperationService() {
+        if (platformOrderHandlingOperationService != null) {
+            return platformOrderHandlingOperationService;
         }
-        if (!"failed".equals(order.getStatus())) {
-            throw new IllegalStateException("只有失败订单允许进入处理流程");
-        }
-        order.updateHandling(handlingStatus, handlingNote, actorUserId);
-        orderMapper.updateById(order);
-        insertOrderHandlingRecord(order, handlingStatus, handlingNote, actorUserId);
-        writePlatformAuditLog(actorUserId, "order.handling_updated",
-                "订单 " + orderNo + " 处理状态更新为 " + handlingStatus + "，备注=" + handlingNote);
-        return orderRow(order);
+        return new PlatformOrderHandlingOperationService(orderMapperProvider, tenantMapperProvider, planMapperProvider,
+                userAccountMapperProvider, auditLogMapperProvider, orderHandlingRecordMapper);
     }
 
     /**
-     * 写入结构化订单处理历史；Mapper 不可用时保留订单主表和审计日志路径，兼容无数据库测试场景。
+     * 平台标记失败订单为已处理或忽略，记录人工处理结果并写入平台审计日志。
      */
-    private void insertOrderHandlingRecord(Order order, String handlingStatus, String handlingNote, Long actorUserId) {
-        if (orderHandlingRecordMapper == null) {
-            return;
-        }
-        orderHandlingRecordMapper.insert(new OrderHandlingRecord(null, order.getTenantId(), order.getOrderNo(),
-                handlingStatus, handlingNote, actorUserId));
+    public Map<String, Object> updatePlatformOrderHandlingStatus(Long actorUserId, String orderNo, Map<String, Object> body) {
+        return platformOrderHandlingOperationService().updatePlatformOrderHandlingStatus(actorUserId, orderNo, body);
     }
 
     /**
@@ -7552,17 +7538,6 @@ public class SaasConsoleQueryService {
             throw new IllegalArgumentException("平台角色不能为空");
         }
         return normalizePlatformRole(roleCode);
-    }
-
-    /**
-     * 规范化异常订单处理状态，只允许平台记录已处理或忽略两种结果。
-     */
-    private String normalizeOrderHandlingStatus(Object value) {
-        String handlingStatus = optionalString(value);
-        if ("resolved".equals(handlingStatus) || "ignored".equals(handlingStatus)) {
-            return handlingStatus;
-        }
-        throw new IllegalArgumentException("处理状态只能是 resolved 或 ignored");
     }
 
     /**
