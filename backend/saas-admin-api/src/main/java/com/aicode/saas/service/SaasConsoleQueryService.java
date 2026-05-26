@@ -166,6 +166,8 @@ public class SaasConsoleQueryService {
     @Autowired(required = false)
     private PlatformPaymentReconciliationQueryService platformPaymentReconciliationQueryService;
     @Autowired(required = false)
+    private PlatformTenantListQueryService platformTenantListQueryService;
+    @Autowired(required = false)
     private PlatformMetricsQueryService platformMetricsQueryService;
     @Autowired(required = false)
     private SubscriptionExpiryJobMonitor subscriptionExpiryJobMonitor;
@@ -6263,75 +6265,25 @@ public class SaasConsoleQueryService {
      * 查询平台租户列表，平台运营可跨租户查看但必须通过平台权限校验。
      */
     public List<Map<String, Object>> platformTenants() {
-        TenantMapper tenantMapper = tenantMapperProvider.getIfAvailable();
-        if (tenantMapper != null) {
-            List<Tenant> persistedTenants = tenantMapper.selectList(new QueryWrapper<Tenant>().orderByDesc("created_at"));
-            if (persistedTenants != null && !persistedTenants.isEmpty()) {
-                List<Map<String, Object>> rows = new ArrayList<>();
-                for (Tenant tenant : persistedTenants) {
-                    rows.add(platformTenantRow(tenant));
-                }
-                return rows;
-            }
-        }
-        return new ArrayList<>(demoTenants);
+        return platformTenantListQueryService().platformTenants();
     }
 
     /**
      * 查询平台租户列表并写入脱敏查看审计，只记录数量和状态分布，避免租户名称进入审计详情。
      */
     public List<Map<String, Object>> platformTenants(Long actorUserId) {
-        List<Map<String, Object>> rows = platformTenants();
-        writePlatformAuditLog(actorUserId, "platform.tenant_list_viewed",
-                "平台查看租户列表，" + platformTenantListAuditSummary(rows));
-        return rows;
+        return platformTenantListQueryService().platformTenants(actorUserId);
     }
 
     /**
-     * 汇总平台租户列表审计摘要，仅保留枚举和数量，避免跨租户列表中的企业名称、联系人或订单信息被写入审计。
+     * 获取平台租户列表独立服务；单元测试直接构造控制台服务时复用当前 Provider 和演示租户列表。
      */
-    private String platformTenantListAuditSummary(List<Map<String, Object>> rows) {
-        int count = rows == null ? 0 : rows.size();
-        long activeCount = 0;
-        long inactiveCount = 0;
-        long paidPlanCount = 0;
-        if (rows != null) {
-            for (Map<String, Object> row : rows) {
-                String status = optionalString(row.get("status"));
-                if ("active".equals(status)) {
-                    activeCount++;
-                } else if ("inactive".equals(status)) {
-                    inactiveCount++;
-                }
-                String planCode = optionalString(row.get("planCode"));
-                if (planCode != null && !"free".equals(planCode)) {
-                    paidPlanCount++;
-                }
-            }
+    private PlatformTenantListQueryService platformTenantListQueryService() {
+        if (platformTenantListQueryService != null) {
+            return platformTenantListQueryService;
         }
-        return "count=" + count
-                + "，activeCount=" + activeCount
-                + "，inactiveCount=" + inactiveCount
-                + "，paidPlanCount=" + paidPlanCount;
-    }
-
-    /**
-     * 将真实租户记录转换为平台租户列表字段，并聚合当前订阅和客户用量。
-     */
-    private Map<String, Object> platformTenantRow(Tenant tenant) {
-        Subscription subscription = loadActiveSubscription(tenant.getId());
-        Plan plan = loadPlan(subscription);
-        String planCode = subscription == null ? "free" : subscription.getPlanCode();
-        int customerLimit = plan == null ? 20 : plan.getCustomerLimit();
-        return row(
-                "tenantId", tenant.getId(),
-                "name", tenant.getName(),
-                "planCode", planCode,
-                "planName", plan == null ? "免费版" : plan.getName(),
-                "status", tenant.getStatus(),
-                "statusReason", tenant.getStatusReason(),
-                "usage", countCustomers(tenant.getId()) + "/" + customerLimit
-        );
+        return new PlatformTenantListQueryService(planMapperProvider, tenantMapperProvider, subscriptionMapperProvider,
+                customerMapperProvider, auditLogMapperProvider, demoTenants);
     }
 
     /**
@@ -6666,7 +6618,7 @@ public class SaasConsoleQueryService {
         tenantMapper.updateById(tenant);
         writePlatformAuditLog(actorUserId, "tenant.status_changed",
                 "平台租户 " + tenantId + " 状态更新为 " + status + statusReasonAuditSuffix(statusReason));
-        return platformTenantRow(tenant);
+        return platformTenantListQueryService().platformTenantRow(tenant);
     }
 
     /**
