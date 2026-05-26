@@ -186,6 +186,8 @@ public class SaasConsoleQueryService {
     @Autowired(required = false)
     private TenantBillingOrderCreationService tenantBillingOrderCreationService;
     @Autowired(required = false)
+    private TenantBillingOrderDetailService tenantBillingOrderDetailService;
+    @Autowired(required = false)
     private TenantPaymentResultService tenantPaymentResultService;
     @Autowired(required = false)
     private TenantPendingOrderAutoCloseService tenantPendingOrderAutoCloseService;
@@ -5763,17 +5765,7 @@ public class SaasConsoleQueryService {
      * 查询当前租户内指定账单订单，订单号和租户编号联合限定，避免租户通过订单号读取其他企业订单。
      */
     public Map<String, Object> tenantBillingOrderDetail(Long tenantId, String orderNo) {
-        String normalizedOrderNo = stringValue(orderNo, "订单号不能为空");
-        Order order = requireOrderMapper().selectOne(tenantScope(tenantId).orderQuery()
-                .eq("order_no", normalizedOrderNo));
-        if (order == null) {
-            throw new IllegalArgumentException("订单不存在");
-        }
-        Subscription subscription = loadActiveSubscription(tenantId);
-        Plan plan = findPlan(order.getPlanCode());
-        Map<String, Object> data = orderRow(order);
-        tenantBillingOrderCreationService().enrichTenantPaymentOrder(data, order, subscription, plan);
-        return data;
+        return tenantBillingOrderDetailService().tenantBillingOrderDetail(tenantId, orderNo);
     }
 
     /**
@@ -5802,28 +5794,6 @@ public class SaasConsoleQueryService {
      */
     public Map<String, Object> markTenantOrderFailed(Long tenantId, Long actorUserId, String orderNo, Map<String, Object> body) {
         return tenantPaymentResultService().markTenantOrderFailed(tenantId, actorUserId, orderNo, body);
-    }
-
-    /**
-     * 获取订单 Mapper，支付成功必须真实更新订单，避免只返回前端假状态。
-     */
-    private OrderMapper requireOrderMapper() {
-        OrderMapper orderMapper = orderMapperProvider.getIfAvailable();
-        if (orderMapper == null) {
-            throw new IllegalStateException("订单查询组件不可用");
-        }
-        return orderMapper;
-    }
-
-    /**
-     * 获取订阅 Mapper，支付成功必须真实激活订阅权益。
-     */
-    private SubscriptionMapper requireSubscriptionMapper() {
-        SubscriptionMapper subscriptionMapper = subscriptionMapperProvider.getIfAvailable();
-        if (subscriptionMapper == null) {
-            throw new IllegalStateException("订阅查询组件不可用");
-        }
-        return subscriptionMapper;
     }
 
     /**
@@ -5893,6 +5863,18 @@ public class SaasConsoleQueryService {
     }
 
     /**
+     * 获取租户账单订单详情独立服务；单元测试直接构造控制台服务时复用当前 Provider 和支付页组装服务。
+     */
+    private TenantBillingOrderDetailService tenantBillingOrderDetailService() {
+        if (tenantBillingOrderDetailService != null) {
+            return tenantBillingOrderDetailService;
+        }
+        return new TenantBillingOrderDetailService(orderMapperProvider, subscriptionMapperProvider,
+                tenantMapperProvider, planMapperProvider, userAccountMapperProvider, platformPlanQueryService(),
+                tenantBillingOrderCreationService());
+    }
+
+    /**
      * 获取租户支付结果独立服务；单元测试直接构造控制台服务时复用当前 Mapper 和回调记录组件。
      */
     private TenantPaymentResultService tenantPaymentResultService() {
@@ -5914,7 +5896,7 @@ public class SaasConsoleQueryService {
     }
 
     /**
-     * 按套餐编码查询服务端套餐定义，优先读取真实套餐表，缺失时使用演示套餐兜底。
+     * 按套餐编码查询服务端套餐定义，保留代理入口以确认套餐查询逻辑仍由独立服务承载。
      */
     private Plan findPlan(String planCode) {
         return platformPlanQueryService().findPlan(planCode);

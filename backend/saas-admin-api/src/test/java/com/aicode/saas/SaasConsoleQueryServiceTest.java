@@ -448,6 +448,25 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证租户账单订单详情已拆到独立服务，避免租户订单详情查询和支付页补充逻辑继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegateTenantBillingOrderDetailToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/TenantBillingOrderDetailService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class TenantBillingOrderDetailService"));
+        assertTrue(serviceSource.contains("public Map<String, Object> tenantBillingOrderDetail"));
+        assertTrue(consoleSource.contains("tenantBillingOrderDetailService().tenantBillingOrderDetail(tenantId, orderNo)"));
+        assertFalse(consoleSource.contains("String normalizedOrderNo = stringValue(orderNo, \"订单号不能为空\")"));
+        assertFalse(consoleSource.contains(".eq(\"order_no\", normalizedOrderNo)"));
+    }
+
+    /**
      * 验证租户支付结果处理已拆到独立服务，避免支付状态机、订阅激活和回调记录继续堆在巨型控制台服务。
      */
     @Test
