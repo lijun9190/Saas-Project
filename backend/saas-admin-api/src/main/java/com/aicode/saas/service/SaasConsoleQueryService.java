@@ -160,6 +160,8 @@ public class SaasConsoleQueryService {
     @Autowired(required = false)
     private PlatformSubscriptionExpiryReminderHistoryService platformSubscriptionExpiryReminderHistoryService;
     @Autowired(required = false)
+    private PlatformSubscriptionExpiryQueryService platformSubscriptionExpiryQueryService;
+    @Autowired(required = false)
     private PlatformMetricsQueryService platformMetricsQueryService;
     @Autowired(required = false)
     private SubscriptionExpiryJobMonitor subscriptionExpiryJobMonitor;
@@ -6399,69 +6401,46 @@ public class SaasConsoleQueryService {
     }
 
     /**
-     * 查询平台订阅到期运营队列，默认只返回已到期、即将到期和待核对订阅，便于运营集中处理续费风险。
+     * 查询平台订阅到期运营队列，保持控制台服务公开入口兼容，具体逻辑委托独立服务。
      */
     public List<Map<String, Object>> platformSubscriptionExpiries(String expiryStatus, String planCode, String keyword) {
-        String normalizedExpiryStatus = normalizeSubscriptionExpiryFilter(expiryStatus);
-        String normalizedPlanCode = optionalString(planCode);
-        String normalizedKeyword = optionalString(keyword);
-        SubscriptionMapper subscriptionMapper = subscriptionMapperProvider.getIfAvailable();
-        if (subscriptionMapper == null) {
-            return filterPlatformSubscriptionExpiryRows(demoPlatformSubscriptionExpiries(),
-                    normalizedExpiryStatus, normalizedPlanCode, normalizedKeyword);
-        }
-        QueryWrapper<Subscription> query = new QueryWrapper<Subscription>()
-                .eq("status", "active")
-                .orderByAsc("expires_at");
-        if (normalizedPlanCode != null) {
-            query.eq("plan_code", normalizedPlanCode);
-        }
-        List<Subscription> subscriptions = subscriptionMapper.selectList(query);
-        List<Map<String, Object>> rows = new ArrayList<>();
-        if (subscriptions != null) {
-            for (Subscription subscription : subscriptions) {
-                rows.add(platformSubscriptionExpiryRow(subscription));
-            }
-        }
-        return filterPlatformSubscriptionExpiryRows(rows, normalizedExpiryStatus, normalizedPlanCode, normalizedKeyword);
+        return platformSubscriptionExpiryQueryService().platformSubscriptionExpiries(expiryStatus, planCode, keyword);
     }
 
     /**
-     * 查询平台订阅到期运营队列并写入脱敏查看审计，只记录筛选摘要和状态数量，不记录租户名称。
+     * 查询平台订阅到期运营队列并写入脱敏查看审计，具体逻辑委托独立服务。
      */
     public List<Map<String, Object>> platformSubscriptionExpiries(Long actorUserId, String expiryStatus,
                                                                   String planCode, String keyword) {
-        List<Map<String, Object>> rows = platformSubscriptionExpiries(expiryStatus, planCode, keyword);
-        writePlatformAuditLog(actorUserId, "platform.subscription_expiry_list_viewed",
-                "平台查看订阅到期列表，筛选=" + subscriptionExpiryFilterSummary(expiryStatus, planCode, keyword)
-                        + "，" + subscriptionExpiryListAuditSummary(rows));
-        return rows;
+        return platformSubscriptionExpiryQueryService().platformSubscriptionExpiries(actorUserId, expiryStatus,
+                planCode, keyword);
     }
 
     /**
-     * 导出平台订阅到期运营队列，CSV 只包含续费排查字段，不输出支付流水、失败原因或任何凭证信息。
+     * 导出平台订阅到期运营队列，保持历史调用签名兼容，具体逻辑委托独立服务。
      */
     public Map<String, Object> exportPlatformSubscriptionExpiries(String expiryStatus, String planCode, String keyword) {
-        return exportPlatformSubscriptionExpiries(null, expiryStatus, planCode, keyword);
+        return platformSubscriptionExpiryQueryService().exportPlatformSubscriptionExpiries(expiryStatus, planCode, keyword);
     }
 
     /**
-     * 导出平台订阅到期运营队列并写入平台审计，审计只记录脱敏筛选摘要和导出数量。
+     * 导出平台订阅到期运营队列并写入平台审计，具体逻辑委托独立服务。
      */
     public Map<String, Object> exportPlatformSubscriptionExpiries(Long actorUserId, String expiryStatus,
                                                                   String planCode, String keyword) {
-        List<Map<String, Object>> rows = platformSubscriptionExpiries(expiryStatus, planCode, keyword);
-        Map<String, Object> result = row(
-                "filename", "platform-subscription-expiries.csv",
-                "content", platformSubscriptionExpiryExportCsv(rows),
-                "count", rows.size()
-        );
-        if (actorUserId != null) {
-            writePlatformAuditLog(actorUserId, "platform.subscription_expiry_list_exported",
-                    "平台导出订阅到期列表，筛选=" + subscriptionExpiryFilterSummary(expiryStatus, planCode, keyword)
-                            + "，数量=" + rows.size());
+        return platformSubscriptionExpiryQueryService().exportPlatformSubscriptionExpiries(actorUserId, expiryStatus,
+                planCode, keyword);
+    }
+
+    /**
+     * 获取平台订阅到期查询独立服务；单元测试直接构造控制台服务时复用当前 Provider。
+     */
+    private PlatformSubscriptionExpiryQueryService platformSubscriptionExpiryQueryService() {
+        if (platformSubscriptionExpiryQueryService != null) {
+            return platformSubscriptionExpiryQueryService;
         }
-        return result;
+        return new PlatformSubscriptionExpiryQueryService(securityUsers, planMapperProvider, tenantMapperProvider,
+                subscriptionMapperProvider, auditLogMapperProvider);
     }
 
     /**
@@ -6559,134 +6538,6 @@ public class SaasConsoleQueryService {
         }
         return new PlatformSubscriptionExpiryReminderHistoryService(securityUsers, tenantMapperProvider,
                 userAccountMapperProvider, auditLogMapperProvider);
-    }
-
-    /**
-     * 将订阅记录转换为平台到期运营字段，只包含租户、套餐和到期状态等安全排查信息。
-     */
-    private Map<String, Object> platformSubscriptionExpiryRow(Subscription subscription) {
-        Tenant tenant = loadTenantForDisplay(subscription.getTenantId());
-        String expiryStatus = subscriptionExpiryStatus(subscription);
-        return row(
-                "subscriptionId", subscription.getId(),
-                "tenantId", subscription.getTenantId(),
-                "tenantName", tenant == null ? "租户-" + subscription.getTenantId() : tenant.getName(),
-                "tenantStatus", tenant == null ? "unknown" : tenant.getStatus(),
-                "planCode", subscription.getPlanCode(),
-                "planName", planName(subscription.getPlanCode()),
-                "subscriptionStatus", subscription.getStatus(),
-                "expiryStatus", expiryStatus,
-                "remainingDays", subscriptionRemainingDays(subscription),
-                "expiresAt", subscription.getExpiresAt()
-        );
-    }
-
-    /**
-     * 统一过滤订阅到期行，默认隐藏正常订阅，只保留需要运营处理的续费风险。
-     */
-    private List<Map<String, Object>> filterPlatformSubscriptionExpiryRows(List<Map<String, Object>> rows,
-                                                                           String expiryStatus,
-                                                                           String planCode,
-                                                                           String keyword) {
-        return rows.stream()
-                .filter(row -> expiryStatus == null
-                        ? !"active".equals(row.get("expiryStatus"))
-                        : expiryStatus.equals(row.get("expiryStatus")))
-                .filter(row -> planCode == null || planCode.equals(row.get("planCode")))
-                .filter(row -> keyword == null
-                        || containsKeyword(row.get("tenantName"), keyword.toLowerCase())
-                        || containsKeyword(row.get("tenantId"), keyword.toLowerCase()))
-                .collect(Collectors.toList());
-    }
-
-    /**
-     * 生成订阅到期队列导出 CSV，字段限定在运营可见范围内。
-     */
-    private String platformSubscriptionExpiryExportCsv(List<Map<String, Object>> rows) {
-        StringBuilder content = new StringBuilder("租户ID,租户名称,租户状态,套餐编码,套餐名称,订阅状态,到期状态,剩余天数,到期时间\n");
-        for (Map<String, Object> row : rows) {
-            content.append(csvValue(row.get("tenantId"))).append(',')
-                    .append(csvValue(row.get("tenantName"))).append(',')
-                    .append(csvValue(row.get("tenantStatus"))).append(',')
-                    .append(csvValue(row.get("planCode"))).append(',')
-                    .append(csvValue(row.get("planName"))).append(',')
-                    .append(csvValue(row.get("subscriptionStatus"))).append(',')
-                    .append(csvValue(row.get("expiryStatus"))).append(',')
-                    .append(csvValue(row.get("remainingDays"))).append(',')
-                    .append(csvValue(row.get("expiresAt"))).append('\n');
-        }
-        return content.toString();
-    }
-
-    /**
-     * 生成订阅到期导出的脱敏筛选摘要，关键字只记录是否填写，避免把租户名称或业务线索写入审计详情。
-     */
-    private String subscriptionExpiryFilterSummary(String expiryStatus, String planCode, String keyword) {
-        String normalizedExpiryStatus = normalizeSubscriptionExpiryFilter(expiryStatus);
-        String normalizedPlanCode = optionalString(planCode);
-        String normalizedKeyword = optionalString(keyword);
-        return "expiryStatus=" + (normalizedExpiryStatus == null ? "全部" : normalizedExpiryStatus)
-                + "，planCode=" + (normalizedPlanCode == null ? "全部" : normalizedPlanCode)
-                + "，keyword=" + (normalizedKeyword == null ? "未填写" : "已填写");
-    }
-
-    /**
-     * 汇总订阅到期列表查看审计摘要，只记录返回数量和到期状态分布，避免把企业名称或支付排障字段写入审计。
-     */
-    private String subscriptionExpiryListAuditSummary(List<Map<String, Object>> rows) {
-        int count = rows == null ? 0 : rows.size();
-        long expiredCount = 0;
-        long expiringSoonCount = 0;
-        long unknownCount = 0;
-        long activeCount = 0;
-        if (rows != null) {
-            for (Map<String, Object> row : rows) {
-                String expiryStatus = optionalString(row.get("expiryStatus"));
-                if ("expired".equals(expiryStatus)) {
-                    expiredCount++;
-                } else if ("expiringSoon".equals(expiryStatus)) {
-                    expiringSoonCount++;
-                } else if ("unknown".equals(expiryStatus)) {
-                    unknownCount++;
-                } else if ("active".equals(expiryStatus)) {
-                    activeCount++;
-                }
-            }
-        }
-        return "count=" + count
-                + "，expiredCount=" + expiredCount
-                + "，expiringSoonCount=" + expiringSoonCount
-                + "，unknownCount=" + unknownCount
-                + "，activeCount=" + activeCount;
-    }
-
-    /**
-     * 数据库不可用时返回少量演示订阅到期行，保证平台菜单在演示环境仍可打开。
-     */
-    private List<Map<String, Object>> demoPlatformSubscriptionExpiries() {
-        List<Map<String, Object>> rows = new ArrayList<>();
-        rows.add(row("subscriptionId", 601L, "tenantId", 1L, "tenantName", "星河科技", "tenantStatus", "active",
-                "planCode", "free", "planName", "免费版", "subscriptionStatus", "active",
-                "expiryStatus", "expiringSoon", "remainingDays", 3L, "expiresAt", LocalDateTime.now().plusDays(3)));
-        rows.add(row("subscriptionId", 602L, "tenantId", 2L, "tenantName", "北辰咨询", "tenantStatus", "active",
-                "planCode", "professional", "planName", "专业版", "subscriptionStatus", "active",
-                "expiryStatus", "unknown", "remainingDays", null, "expiresAt", null));
-        return rows;
-    }
-
-    /**
-     * 规范化订阅到期状态筛选，只接受平台工作台已定义的状态枚举。
-     */
-    private String normalizeSubscriptionExpiryFilter(String value) {
-        String status = optionalString(value);
-        if (status == null) {
-            return null;
-        }
-        if ("active".equals(status) || "expiringSoon".equals(status)
-                || "expired".equals(status) || "unknown".equals(status)) {
-            return status;
-        }
-        throw new IllegalArgumentException("订阅到期状态无效");
     }
 
     /**

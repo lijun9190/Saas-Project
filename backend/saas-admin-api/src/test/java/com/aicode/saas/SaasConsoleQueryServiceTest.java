@@ -187,6 +187,29 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台订阅到期列表查询和导出已拆到独立服务，避免续费风险队列逻辑继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegatePlatformSubscriptionExpiryQueriesToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformSubscriptionExpiryQueryService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class PlatformSubscriptionExpiryQueryService"));
+        assertTrue(serviceSource.contains("public List<Map<String, Object>> platformSubscriptionExpiries"));
+        assertTrue(serviceSource.contains("public Map<String, Object> exportPlatformSubscriptionExpiries"));
+        assertTrue(consoleSource.contains("platformSubscriptionExpiryQueryService().platformSubscriptionExpiries"));
+        assertTrue(consoleSource.contains("platformSubscriptionExpiryQueryService().exportPlatformSubscriptionExpiries"));
+        assertFalse(consoleSource.contains("private String platformSubscriptionExpiryExportCsv"));
+        assertFalse(consoleSource.contains("private List<Map<String, Object>> filterPlatformSubscriptionExpiryRows"));
+        assertFalse(consoleSource.contains("private String subscriptionExpiryListAuditSummary"));
+        assertFalse(consoleSource.contains("private List<Map<String, Object>> demoPlatformSubscriptionExpiries"));
+    }
+
+    /**
      * 验证套餐列表在 Mapper 可用时优先读取 billing_plan 表，避免继续依赖硬编码演示数据。
      */
     @Test
