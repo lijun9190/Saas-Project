@@ -487,6 +487,29 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台退款记录和审核操作已拆到独立服务，避免人工退款写入和审核流转继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegatePlatformRefundOperationsToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformRefundOperationService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class PlatformRefundOperationService"));
+        assertTrue(serviceSource.contains("public Map<String, Object> recordPlatformOrderRefund"));
+        assertTrue(serviceSource.contains("public Map<String, Object> reviewPlatformRefund"));
+        assertTrue(consoleSource.contains("platformRefundOperationService().recordPlatformOrderRefund(actorUserId, orderNo, body)"));
+        assertTrue(consoleSource.contains("platformRefundOperationService().reviewPlatformRefund(actorUserId, refundId, body)"));
+        assertFalse(consoleSource.contains("private Map<String, Object> refundRecordRow"));
+        assertFalse(consoleSource.contains("private String refundReviewReason"));
+        assertFalse(consoleSource.contains("private String normalizeRefundStatus"));
+        assertFalse(consoleSource.contains("private String normalizeRefundReviewStatus"));
+    }
+
+    /**
      * 验证套餐列表在 Mapper 可用时优先读取 billing_plan 表，避免继续依赖硬编码演示数据。
      */
     @Test
