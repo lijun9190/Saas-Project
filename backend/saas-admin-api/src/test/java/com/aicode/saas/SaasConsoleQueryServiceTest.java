@@ -69,6 +69,8 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -96,6 +98,28 @@ import static org.mockito.Mockito.when;
  * 控制台查询服务测试，验证后台页面数据优先来自真实持久化查询。
  */
 class SaasConsoleQueryServiceTest {
+
+    /**
+     * 验证平台登录日志查询和导出已从巨型控制台服务拆到独立服务，后续拆分可沿用该模式渐进推进。
+     */
+    @Test
+    void shouldDelegatePlatformLoginLogQueriesToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformLoginLogQueryService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("class PlatformLoginLogQueryService"));
+        assertTrue(serviceSource.contains("public List<Map<String, Object>> loginLogs"));
+        assertTrue(serviceSource.contains("public Map<String, Object> exportPlatformLoginLogs"));
+        assertTrue(consoleSource.contains("platformLoginLogQueryService().loginLogs"));
+        assertTrue(consoleSource.contains("platformLoginLogQueryService().exportPlatformLoginLogs"));
+        assertFalse(consoleSource.contains("private String loginLogExportCsv"));
+        assertFalse(consoleSource.contains("private String loginRiskLevel"));
+        assertFalse(consoleSource.contains("private static class LoginFailureFrequency"));
+    }
 
     /**
      * 验证套餐列表在 Mapper 可用时优先读取 billing_plan 表，避免继续依赖硬编码演示数据。
