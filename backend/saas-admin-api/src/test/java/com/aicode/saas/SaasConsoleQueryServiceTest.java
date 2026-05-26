@@ -423,6 +423,26 @@ class SaasConsoleQueryServiceTest {
     }
 
     /**
+     * 验证平台订单列表已拆到独立服务，避免订单运营列表筛选和演示兜底继续堆在巨型控制台服务。
+     */
+    @Test
+    void shouldDelegatePlatformOrderListToDedicatedService() throws Exception {
+        Path servicePath = Path.of("src/main/java/com/aicode/saas/service/PlatformOrderQueryService.java");
+        Path consoleServicePath = Path.of("src/main/java/com/aicode/saas/service/SaasConsoleQueryService.java");
+
+        assertTrue(Files.exists(servicePath));
+        String serviceSource = Files.readString(servicePath);
+        String consoleSource = Files.readString(consoleServicePath);
+
+        assertTrue(serviceSource.contains("public List<Map<String, Object>> platformOrders()"));
+        assertTrue(serviceSource.contains("public List<Map<String, Object>> platformOrders(String status, String handlingStatus)"));
+        assertTrue(consoleSource.contains("platformOrderQueryService().platformOrders()"));
+        assertTrue(consoleSource.contains("platformOrderQueryService().platformOrders(status, handlingStatus)"));
+        assertFalse(consoleSource.contains("private List<Map<String, Object>> demoPlatformOrders"));
+        assertFalse(consoleSource.contains("private List<Map<String, Object>> filterPlatformOrders"));
+    }
+
+    /**
      * 验证套餐列表在 Mapper 可用时优先读取 billing_plan 表，避免继续依赖硬编码演示数据。
      */
     @Test

@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * 平台订单查询服务，负责订单详情、支付回调轨迹、处理时间线和退款轨迹读取。
@@ -60,6 +61,78 @@ public class PlatformOrderQueryService {
         this.paymentCallbackRecordMapper = paymentCallbackRecordMapper;
         this.refundRecordMapper = refundRecordMapper;
         this.orderHandlingRecordMapper = orderHandlingRecordMapper;
+    }
+
+    /**
+     * 查询平台订单列表，展示支付和订阅运营状态。
+     */
+    public List<Map<String, Object>> platformOrders() {
+        return platformOrders(null, null);
+    }
+
+    /**
+     * 查询平台订单列表，支持按交易状态和处理状态筛选，便于运营聚焦异常订单。
+     */
+    public List<Map<String, Object>> platformOrders(String status, String handlingStatus) {
+        String normalizedStatus = optionalString(status);
+        String normalizedHandlingStatus = optionalString(handlingStatus);
+        OrderMapper orderMapper = orderMapperProvider.getIfAvailable();
+        if (orderMapper != null) {
+            QueryWrapper<Order> query = new QueryWrapper<Order>().orderByDesc("created_at");
+            if (normalizedStatus != null) {
+                query.eq("status", normalizedStatus);
+            }
+            if (normalizedHandlingStatus != null) {
+                query.eq("handling_status", normalizedHandlingStatus);
+            }
+            List<Order> persistedOrders = orderMapper.selectList(query);
+            if (persistedOrders != null && !persistedOrders.isEmpty()) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                for (Order order : persistedOrders) {
+                    rows.add(orderRow(order));
+                }
+                return filterPlatformOrders(rows, normalizedStatus, normalizedHandlingStatus);
+            }
+        }
+        return demoPlatformOrders(normalizedStatus, normalizedHandlingStatus);
+    }
+
+    /**
+     * 返回平台订单演示兜底数据，供概览、健康度和趋势统计在无真实订单表时保持一致口径。
+     */
+    public List<Map<String, Object>> platformOrderFallbackRows() {
+        return demoPlatformOrders(null, null);
+    }
+
+    /**
+     * 返回平台订单演示兜底数据，供订单列表和概览统计在无真实订单表时保持一致口径。
+     */
+    private List<Map<String, Object>> demoPlatformOrders(String status, String handlingStatus) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        rows.add(row("orderNo", "SO-DEMO-001", "tenantName", "星河科技", "planName", "基础版",
+                "status", "pending", "handlingStatus", "pending", "handlingNote", null));
+        rows.add(row("orderNo", "SO-DEMO-002", "tenantName", "北辰咨询", "planName", "专业版",
+                "status", "paid", "handlingStatus", "pending", "handlingNote", null));
+        return filterPlatformOrders(rows, status, handlingStatus);
+    }
+
+    /**
+     * 统一过滤平台订单列表，保证真实查询和演示兜底路径拥有一致的筛选语义。
+     */
+    private List<Map<String, Object>> filterPlatformOrders(List<Map<String, Object>> rows,
+                                                           String normalizedStatus,
+                                                           String normalizedHandlingStatus) {
+        if (normalizedStatus != null) {
+            rows = rows.stream()
+                    .filter(item -> normalizedStatus.equals(item.get("status")))
+                    .collect(Collectors.toList());
+        }
+        if (normalizedHandlingStatus != null) {
+            rows = rows.stream()
+                    .filter(item -> normalizedHandlingStatus.equals(item.get("handlingStatus")))
+                    .collect(Collectors.toList());
+        }
+        return rows;
     }
 
     /**
@@ -327,6 +400,16 @@ public class PlatformOrderQueryService {
     private String stringValue(Object value, String message) {
         if (value == null || String.valueOf(value).trim().isEmpty()) {
             throw new IllegalArgumentException(message);
+        }
+        return String.valueOf(value).trim();
+    }
+
+    /**
+     * 读取可选文本参数并做基础清洗，空字符串按未筛选处理。
+     */
+    private String optionalString(Object value) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return null;
         }
         return String.valueOf(value).trim();
     }

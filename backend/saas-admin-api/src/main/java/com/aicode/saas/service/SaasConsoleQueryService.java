@@ -6646,7 +6646,7 @@ public class SaasConsoleQueryService {
         }
         // 统计服务负责真实 Mapper 单次查询；这里仅提供演示兜底，避免重复查询消耗测试桩或放大数据库开销。
         List<Map<String, Object>> fallbackTenants = new ArrayList<>(demoTenants);
-        List<Map<String, Object>> fallbackOrders = demoPlatformOrders(null, null);
+        List<Map<String, Object>> fallbackOrders = platformOrderQueryService().platformOrderFallbackRows();
         long fallbackLeadCount = 0L;
         return metricsQueryService.platformOverview(fallbackTenants, fallbackOrders, fallbackLeadCount);
     }
@@ -6682,7 +6682,7 @@ public class SaasConsoleQueryService {
         return new PlatformTenantHealthQueryService(tenantMapperProvider, customerMapperProvider, leadMapperProvider,
                 orderMapperProvider, auditLogMapperProvider, platformMetricsQueryService,
                 () -> new ArrayList<>(demoTenants),
-                () -> demoPlatformOrders(null, null));
+                () -> platformOrderQueryService().platformOrderFallbackRows());
     }
 
     /**
@@ -7288,65 +7288,14 @@ public class SaasConsoleQueryService {
      * 查询平台订单列表，展示支付和订阅运营状态。
      */
     public List<Map<String, Object>> platformOrders() {
-        return platformOrders(null, null);
+        return platformOrderQueryService().platformOrders();
     }
 
     /**
      * 查询平台订单列表，支持按交易状态和处理状态筛选，便于运营聚焦异常订单。
      */
     public List<Map<String, Object>> platformOrders(String status, String handlingStatus) {
-        String normalizedStatus = optionalString(status);
-        String normalizedHandlingStatus = optionalString(handlingStatus);
-        OrderMapper orderMapper = orderMapperProvider.getIfAvailable();
-        if (orderMapper != null) {
-            QueryWrapper<Order> query = new QueryWrapper<Order>().orderByDesc("created_at");
-            if (normalizedStatus != null) {
-                query.eq("status", normalizedStatus);
-            }
-            if (normalizedHandlingStatus != null) {
-                query.eq("handling_status", normalizedHandlingStatus);
-            }
-            List<Order> persistedOrders = orderMapper.selectList(query);
-            if (persistedOrders != null && !persistedOrders.isEmpty()) {
-                List<Map<String, Object>> rows = new ArrayList<>();
-                for (Order order : persistedOrders) {
-                    rows.add(orderRow(order));
-                }
-                return filterPlatformOrders(rows, normalizedStatus, normalizedHandlingStatus);
-            }
-        }
-        return demoPlatformOrders(normalizedStatus, normalizedHandlingStatus);
-    }
-
-    /**
-     * 返回平台订单演示兜底数据，供订单列表和概览统计在无真实订单表时保持一致口径。
-     */
-    private List<Map<String, Object>> demoPlatformOrders(String status, String handlingStatus) {
-        List<Map<String, Object>> rows = new ArrayList<>();
-        rows.add(row("orderNo", "SO-DEMO-001", "tenantName", "星河科技", "planName", "基础版",
-                "status", "pending", "handlingStatus", "pending", "handlingNote", null));
-        rows.add(row("orderNo", "SO-DEMO-002", "tenantName", "北辰咨询", "planName", "专业版",
-                "status", "paid", "handlingStatus", "pending", "handlingNote", null));
-        return filterPlatformOrders(rows, status, handlingStatus);
-    }
-
-    /**
-     * 统一过滤平台订单列表，保证真实查询和演示兜底路径拥有一致的筛选语义。
-     */
-    private List<Map<String, Object>> filterPlatformOrders(List<Map<String, Object>> rows,
-                                                           String normalizedStatus,
-                                                           String normalizedHandlingStatus) {
-        if (normalizedStatus != null) {
-            rows = rows.stream()
-                    .filter(item -> normalizedStatus.equals(item.get("status")))
-                    .collect(Collectors.toList());
-        }
-        if (normalizedHandlingStatus != null) {
-            rows = rows.stream()
-                    .filter(item -> normalizedHandlingStatus.equals(item.get("handlingStatus")))
-                    .collect(Collectors.toList());
-        }
-        return rows;
+        return platformOrderQueryService().platformOrders(status, handlingStatus);
     }
 
     /**
