@@ -1,0 +1,148 @@
+package com.aicode.saas;
+
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.system.mapper.UserAccountMapper;
+import com.aicode.saas.module.system.model.UserAccount;
+import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
+import com.aicode.saas.module.tenant.model.TenantMember;
+import com.aicode.saas.service.PlanEntitlementService;
+import com.aicode.saas.service.TenantMemberService;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.ObjectProvider;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * 租户成员服务测试，验证成员管理业务从旧控制台门面迁入独立领域服务。
+ */
+class TenantMemberServiceTest {
+
+    /**
+     * 验证成员列表按当前租户读取真实成员关系，并补齐用户基础信息。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldLoadTenantMembersFromMappersWhenAvailable() {
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        when(tenantMemberMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new TenantMember(701L, 88L, 10L, "owner"),
+                new TenantMember(702L, 88L, 11L, "member")
+        ));
+        when(userAccountMapper.selectById(10L)).thenReturn(new UserAccount(10L, "企业负责人",
+                "owner@example.com", "[REDACTED]"));
+        when(userAccountMapper.selectById(11L)).thenReturn(new UserAccount(11L, "销售成员",
+                "sales@example.com", "[REDACTED]"));
+        TenantMemberService service = new TenantMemberService(provider(tenantMemberMapper),
+                provider(userAccountMapper), missingProvider(), missingProvider());
+
+        List<Map<String, Object>> members = service.tenantMembers(88L);
+
+        assertEquals(2, members.size());
+        assertEquals(701L, members.get(0).get("memberId"));
+        assertEquals(88L, members.get(0).get("tenantId"));
+        assertEquals(10L, members.get(0).get("userId"));
+        assertEquals("企业负责人", members.get(0).get("name"));
+        assertEquals("owner@example.com", members.get(0).get("email"));
+        assertEquals("owner", members.get(0).get("roleCode"));
+        assertEquals("active", members.get(0).get("status"));
+        assertFalse(members.get(0).containsKey("passwordHash"));
+        assertEquals("销售成员", members.get(1).get("name"));
+    }
+
+    /**
+     * 验证邀请成员会先校验套餐成员容量，再写入成员关系和租户审计。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldInviteTenantMemberAndWriteAuditLog() {
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        PlanEntitlementService entitlementService = mock(PlanEntitlementService.class);
+        UserAccount account = new UserAccount(11L, "销售成员", "sales@example.com", "[REDACTED]");
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        TenantMemberService service = new TenantMemberService(provider(tenantMemberMapper),
+                provider(userAccountMapper), provider(auditLogMapper), provider(entitlementService));
+
+        Map<String, Object> result = service.inviteTenantMember(88L, 10L, map(
+                "email", "sales@example.com",
+                "roleCode", "member"
+        ));
+
+        assertEquals(88L, result.get("tenantId"));
+        assertEquals(11L, result.get("userId"));
+        assertEquals("销售成员", result.get("name"));
+        assertEquals("member", result.get("roleCode"));
+        verify(entitlementService).ensureMemberCapacity(88L);
+        ArgumentCaptor<TenantMember> memberCaptor = ArgumentCaptor.forClass(TenantMember.class);
+        verify(tenantMemberMapper).insert(memberCaptor.capture());
+        assertEquals(88L, memberCaptor.getValue().getTenantId());
+        assertEquals(11L, memberCaptor.getValue().getUserId());
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        assertEquals("member.invited", auditLogCaptor.getValue().getAction());
+    }
+
+    /**
+     * 验证更新成员状态时租户和成员编号共同限定，避免跨租户修改成员。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUpdateTenantMemberStatusWithinTenant() {
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantMember member = new TenantMember(701L, 88L, 11L, "member");
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(member);
+        when(userAccountMapper.selectById(11L)).thenReturn(new UserAccount(11L, "销售成员",
+                "sales@example.com", "[REDACTED]"));
+        TenantMemberService service = new TenantMemberService(provider(tenantMemberMapper),
+                provider(userAccountMapper), provider(auditLogMapper), missingProvider());
+
+        Map<String, Object> result = service.updateTenantMemberStatus(88L, 10L, 701L, map("status", "inactive"));
+
+        assertEquals("inactive", result.get("status"));
+        verify(tenantMemberMapper).updateById(member);
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        assertEquals(88L, auditLogCaptor.getValue().getTenantId());
+        assertEquals(10L, auditLogCaptor.getValue().getActorUserId());
+        assertEquals("member.status_changed", auditLogCaptor.getValue().getAction());
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> ObjectProvider<T> provider(T value) {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(value);
+        return provider;
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> ObjectProvider<T> missingProvider() {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(null);
+        return provider;
+    }
+
+    private Map<String, Object> map(Object... values) {
+        java.util.Map<String, Object> data = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < values.length; i += 2) {
+            data.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return data;
+    }
+}

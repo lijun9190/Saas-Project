@@ -8,9 +8,12 @@ import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Lead;
+import com.aicode.saas.service.support.ConsoleCsvExporter;
+import com.aicode.saas.service.support.PlatformAuditWriter;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
 import com.aicode.saas.module.tenant.model.Tenant;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
@@ -33,6 +36,9 @@ public class PlatformMetricsQueryService {
     private final ObjectProvider<LeadMapper> leadMapperProvider;
     private final ObjectProvider<OrderMapper> orderMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private final PlatformAuditWriter platformAuditWriter;
+    private final PlatformTenantDemoDataService demoDataService;
+    private final PlatformOrderQueryService platformOrderQueryService;
 
     /**
      * 注入平台统计所需 Mapper，Mapper 不可用时由调用方传入演示数据作为兜底。
@@ -42,11 +48,92 @@ public class PlatformMetricsQueryService {
                                        ObjectProvider<LeadMapper> leadMapperProvider,
                                        ObjectProvider<OrderMapper> orderMapperProvider,
                                        ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
+        this(tenantMapperProvider, customerMapperProvider, leadMapperProvider, orderMapperProvider,
+                auditLogMapperProvider, new PlatformTenantDemoDataService(), null);
+    }
+
+    /**
+     * 注入平台统计所需 Mapper 和共享演示数据，指标端点可直接复用服务内兜底状态。
+     */
+    @Autowired
+    public PlatformMetricsQueryService(ObjectProvider<TenantMapper> tenantMapperProvider,
+                                       ObjectProvider<CustomerMapper> customerMapperProvider,
+                                       ObjectProvider<LeadMapper> leadMapperProvider,
+                                       ObjectProvider<OrderMapper> orderMapperProvider,
+                                       ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                       PlatformTenantDemoDataService demoDataService,
+                                       PlatformOrderQueryService platformOrderQueryService) {
         this.tenantMapperProvider = tenantMapperProvider;
         this.customerMapperProvider = customerMapperProvider;
         this.leadMapperProvider = leadMapperProvider;
         this.orderMapperProvider = orderMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
+        this.platformAuditWriter = new PlatformAuditWriter(auditLogMapperProvider);
+        this.demoDataService = demoDataService == null ? new PlatformTenantDemoDataService() : demoDataService;
+        this.platformOrderQueryService = platformOrderQueryService;
+    }
+
+    /**
+     * 查询平台运营概览并使用共享演示数据兜底，供控制器直接调用指标领域服务。
+     */
+    public Map<String, Object> platformOverview(Long actorUserId) {
+        return platformOverview(actorUserId, fallbackTenants(), fallbackOrders(), 0L);
+    }
+
+    /**
+     * 导出平台运营概览并使用共享演示数据兜底，避免控制器感知演示状态来源。
+     */
+    public Map<String, Object> exportPlatformOverview(Long actorUserId) {
+        return exportPlatformOverview(actorUserId, fallbackTenants(), fallbackOrders(), 0L);
+    }
+
+    /**
+     * 查询平台租户健康摘要并使用共享演示数据兜底。
+     */
+    public Map<String, Object> platformTenantHealthSummary(Long actorUserId) {
+        return platformTenantHealthSummary(actorUserId, fallbackTenants(), fallbackOrders());
+    }
+
+    /**
+     * 导出平台租户健康摘要并使用共享演示数据兜底。
+     */
+    public Map<String, Object> exportPlatformTenantHealthSummary(Long actorUserId) {
+        return exportPlatformTenantHealthSummary(actorUserId, fallbackTenants(), fallbackOrders());
+    }
+
+    /**
+     * 查询平台 CRM 使用趋势摘要并使用共享演示租户兜底。
+     */
+    public Map<String, Object> platformUsageTrendSummary(Long actorUserId) {
+        return platformUsageTrendSummary(actorUserId, fallbackTenants());
+    }
+
+    /**
+     * 导出平台 CRM 使用趋势摘要并使用共享演示租户兜底。
+     */
+    public Map<String, Object> exportPlatformUsageTrendSummary(Long actorUserId) {
+        return exportPlatformUsageTrendSummary(actorUserId, fallbackTenants());
+    }
+
+    /**
+     * 查询平台留存摘要并使用共享演示租户兜底。
+     */
+    public Map<String, Object> platformRetentionSummary(Long actorUserId) {
+        return platformRetentionSummary(actorUserId, fallbackTenants());
+    }
+
+    /**
+     * 导出平台留存摘要并使用共享演示租户兜底。
+     */
+    public Map<String, Object> exportPlatformRetentionSummary(Long actorUserId) {
+        return exportPlatformRetentionSummary(actorUserId, fallbackTenants());
+    }
+
+    /**
+     * 查询单租户留存钻取，服务层负责加载租户状态并只将状态参与指标计算。
+     */
+    public Map<String, Object> platformTenantRetentionDetail(Long actorUserId, Long tenantId) {
+        return platformTenantRetentionDetail(actorUserId, tenantId, tenantStatusForRetention(tenantId), null, null);
     }
 
     /**
@@ -99,6 +186,51 @@ public class PlatformMetricsQueryService {
     }
 
     /**
+     * 查询平台运营概览并记录查看审计，审计只保存聚合数量摘要，避免将租户、订单或客户明细二次写入日志。
+     */
+    public Map<String, Object> platformOverview(Long actorUserId,
+                                                List<Map<String, Object>> fallbackTenants,
+                                                List<Map<String, Object>> fallbackOrders,
+                                                long fallbackLeadCount) {
+        Map<String, Object> overview = platformOverview(fallbackTenants, fallbackOrders, fallbackLeadCount);
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.overview_viewed",
+                    "平台查看概览统计，" + platformOverviewAuditSummary(overview));
+        }
+        return overview;
+    }
+
+    /**
+     * 导出平台概览统计，复用服务端聚合结果生成脱敏 CSV，并记录平台导出审计。
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> exportPlatformOverview(Long actorUserId,
+                                                      List<Map<String, Object>> fallbackTenants,
+                                                      List<Map<String, Object>> fallbackOrders,
+                                                      long fallbackLeadCount) {
+        Map<String, Object> overview = platformOverview(fallbackTenants, fallbackOrders, fallbackLeadCount);
+        Object channelValue = overview.get("revenueByChannel");
+        Object planValue = overview.get("revenueByPlan");
+        Object trendValue = overview.get("revenueTrend");
+        List<Map<String, Object>> revenueByChannel = channelValue instanceof List
+                ? (List<Map<String, Object>>) channelValue : java.util.Collections.emptyList();
+        List<Map<String, Object>> revenueByPlan = planValue instanceof List
+                ? (List<Map<String, Object>>) planValue : java.util.Collections.emptyList();
+        List<Map<String, Object>> revenueTrend = trendValue instanceof List
+                ? (List<Map<String, Object>>) trendValue : java.util.Collections.emptyList();
+        Map<String, Object> result = row(
+                "filename", "platform-overview.csv",
+                "content", platformOverviewExportCsv(overview, revenueByChannel, revenueByPlan, revenueTrend),
+                "count", revenueTrend.size()
+        );
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.overview_exported",
+                    "平台导出概览统计，" + platformOverviewAuditSummary(overview));
+        }
+        return result;
+    }
+
+    /**
      * 查询平台租户健康度摘要，按租户状态和最近 7 天订单信号聚合，不返回企业名称、联系人或订单明细。
      */
     public Map<String, Object> platformTenantHealthSummary(List<Map<String, Object>> fallbackTenants,
@@ -124,6 +256,43 @@ public class PlatformMetricsQueryService {
     }
 
     /**
+     * 查询平台租户健康度摘要并记录查看审计，审计只保存聚合数量，不记录企业名称或订单明细。
+     */
+    public Map<String, Object> platformTenantHealthSummary(Long actorUserId,
+                                                           List<Map<String, Object>> fallbackTenants,
+                                                           List<Map<String, Object>> fallbackOrders) {
+        Map<String, Object> summary = platformTenantHealthSummary(fallbackTenants, fallbackOrders);
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.tenant_health_summary_viewed",
+                    "平台查看租户健康度摘要，" + platformTenantHealthSummaryAuditDetail(summary));
+        }
+        return summary;
+    }
+
+    /**
+     * 导出平台租户健康度摘要，复用服务端聚合结果生成脱敏 CSV，并记录平台导出审计。
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> exportPlatformTenantHealthSummary(Long actorUserId,
+                                                                 List<Map<String, Object>> fallbackTenants,
+                                                                 List<Map<String, Object>> fallbackOrders) {
+        Map<String, Object> summary = platformTenantHealthSummary(fallbackTenants, fallbackOrders);
+        Object bucketsValue = summary.get("tenantHealthBuckets");
+        List<Map<String, Object>> buckets = bucketsValue instanceof List
+                ? (List<Map<String, Object>>) bucketsValue : java.util.Collections.emptyList();
+        Map<String, Object> result = row(
+                "filename", "platform-tenant-health-summary.csv",
+                "content", platformTenantHealthSummaryExportCsv(buckets),
+                "count", buckets.size()
+        );
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.tenant_health_summary_exported",
+                    "平台导出租户健康度摘要，" + platformTenantHealthSummaryAuditDetail(summary));
+        }
+        return result;
+    }
+
+    /**
      * 查询平台 CRM 使用趋势摘要，按最近 7 天线索和客户创建量聚合，只返回运营统计字段。
      */
     public Map<String, Object> platformUsageTrendSummary(List<Map<String, Object>> fallbackTenants) {
@@ -143,6 +312,44 @@ public class PlatformMetricsQueryService {
                 "usageTrend", usageTrend,
                 "tenantUsageBuckets", usageBuckets
         );
+    }
+
+    /**
+     * 查询平台使用趋势摘要并记录查看审计，审计只保存聚合数量和列表长度，不记录线索、客户或联系人明细。
+     */
+    public Map<String, Object> platformUsageTrendSummary(Long actorUserId,
+                                                         List<Map<String, Object>> fallbackTenants) {
+        Map<String, Object> summary = platformUsageTrendSummary(fallbackTenants);
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.usage_trend_summary_viewed",
+                    "平台查看使用趋势摘要，" + platformUsageTrendSummaryAuditDetail(summary));
+        }
+        return summary;
+    }
+
+    /**
+     * 导出平台使用趋势摘要，复用服务端聚合结果生成脱敏 CSV，并记录平台导出审计。
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> exportPlatformUsageTrendSummary(Long actorUserId,
+                                                               List<Map<String, Object>> fallbackTenants) {
+        Map<String, Object> summary = platformUsageTrendSummary(fallbackTenants);
+        Object trendValue = summary.get("usageTrend");
+        Object bucketsValue = summary.get("tenantUsageBuckets");
+        List<Map<String, Object>> trend = trendValue instanceof List
+                ? (List<Map<String, Object>>) trendValue : java.util.Collections.emptyList();
+        List<Map<String, Object>> buckets = bucketsValue instanceof List
+                ? (List<Map<String, Object>>) bucketsValue : java.util.Collections.emptyList();
+        Map<String, Object> result = row(
+                "filename", "platform-usage-trend-summary.csv",
+                "content", platformUsageTrendSummaryExportCsv(trend, buckets),
+                "count", buckets.size()
+        );
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.usage_trend_summary_exported",
+                    "平台导出使用趋势摘要，" + platformUsageTrendSummaryAuditDetail(summary));
+        }
+        return result;
     }
 
     /**
@@ -167,6 +374,41 @@ public class PlatformMetricsQueryService {
                 "reactivationRiskTenantCount", countRetentionStatus(retentionBuckets, "reactivation_risk"),
                 "tenantRetentionBuckets", retentionBuckets
         );
+    }
+
+    /**
+     * 查询平台留存摘要并记录查看审计，审计只保存区间、聚合数量和分桶数量。
+     */
+    public Map<String, Object> platformRetentionSummary(Long actorUserId,
+                                                        List<Map<String, Object>> fallbackTenants) {
+        Map<String, Object> summary = platformRetentionSummary(fallbackTenants);
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.retention_summary_viewed",
+                    "平台查看留存摘要，" + platformRetentionSummaryAuditDetail(summary));
+        }
+        return summary;
+    }
+
+    /**
+     * 导出平台留存摘要，复用服务端聚合结果生成脱敏 CSV，并记录平台导出审计。
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> exportPlatformRetentionSummary(Long actorUserId,
+                                                              List<Map<String, Object>> fallbackTenants) {
+        Map<String, Object> summary = platformRetentionSummary(fallbackTenants);
+        Object bucketsValue = summary.get("tenantRetentionBuckets");
+        List<Map<String, Object>> buckets = bucketsValue instanceof List
+                ? (List<Map<String, Object>>) bucketsValue : java.util.Collections.emptyList();
+        Map<String, Object> result = row(
+                "filename", "platform-retention-summary.csv",
+                "content", platformRetentionSummaryExportCsv(summary, buckets),
+                "count", buckets.size()
+        );
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.retention_summary_exported",
+                    "平台导出留存摘要，" + platformRetentionSummaryExportAuditDetail(summary, buckets.size()));
+        }
+        return result;
     }
 
     /**
@@ -220,10 +462,64 @@ public class PlatformMetricsQueryService {
     }
 
     /**
+     * 查询单租户留存钻取并记录查看审计，审计只保存目标租户编号、留存状态和聚合数量。
+     */
+    public Map<String, Object> platformTenantRetentionDetail(Long actorUserId,
+                                                             Long tenantId,
+                                                             String tenantStatus,
+                                                             List<Lead> fallbackLeads,
+                                                             List<Customer> fallbackCustomers) {
+        Map<String, Object> detail = platformTenantRetentionDetail(
+                tenantId, tenantStatus, fallbackLeads, fallbackCustomers);
+        if (actorUserId != null) {
+            writePlatformAuditLog(actorUserId, "platform.tenant_retention_detail_viewed",
+                    "平台查看租户留存钻取，" + platformTenantRetentionDetailAuditDetail(detail));
+        }
+        return detail;
+    }
+
+    /**
      * Mapper 在测试或演示模式下可能返回空集合；若调用方提供了兜底数据，则沿用原平台概览演示语义。
      */
     private boolean useFallbackRows(List<?> persistedRows, List<Map<String, Object>> fallbackRows) {
         return (persistedRows == null || persistedRows.isEmpty()) && fallbackRows != null && !fallbackRows.isEmpty();
+    }
+
+    /**
+     * 复制共享演示租户列表作为统计兜底输入，避免指标计算过程修改共享状态。
+     */
+    private List<Map<String, Object>> fallbackTenants() {
+        return new ArrayList<>(demoDataService.demoTenants());
+    }
+
+    /**
+     * 读取平台订单演示兜底数据，订单服务缺失时返回空列表保持指标计算可降级。
+     */
+    private List<Map<String, Object>> fallbackOrders() {
+        if (platformOrderQueryService == null) {
+            return java.util.Collections.emptyList();
+        }
+        return platformOrderQueryService.fallbackPlatformOrders();
+    }
+
+    /**
+     * 加载留存钻取目标租户状态；真实租户存在时以数据库为准，无数据库场景回退共享演示租户状态。
+     */
+    private String tenantStatusForRetention(Long tenantId) {
+        TenantMapper tenantMapper = tenantMapperProvider.getIfAvailable();
+        if (tenantMapper != null) {
+            Tenant tenant = tenantMapper.selectById(tenantId);
+            if (tenant == null) {
+                throw new IllegalArgumentException("企业不存在");
+            }
+            return tenant.getStatus();
+        }
+        for (Map<String, Object> tenant : demoDataService.demoTenants()) {
+            if (tenantId != null && tenantId.equals(safeNullableLong(tenant.get("tenantId")))) {
+                return safeText(tenant.get("status"), "unknown");
+            }
+        }
+        throw new IllegalArgumentException("企业不存在");
     }
 
     /**
@@ -1040,6 +1336,195 @@ public class PlatformMetricsQueryService {
         }
         String text = String.valueOf(value).trim();
         return text.isEmpty() ? fallback : text;
+    }
+
+    /**
+     * 生成平台概览查看审计摘要，仅记录数量和列表长度，不记录租户名称、订单号、客户资料或支付流水。
+     */
+    private String platformOverviewAuditSummary(Map<String, Object> overview) {
+        return "tenantCount=" + overview.get("tenantCount")
+                + "，paidOrderCount=" + overview.get("paidOrderCount")
+                + "，pendingOrderCount=" + overview.get("pendingOrderCount")
+                + "，failedOrderCount=" + overview.get("failedOrderCount")
+                + "，leadCount=" + overview.get("leadCount")
+                + "，revenueByChannelCount=" + listSize(overview.get("revenueByChannel"))
+                + "，revenueByPlanCount=" + listSize(overview.get("revenueByPlan"))
+                + "，revenueTrendDays=" + listSize(overview.get("revenueTrend"));
+    }
+
+    /**
+     * 生成平台概览 CSV，只输出聚合指标、收入维度和趋势分桶，避免导出租户名称或订单明细。
+     */
+    private String platformOverviewExportCsv(Map<String, Object> overview,
+                                             List<Map<String, Object>> revenueByChannel,
+                                             List<Map<String, Object>> revenueByPlan,
+                                             List<Map<String, Object>> revenueTrend) {
+        StringBuilder content = new StringBuilder("指标,数值\n");
+        content.append("租户数,").append(csvValue(overview.get("tenantCount"))).append('\n')
+                .append("活跃租户数,").append(csvValue(overview.get("activeTenantCount"))).append('\n')
+                .append("已支付订单数,").append(csvValue(overview.get("paidOrderCount"))).append('\n')
+                .append("待支付订单数,").append(csvValue(overview.get("pendingOrderCount"))).append('\n')
+                .append("失败订单数,").append(csvValue(overview.get("failedOrderCount"))).append('\n')
+                .append("收入金额分,").append(csvValue(overview.get("paidAmountCent"))).append('\n')
+                .append("线索数,").append(csvValue(overview.get("leadCount"))).append('\n');
+        content.append("收入渠道,金额分,已支付订单数\n");
+        for (Map<String, Object> row : revenueByChannel) {
+            content.append(csvValue(row.get("channel"))).append(',')
+                    .append(csvValue(row.get("amountCent"))).append(',')
+                    .append(csvValue(row.get("paidOrderCount"))).append('\n');
+        }
+        content.append("收入套餐,金额分,已支付订单数\n");
+        for (Map<String, Object> row : revenueByPlan) {
+            content.append(csvValue(row.get("planCode"))).append(',')
+                    .append(csvValue(row.get("amountCent"))).append(',')
+                    .append(csvValue(row.get("paidOrderCount"))).append('\n');
+        }
+        content.append("收入趋势日期,金额分,已支付订单数\n");
+        for (Map<String, Object> row : revenueTrend) {
+            content.append(csvValue(row.get("date"))).append(',')
+                    .append(csvValue(row.get("amountCent"))).append(',')
+                    .append(csvValue(row.get("paidOrderCount"))).append('\n');
+        }
+        return content.toString();
+    }
+
+    /**
+     * 生成租户健康度摘要审计详情，仅记录聚合数量和分桶数量，不记录租户名称、订单号或客户资料。
+     */
+    private String platformTenantHealthSummaryAuditDetail(Map<String, Object> summary) {
+        return "tenantCount=" + summary.get("tenantCount")
+                + "，recent7ActiveTenantCount=" + summary.get("recent7ActiveTenantCount")
+                + "，riskTenantCount=" + summary.get("riskTenantCount")
+                + "，followUpTenantCount=" + summary.get("followUpTenantCount")
+                + "，bucketCount=" + listSize(summary.get("tenantHealthBuckets"));
+    }
+
+    /**
+     * 生成平台租户健康度 CSV，只包含健康分桶枚举和聚合订单数量，不携带订单号或支付流水。
+     */
+    private String platformTenantHealthSummaryExportCsv(List<Map<String, Object>> buckets) {
+        StringBuilder content = new StringBuilder("租户编号,健康状态,原因,最近7天付费订单数,失败订单数\n");
+        for (Map<String, Object> bucket : buckets) {
+            content.append(csvValue(bucket.get("tenantId"))).append(',')
+                    .append(csvValue(bucket.get("healthStatus"))).append(',')
+                    .append(csvValue(bucket.get("reasonCode"))).append(',')
+                    .append(csvValue(bucket.get("recent7PaidOrderCount"))).append(',')
+                    .append(csvValue(bucket.get("failedOrderCount"))).append('\n');
+        }
+        return content.toString();
+    }
+
+    /**
+     * 生成使用趋势摘要审计详情，仅记录趋势天数、聚合数量和分桶数量，不记录客户资料或线索明细。
+     */
+    private String platformUsageTrendSummaryAuditDetail(Map<String, Object> summary) {
+        return "trendDays=" + summary.get("trendDays")
+                + "，recent7LeadCount=" + summary.get("recent7LeadCount")
+                + "，recent7CustomerCount=" + summary.get("recent7CustomerCount")
+                + "，growthTenantCount=" + summary.get("growthTenantCount")
+                + "，silentTenantCount=" + summary.get("silentTenantCount")
+                + "，trendBucketCount=" + listSize(summary.get("usageTrend"))
+                + "，tenantBucketCount=" + listSize(summary.get("tenantUsageBuckets"));
+    }
+
+    /**
+     * 生成平台使用趋势 CSV，只包含日期聚合和租户使用分桶，不携带客户、线索或联系人明细。
+     */
+    private String platformUsageTrendSummaryExportCsv(List<Map<String, Object>> trend,
+                                                      List<Map<String, Object>> buckets) {
+        StringBuilder content = new StringBuilder("日期,线索数,客户数\n");
+        for (Map<String, Object> day : trend) {
+            content.append(csvValue(day.get("date"))).append(',')
+                    .append(csvValue(day.get("leadCount"))).append(',')
+                    .append(csvValue(day.get("customerCount"))).append('\n');
+        }
+        content.append("租户编号,使用状态,原因,最近7天线索数,最近7天客户数\n");
+        for (Map<String, Object> bucket : buckets) {
+            content.append(csvValue(bucket.get("tenantId"))).append(',')
+                    .append(csvValue(bucket.get("usageStatus"))).append(',')
+                    .append(csvValue(bucket.get("reasonCode"))).append(',')
+                    .append(csvValue(bucket.get("recent7LeadCount"))).append(',')
+                    .append(csvValue(bucket.get("recent7CustomerCount"))).append('\n');
+        }
+        return content.toString();
+    }
+
+    /**
+     * 生成留存摘要审计详情，仅记录日期区间和聚合数量，不记录线索、客户或联系人明细。
+     */
+    private String platformRetentionSummaryAuditDetail(Map<String, Object> summary) {
+        return "recentWindow=" + summary.get("recentWindowStart") + "~" + summary.get("recentWindowEnd")
+                + "，previousWindow=" + summary.get("previousWindowStart") + "~" + summary.get("previousWindowEnd")
+                + "，recent7ActiveTenantCount=" + summary.get("recent7ActiveTenantCount")
+                + "，previous7ActiveTenantCount=" + summary.get("previous7ActiveTenantCount")
+                + "，retainedTenantCount=" + summary.get("retainedTenantCount")
+                + "，reactivationRiskTenantCount=" + summary.get("reactivationRiskTenantCount")
+                + "，bucketCount=" + listSize(summary.get("tenantRetentionBuckets"));
+    }
+
+    /**
+     * 生成平台留存摘要 CSV，只包含租户编号、枚举状态、原因和聚合数量，避免导出客户或联系人明细。
+     */
+    private String platformRetentionSummaryExportCsv(Map<String, Object> summary,
+                                                     List<Map<String, Object>> buckets) {
+        String recentWindow = summary.get("recentWindowStart") + "~" + summary.get("recentWindowEnd");
+        String previousWindow = summary.get("previousWindowStart") + "~" + summary.get("previousWindowEnd");
+        StringBuilder content = new StringBuilder("租户编号,留存状态,原因,最近7天活跃数,前7天活跃数,最近窗口,前期窗口\n");
+        for (Map<String, Object> bucket : buckets) {
+            content.append(csvValue(bucket.get("tenantId"))).append(',')
+                    .append(csvValue(bucket.get("retentionStatus"))).append(',')
+                    .append(csvValue(bucket.get("reasonCode"))).append(',')
+                    .append(csvValue(bucket.get("recent7ActivityCount"))).append(',')
+                    .append(csvValue(bucket.get("previous7ActivityCount"))).append(',')
+                    .append(csvValue(recentWindow)).append(',')
+                    .append(csvValue(previousWindow)).append('\n');
+        }
+        return content.toString();
+    }
+
+    /**
+     * 生成平台留存摘要导出审计详情，只记录区间和导出数量，不写租户名称、客户资料或底层查询信息。
+     */
+    private String platformRetentionSummaryExportAuditDetail(Map<String, Object> summary, int count) {
+        return "recentWindow=" + summary.get("recentWindowStart") + "~" + summary.get("recentWindowEnd")
+                + "，previousWindow=" + summary.get("previousWindowStart") + "~" + summary.get("previousWindowEnd")
+                + "，count=" + count
+                + "，retainedTenantCount=" + summary.get("retainedTenantCount")
+                + "，reactivationRiskTenantCount=" + summary.get("reactivationRiskTenantCount");
+    }
+
+    /**
+     * 生成单租户留存钻取审计详情，仅记录编号、区间、聚合数量和枚举状态。
+     */
+    private String platformTenantRetentionDetailAuditDetail(Map<String, Object> detail) {
+        return "tenantId=" + detail.get("tenantId")
+                + "，recentWindow=" + detail.get("recentWindowStart") + "~" + detail.get("recentWindowEnd")
+                + "，previousWindow=" + detail.get("previousWindowStart") + "~" + detail.get("previousWindowEnd")
+                + "，retentionStatus=" + detail.get("retentionStatus")
+                + "，reasonCode=" + detail.get("reasonCode")
+                + "，recent7ActivityCount=" + detail.get("recent7ActivityCount")
+                + "，previous7ActivityCount=" + detail.get("previous7ActivityCount");
+    }
+
+    /**
+     * 输出 CSV 单元格，统一处理逗号、换行和引号。
+     */
+    private String csvValue(Object value) {
+        return ConsoleCsvExporter.csvValue(value);
+    }
+
+    /**
+     * 统计列表字段数量，异常结构按 0 处理，避免审计拼接被脏数据阻断。
+     */
+    private int listSize(Object value) {
+        return value instanceof List ? ((List<?>) value).size() : 0;
+    }
+
+    /**
+     * 写入平台侧关键操作审计日志，平台操作不绑定单一租户但必须保留操作者。
+     */
+    private void writePlatformAuditLog(Long actorUserId, String action, String detail) {
+        platformAuditWriter.write(actorUserId, action, detail);
     }
 
     /**

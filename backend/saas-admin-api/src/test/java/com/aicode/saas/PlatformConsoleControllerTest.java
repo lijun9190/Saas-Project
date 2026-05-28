@@ -1,0 +1,876 @@
+package com.aicode.saas;
+
+import com.aicode.saas.api.PlatformConsoleController;
+import com.aicode.saas.common.ApiResponse;
+import com.aicode.saas.service.PlatformAuditLogQueryService;
+import com.aicode.saas.service.PlatformLoginLogQueryService;
+import com.aicode.saas.service.PlatformMetricsQueryService;
+import com.aicode.saas.service.PlatformOrderCommandService;
+import com.aicode.saas.service.PlatformOrderQueryService;
+import com.aicode.saas.service.PlatformPaymentOperationsQueryService;
+import com.aicode.saas.service.PlatformPlanCommandService;
+import com.aicode.saas.service.PlatformPlanQueryService;
+import com.aicode.saas.service.PlatformProductionHealthService;
+import com.aicode.saas.service.PlatformSubscriptionExpiryCommandService;
+import com.aicode.saas.service.PlatformSubscriptionExpiryQueryService;
+import com.aicode.saas.service.PlatformTenantCommandService;
+import com.aicode.saas.service.PlatformTenantQueryService;
+import com.aicode.saas.service.PlatformUserCommandService;
+import com.aicode.saas.service.PlatformUserQueryService;
+import com.aicode.saas.service.RbacPermissionService;
+import com.aicode.saas.service.TenantBillingService;
+import com.aicode.saas.security.LoginUser;
+import org.junit.jupiter.api.Test;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * 平台控制器测试，验证平台后台入口逐步改为直接依赖独立业务服务。
+ */
+class PlatformConsoleControllerTest {
+
+    /**
+     * 验证平台控制器公开构造器不再接收旧控制台巨型门面，避免平台后台继续形成隐性兼容依赖。
+     */
+    @Test
+    void shouldNotExposeLegacyFacadeConstructorInPlatformController() {
+        boolean hasLegacyFacadeConstructor = Arrays.stream(PlatformConsoleController.class.getConstructors())
+                .anyMatch(constructor -> Arrays.asList(constructor.getParameterTypes())
+                        .stream()
+                        .anyMatch(type -> "com.aicode.saas.service.SaasConsoleQueryService".equals(type.getName())));
+
+        assertEquals(false, hasLegacyFacadeConstructor);
+    }
+
+    /**
+     * 验证套餐列表接口直接调用平台套餐查询服务，不再经过旧控制台巨型门面转发。
+     */
+    @Test
+    void shouldLoadPlansFromDedicatedPlanQueryService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformPlanQueryService planQueryService = mock(PlatformPlanQueryService.class);
+        PlatformPlanCommandService planCommandService = mock(PlatformPlanCommandService.class);
+        List<Map<String, Object>> plans = Collections.singletonList(map("code", "basic", "name", "基础版"));
+        when(planQueryService.plans()).thenReturn(plans);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                planQueryService, planCommandService, mock(PlatformUserQueryService.class),
+                mock(PlatformUserCommandService.class), mock(PlatformOrderQueryService.class),
+                mock(PlatformOrderCommandService.class), mock(PlatformPaymentOperationsQueryService.class),
+                mock(PlatformProductionHealthService.class), mock(PlatformSubscriptionExpiryQueryService.class),
+                mock(PlatformSubscriptionExpiryCommandService.class), mock(TenantBillingService.class),
+                mock(PlatformAuditLogQueryService.class), mock(PlatformLoginLogQueryService.class));
+
+        ApiResponse<List<Map<String, Object>>> response = controller.plans();
+
+        assertEquals(plans, response.getData());
+        verify(planQueryService).plans();
+    }
+
+    /**
+     * 验证套餐更新接口直接调用平台套餐命令服务，操作者仍来自服务端认证上下文。
+     */
+    @Test
+    void shouldUpdatePlanFromDedicatedPlanCommandService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformPlanQueryService planQueryService = mock(PlatformPlanQueryService.class);
+        PlatformPlanCommandService planCommandService = mock(PlatformPlanCommandService.class);
+        Map<String, Object> body = map("name", "基础版 Plus");
+        Map<String, Object> updated = map("code", "basic", "name", "基础版 Plus");
+        when(planCommandService.updatePlatformPlan(2L, "basic", body)).thenReturn(updated);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                planQueryService, planCommandService, mock(PlatformUserQueryService.class),
+                mock(PlatformUserCommandService.class), mock(PlatformOrderQueryService.class),
+                mock(PlatformOrderCommandService.class), mock(PlatformPaymentOperationsQueryService.class),
+                mock(PlatformProductionHealthService.class), mock(PlatformSubscriptionExpiryQueryService.class),
+                mock(PlatformSubscriptionExpiryCommandService.class), mock(TenantBillingService.class),
+                mock(PlatformAuditLogQueryService.class), mock(PlatformLoginLogQueryService.class));
+        Authentication authentication = new UsernamePasswordAuthenticationToken(
+                new LoginUser(2L, null, "platform@example.com", "platform", "platform_admin"), "N/A");
+
+        ApiResponse<Map<String, Object>> response = controller.updatePlan(authentication, "basic", body);
+
+        assertEquals(updated, response.getData());
+        verify(planCommandService).updatePlatformPlan(2L, "basic", body);
+    }
+
+    /**
+     * 验证平台用户列表接口直接调用平台用户查询服务，不再经过旧控制台巨型门面转发。
+     */
+    @Test
+    void shouldLoadPlatformUsersFromDedicatedUserQueryService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformUserQueryService userQueryService = mock(PlatformUserQueryService.class);
+        PlatformUserCommandService userCommandService = mock(PlatformUserCommandService.class);
+        List<Map<String, Object>> users = Collections.singletonList(map("userId", 7L, "email", "ops@example.com"));
+        when(userQueryService.platformUsers("active", "ops")).thenReturn(users);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                userQueryService, userCommandService, mock(PlatformOrderQueryService.class),
+                mock(PlatformOrderCommandService.class), mock(PlatformPaymentOperationsQueryService.class),
+                mock(PlatformProductionHealthService.class), mock(PlatformSubscriptionExpiryQueryService.class),
+                mock(PlatformSubscriptionExpiryCommandService.class), mock(TenantBillingService.class),
+                mock(PlatformAuditLogQueryService.class), mock(PlatformLoginLogQueryService.class));
+
+        ApiResponse<List<Map<String, Object>>> response = controller.users("active", "ops");
+
+        assertEquals(users, response.getData());
+        verify(userQueryService).platformUsers("active", "ops");
+    }
+
+    /**
+     * 验证平台用户创建接口直接调用平台用户命令服务，操作者仍来自服务端认证上下文。
+     */
+    @Test
+    void shouldCreatePlatformUserFromDedicatedUserCommandService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformUserQueryService userQueryService = mock(PlatformUserQueryService.class);
+        PlatformUserCommandService userCommandService = mock(PlatformUserCommandService.class);
+        Map<String, Object> body = map("email", "ops@example.com", "name", "运营");
+        Map<String, Object> created = map("userId", 7L, "email", "ops@example.com");
+        when(userCommandService.createPlatformUser(2L, body)).thenReturn(created);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                userQueryService, userCommandService, mock(PlatformOrderQueryService.class),
+                mock(PlatformOrderCommandService.class), mock(PlatformPaymentOperationsQueryService.class),
+                mock(PlatformProductionHealthService.class), mock(PlatformSubscriptionExpiryQueryService.class),
+                mock(PlatformSubscriptionExpiryCommandService.class), mock(TenantBillingService.class),
+                mock(PlatformAuditLogQueryService.class), mock(PlatformLoginLogQueryService.class));
+        Authentication authentication = platformAuthentication();
+
+        ApiResponse<Map<String, Object>> response = controller.createUser(authentication, body);
+
+        assertEquals(created, response.getData());
+        verify(userCommandService).createPlatformUser(2L, body);
+    }
+
+    /**
+     * 验证平台订单列表接口直接调用平台订单查询服务，不再经过旧控制台巨型门面转发。
+     */
+    @Test
+    void shouldLoadPlatformOrdersFromDedicatedOrderQueryService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformOrderQueryService orderQueryService = mock(PlatformOrderQueryService.class);
+        PlatformOrderCommandService orderCommandService = mock(PlatformOrderCommandService.class);
+        List<Map<String, Object>> orders = Collections.singletonList(map("orderNo", "SO-1", "status", "failed"));
+        when(orderQueryService.platformOrders("failed", "pending")).thenReturn(orders);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                orderQueryService, orderCommandService, mock(PlatformPaymentOperationsQueryService.class),
+                mock(PlatformProductionHealthService.class), mock(PlatformSubscriptionExpiryQueryService.class),
+                mock(PlatformSubscriptionExpiryCommandService.class), mock(TenantBillingService.class),
+                mock(PlatformAuditLogQueryService.class), mock(PlatformLoginLogQueryService.class));
+
+        ApiResponse<List<Map<String, Object>>> response = controller.orders("failed", "pending");
+
+        assertEquals(orders, response.getData());
+        verify(orderQueryService).platformOrders("failed", "pending");
+    }
+
+    /**
+     * 验证异常订单处理接口直接调用平台订单命令服务，操作者仍来自服务端认证上下文。
+     */
+    @Test
+    void shouldUpdateOrderHandlingFromDedicatedOrderCommandService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformOrderQueryService orderQueryService = mock(PlatformOrderQueryService.class);
+        PlatformOrderCommandService orderCommandService = mock(PlatformOrderCommandService.class);
+        Map<String, Object> body = map("handlingStatus", "resolved", "handlingNote", "已补偿");
+        Map<String, Object> updated = map("orderNo", "SO-1", "handlingStatus", "resolved");
+        when(orderCommandService.updatePlatformOrderHandlingStatus(2L, "SO-1", body)).thenReturn(updated);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                orderQueryService, orderCommandService, mock(PlatformPaymentOperationsQueryService.class),
+                mock(PlatformProductionHealthService.class), mock(PlatformSubscriptionExpiryQueryService.class),
+                mock(PlatformSubscriptionExpiryCommandService.class), mock(TenantBillingService.class),
+                mock(PlatformAuditLogQueryService.class), mock(PlatformLoginLogQueryService.class));
+
+        ApiResponse<Map<String, Object>> response = controller.updateOrderHandling(platformAuthentication(),
+                "SO-1", body);
+
+        assertEquals(updated, response.getData());
+        verify(orderCommandService).updatePlatformOrderHandlingStatus(2L, "SO-1", body);
+    }
+
+    /**
+     * 验证支付对账汇总接口直接调用平台支付运营查询服务，避免继续扩大旧门面职责。
+     */
+    @Test
+    void shouldLoadPaymentReconciliationSummaryFromDedicatedPaymentOperationsQueryService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformPaymentOperationsQueryService paymentOperationsQueryService =
+                mock(PlatformPaymentOperationsQueryService.class);
+        Map<String, Object> summary = map("totalCallbackCount", 3, "issueCallbackCount", 1);
+        when(paymentOperationsQueryService.platformPaymentReconciliationSummary(2L)).thenReturn(summary);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                paymentOperationsQueryService, mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                mock(TenantBillingService.class), mock(PlatformAuditLogQueryService.class),
+                mock(PlatformLoginLogQueryService.class));
+
+        ApiResponse<Map<String, Object>> response = controller.paymentReconciliationSummary(platformAuthentication());
+
+        assertEquals(summary, response.getData());
+        verify(paymentOperationsQueryService).platformPaymentReconciliationSummary(2L);
+    }
+
+    /**
+     * 验证试用运营清单接口直接调用平台支付运营查询服务，保持运营检查能力独立分层。
+     */
+    @Test
+    void shouldLoadTrialOperationChecklistFromDedicatedPaymentOperationsQueryService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformPaymentOperationsQueryService paymentOperationsQueryService =
+                mock(PlatformPaymentOperationsQueryService.class);
+        Map<String, Object> checklist = map("failedPendingOrderCount", 1, "issueCallbackCount", 2);
+        when(paymentOperationsQueryService.platformTrialOperationChecklist()).thenReturn(checklist);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                paymentOperationsQueryService, mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                mock(TenantBillingService.class), mock(PlatformAuditLogQueryService.class),
+                mock(PlatformLoginLogQueryService.class));
+
+        ApiResponse<Map<String, Object>> response = controller.trialOperationChecklist();
+
+        assertEquals(checklist, response.getData());
+        verify(paymentOperationsQueryService).platformTrialOperationChecklist();
+    }
+
+    /**
+     * 验证生产健康快照接口直接调用平台生产健康服务，避免健康排障逻辑继续挂在旧门面上。
+     */
+    @Test
+    void shouldLoadProductionHealthFromDedicatedHealthService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformProductionHealthService healthService = mock(PlatformProductionHealthService.class);
+        Map<String, Object> health = map("status", "UP");
+        when(healthService.platformProductionHealth(2L)).thenReturn(health);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), healthService,
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                mock(TenantBillingService.class), mock(PlatformAuditLogQueryService.class),
+                mock(PlatformLoginLogQueryService.class));
+
+        ApiResponse<Map<String, Object>> response = controller.health(platformAuthentication());
+
+        assertEquals(health, response.getData());
+        verify(healthService).platformProductionHealth(2L);
+    }
+
+    /**
+     * 验证生产健康告警处理接口直接调用平台生产健康服务，操作者仍来自认证上下文。
+     */
+    @Test
+    void shouldHandleProductionHealthAlertFromDedicatedHealthService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformProductionHealthService healthService = mock(PlatformProductionHealthService.class);
+        Map<String, Object> body = map("operation", "close");
+        Map<String, Object> result = map("alertId", 9L, "operation", "close");
+        when(healthService.platformHandleProductionHealthAlert(9L, "close", 2L)).thenReturn(result);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), healthService,
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                mock(TenantBillingService.class), mock(PlatformAuditLogQueryService.class),
+                mock(PlatformLoginLogQueryService.class));
+
+        ApiResponse<Map<String, Object>> response = controller.handleHealthAlert(platformAuthentication(), 9L, body);
+
+        assertEquals(result, response.getData());
+        verify(healthService).platformHandleProductionHealthAlert(9L, "close", 2L);
+    }
+
+    /**
+     * 验证平台订阅到期列表接口直接调用订阅到期查询服务，避免运营队列继续依赖旧门面。
+     */
+    @Test
+    void shouldLoadSubscriptionExpiriesFromDedicatedExpiryQueryService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformSubscriptionExpiryQueryService expiryQueryService =
+                mock(PlatformSubscriptionExpiryQueryService.class);
+        List<Map<String, Object>> expiries = Collections.singletonList(map("tenantId", 8L, "expiryStatus", "soon"));
+        when(expiryQueryService.platformSubscriptionExpiries(2L, "soon", "basic", "alpha")).thenReturn(expiries);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                expiryQueryService, mock(PlatformSubscriptionExpiryCommandService.class), mock(TenantBillingService.class),
+                mock(PlatformAuditLogQueryService.class), mock(PlatformLoginLogQueryService.class));
+
+        ApiResponse<List<Map<String, Object>>> response = controller.subscriptionExpiries(platformAuthentication(),
+                "soon", "basic", "alpha");
+
+        assertEquals(expiries, response.getData());
+        verify(expiryQueryService).platformSubscriptionExpiries(2L, "soon", "basic", "alpha");
+    }
+
+    /**
+     * 验证订阅到期提醒记录接口直接调用订阅到期命令服务，操作者仍来自认证上下文。
+     */
+    @Test
+    void shouldRecordSubscriptionExpiryReminderFromDedicatedExpiryCommandService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformSubscriptionExpiryCommandService expiryCommandService =
+                mock(PlatformSubscriptionExpiryCommandService.class);
+        Map<String, Object> body = map("channel", "phone", "remark", "已联系客户");
+        Map<String, Object> result = map("tenantId", 8L, "channel", "phone");
+        when(expiryCommandService.recordSubscriptionExpiryReminder(2L, 8L, body)).thenReturn(result);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), expiryCommandService, mock(TenantBillingService.class),
+                mock(PlatformAuditLogQueryService.class), mock(PlatformLoginLogQueryService.class));
+
+        ApiResponse<Map<String, Object>> response = controller.recordSubscriptionExpiryReminder(
+                platformAuthentication(), 8L, body);
+
+        assertEquals(result, response.getData());
+        verify(expiryCommandService).recordSubscriptionExpiryReminder(2L, 8L, body);
+    }
+
+    /**
+     * 验证订阅到期导出接口直接调用订阅到期查询服务，由领域服务负责生成脱敏导出内容。
+     */
+    @Test
+    void shouldExportSubscriptionExpiriesFromDedicatedExpiryQueryService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformSubscriptionExpiryQueryService expiryQueryService =
+                mock(PlatformSubscriptionExpiryQueryService.class);
+        Map<String, Object> exported = map("fileName", "subscription-expiries.csv", "content", "tenantName,status");
+        when(expiryQueryService.exportPlatformSubscriptionExpiries(2L, "expired", "pro", "beta"))
+                .thenReturn(exported);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                expiryQueryService, mock(PlatformSubscriptionExpiryCommandService.class), mock(TenantBillingService.class),
+                mock(PlatformAuditLogQueryService.class), mock(PlatformLoginLogQueryService.class));
+
+        ApiResponse<Map<String, Object>> response = controller.exportSubscriptionExpiries(platformAuthentication(),
+                "expired", "pro", "beta");
+
+        assertEquals(exported, response.getData());
+        verify(expiryQueryService).exportPlatformSubscriptionExpiries(2L, "expired", "pro", "beta");
+    }
+
+    /**
+     * 验证手动降级入口直接调用订阅到期命令服务，保证定时任务能力可被平台入口复用。
+     */
+    @Test
+    void shouldDowngradeExpiredSubscriptionsFromDedicatedExpiryCommandService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformSubscriptionExpiryCommandService expiryCommandService =
+                mock(PlatformSubscriptionExpiryCommandService.class);
+        Map<String, Object> result = map("processedCount", 2, "downgradedCount", 1);
+        when(expiryCommandService.downgradeExpiredSubscriptionsForPlatform(2L)).thenReturn(result);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), expiryCommandService, mock(TenantBillingService.class),
+                mock(PlatformAuditLogQueryService.class), mock(PlatformLoginLogQueryService.class));
+
+        ApiResponse<Map<String, Object>> response = controller.downgradeExpiredSubscriptions(platformAuthentication());
+
+        assertEquals(result, response.getData());
+        verify(expiryCommandService).downgradeExpiredSubscriptionsForPlatform(2L);
+    }
+
+    /**
+     * 验证批量提醒入口直接调用订阅到期命令服务，批量参数由领域服务统一校验和审计。
+     */
+    @Test
+    void shouldRecordBatchReminderFromDedicatedExpiryCommandService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformSubscriptionExpiryCommandService expiryCommandService =
+                mock(PlatformSubscriptionExpiryCommandService.class);
+        Map<String, Object> body = map("tenantIds", Collections.singletonList(8L), "channel", "email");
+        Map<String, Object> result = map("targetCount", 1, "channel", "email");
+        when(expiryCommandService.recordSubscriptionExpiryBatchReminder(2L, body)).thenReturn(result);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), expiryCommandService, mock(TenantBillingService.class),
+                mock(PlatformAuditLogQueryService.class), mock(PlatformLoginLogQueryService.class));
+
+        ApiResponse<Map<String, Object>> response = controller.recordSubscriptionExpiryBatchReminder(
+                platformAuthentication(), body);
+
+        assertEquals(result, response.getData());
+        verify(expiryCommandService).recordSubscriptionExpiryBatchReminder(2L, body);
+    }
+
+    /**
+     * 验证提醒历史接口直接调用订阅到期查询服务，平台运营视图不再从旧门面读取历史。
+     */
+    @Test
+    void shouldLoadReminderHistoryFromDedicatedExpiryQueryService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformSubscriptionExpiryQueryService expiryQueryService =
+                mock(PlatformSubscriptionExpiryQueryService.class);
+        List<Map<String, Object>> history = Collections.singletonList(map("tenantId", 8L, "channel", "email"));
+        when(expiryQueryService.platformSubscriptionExpiryReminderHistory(8L)).thenReturn(history);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                expiryQueryService, mock(PlatformSubscriptionExpiryCommandService.class), mock(TenantBillingService.class),
+                mock(PlatformAuditLogQueryService.class), mock(PlatformLoginLogQueryService.class));
+
+        ApiResponse<List<Map<String, Object>>> response = controller.subscriptionExpiryReminderHistory(8L);
+
+        assertEquals(history, response.getData());
+        verify(expiryQueryService).platformSubscriptionExpiryReminderHistory(8L);
+    }
+
+    /**
+     * 验证租户套餐变更预览接口直接调用租户订阅计费服务，报价逻辑不再经过旧控制台门面。
+     */
+    @Test
+    void shouldPreviewTenantPlanChangeFromTenantBillingService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        TenantBillingService tenantBillingService = mock(TenantBillingService.class);
+        Map<String, Object> body = map("targetPlanCode", "professional");
+        Map<String, Object> preview = map("tenantId", 8L, "payableCent", 9900);
+        when(tenantBillingService.previewPlatformTenantPlanChange(8L, body)).thenReturn(preview);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                tenantBillingService, mock(PlatformAuditLogQueryService.class), mock(PlatformLoginLogQueryService.class));
+
+        ApiResponse<Map<String, Object>> response = controller.previewTenantPlanChange(8L, body);
+
+        assertEquals(preview, response.getData());
+        verify(tenantBillingService).previewPlatformTenantPlanChange(8L, body);
+    }
+
+    /**
+     * 验证租户升级订单创建接口直接调用租户订阅计费服务，操作者仍来自认证上下文。
+     */
+    @Test
+    void shouldCreateTenantUpgradeOrderFromTenantBillingService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        TenantBillingService tenantBillingService = mock(TenantBillingService.class);
+        Map<String, Object> body = map("targetPlanCode", "professional");
+        Map<String, Object> order = map("tenantId", 8L, "orderNo", "SO-8");
+        when(tenantBillingService.createPlatformTenantUpgradeOrder(2L, 8L, body)).thenReturn(order);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                tenantBillingService, mock(PlatformAuditLogQueryService.class), mock(PlatformLoginLogQueryService.class));
+
+        ApiResponse<Map<String, Object>> response = controller.createTenantUpgradeOrder(platformAuthentication(),
+                8L, body);
+
+        assertEquals(order, response.getData());
+        verify(tenantBillingService).createPlatformTenantUpgradeOrder(2L, 8L, body);
+    }
+
+    /**
+     * 验证手动订阅调整接口直接调用租户订阅计费服务，平台控制器只负责传递认证操作者。
+     */
+    @Test
+    void shouldAdjustTenantSubscriptionFromTenantBillingService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        TenantBillingService tenantBillingService = mock(TenantBillingService.class);
+        Map<String, Object> body = map("planCode", "professional", "reason", "商务补偿");
+        Map<String, Object> adjusted = map("tenantId", 8L, "planCode", "professional");
+        when(tenantBillingService.manualAdjustTenantSubscription(2L, 8L, body)).thenReturn(adjusted);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                tenantBillingService, mock(PlatformAuditLogQueryService.class), mock(PlatformLoginLogQueryService.class));
+
+        ApiResponse<Map<String, Object>> response = controller.manualSubscription(platformAuthentication(), 8L, body);
+
+        assertEquals(adjusted, response.getData());
+        verify(tenantBillingService).manualAdjustTenantSubscription(2L, 8L, body);
+    }
+
+    /**
+     * 验证平台审计日志接口直接调用平台审计查询服务，审计读模型不再挂在旧控制台门面上。
+     */
+    @Test
+    void shouldLoadAuditLogsFromDedicatedAuditLogQueryService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformAuditLogQueryService auditLogQueryService = mock(PlatformAuditLogQueryService.class);
+        List<Map<String, Object>> logs = Collections.singletonList(map("action", "tenant.created", "actor", "平台管理员"));
+        when(auditLogQueryService.auditLogs()).thenReturn(logs);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                mock(TenantBillingService.class), auditLogQueryService, mock(PlatformLoginLogQueryService.class));
+
+        ApiResponse<List<Map<String, Object>>> response = controller.auditLogs();
+
+        assertEquals(logs, response.getData());
+        verify(auditLogQueryService).auditLogs();
+    }
+
+    /**
+     * 验证平台登录日志接口直接调用平台登录日志查询服务，安全筛选参数保持原样下沉。
+     */
+    @Test
+    void shouldLoadLoginLogsFromDedicatedLoginLogQueryService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformLoginLogQueryService loginLogQueryService = mock(PlatformLoginLogQueryService.class);
+        List<Map<String, Object>> logs = Collections.singletonList(map("loginResult", "failed", "userType", "tenant"));
+        when(loginLogQueryService.loginLogs("failed", "tenant", "2026-05-01", "2026-05-27", "10.0"))
+                .thenReturn(logs);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                mock(TenantBillingService.class), mock(PlatformAuditLogQueryService.class), loginLogQueryService);
+
+        ApiResponse<List<Map<String, Object>>> response = controller.loginLogs("failed", "tenant",
+                "2026-05-01", "2026-05-27", "10.0");
+
+        assertEquals(logs, response.getData());
+        verify(loginLogQueryService).loginLogs("failed", "tenant", "2026-05-01", "2026-05-27", "10.0");
+    }
+
+    /**
+     * 验证平台登录日志导出接口直接调用平台登录日志查询服务，导出审计操作者仍来自认证上下文。
+     */
+    @Test
+    void shouldExportLoginLogsFromDedicatedLoginLogQueryService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformLoginLogQueryService loginLogQueryService = mock(PlatformLoginLogQueryService.class);
+        Map<String, Object> exported = map("filename", "platform-login-logs.csv", "count", 1);
+        when(loginLogQueryService.exportPlatformLoginLogs(2L, "failed", "tenant",
+                "2026-05-01", "2026-05-27", "10.0")).thenReturn(exported);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                mock(TenantBillingService.class), mock(PlatformAuditLogQueryService.class), loginLogQueryService);
+
+        ApiResponse<Map<String, Object>> response = controller.exportLoginLogs(platformAuthentication(), "failed",
+                "tenant", "2026-05-01", "2026-05-27", "10.0");
+
+        assertEquals(exported, response.getData());
+        verify(loginLogQueryService).exportPlatformLoginLogs(2L, "failed", "tenant",
+                "2026-05-01", "2026-05-27", "10.0");
+    }
+
+    /**
+     * 验证平台租户详情接口直接调用平台租户查询服务，跨租户详情读取不再经过旧控制台门面。
+     */
+    @Test
+    void shouldLoadTenantDetailFromDedicatedTenantQueryService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformTenantQueryService tenantQueryService = mock(PlatformTenantQueryService.class);
+        Map<String, Object> detail = map("tenantId", 88L, "name", "北辰咨询");
+        when(tenantQueryService.platformTenantDetail(2L, 88L)).thenReturn(detail);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                mock(TenantBillingService.class), mock(PlatformAuditLogQueryService.class),
+                mock(PlatformLoginLogQueryService.class), tenantQueryService, mock(PlatformTenantCommandService.class));
+
+        ApiResponse<Map<String, Object>> response = controller.tenantDetail(platformAuthentication(), 88L);
+
+        assertEquals(detail, response.getData());
+        verify(tenantQueryService).platformTenantDetail(2L, 88L);
+    }
+
+    /**
+     * 验证平台租户状态更新接口直接调用平台租户命令服务，状态校验和审计由领域服务负责。
+     */
+    @Test
+    void shouldUpdateTenantStatusFromDedicatedTenantCommandService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformTenantCommandService tenantCommandService = mock(PlatformTenantCommandService.class);
+        Map<String, Object> body = map("status", "inactive", "statusReason", "合同到期");
+        Map<String, Object> updated = map("tenantId", 88L, "status", "inactive");
+        when(tenantCommandService.updatePlatformTenantStatus(2L, 88L, body)).thenReturn(updated);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                mock(TenantBillingService.class), mock(PlatformAuditLogQueryService.class),
+                mock(PlatformLoginLogQueryService.class), mock(PlatformTenantQueryService.class), tenantCommandService);
+
+        ApiResponse<Map<String, Object>> response = controller.updateTenantStatus(platformAuthentication(), 88L, body);
+
+        assertEquals(updated, response.getData());
+        verify(tenantCommandService).updatePlatformTenantStatus(2L, 88L, body);
+    }
+
+    /**
+     * 验证平台租户状态历史接口直接调用平台租户查询服务，筛选参数保持原样下沉。
+     */
+    @Test
+    void shouldLoadTenantStatusHistoryFromDedicatedTenantQueryService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformTenantQueryService tenantQueryService = mock(PlatformTenantQueryService.class);
+        List<Map<String, Object>> history = Collections.singletonList(map("tenantId", 88L, "action", "tenant.status_changed"));
+        when(tenantQueryService.platformTenantStatusHistory(88L, "inactive", "2026-05-01", "2026-05-27"))
+                .thenReturn(history);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                mock(TenantBillingService.class), mock(PlatformAuditLogQueryService.class),
+                mock(PlatformLoginLogQueryService.class), tenantQueryService, mock(PlatformTenantCommandService.class));
+
+        ApiResponse<List<Map<String, Object>>> response = controller.tenantStatusHistory(88L, "inactive",
+                "2026-05-01", "2026-05-27");
+
+        assertEquals(history, response.getData());
+        verify(tenantQueryService).platformTenantStatusHistory(88L, "inactive", "2026-05-01", "2026-05-27");
+    }
+
+    /**
+     * 验证平台租户状态历史导出接口直接调用平台租户查询服务，导出内容复用领域服务的脱敏结果。
+     */
+    @Test
+    void shouldExportTenantStatusHistoryFromDedicatedTenantQueryService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformTenantQueryService tenantQueryService = mock(PlatformTenantQueryService.class);
+        Map<String, Object> exported = map("filename", "platform-tenant-88-status-history.csv", "count", 1);
+        when(tenantQueryService.exportPlatformTenantStatusHistory(88L, "inactive", "2026-05-01", "2026-05-27"))
+                .thenReturn(exported);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                mock(TenantBillingService.class), mock(PlatformAuditLogQueryService.class),
+                mock(PlatformLoginLogQueryService.class), tenantQueryService, mock(PlatformTenantCommandService.class));
+
+        ApiResponse<Map<String, Object>> response = controller.exportTenantStatusHistory(88L, "inactive",
+                "2026-05-01", "2026-05-27");
+
+        assertEquals(exported, response.getData());
+        verify(tenantQueryService).exportPlatformTenantStatusHistory(88L, "inactive", "2026-05-01", "2026-05-27");
+    }
+
+    /**
+     * 验证平台租户列表接口直接调用平台租户查询服务，旧控制台门面不再承载租户列表入口。
+     */
+    @Test
+    void shouldLoadPlatformTenantsFromDedicatedTenantQueryService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformTenantQueryService tenantQueryService = mock(PlatformTenantQueryService.class);
+        List<Map<String, Object>> tenants = Collections.singletonList(map("tenantId", 88L, "name", "测试企业"));
+        when(tenantQueryService.platformTenants(2L)).thenReturn(tenants);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                mock(TenantBillingService.class), mock(PlatformAuditLogQueryService.class),
+                mock(PlatformLoginLogQueryService.class), tenantQueryService, mock(PlatformTenantCommandService.class));
+
+        ApiResponse<List<Map<String, Object>>> response = controller.tenants(platformAuthentication());
+
+        assertEquals(tenants, response.getData());
+        verify(tenantQueryService).platformTenants(2L);
+    }
+
+    /**
+     * 验证平台租户创建接口直接调用平台租户命令服务，创建兜底逻辑从旧控制台门面迁入租户领域服务。
+     */
+    @Test
+    void shouldCreatePlatformTenantFromDedicatedTenantCommandService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformTenantCommandService tenantCommandService = mock(PlatformTenantCommandService.class);
+        Map<String, Object> body = map("name", "测试企业", "planCode", "professional");
+        Map<String, Object> tenant = map("tenantId", 88L, "name", "测试企业", "planCode", "professional");
+        when(tenantCommandService.createPlatformTenant("测试企业", "professional")).thenReturn(tenant);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                mock(TenantBillingService.class), mock(PlatformAuditLogQueryService.class),
+                mock(PlatformLoginLogQueryService.class), mock(PlatformTenantQueryService.class), tenantCommandService);
+
+        ApiResponse<Map<String, Object>> response = controller.createTenant(body);
+
+        assertEquals(tenant, response.getData());
+        verify(tenantCommandService).createPlatformTenant("测试企业", "professional");
+    }
+
+    /**
+     * 验证平台概览查询和导出接口直接调用平台指标服务，控制器不再通过旧门面传递指标请求。
+     */
+    @Test
+    void shouldLoadAndExportOverviewFromDedicatedMetricsService() {
+        PlatformMetricsQueryService metricsQueryService = mock(PlatformMetricsQueryService.class);
+        Map<String, Object> overview = map("tenantCount", 3);
+        Map<String, Object> exported = map("filename", "platform-overview.csv", "count", 7);
+        when(metricsQueryService.platformOverview(2L)).thenReturn(overview);
+        when(metricsQueryService.exportPlatformOverview(2L)).thenReturn(exported);
+        PlatformConsoleController controller = metricsController(metricsQueryService);
+
+        ApiResponse<Map<String, Object>> overviewResponse = controller.overview(platformAuthentication());
+        ApiResponse<Map<String, Object>> exportResponse = controller.exportOverview(platformAuthentication());
+
+        assertEquals(overview, overviewResponse.getData());
+        assertEquals(exported, exportResponse.getData());
+        verify(metricsQueryService).platformOverview(2L);
+        verify(metricsQueryService).exportPlatformOverview(2L);
+    }
+
+    /**
+     * 验证平台租户健康查询和导出接口直接调用平台指标服务，租户健康聚合不再停留在旧门面。
+     */
+    @Test
+    void shouldLoadAndExportTenantHealthFromDedicatedMetricsService() {
+        PlatformMetricsQueryService metricsQueryService = mock(PlatformMetricsQueryService.class);
+        Map<String, Object> summary = map("tenantCount", 3);
+        Map<String, Object> exported = map("filename", "platform-tenant-health-summary.csv", "count", 3);
+        when(metricsQueryService.platformTenantHealthSummary(2L)).thenReturn(summary);
+        when(metricsQueryService.exportPlatformTenantHealthSummary(2L)).thenReturn(exported);
+        PlatformConsoleController controller = metricsController(metricsQueryService);
+
+        ApiResponse<Map<String, Object>> summaryResponse = controller.tenantHealthSummary(platformAuthentication());
+        ApiResponse<Map<String, Object>> exportResponse = controller.exportTenantHealthSummary(platformAuthentication());
+
+        assertEquals(summary, summaryResponse.getData());
+        assertEquals(exported, exportResponse.getData());
+        verify(metricsQueryService).platformTenantHealthSummary(2L);
+        verify(metricsQueryService).exportPlatformTenantHealthSummary(2L);
+    }
+
+    /**
+     * 验证使用趋势查询和导出接口直接调用平台指标服务，CRM 使用聚合从控制台门面迁出。
+     */
+    @Test
+    void shouldLoadAndExportUsageTrendFromDedicatedMetricsService() {
+        PlatformMetricsQueryService metricsQueryService = mock(PlatformMetricsQueryService.class);
+        Map<String, Object> summary = map("trendDays", 7);
+        Map<String, Object> exported = map("filename", "platform-usage-trend-summary.csv", "count", 3);
+        when(metricsQueryService.platformUsageTrendSummary(2L)).thenReturn(summary);
+        when(metricsQueryService.exportPlatformUsageTrendSummary(2L)).thenReturn(exported);
+        PlatformConsoleController controller = metricsController(metricsQueryService);
+
+        ApiResponse<Map<String, Object>> summaryResponse = controller.usageTrendSummary(platformAuthentication());
+        ApiResponse<Map<String, Object>> exportResponse = controller.exportUsageTrendSummary(platformAuthentication());
+
+        assertEquals(summary, summaryResponse.getData());
+        assertEquals(exported, exportResponse.getData());
+        verify(metricsQueryService).platformUsageTrendSummary(2L);
+        verify(metricsQueryService).exportPlatformUsageTrendSummary(2L);
+    }
+
+    /**
+     * 验证留存摘要、导出和单租户留存钻取接口直接调用平台指标服务。
+     */
+    @Test
+    void shouldLoadRetentionMetricsFromDedicatedMetricsService() {
+        PlatformMetricsQueryService metricsQueryService = mock(PlatformMetricsQueryService.class);
+        Map<String, Object> summary = map("retainedTenantCount", 1);
+        Map<String, Object> exported = map("filename", "platform-retention-summary.csv", "count", 3);
+        Map<String, Object> detail = map("tenantId", 88L, "retentionStatus", "retained");
+        when(metricsQueryService.platformRetentionSummary(2L)).thenReturn(summary);
+        when(metricsQueryService.exportPlatformRetentionSummary(2L)).thenReturn(exported);
+        when(metricsQueryService.platformTenantRetentionDetail(2L, 88L)).thenReturn(detail);
+        PlatformConsoleController controller = metricsController(metricsQueryService);
+
+        ApiResponse<Map<String, Object>> summaryResponse = controller.retentionSummary(platformAuthentication());
+        ApiResponse<Map<String, Object>> exportResponse = controller.exportRetentionSummary(platformAuthentication());
+        ApiResponse<Map<String, Object>> detailResponse = controller.tenantRetentionDetail(platformAuthentication(), 88L);
+
+        assertEquals(summary, summaryResponse.getData());
+        assertEquals(exported, exportResponse.getData());
+        assertEquals(detail, detailResponse.getData());
+        verify(metricsQueryService).platformRetentionSummary(2L);
+        verify(metricsQueryService).exportPlatformRetentionSummary(2L);
+        verify(metricsQueryService).platformTenantRetentionDetail(2L, 88L);
+    }
+
+    /**
+     * 构造测试 Map，保持断言关注控制器路由到哪个业务服务。
+     */
+    private Map<String, Object> map(Object... values) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        for (int i = 0; i + 1 < values.length; i += 2) {
+            data.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return data;
+    }
+
+    /**
+     * 构造接入指标服务的控制器实例，测试聚焦平台指标端点是否绕开旧控制台门面。
+     */
+    private PlatformConsoleController metricsController(PlatformMetricsQueryService metricsQueryService) {
+        return new PlatformConsoleController(mock(RbacPermissionService.class),
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                mock(TenantBillingService.class), mock(PlatformAuditLogQueryService.class),
+                mock(PlatformLoginLogQueryService.class), mock(PlatformTenantQueryService.class),
+                mock(PlatformTenantCommandService.class), metricsQueryService);
+    }
+
+    /**
+     * 构造平台用户认证上下文，保持测试与 CurrentUser 的 principal 约定一致。
+     */
+    private Authentication platformAuthentication() {
+        return new UsernamePasswordAuthenticationToken(
+                new LoginUser(2L, null, "platform@example.com", "platform", "platform_admin"), "N/A");
+    }
+}

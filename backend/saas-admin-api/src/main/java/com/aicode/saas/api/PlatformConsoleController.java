@@ -2,8 +2,24 @@ package com.aicode.saas.api;
 
 import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.security.CurrentUser;
+import com.aicode.saas.service.PlatformAuditLogQueryService;
+import com.aicode.saas.service.PlatformLoginLogQueryService;
+import com.aicode.saas.service.PlatformMetricsQueryService;
+import com.aicode.saas.service.PlatformOrderCommandService;
+import com.aicode.saas.service.PlatformOrderQueryService;
+import com.aicode.saas.service.PlatformPaymentOperationsQueryService;
+import com.aicode.saas.service.PlatformPlanCommandService;
+import com.aicode.saas.service.PlatformPlanQueryService;
+import com.aicode.saas.service.PlatformProductionHealthService;
+import com.aicode.saas.service.PlatformSubscriptionExpiryCommandService;
+import com.aicode.saas.service.PlatformSubscriptionExpiryQueryService;
+import com.aicode.saas.service.PlatformTenantCommandService;
+import com.aicode.saas.service.PlatformTenantQueryService;
+import com.aicode.saas.service.PlatformUserCommandService;
+import com.aicode.saas.service.PlatformUserQueryService;
 import com.aicode.saas.service.RbacPermissionService;
-import com.aicode.saas.service.SaasConsoleQueryService;
+import com.aicode.saas.service.TenantBillingService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -24,16 +40,113 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/platform")
 public class PlatformConsoleController {
-    private final SaasConsoleQueryService queryService;
     private final RbacPermissionService rbacPermissionService;
+    private final PlatformPlanQueryService platformPlanQueryService;
+    private final PlatformPlanCommandService platformPlanCommandService;
+    private final PlatformUserQueryService platformUserQueryService;
+    private final PlatformUserCommandService platformUserCommandService;
+    private final PlatformOrderQueryService platformOrderQueryService;
+    private final PlatformOrderCommandService platformOrderCommandService;
+    private final PlatformPaymentOperationsQueryService platformPaymentOperationsQueryService;
+    private final PlatformProductionHealthService platformProductionHealthService;
+    private final PlatformSubscriptionExpiryQueryService platformSubscriptionExpiryQueryService;
+    private final PlatformSubscriptionExpiryCommandService platformSubscriptionExpiryCommandService;
+    private final TenantBillingService tenantBillingService;
+    private final PlatformAuditLogQueryService platformAuditLogQueryService;
+    private final PlatformLoginLogQueryService platformLoginLogQueryService;
+    private final PlatformTenantQueryService platformTenantQueryService;
+    private final PlatformTenantCommandService platformTenantCommandService;
+    private final PlatformMetricsQueryService platformMetricsQueryService;
 
     /**
-     * 注入查询服务，用于平台后台列表和审计数据展示。
+     * 保留平台指标迁移前测试构造器，平台控制器不再接收旧控制台门面。
      */
-    public PlatformConsoleController(SaasConsoleQueryService queryService,
-                                     RbacPermissionService rbacPermissionService) {
-        this.queryService = queryService;
+    public PlatformConsoleController(RbacPermissionService rbacPermissionService,
+                                     PlatformPlanQueryService platformPlanQueryService,
+                                     PlatformPlanCommandService platformPlanCommandService,
+                                     PlatformUserQueryService platformUserQueryService,
+                                     PlatformUserCommandService platformUserCommandService,
+                                     PlatformOrderQueryService platformOrderQueryService,
+                                     PlatformOrderCommandService platformOrderCommandService,
+                                     PlatformPaymentOperationsQueryService platformPaymentOperationsQueryService,
+                                     PlatformProductionHealthService platformProductionHealthService,
+                                     PlatformSubscriptionExpiryQueryService platformSubscriptionExpiryQueryService,
+                                     PlatformSubscriptionExpiryCommandService platformSubscriptionExpiryCommandService,
+                                     TenantBillingService tenantBillingService,
+                                     PlatformAuditLogQueryService platformAuditLogQueryService,
+                                     PlatformLoginLogQueryService platformLoginLogQueryService) {
+        this(rbacPermissionService, platformPlanQueryService, platformPlanCommandService, platformUserQueryService,
+                platformUserCommandService, platformOrderQueryService, platformOrderCommandService,
+                platformPaymentOperationsQueryService, platformProductionHealthService,
+                platformSubscriptionExpiryQueryService, platformSubscriptionExpiryCommandService, tenantBillingService,
+                platformAuditLogQueryService, platformLoginLogQueryService, null, null, null);
+    }
+
+    /**
+     * 保留平台租户领域迁移后的测试构造器，未传入指标服务的旧测试按空依赖处理。
+     */
+    public PlatformConsoleController(RbacPermissionService rbacPermissionService,
+                                     PlatformPlanQueryService platformPlanQueryService,
+                                     PlatformPlanCommandService platformPlanCommandService,
+                                     PlatformUserQueryService platformUserQueryService,
+                                     PlatformUserCommandService platformUserCommandService,
+                                     PlatformOrderQueryService platformOrderQueryService,
+                                     PlatformOrderCommandService platformOrderCommandService,
+                                     PlatformPaymentOperationsQueryService platformPaymentOperationsQueryService,
+                                     PlatformProductionHealthService platformProductionHealthService,
+                                     PlatformSubscriptionExpiryQueryService platformSubscriptionExpiryQueryService,
+                                     PlatformSubscriptionExpiryCommandService platformSubscriptionExpiryCommandService,
+                                     TenantBillingService tenantBillingService,
+                                     PlatformAuditLogQueryService platformAuditLogQueryService,
+                                     PlatformLoginLogQueryService platformLoginLogQueryService,
+                                     PlatformTenantQueryService platformTenantQueryService,
+                                     PlatformTenantCommandService platformTenantCommandService) {
+        this(rbacPermissionService, platformPlanQueryService, platformPlanCommandService, platformUserQueryService,
+                platformUserCommandService, platformOrderQueryService, platformOrderCommandService,
+                platformPaymentOperationsQueryService, platformProductionHealthService,
+                platformSubscriptionExpiryQueryService, platformSubscriptionExpiryCommandService, tenantBillingService,
+                platformAuditLogQueryService, platformLoginLogQueryService, platformTenantQueryService,
+                platformTenantCommandService, null);
+    }
+
+    /**
+     * 注入平台后台各领域服务，平台控制器生产路径不再接收旧控制台巨型门面。
+     */
+    @Autowired
+    public PlatformConsoleController(RbacPermissionService rbacPermissionService,
+                                     PlatformPlanQueryService platformPlanQueryService,
+                                     PlatformPlanCommandService platformPlanCommandService,
+                                     PlatformUserQueryService platformUserQueryService,
+                                     PlatformUserCommandService platformUserCommandService,
+                                     PlatformOrderQueryService platformOrderQueryService,
+                                     PlatformOrderCommandService platformOrderCommandService,
+                                     PlatformPaymentOperationsQueryService platformPaymentOperationsQueryService,
+                                     PlatformProductionHealthService platformProductionHealthService,
+                                     PlatformSubscriptionExpiryQueryService platformSubscriptionExpiryQueryService,
+                                     PlatformSubscriptionExpiryCommandService platformSubscriptionExpiryCommandService,
+                                     TenantBillingService tenantBillingService,
+                                     PlatformAuditLogQueryService platformAuditLogQueryService,
+                                     PlatformLoginLogQueryService platformLoginLogQueryService,
+                                     PlatformTenantQueryService platformTenantQueryService,
+                                     PlatformTenantCommandService platformTenantCommandService,
+                                     PlatformMetricsQueryService platformMetricsQueryService) {
         this.rbacPermissionService = rbacPermissionService;
+        this.platformPlanQueryService = platformPlanQueryService;
+        this.platformPlanCommandService = platformPlanCommandService;
+        this.platformUserQueryService = platformUserQueryService;
+        this.platformUserCommandService = platformUserCommandService;
+        this.platformOrderQueryService = platformOrderQueryService;
+        this.platformOrderCommandService = platformOrderCommandService;
+        this.platformPaymentOperationsQueryService = platformPaymentOperationsQueryService;
+        this.platformProductionHealthService = platformProductionHealthService;
+        this.platformSubscriptionExpiryQueryService = platformSubscriptionExpiryQueryService;
+        this.platformSubscriptionExpiryCommandService = platformSubscriptionExpiryCommandService;
+        this.tenantBillingService = tenantBillingService;
+        this.platformAuditLogQueryService = platformAuditLogQueryService;
+        this.platformLoginLogQueryService = platformLoginLogQueryService;
+        this.platformTenantQueryService = platformTenantQueryService;
+        this.platformTenantCommandService = platformTenantCommandService;
+        this.platformMetricsQueryService = platformMetricsQueryService;
     }
 
     /**
@@ -41,7 +154,7 @@ public class PlatformConsoleController {
      */
     @GetMapping("/overview")
     public ApiResponse<Map<String, Object>> overview(Authentication authentication) {
-        return ApiResponse.success(queryService.platformOverview(CurrentUser.userId(authentication)));
+        return ApiResponse.success(platformMetricsQueryService.platformOverview(CurrentUser.userId(authentication)));
     }
 
     /**
@@ -49,7 +162,7 @@ public class PlatformConsoleController {
      */
     @GetMapping("/overview/export")
     public ApiResponse<Map<String, Object>> exportOverview(Authentication authentication) {
-        return ApiResponse.success(queryService.exportPlatformOverview(CurrentUser.userId(authentication)));
+        return ApiResponse.success(platformMetricsQueryService.exportPlatformOverview(CurrentUser.userId(authentication)));
     }
 
     /**
@@ -57,7 +170,8 @@ public class PlatformConsoleController {
      */
     @GetMapping("/tenant-health/summary")
     public ApiResponse<Map<String, Object>> tenantHealthSummary(Authentication authentication) {
-        return ApiResponse.success(queryService.platformTenantHealthSummary(CurrentUser.userId(authentication)));
+        return ApiResponse.success(platformMetricsQueryService.platformTenantHealthSummary(
+                CurrentUser.userId(authentication)));
     }
 
     /**
@@ -65,7 +179,8 @@ public class PlatformConsoleController {
      */
     @GetMapping("/tenant-health/export")
     public ApiResponse<Map<String, Object>> exportTenantHealthSummary(Authentication authentication) {
-        return ApiResponse.success(queryService.exportPlatformTenantHealthSummary(CurrentUser.userId(authentication)));
+        return ApiResponse.success(platformMetricsQueryService.exportPlatformTenantHealthSummary(
+                CurrentUser.userId(authentication)));
     }
 
     /**
@@ -73,7 +188,8 @@ public class PlatformConsoleController {
      */
     @GetMapping("/usage-trend/summary")
     public ApiResponse<Map<String, Object>> usageTrendSummary(Authentication authentication) {
-        return ApiResponse.success(queryService.platformUsageTrendSummary(CurrentUser.userId(authentication)));
+        return ApiResponse.success(platformMetricsQueryService.platformUsageTrendSummary(
+                CurrentUser.userId(authentication)));
     }
 
     /**
@@ -81,7 +197,8 @@ public class PlatformConsoleController {
      */
     @GetMapping("/usage-trend/export")
     public ApiResponse<Map<String, Object>> exportUsageTrendSummary(Authentication authentication) {
-        return ApiResponse.success(queryService.exportPlatformUsageTrendSummary(CurrentUser.userId(authentication)));
+        return ApiResponse.success(platformMetricsQueryService.exportPlatformUsageTrendSummary(
+                CurrentUser.userId(authentication)));
     }
 
     /**
@@ -89,7 +206,8 @@ public class PlatformConsoleController {
      */
     @GetMapping("/retention/summary")
     public ApiResponse<Map<String, Object>> retentionSummary(Authentication authentication) {
-        return ApiResponse.success(queryService.platformRetentionSummary(CurrentUser.userId(authentication)));
+        return ApiResponse.success(platformMetricsQueryService.platformRetentionSummary(
+                CurrentUser.userId(authentication)));
     }
 
     /**
@@ -97,7 +215,8 @@ public class PlatformConsoleController {
      */
     @GetMapping("/retention/export")
     public ApiResponse<Map<String, Object>> exportRetentionSummary(Authentication authentication) {
-        return ApiResponse.success(queryService.exportPlatformRetentionSummary(CurrentUser.userId(authentication)));
+        return ApiResponse.success(platformMetricsQueryService.exportPlatformRetentionSummary(
+                CurrentUser.userId(authentication)));
     }
 
     /**
@@ -106,7 +225,8 @@ public class PlatformConsoleController {
     @GetMapping("/retention/tenants/{tenantId}")
     public ApiResponse<Map<String, Object>> tenantRetentionDetail(Authentication authentication,
                                                                   @PathVariable Long tenantId) {
-        return ApiResponse.success(queryService.platformTenantRetentionDetail(CurrentUser.userId(authentication), tenantId));
+        return ApiResponse.success(platformMetricsQueryService.platformTenantRetentionDetail(
+                CurrentUser.userId(authentication), tenantId));
     }
 
     /**
@@ -114,7 +234,8 @@ public class PlatformConsoleController {
      */
     @GetMapping("/health")
     public ApiResponse<Map<String, Object>> health(Authentication authentication) {
-        return ApiResponse.success(queryService.platformProductionHealth(CurrentUser.userId(authentication)));
+        return ApiResponse.success(platformProductionHealthService.platformProductionHealth(
+                CurrentUser.userId(authentication)));
     }
 
     /**
@@ -125,7 +246,7 @@ public class PlatformConsoleController {
                                                               @PathVariable Long alertId,
                                                               @RequestBody Map<String, Object> body) {
         String operation = body == null ? null : String.valueOf(body.get("operation"));
-        return ApiResponse.success(queryService.platformHandleProductionHealthAlert(alertId, operation,
+        return ApiResponse.success(platformProductionHealthService.platformHandleProductionHealthAlert(alertId, operation,
                 CurrentUser.userId(authentication)));
     }
 
@@ -134,7 +255,7 @@ public class PlatformConsoleController {
      */
     @GetMapping("/tenants")
     public ApiResponse<List<Map<String, Object>>> tenants(Authentication authentication) {
-        return ApiResponse.success(queryService.platformTenants(CurrentUser.userId(authentication)));
+        return ApiResponse.success(platformTenantQueryService.platformTenants(CurrentUser.userId(authentication)));
     }
 
     /**
@@ -145,8 +266,8 @@ public class PlatformConsoleController {
                                                                        @RequestParam(required = false) String expiryStatus,
                                                                        @RequestParam(required = false) String planCode,
                                                                        @RequestParam(required = false) String keyword) {
-        return ApiResponse.success(queryService.platformSubscriptionExpiries(CurrentUser.userId(authentication),
-                expiryStatus, planCode, keyword));
+        return ApiResponse.success(platformSubscriptionExpiryQueryService.platformSubscriptionExpiries(
+                CurrentUser.userId(authentication), expiryStatus, planCode, keyword));
     }
 
     /**
@@ -157,8 +278,8 @@ public class PlatformConsoleController {
                                                                        @RequestParam(required = false) String expiryStatus,
                                                                        @RequestParam(required = false) String planCode,
                                                                        @RequestParam(required = false) String keyword) {
-        return ApiResponse.success(queryService.exportPlatformSubscriptionExpiries(CurrentUser.userId(authentication),
-                expiryStatus, planCode, keyword));
+        return ApiResponse.success(platformSubscriptionExpiryQueryService.exportPlatformSubscriptionExpiries(
+                CurrentUser.userId(authentication), expiryStatus, planCode, keyword));
     }
 
     /**
@@ -166,7 +287,7 @@ public class PlatformConsoleController {
      */
     @PostMapping("/subscription-expiries/downgrade-expired")
     public ApiResponse<Map<String, Object>> downgradeExpiredSubscriptions(Authentication authentication) {
-        return ApiResponse.success(queryService.downgradeExpiredSubscriptionsForPlatform(
+        return ApiResponse.success(platformSubscriptionExpiryCommandService.downgradeExpiredSubscriptionsForPlatform(
                 CurrentUser.userId(authentication)));
     }
 
@@ -177,8 +298,8 @@ public class PlatformConsoleController {
     public ApiResponse<Map<String, Object>> recordSubscriptionExpiryReminder(Authentication authentication,
                                                                             @PathVariable Long tenantId,
                                                                             @RequestBody Map<String, Object> body) {
-        return ApiResponse.success(queryService.recordSubscriptionExpiryReminder(CurrentUser.userId(authentication),
-                tenantId, body));
+        return ApiResponse.success(platformSubscriptionExpiryCommandService.recordSubscriptionExpiryReminder(
+                CurrentUser.userId(authentication), tenantId, body));
     }
 
     /**
@@ -187,7 +308,7 @@ public class PlatformConsoleController {
     @PostMapping("/subscription-expiries/reminders/batch")
     public ApiResponse<Map<String, Object>> recordSubscriptionExpiryBatchReminder(Authentication authentication,
                                                                                  @RequestBody Map<String, Object> body) {
-        return ApiResponse.success(queryService.recordSubscriptionExpiryBatchReminder(
+        return ApiResponse.success(platformSubscriptionExpiryCommandService.recordSubscriptionExpiryBatchReminder(
                 CurrentUser.userId(authentication), body));
     }
 
@@ -196,7 +317,8 @@ public class PlatformConsoleController {
      */
     @GetMapping("/subscription-expiries/{tenantId}/reminders")
     public ApiResponse<List<Map<String, Object>>> subscriptionExpiryReminderHistory(@PathVariable Long tenantId) {
-        return ApiResponse.success(queryService.platformSubscriptionExpiryReminderHistory(tenantId));
+        return ApiResponse.success(platformSubscriptionExpiryQueryService.platformSubscriptionExpiryReminderHistory(
+                tenantId));
     }
 
     /**
@@ -205,7 +327,8 @@ public class PlatformConsoleController {
     @GetMapping("/tenants/{tenantId}")
     public ApiResponse<Map<String, Object>> tenantDetail(Authentication authentication,
                                                          @PathVariable Long tenantId) {
-        return ApiResponse.success(queryService.platformTenantDetail(CurrentUser.userId(authentication), tenantId));
+        return ApiResponse.success(platformTenantQueryService.platformTenantDetail(
+                CurrentUser.userId(authentication), tenantId));
     }
 
     /**
@@ -214,7 +337,7 @@ public class PlatformConsoleController {
     @PostMapping("/tenants/{tenantId}/plan-change-preview")
     public ApiResponse<Map<String, Object>> previewTenantPlanChange(@PathVariable Long tenantId,
                                                                     @RequestBody Map<String, Object> body) {
-        return ApiResponse.success(queryService.previewPlatformTenantPlanChange(tenantId, body));
+        return ApiResponse.success(tenantBillingService.previewPlatformTenantPlanChange(tenantId, body));
     }
 
     /**
@@ -224,7 +347,7 @@ public class PlatformConsoleController {
     public ApiResponse<Map<String, Object>> createTenantUpgradeOrder(Authentication authentication,
                                                                     @PathVariable Long tenantId,
                                                                     @RequestBody Map<String, Object> body) {
-        return ApiResponse.success(queryService.createPlatformTenantUpgradeOrder(
+        return ApiResponse.success(tenantBillingService.createPlatformTenantUpgradeOrder(
                 CurrentUser.userId(authentication), tenantId, body));
     }
 
@@ -233,7 +356,7 @@ public class PlatformConsoleController {
      */
     @PostMapping("/tenants")
     public ApiResponse<Map<String, Object>> createTenant(@RequestBody Map<String, Object> body) {
-        return ApiResponse.success(queryService.createPlatformTenant(
+        return ApiResponse.success(platformTenantCommandService.createPlatformTenant(
                 String.valueOf(body.get("name")),
                 body.get("planCode") == null ? "free" : String.valueOf(body.get("planCode"))
         ));
@@ -246,8 +369,8 @@ public class PlatformConsoleController {
     public ApiResponse<Map<String, Object>> updateTenantStatus(Authentication authentication,
                                                                @PathVariable Long tenantId,
                                                                @RequestBody Map<String, Object> body) {
-        return ApiResponse.success(queryService.updatePlatformTenantStatus(CurrentUser.userId(authentication),
-                tenantId, body));
+        return ApiResponse.success(platformTenantCommandService.updatePlatformTenantStatus(
+                CurrentUser.userId(authentication), tenantId, body));
     }
 
     /**
@@ -258,7 +381,8 @@ public class PlatformConsoleController {
                                                                       @RequestParam(required = false) String status,
                                                                       @RequestParam(required = false) String startTime,
                                                                       @RequestParam(required = false) String endTime) {
-        return ApiResponse.success(queryService.platformTenantStatusHistory(tenantId, status, startTime, endTime));
+        return ApiResponse.success(platformTenantQueryService.platformTenantStatusHistory(tenantId, status,
+                startTime, endTime));
     }
 
     /**
@@ -269,7 +393,8 @@ public class PlatformConsoleController {
                                                                       @RequestParam(required = false) String status,
                                                                       @RequestParam(required = false) String startTime,
                                                                       @RequestParam(required = false) String endTime) {
-        return ApiResponse.success(queryService.exportPlatformTenantStatusHistory(tenantId, status, startTime, endTime));
+        return ApiResponse.success(platformTenantQueryService.exportPlatformTenantStatusHistory(tenantId, status,
+                startTime, endTime));
     }
 
     /**
@@ -278,7 +403,7 @@ public class PlatformConsoleController {
     @GetMapping("/users")
     public ApiResponse<List<Map<String, Object>>> users(@RequestParam(required = false) String status,
                                                         @RequestParam(required = false) String keyword) {
-        return ApiResponse.success(queryService.platformUsers(status, keyword));
+        return ApiResponse.success(platformUserQueryService.platformUsers(status, keyword));
     }
 
     /**
@@ -290,8 +415,8 @@ public class PlatformConsoleController {
                                                                        @RequestParam(required = false) String action,
                                                                        @RequestParam(required = false) String startTime,
                                                                        @RequestParam(required = false) String endTime) {
-        return ApiResponse.success(queryService.platformUserOperationHistory(CurrentUser.userId(authentication),
-                userId, action, startTime, endTime));
+        return ApiResponse.success(platformUserQueryService.platformUserOperationHistory(
+                CurrentUser.userId(authentication), userId, action, startTime, endTime));
     }
 
     /**
@@ -303,8 +428,8 @@ public class PlatformConsoleController {
                                                                        @RequestParam(required = false) String action,
                                                                        @RequestParam(required = false) String startTime,
                                                                        @RequestParam(required = false) String endTime) {
-        return ApiResponse.success(queryService.exportPlatformUserOperationHistory(CurrentUser.userId(authentication),
-                userId, action, startTime, endTime));
+        return ApiResponse.success(platformUserQueryService.exportPlatformUserOperationHistory(
+                CurrentUser.userId(authentication), userId, action, startTime, endTime));
     }
 
     /**
@@ -383,7 +508,8 @@ public class PlatformConsoleController {
     @PostMapping("/users")
     public ApiResponse<Map<String, Object>> createUser(Authentication authentication,
                                                        @RequestBody Map<String, Object> body) {
-        return ApiResponse.success(queryService.createPlatformUser(CurrentUser.userId(authentication), body));
+        return ApiResponse.success(platformUserCommandService.createPlatformUser(
+                CurrentUser.userId(authentication), body));
     }
 
     /**
@@ -393,7 +519,8 @@ public class PlatformConsoleController {
     public ApiResponse<Map<String, Object>> updateUserStatus(Authentication authentication,
                                                              @PathVariable Long userId,
                                                              @RequestBody Map<String, Object> body) {
-        return ApiResponse.success(queryService.updatePlatformUserStatus(CurrentUser.userId(authentication), userId, body));
+        return ApiResponse.success(platformUserCommandService.updatePlatformUserStatus(
+                CurrentUser.userId(authentication), userId, body));
     }
 
     /**
@@ -403,7 +530,8 @@ public class PlatformConsoleController {
     public ApiResponse<Map<String, Object>> resetUserPassword(Authentication authentication,
                                                               @PathVariable Long userId,
                                                               @RequestBody Map<String, Object> body) {
-        return ApiResponse.success(queryService.resetPlatformUserPassword(CurrentUser.userId(authentication), userId, body));
+        return ApiResponse.success(platformUserCommandService.resetPlatformUserPassword(
+                CurrentUser.userId(authentication), userId, body));
     }
 
     /**
@@ -413,7 +541,8 @@ public class PlatformConsoleController {
     public ApiResponse<Map<String, Object>> updateUserRole(Authentication authentication,
                                                            @PathVariable Long userId,
                                                            @RequestBody Map<String, Object> body) {
-        return ApiResponse.success(queryService.updatePlatformUserRole(CurrentUser.userId(authentication), userId, body));
+        return ApiResponse.success(platformUserCommandService.updatePlatformUserRole(
+                CurrentUser.userId(authentication), userId, body));
     }
 
     /**
@@ -422,7 +551,8 @@ public class PlatformConsoleController {
     @PatchMapping("/users/status")
     public ApiResponse<Map<String, Object>> updateUsersStatus(Authentication authentication,
                                                               @RequestBody Map<String, Object> body) {
-        return ApiResponse.success(queryService.updatePlatformUsersStatus(CurrentUser.userId(authentication), body));
+        return ApiResponse.success(platformUserCommandService.updatePlatformUsersStatus(
+                CurrentUser.userId(authentication), body));
     }
 
     /**
@@ -431,7 +561,7 @@ public class PlatformConsoleController {
     @GetMapping("/orders")
     public ApiResponse<List<Map<String, Object>>> orders(@RequestParam(required = false) String status,
                                                          @RequestParam(required = false) String handlingStatus) {
-        return ApiResponse.success(queryService.platformOrders(status, handlingStatus));
+        return ApiResponse.success(platformOrderQueryService.platformOrders(status, handlingStatus));
     }
 
     /**
@@ -440,7 +570,8 @@ public class PlatformConsoleController {
     @GetMapping("/orders/{orderNo}")
     public ApiResponse<Map<String, Object>> orderDetail(Authentication authentication,
                                                        @PathVariable String orderNo) {
-        return ApiResponse.success(queryService.platformOrderDetail(CurrentUser.userId(authentication), orderNo));
+        return ApiResponse.success(platformOrderQueryService.platformOrderDetail(
+                CurrentUser.userId(authentication), orderNo));
     }
 
     /**
@@ -448,7 +579,8 @@ public class PlatformConsoleController {
      */
     @GetMapping("/payment-reconciliation/summary")
     public ApiResponse<Map<String, Object>> paymentReconciliationSummary(Authentication authentication) {
-        return ApiResponse.success(queryService.platformPaymentReconciliationSummary(CurrentUser.userId(authentication)));
+        return ApiResponse.success(platformPaymentOperationsQueryService.platformPaymentReconciliationSummary(
+                CurrentUser.userId(authentication)));
     }
 
     /**
@@ -456,7 +588,7 @@ public class PlatformConsoleController {
      */
     @GetMapping("/trial-operation/checklist")
     public ApiResponse<Map<String, Object>> trialOperationChecklist() {
-        return ApiResponse.success(queryService.platformTrialOperationChecklist());
+        return ApiResponse.success(platformPaymentOperationsQueryService.platformTrialOperationChecklist());
     }
 
     /**
@@ -466,8 +598,8 @@ public class PlatformConsoleController {
     public ApiResponse<Map<String, Object>> updateOrderHandling(Authentication authentication,
                                                                 @PathVariable String orderNo,
                                                                 @RequestBody Map<String, Object> body) {
-        return ApiResponse.success(queryService.updatePlatformOrderHandlingStatus(CurrentUser.userId(authentication),
-                orderNo, body));
+        return ApiResponse.success(platformOrderCommandService.updatePlatformOrderHandlingStatus(
+                CurrentUser.userId(authentication), orderNo, body));
     }
 
     /**
@@ -477,7 +609,8 @@ public class PlatformConsoleController {
     public ApiResponse<Map<String, Object>> reviewRefund(Authentication authentication,
                                                         @PathVariable Long refundId,
                                                         @RequestBody Map<String, Object> body) {
-        return ApiResponse.success(queryService.reviewPlatformRefund(CurrentUser.userId(authentication), refundId, body));
+        return ApiResponse.success(platformOrderCommandService.reviewPlatformRefund(
+                CurrentUser.userId(authentication), refundId, body));
     }
 
     /**
@@ -485,7 +618,7 @@ public class PlatformConsoleController {
      */
     @GetMapping("/plans")
     public ApiResponse<List<Map<String, Object>>> plans() {
-        return ApiResponse.success(queryService.plans());
+        return ApiResponse.success(platformPlanQueryService.plans());
     }
 
     /**
@@ -495,7 +628,8 @@ public class PlatformConsoleController {
     public ApiResponse<Map<String, Object>> updatePlan(Authentication authentication,
                                                        @PathVariable String planCode,
                                                        @RequestBody Map<String, Object> body) {
-        return ApiResponse.success(queryService.updatePlatformPlan(CurrentUser.userId(authentication), planCode, body));
+        return ApiResponse.success(platformPlanCommandService.updatePlatformPlan(
+                CurrentUser.userId(authentication), planCode, body));
     }
 
     /**
@@ -505,7 +639,7 @@ public class PlatformConsoleController {
     public ApiResponse<Map<String, Object>> manualSubscription(Authentication authentication,
                                                                @PathVariable Long tenantId,
                                                                @RequestBody Map<String, Object> body) {
-        return ApiResponse.success(queryService.manualAdjustTenantSubscription(CurrentUser.userId(authentication),
+        return ApiResponse.success(tenantBillingService.manualAdjustTenantSubscription(CurrentUser.userId(authentication),
                 tenantId, body));
     }
 
@@ -514,7 +648,7 @@ public class PlatformConsoleController {
      */
     @GetMapping("/audit-logs")
     public ApiResponse<List<Map<String, Object>>> auditLogs() {
-        return ApiResponse.success(queryService.auditLogs());
+        return ApiResponse.success(platformAuditLogQueryService.auditLogs());
     }
 
     /**
@@ -526,7 +660,8 @@ public class PlatformConsoleController {
                                                             @RequestParam(required = false) String startTime,
                                                             @RequestParam(required = false) String endTime,
                                                             @RequestParam(required = false) String keyword) {
-        return ApiResponse.success(queryService.loginLogs(loginResult, userType, startTime, endTime, keyword));
+        return ApiResponse.success(platformLoginLogQueryService.loginLogs(loginResult, userType, startTime, endTime,
+                keyword));
     }
 
     /**
@@ -539,7 +674,7 @@ public class PlatformConsoleController {
                                                             @RequestParam(required = false) String startTime,
                                                             @RequestParam(required = false) String endTime,
                                                             @RequestParam(required = false) String keyword) {
-        return ApiResponse.success(queryService.exportPlatformLoginLogs(CurrentUser.userId(authentication),
+        return ApiResponse.success(platformLoginLogQueryService.exportPlatformLoginLogs(CurrentUser.userId(authentication),
                 loginResult, userType, startTime, endTime, keyword));
     }
 }

@@ -1,0 +1,34 @@
+package com.aicode.saas;
+
+import com.aicode.saas.service.support.ConsoleAuditDetailSanitizer;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+
+/**
+ * 控制台审计详情脱敏组件测试，验证公共脱敏规则集中维护。
+ */
+class ConsoleAuditDetailSanitizerTest {
+
+    /**
+     * 验证历史审计详情包含密码摘要或 Token 等敏感关键词时会被统一替换。
+     */
+    @Test
+    void shouldSanitizeSensitiveAuditDetail() {
+        assertEquals("[敏感审计详情已脱敏]",
+                ConsoleAuditDetailSanitizer.sanitize("平台用户 10 密码已重置，passwordHash=[REDACTED]"));
+        assertEquals("[敏感审计详情已脱敏]",
+                ConsoleAuditDetailSanitizer.sanitize("第三方回调 token=[REDACTED]"));
+    }
+
+    /**
+     * 验证普通运营审计详情保持原文，空详情继续返回 null。
+     */
+    @Test
+    void shouldKeepSafeAuditDetail() {
+        assertNull(ConsoleAuditDetailSanitizer.sanitize(null));
+        assertEquals("平台租户 88 状态更新为 inactive",
+                ConsoleAuditDetailSanitizer.sanitize("平台租户 88 状态更新为 inactive"));
+    }
+}

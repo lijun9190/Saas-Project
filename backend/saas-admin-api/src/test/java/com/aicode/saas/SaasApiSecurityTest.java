@@ -860,7 +860,10 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.deleted").value(true));
 
-        verify(customerMapper).deleteById(901L);
+        verify(customerMapper).delete(argThat(wrapper -> {
+            String sqlSegment = ((QueryWrapper<Customer>) wrapper).getSqlSegment();
+            return sqlSegment.contains("tenant_id") && sqlSegment.contains("id");
+        }));
     }
 
     /**
@@ -3375,7 +3378,7 @@ class SaasApiSecurityTest {
             ReflectionTestUtils.setField(customer, "id", 901L);
             return 1;
         }).when(customerMapper).insert(any(Customer.class));
-        doAnswer(invocation -> 1).when(leadMapper).updateById(any(Lead.class));
+        when(leadMapper.update(any(Lead.class), any(QueryWrapper.class))).thenReturn(1);
 
         mockMvc.perform(post("/api/tenant/crm/leads/301/convert")
                         .header("Authorization", "Bearer " + token)
@@ -3402,7 +3405,10 @@ class SaasApiSecurityTest {
         Assertions.assertEquals(901L, insertedContact.getCustomerId());
         Assertions.assertEquals("陈总", insertedContact.getName());
         Assertions.assertTrue(insertedContact.getPrimaryContact());
-        verify(leadMapper).updateById(any(Lead.class));
+        verify(leadMapper).update(any(Lead.class), argThat(wrapper -> {
+            String sqlSegment = ((QueryWrapper<Lead>) wrapper).getSqlSegment();
+            return sqlSegment.contains("tenant_id") && sqlSegment.contains("id");
+        }));
         Assertions.assertEquals("converted", lead.getStatus());
         Assertions.assertEquals(901L, lead.getConvertedCustomerId());
     }
@@ -3435,7 +3441,7 @@ class SaasApiSecurityTest {
         String token = login("tenant-admin@example.com");
         Lead lead = new Lead(301L, 1L, "旧线索名称", "旧来源", 1L);
         when(leadMapper.selectOne(any())).thenReturn(lead);
-        doAnswer(invocation -> 1).when(leadMapper).updateById(any(Lead.class));
+        when(leadMapper.update(any(Lead.class), any(QueryWrapper.class))).thenReturn(1);
 
         mockMvc.perform(patch("/api/tenant/crm/leads/301")
                         .header("Authorization", "Bearer " + token)
@@ -3450,7 +3456,10 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.ownerUserId").value(1))
                 .andExpect(jsonPath("$.data.status").value("new"));
 
-        verify(leadMapper).updateById(any(Lead.class));
+        verify(leadMapper).update(any(Lead.class), argThat(wrapper -> {
+            String sqlSegment = ((QueryWrapper<Lead>) wrapper).getSqlSegment();
+            return sqlSegment.contains("tenant_id") && sqlSegment.contains("id");
+        }));
     }
 
     /**
@@ -3461,7 +3470,7 @@ class SaasApiSecurityTest {
         String token = login("tenant-admin@example.com");
         Lead lead = new Lead(301L, 1L, "旧线索名称", "旧来源", 1L);
         when(leadMapper.selectOne(any())).thenReturn(lead);
-        doAnswer(invocation -> 1).when(leadMapper).updateById(any(Lead.class));
+        when(leadMapper.update(any(Lead.class), any(QueryWrapper.class))).thenReturn(1);
 
         mockMvc.perform(patch("/api/tenant/crm/leads/301")
                         .header("Authorization", "Bearer " + token)
@@ -3487,7 +3496,7 @@ class SaasApiSecurityTest {
         String token = login("tenant-admin@example.com");
         Lead lead = new Lead(301L, 1L, "待删除线索", "展会", 1L);
         when(leadMapper.selectOne(any())).thenReturn(lead);
-        when(leadMapper.deleteById(org.mockito.ArgumentMatchers.eq(301L))).thenReturn(1);
+        when(leadMapper.delete(any(QueryWrapper.class))).thenReturn(1);
 
         mockMvc.perform(delete("/api/tenant/crm/leads/301")
                         .header("Authorization", "Bearer " + token))
@@ -3497,7 +3506,10 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.tenantId").value(1))
                 .andExpect(jsonPath("$.data.deleted").value(true));
 
-        verify(leadMapper).deleteById(301L);
+        verify(leadMapper).delete(argThat(wrapper -> {
+            String sqlSegment = ((QueryWrapper<Lead>) wrapper).getSqlSegment();
+            return sqlSegment.contains("tenant_id") && sqlSegment.contains("id");
+        }));
     }
 
     /**
@@ -3529,7 +3541,7 @@ class SaasApiSecurityTest {
         when(leadMapper.selectOne(any())).thenReturn(lead);
         when(tenantMemberMapper.selectOne(any())).thenReturn(new TenantMember(701L, 1L, 20L, "member"));
         when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售B", "sales-b@example.com", "[REDACTED]"));
-        doAnswer(invocation -> 1).when(leadMapper).updateById(any(Lead.class));
+        when(leadMapper.update(any(Lead.class), any(QueryWrapper.class))).thenReturn(1);
 
         mockMvc.perform(post("/api/tenant/crm/leads/301/assign")
                         .header("Authorization", "Bearer " + token)
@@ -3541,7 +3553,10 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.tenantId").value(1))
                 .andExpect(jsonPath("$.data.ownerUserId").value(20));
 
-        verify(leadMapper).updateById(any(Lead.class));
+        verify(leadMapper).update(any(Lead.class), argThat(wrapper -> {
+            String sqlSegment = ((QueryWrapper<Lead>) wrapper).getSqlSegment();
+            return sqlSegment.contains("tenant_id") && sqlSegment.contains("id");
+        }));
     }
 
     /**
@@ -3554,7 +3569,7 @@ class SaasApiSecurityTest {
         when(leadMapper.selectOne(any())).thenReturn(lead);
         when(tenantMemberMapper.selectOne(any())).thenReturn(new TenantMember(701L, 1L, 20L, "member"));
         when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售B", "sales-b@example.com", "[REDACTED]"));
-        doAnswer(invocation -> 1).when(leadMapper).updateById(any(Lead.class));
+        when(leadMapper.update(any(Lead.class), any(QueryWrapper.class))).thenReturn(1);
 
         mockMvc.perform(post("/api/tenant/crm/leads/301/assign")
                         .header("Authorization", "Bearer " + token)
@@ -3586,7 +3601,7 @@ class SaasApiSecurityTest {
         when(leadMapper.selectOne(any())).thenReturn(firstLead, secondLead);
         when(tenantMemberMapper.selectOne(any())).thenReturn(new TenantMember(701L, 1L, 20L, "member"));
         when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售B", "sales-b@example.com", "[REDACTED]"));
-        doAnswer(invocation -> 1).when(leadMapper).updateById(any(Lead.class));
+        when(leadMapper.update(any(Lead.class), any(QueryWrapper.class))).thenReturn(1);
 
         mockMvc.perform(post("/api/tenant/crm/leads/batch-assign")
                         .header("Authorization", "Bearer " + token)
@@ -3598,7 +3613,10 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.ownerUserId").value(20))
                 .andExpect(jsonPath("$.data.assignedCount").value(2));
 
-        verify(leadMapper, atLeast(2)).updateById(any(Lead.class));
+        verify(leadMapper, atLeast(2)).update(any(Lead.class), argThat(wrapper -> {
+            String sqlSegment = ((QueryWrapper<Lead>) wrapper).getSqlSegment();
+            return sqlSegment.contains("tenant_id") && sqlSegment.contains("id");
+        }));
         org.mockito.ArgumentCaptor<LeadAssignmentHistory> historyCaptor =
                 org.mockito.ArgumentCaptor.forClass(LeadAssignmentHistory.class);
         verify(leadAssignmentHistoryMapper, atLeast(2)).insert(historyCaptor.capture());
@@ -3627,7 +3645,7 @@ class SaasApiSecurityTest {
         when(userAccountMapper.selectById(21L)).thenReturn(new UserAccount(21L, "销售B", "sales-b@example.com", "[REDACTED]"));
         when(leadMapper.selectCount(any())).thenReturn(5L, 4L);
         when(leadMapper.selectOne(any())).thenReturn(firstLead, secondLead);
-        doAnswer(invocation -> 1).when(leadMapper).updateById(any(Lead.class));
+        when(leadMapper.update(any(Lead.class), any(QueryWrapper.class))).thenReturn(1);
 
         mockMvc.perform(post("/api/tenant/crm/leads/auto-assign")
                         .header("Authorization", "Bearer " + token)
@@ -3688,7 +3706,7 @@ class SaasApiSecurityTest {
         when(userAccountMapper.selectById(21L)).thenReturn(inactiveAccount);
         when(leadMapper.selectCount(any())).thenReturn(0L);
         when(leadMapper.selectOne(any())).thenReturn(lead);
-        doAnswer(invocation -> 1).when(leadMapper).updateById(any(Lead.class));
+        when(leadMapper.update(any(Lead.class), any(QueryWrapper.class))).thenReturn(1);
 
         mockMvc.perform(post("/api/tenant/crm/leads/auto-assign")
                         .header("Authorization", "Bearer " + token)
@@ -3714,7 +3732,7 @@ class SaasApiSecurityTest {
         when(leadMapper.selectOne(any())).thenReturn(firstLead, secondLead);
         when(tenantMemberMapper.selectOne(any())).thenReturn(new TenantMember(701L, 1L, 20L, "member"));
         when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售B", "sales-b@example.com", "[REDACTED]"));
-        doAnswer(invocation -> 1).when(leadMapper).updateById(any(Lead.class));
+        when(leadMapper.update(any(Lead.class), any(QueryWrapper.class))).thenReturn(1);
 
         mockMvc.perform(post("/api/tenant/crm/leads/batch-assign")
                         .header("Authorization", "Bearer " + token)
@@ -3726,7 +3744,10 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.leadIds[0]").value(301))
                 .andExpect(jsonPath("$.data.leadIds[1]").value(302));
 
-        verify(leadMapper, atLeast(2)).updateById(any(Lead.class));
+        verify(leadMapper, atLeast(2)).update(any(Lead.class), argThat(wrapper -> {
+            String sqlSegment = ((QueryWrapper<Lead>) wrapper).getSqlSegment();
+            return sqlSegment.contains("tenant_id") && sqlSegment.contains("id");
+        }));
         org.mockito.ArgumentCaptor<LeadAssignmentHistory> historyCaptor =
                 org.mockito.ArgumentCaptor.forClass(LeadAssignmentHistory.class);
         verify(leadAssignmentHistoryMapper, atLeast(2)).insert(historyCaptor.capture());
@@ -4326,7 +4347,7 @@ class SaasApiSecurityTest {
                     && sqlSegment.contains("customer_id")
                     && sqlSegment.contains("id");
         }))).thenReturn(new Contact(3012L, 1L, 901L, "旧联系人", "旧职务", "13800000000", "old@example.com", false));
-        doAnswer(invocation -> 1).when(contactMapper).updateById(any(Contact.class));
+        when(contactMapper.update(any(Contact.class), any(QueryWrapper.class))).thenReturn(1);
 
         mockMvc.perform(patch("/api/tenant/crm/customers/901/contacts/3012")
                         .header("Authorization", "Bearer " + token)
@@ -4347,7 +4368,15 @@ class SaasApiSecurityTest {
                     && sqlSegment.contains("is_primary");
         }));
         org.mockito.ArgumentCaptor<Contact> contactCaptor = org.mockito.ArgumentCaptor.forClass(Contact.class);
-        verify(contactMapper).updateById(contactCaptor.capture());
+        verify(contactMapper).update(contactCaptor.capture(), argThat(wrapper -> {
+            if (!(wrapper instanceof QueryWrapper)) {
+                return false;
+            }
+            String sqlSegment = wrapper.getSqlSegment();
+            return sqlSegment.contains("tenant_id")
+                    && sqlSegment.contains("customer_id")
+                    && sqlSegment.contains("id");
+        }));
         Contact updatedContact = contactCaptor.getValue();
         Assertions.assertEquals(1L, updatedContact.getTenantId());
         Assertions.assertEquals(901L, updatedContact.getCustomerId());
@@ -4364,7 +4393,7 @@ class SaasApiSecurityTest {
         when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "真实客户", 1L, 301L, "陈总"));
         when(contactMapper.selectOne(any())).thenReturn(new Contact(3012L, 1L, 901L, "旧联系人", "旧职务", null, null, false));
         doThrow(new DuplicateKeyException("Duplicate entry '1-901' for key 'uk_tenant_primary_contact'; SQL [update crm_contact]"))
-                .when(contactMapper).updateById(any(Contact.class));
+                .when(contactMapper).update(any(Contact.class), any(QueryWrapper.class));
 
         mockMvc.perform(patch("/api/tenant/crm/customers/901/contacts/3012")
                         .header("Authorization", "Bearer " + token)
@@ -4638,7 +4667,7 @@ class SaasApiSecurityTest {
         String token = login("tenant-admin@example.com");
         Customer customer = new Customer(902L, 1L, "直增客户", 20L, null, "李总");
         when(customerMapper.selectOne(any())).thenReturn(customer);
-        when(customerMapper.deleteById(org.mockito.ArgumentMatchers.eq(902L))).thenReturn(1);
+        when(customerMapper.delete(any(QueryWrapper.class))).thenReturn(1);
 
         mockMvc.perform(delete("/api/tenant/crm/customers/902")
                         .header("Authorization", "Bearer " + token))
@@ -4648,7 +4677,10 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.tenantId").value(1))
                 .andExpect(jsonPath("$.data.deleted").value(true));
 
-        verify(customerMapper).deleteById(902L);
+        verify(customerMapper).delete(argThat(wrapper -> {
+            String sqlSegment = ((QueryWrapper<Customer>) wrapper).getSqlSegment();
+            return sqlSegment.contains("tenant_id") && sqlSegment.contains("id");
+        }));
     }
 
     /**
@@ -4677,7 +4709,7 @@ class SaasApiSecurityTest {
         String token = login("tenant-admin@example.com");
         Customer customer = new Customer(902L, 1L, "直增客户", 20L, null, "李总");
         when(customerMapper.selectOne(any())).thenReturn(customer);
-        when(customerMapper.deleteById(org.mockito.ArgumentMatchers.eq(902L))).thenReturn(1);
+        when(customerMapper.delete(any(QueryWrapper.class))).thenReturn(1);
 
         mockMvc.perform(delete("/api/tenant/crm/customers/902")
                         .header("Authorization", "Bearer " + token))
@@ -4703,7 +4735,7 @@ class SaasApiSecurityTest {
         when(customerMapper.selectOne(any())).thenReturn(customer);
         when(tenantMemberMapper.selectOne(any())).thenReturn(new TenantMember(702L, 1L, 20L, "member"));
         when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售B", "sales-b@example.com", "[REDACTED]"));
-        doAnswer(invocation -> 1).when(customerMapper).updateById(any(Customer.class));
+        when(customerMapper.update(any(Customer.class), any(QueryWrapper.class))).thenReturn(1);
 
         mockMvc.perform(patch("/api/tenant/crm/customers/901")
                         .header("Authorization", "Bearer " + token)
@@ -4719,7 +4751,10 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.sourceLeadId").value(301));
 
         org.mockito.ArgumentCaptor<Customer> customerCaptor = org.mockito.ArgumentCaptor.forClass(Customer.class);
-        verify(customerMapper).updateById(customerCaptor.capture());
+        verify(customerMapper).update(customerCaptor.capture(), argThat(wrapper -> {
+            String sqlSegment = ((QueryWrapper<Customer>) wrapper).getSqlSegment();
+            return sqlSegment.contains("tenant_id") && sqlSegment.contains("id");
+        }));
         Customer updatedCustomer = customerCaptor.getValue();
         Assertions.assertEquals(1L, updatedCustomer.getTenantId());
         Assertions.assertEquals("王总", updatedCustomer.getContactName());
@@ -4735,7 +4770,7 @@ class SaasApiSecurityTest {
         when(customerMapper.selectOne(any())).thenReturn(customer);
         when(tenantMemberMapper.selectOne(any())).thenReturn(new TenantMember(702L, 1L, 20L, "member"));
         when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售B", "sales-b@example.com", "[REDACTED]"));
-        doAnswer(invocation -> 1).when(customerMapper).updateById(any(Customer.class));
+        when(customerMapper.update(any(Customer.class), any(QueryWrapper.class))).thenReturn(1);
 
         mockMvc.perform(patch("/api/tenant/crm/customers/901")
                         .header("Authorization", "Bearer " + token)
@@ -4825,7 +4860,7 @@ class SaasApiSecurityTest {
         FollowTask task = new FollowTask(801L, 1L, 10L, "manual", null,
                 "今日联系客户", "确认需求", LocalDateTime.now().minusHours(1));
         when(followTaskMapper.selectOne(any())).thenReturn(task);
-        doAnswer(invocation -> 1).when(followTaskMapper).updateById(any(FollowTask.class));
+        when(followTaskMapper.update(any(FollowTask.class), any(QueryWrapper.class))).thenReturn(1);
 
         mockMvc.perform(patch("/api/tenant/crm/follow-tasks/801/complete")
                         .header("Authorization", "Bearer " + token)
@@ -4837,7 +4872,10 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.status").value("completed"))
                 .andExpect(jsonPath("$.data.completedAt").exists());
 
-        verify(followTaskMapper).updateById(any(FollowTask.class));
+        verify(followTaskMapper).update(any(FollowTask.class), argThat(wrapper -> {
+            String sqlSegment = ((QueryWrapper<FollowTask>) wrapper).getSqlSegment();
+            return sqlSegment.contains("tenant_id") && sqlSegment.contains("id");
+        }));
         org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
         verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
         List<AuditLog> logs = auditLogCaptor.getAllValues();
@@ -4856,12 +4894,12 @@ class SaasApiSecurityTest {
         FollowTask task = new FollowTask(801L, 1L, 10L, "manual", null,
                 "今日联系客户", "确认需求", LocalDateTime.now().minusHours(1));
         when(followTaskMapper.selectOne(any())).thenReturn(task);
-        doAnswer(invocation -> 1).when(followTaskMapper).updateById(any(FollowTask.class));
+        when(followTaskMapper.update(any(FollowTask.class), any(QueryWrapper.class))).thenReturn(1);
 
         mockMvc.perform(patch("/api/tenant/crm/follow-tasks/801/postpone")
                         .header("Authorization", "Bearer " + token)
                         .contentType("application/json")
-                        .content("{\"dueAt\":\"2026-05-23T10:00:00\",\"tenantId\":999}"))
+                        .content("{\"dueAt\":\"2026-06-23T10:00:00\",\"tenantId\":999}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.id").value(801))
@@ -4869,8 +4907,11 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.overdue").value(false));
 
         org.mockito.ArgumentCaptor<FollowTask> taskCaptor = org.mockito.ArgumentCaptor.forClass(FollowTask.class);
-        verify(followTaskMapper).updateById(taskCaptor.capture());
-        Assertions.assertEquals(LocalDateTime.parse("2026-05-23T10:00:00"), taskCaptor.getValue().getDueAt());
+        verify(followTaskMapper).update(taskCaptor.capture(), argThat(wrapper -> {
+            String sqlSegment = ((QueryWrapper<FollowTask>) wrapper).getSqlSegment();
+            return sqlSegment.contains("tenant_id") && sqlSegment.contains("id");
+        }));
+        Assertions.assertEquals(LocalDateTime.parse("2026-06-23T10:00:00"), taskCaptor.getValue().getDueAt());
         org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
         verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
         List<AuditLog> logs = auditLogCaptor.getAllValues();
@@ -4886,7 +4927,7 @@ class SaasApiSecurityTest {
         FollowTask task = new FollowTask(801L, 1L, 10L, "manual", null,
                 "今日联系客户", "确认需求", LocalDateTime.now().plusHours(2));
         when(followTaskMapper.selectOne(any())).thenReturn(task);
-        doAnswer(invocation -> 1).when(followTaskMapper).updateById(any(FollowTask.class));
+        when(followTaskMapper.update(any(FollowTask.class), any(QueryWrapper.class))).thenReturn(1);
 
         mockMvc.perform(patch("/api/tenant/crm/follow-tasks/801/close")
                         .header("Authorization", "Bearer " + token)
@@ -4905,7 +4946,10 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.status").value("pending"))
                 .andExpect(jsonPath("$.data.completedAt").doesNotExist());
 
-        verify(followTaskMapper, atLeast(2)).updateById(any(FollowTask.class));
+        verify(followTaskMapper, atLeast(2)).update(any(FollowTask.class), argThat(wrapper -> {
+            String sqlSegment = ((QueryWrapper<FollowTask>) wrapper).getSqlSegment();
+            return sqlSegment.contains("tenant_id") && sqlSegment.contains("id");
+        }));
         org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
         verify(auditLogMapper, atLeast(2)).insert(auditLogCaptor.capture());
         List<AuditLog> logs = auditLogCaptor.getAllValues();
@@ -4959,7 +5003,7 @@ class SaasApiSecurityTest {
         Opportunity opportunity = new Opportunity(901L, 1L, 701L, "旧商机", 10L,
                 800000, "qualified", LocalDate.parse("2026-06-10"), LocalDateTime.parse("2026-05-22T09:00:00"));
         when(opportunityMapper.selectOne(any())).thenReturn(opportunity);
-        doAnswer(invocation -> 1).when(opportunityMapper).updateById(any(Opportunity.class));
+        when(opportunityMapper.update(any(Opportunity.class), any(QueryWrapper.class))).thenReturn(1);
 
         mockMvc.perform(patch("/api/tenant/crm/opportunities/901")
                         .header("Authorization", "Bearer " + token)
@@ -4977,7 +5021,10 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.status").value("open"));
 
         org.mockito.ArgumentCaptor<Opportunity> opportunityCaptor = org.mockito.ArgumentCaptor.forClass(Opportunity.class);
-        verify(opportunityMapper).updateById(opportunityCaptor.capture());
+        verify(opportunityMapper).update(opportunityCaptor.capture(), argThat(wrapper -> {
+            String sqlSegment = ((QueryWrapper<Opportunity>) wrapper).getSqlSegment();
+            return sqlSegment.contains("tenant_id") && sqlSegment.contains("id");
+        }));
         Opportunity updatedOpportunity = opportunityCaptor.getValue();
         Assertions.assertEquals(1L, updatedOpportunity.getTenantId());
         Assertions.assertEquals(701L, updatedOpportunity.getCustomerId());
@@ -5046,10 +5093,14 @@ class SaasApiSecurityTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0));
 
-        verify(followTaskMapper).updateById(org.mockito.ArgumentMatchers.argThat(updated ->
+        verify(followTaskMapper).update(org.mockito.ArgumentMatchers.argThat(updated ->
                 Long.valueOf(801L).equals(updated.getId())
                         && LocalDateTime.parse("2026-05-26T10:30:00").equals(updated.getDueAt())
-                        && "pending".equals(updated.getStatus())));
+                        && "pending".equals(updated.getStatus())),
+                argThat(wrapper -> {
+                    String sqlSegment = ((QueryWrapper<FollowTask>) wrapper).getSqlSegment();
+                    return sqlSegment.contains("tenant_id") && sqlSegment.contains("id");
+                }));
     }
 
     /**
@@ -5101,8 +5152,12 @@ class SaasApiSecurityTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0));
 
-        verify(followTaskMapper).updateById(org.mockito.ArgumentMatchers.argThat(updated ->
-                Long.valueOf(801L).equals(updated.getId()) && "closed".equals(updated.getStatus())));
+        verify(followTaskMapper).update(org.mockito.ArgumentMatchers.argThat(updated ->
+                        Long.valueOf(801L).equals(updated.getId()) && "closed".equals(updated.getStatus())),
+                argThat(wrapper -> {
+                    String sqlSegment = ((QueryWrapper<FollowTask>) wrapper).getSqlSegment();
+                    return sqlSegment.contains("tenant_id") && sqlSegment.contains("id");
+                }));
     }
 
     /**
@@ -5127,8 +5182,12 @@ class SaasApiSecurityTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0));
 
-        verify(followTaskMapper).updateById(org.mockito.ArgumentMatchers.argThat(updated ->
-                Long.valueOf(801L).equals(updated.getId()) && "closed".equals(updated.getStatus())));
+        verify(followTaskMapper).update(org.mockito.ArgumentMatchers.argThat(updated ->
+                        Long.valueOf(801L).equals(updated.getId()) && "closed".equals(updated.getStatus())),
+                argThat(wrapper -> {
+                    String sqlSegment = ((QueryWrapper<FollowTask>) wrapper).getSqlSegment();
+                    return sqlSegment.contains("tenant_id") && sqlSegment.contains("id");
+                }));
     }
 
     /**

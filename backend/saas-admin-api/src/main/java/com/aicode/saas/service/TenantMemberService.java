@@ -1,0 +1,275 @@
+package com.aicode.saas.service;
+
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.system.mapper.UserAccountMapper;
+import com.aicode.saas.module.system.model.UserAccount;
+import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
+import com.aicode.saas.module.tenant.model.TenantMember;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.stereotype.Service;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 租户成员服务，负责成员列表、邀请、启停和角色调整等企业成员管理业务。
+ */
+@Service
+public class TenantMemberService {
+    private final ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
+    private final ObjectProvider<UserAccountMapper> userAccountMapperProvider;
+    private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private final ObjectProvider<PlanEntitlementService> planEntitlementServiceProvider;
+
+    /**
+     * 注入成员管理所需 Mapper 和套餐权益服务，Mapper 不可用时列表保留演示兜底。
+     */
+    public TenantMemberService(ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                               ObjectProvider<UserAccountMapper> userAccountMapperProvider,
+                               ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                               ObjectProvider<PlanEntitlementService> planEntitlementServiceProvider) {
+        this.tenantMemberMapperProvider = tenantMemberMapperProvider;
+        this.userAccountMapperProvider = userAccountMapperProvider;
+        this.auditLogMapperProvider = auditLogMapperProvider;
+        this.planEntitlementServiceProvider = planEntitlementServiceProvider;
+    }
+
+    /**
+     * 查询租户成员列表，优先从 tenant_member 表按当前租户读取，并补齐账号基础展示信息。
+     */
+    public List<Map<String, Object>> tenantMembers(Long tenantId) {
+        TenantMemberMapper tenantMemberMapper = tenantMemberMapperProvider.getIfAvailable();
+        if (tenantMemberMapper != null) {
+            List<TenantMember> persistedMembers = tenantMemberMapper.selectList(tenantScope(tenantId).tenantMemberQuery()
+                    .orderByDesc("joined_at"));
+            if (persistedMembers != null && !persistedMembers.isEmpty()) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                for (TenantMember member : persistedMembers) {
+                    rows.add(tenantMemberRow(member));
+                }
+                return rows;
+            }
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        rows.add(row("tenantId", tenantId, "name", "林一", "email", "tenant-admin@example.com",
+                "roleCode", "owner", "status", "active"));
+        rows.add(row("tenantId", tenantId, "name", "销售A", "email", "sales-a@example.com",
+                "roleCode", "member", "status", "active"));
+        return rows;
+    }
+
+    /**
+     * 邀请已有用户加入当前租户，真实写入成员关系并记录租户审计。
+     */
+    public Map<String, Object> inviteTenantMember(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        String email = stringValue(body.get("email"), "成员邮箱不能为空");
+        String roleCode = normalizeTenantRole(body.get("roleCode"));
+        ensureMemberCapacity(tenantId);
+        UserAccountMapper userAccountMapper = requireUserAccountMapper();
+        TenantMemberMapper tenantMemberMapper = requireTenantMemberMapper();
+        UserAccount account = userAccountMapper.selectOne(new QueryWrapper<UserAccount>().eq("email", email));
+        if (account == null) {
+            throw new IllegalArgumentException("用户账号不存在，请先完成注册");
+        }
+        if (!"active".equals(account.getStatus())) {
+            throw new IllegalStateException("用户账号不可用");
+        }
+        TenantMember existingMember = tenantMemberMapper.selectOne(tenantScope(tenantId).tenantMemberQuery()
+                .eq("user_id", account.getId()));
+        if (existingMember != null) {
+            throw new IllegalStateException("成员已在当前企业");
+        }
+        TenantMember member = new TenantMember(null, tenantId, account.getId(), roleCode);
+        tenantMemberMapper.insert(member);
+        writeTenantAuditLog(tenantId, actorUserId, "member.invited",
+                "邀请成员 " + email + " 加入企业，角色为 " + roleCode);
+        return tenantMemberRow(member, account);
+    }
+
+    /**
+     * 更新当前租户内成员启停状态，按租户和成员编号共同限定更新范围。
+     */
+    public Map<String, Object> updateTenantMemberStatus(Long tenantId, Long actorUserId,
+                                                        Long memberId, Map<String, Object> body) {
+        String status = normalizeMemberStatus(body.get("status"));
+        TenantMemberMapper tenantMemberMapper = requireTenantMemberMapper();
+        TenantMember member = loadTenantMemberForUpdate(tenantMemberMapper, tenantId, memberId);
+        member.changeStatus(status);
+        tenantMemberMapper.updateById(member);
+        writeTenantAuditLog(tenantId, actorUserId, "member.status_changed",
+                "成员 " + memberId + " 状态更新为 " + status);
+        return tenantMemberRow(member);
+    }
+
+    /**
+     * 更新当前租户内成员角色，角色值先做白名单校验再写入成员关系。
+     */
+    public Map<String, Object> updateTenantMemberRole(Long tenantId, Long actorUserId,
+                                                      Long memberId, Map<String, Object> body) {
+        String roleCode = normalizeTenantRole(body.get("roleCode"));
+        TenantMemberMapper tenantMemberMapper = requireTenantMemberMapper();
+        TenantMember member = loadTenantMemberForUpdate(tenantMemberMapper, tenantId, memberId);
+        member.changeRole(roleCode);
+        tenantMemberMapper.updateById(member);
+        writeTenantAuditLog(tenantId, actorUserId, "member.role_changed",
+                "成员 " + memberId + " 角色调整为 " + roleCode);
+        return tenantMemberRow(member);
+    }
+
+    /**
+     * 按当前租户和成员编号读取成员关系，确保租户后台不能修改其他企业成员。
+     */
+    private TenantMember loadTenantMemberForUpdate(TenantMemberMapper tenantMemberMapper, Long tenantId, Long memberId) {
+        TenantMember member = tenantMemberMapper.selectOne(tenantScope(tenantId).tenantMemberQuery()
+                .eq("id", memberId));
+        if (member == null) {
+            throw new IllegalArgumentException("成员不存在或不属于当前企业");
+        }
+        return member;
+    }
+
+    /**
+     * 将真实成员关系转换为租户后台成员列表字段，并只暴露账号基础信息。
+     */
+    private Map<String, Object> tenantMemberRow(TenantMember member) {
+        UserAccount account = loadUserAccount(member.getUserId());
+        return tenantMemberRow(member, account);
+    }
+
+    /**
+     * 将成员关系和已查询到的账号信息合并为接口字段，避免成员邀请后再次查询账号。
+     */
+    private Map<String, Object> tenantMemberRow(TenantMember member, UserAccount account) {
+        return row(
+                "memberId", member.getId(),
+                "tenantId", member.getTenantId(),
+                "userId", member.getUserId(),
+                "name", account == null ? "用户-" + member.getUserId() : account.getName(),
+                "email", account == null ? "" : account.getEmail(),
+                "roleCode", member.getRoleCode(),
+                "status", member.getStatus()
+        );
+    }
+
+    /**
+     * 在邀请成员前执行套餐成员容量校验，避免成员管理入口绕过套餐权益限制。
+     */
+    private void ensureMemberCapacity(Long tenantId) {
+        PlanEntitlementService entitlementService = planEntitlementServiceProvider.getIfAvailable();
+        if (entitlementService != null) {
+            entitlementService.ensureMemberCapacity(tenantId);
+        }
+    }
+
+    /**
+     * 获取成员 Mapper，成员写操作必须真实落库。
+     */
+    private TenantMemberMapper requireTenantMemberMapper() {
+        TenantMemberMapper tenantMemberMapper = tenantMemberMapperProvider.getIfAvailable();
+        if (tenantMemberMapper == null) {
+            throw new IllegalStateException("租户成员组件不可用");
+        }
+        return tenantMemberMapper;
+    }
+
+    /**
+     * 获取用户账号 Mapper，邀请成员必须基于真实账号。
+     */
+    private UserAccountMapper requireUserAccountMapper() {
+        UserAccountMapper userAccountMapper = userAccountMapperProvider.getIfAvailable();
+        if (userAccountMapper == null) {
+            throw new IllegalStateException("用户账号组件不可用");
+        }
+        return userAccountMapper;
+    }
+
+    /**
+     * 读取用户账号基础信息，成员列表缺失账号时降级显示用户编号。
+     */
+    private UserAccount loadUserAccount(Long userId) {
+        UserAccountMapper userAccountMapper = userAccountMapperProvider.getIfAvailable();
+        if (userAccountMapper == null || userId == null) {
+            return null;
+        }
+        return userAccountMapper.selectById(userId);
+    }
+
+    /**
+     * 写入租户审计日志，审计 Mapper 不可用时跳过以兼容无数据库单元测试。
+     */
+    private void writeTenantAuditLog(Long tenantId, Long actorUserId, String action, String detail) {
+        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
+        if (auditLogMapper == null) {
+            return;
+        }
+        auditLogMapper.insert(new AuditLog(null, tenantId, actorUserId, action, detail));
+    }
+
+    /**
+     * 规范化租户成员角色，只允许写入当前租户后台支持的角色编码。
+     */
+    private String normalizeTenantRole(Object value) {
+        String roleCode = optionalString(value);
+        if (roleCode == null) {
+            return "member";
+        }
+        if ("admin".equals(roleCode) || "member".equals(roleCode) || "owner".equals(roleCode)) {
+            return roleCode;
+        }
+        throw new IllegalArgumentException("成员角色只能是 owner、admin 或 member");
+    }
+
+    /**
+     * 规范化成员启停状态，避免写入未知状态破坏租户登录和权限判断。
+     */
+    private String normalizeMemberStatus(Object value) {
+        String status = stringValue(value, "成员状态不能为空");
+        if ("active".equals(status) || "inactive".equals(status)) {
+            return status;
+        }
+        throw new IllegalArgumentException("成员状态只能是 active 或 inactive");
+    }
+
+    /**
+     * 读取必填字符串参数，并去除首尾空白。
+     */
+    private String stringValue(Object value, String message) {
+        String text = optionalString(value);
+        if (text == null) {
+            throw new IllegalArgumentException(message);
+        }
+        return text;
+    }
+
+    /**
+     * 读取可选字符串参数，空字符串统一视为未传。
+     */
+    private String optionalString(Object value) {
+        if (value == null) {
+            return null;
+        }
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() ? null : text;
+    }
+
+    /**
+     * 创建当前租户的查询工厂，统一追加 tenant_id 边界条件。
+     */
+    private TenantScopedQueryFactory tenantScope(Long tenantId) {
+        return TenantScopedQueryFactory.forTenant(tenantId);
+    }
+
+    /**
+     * 构造接口返回行，保持旧控制台接口的 Map 响应结构。
+     */
+    private Map<String, Object> row(Object... values) {
+        java.util.Map<String, Object> data = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < values.length; i += 2) {
+            data.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return data;
+    }
+}

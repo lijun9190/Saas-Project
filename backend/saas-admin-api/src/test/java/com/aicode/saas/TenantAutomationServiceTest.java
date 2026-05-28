@@ -1,0 +1,162 @@
+package com.aicode.saas;
+
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.crm.mapper.AutomationExecutionLogMapper;
+import com.aicode.saas.module.crm.mapper.AutomationRuleMapper;
+import com.aicode.saas.module.crm.model.AutomationExecutionLog;
+import com.aicode.saas.module.crm.model.AutomationRule;
+import com.aicode.saas.service.PlanEntitlementService;
+import com.aicode.saas.service.TenantAutomationService;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.ObjectProvider;
+
+import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * 租户自动化服务测试，验证自定义规则创建和执行日志查询从旧控制台门面迁入独立领域服务。
+ */
+class TenantAutomationServiceTest {
+
+    /**
+     * 验证自动化规则创建会校验套餐容量、绑定当前租户并写入租户审计。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCreateTenantAutomationRuleWithinPlanLimitAndWriteAuditLog() {
+        AutomationRuleMapper automationRuleMapper = mock(AutomationRuleMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        PlanEntitlementService entitlementService = mock(PlanEntitlementService.class);
+        when(entitlementService.currentEntitlement(88L)).thenReturn(new PlanEntitlementService.PlanEntitlement(
+                88L, "basic", "基础版", 500, 10L, 2000, 30L, 20, 5L,
+                true, false, 20, 3, "basic"));
+        when(automationRuleMapper.selectCount(any(QueryWrapper.class))).thenReturn(2L);
+        TenantAutomationService service = new TenantAutomationService(provider(automationRuleMapper),
+                missingProvider(), provider(auditLogMapper), provider(entitlementService));
+
+        Map<String, Object> row = service.createTenantAutomationRule(88L, 10L, map(
+                "name", "逾期线索提醒",
+                "triggerType", "lead_overdue",
+                "actionType", "create_follow_task"
+        ));
+
+        assertEquals(88L, row.get("tenantId"));
+        assertEquals("逾期线索提醒", row.get("name"));
+        assertEquals("lead_overdue", row.get("triggerType"));
+        assertEquals("create_follow_task", row.get("actionType"));
+        assertEquals("active", row.get("status"));
+        ArgumentCaptor<QueryWrapper> countQueryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(automationRuleMapper).selectCount(countQueryCaptor.capture());
+        assertTenantScoped(countQueryCaptor.getValue(), 88L);
+        ArgumentCaptor<AutomationRule> ruleCaptor = ArgumentCaptor.forClass(AutomationRule.class);
+        verify(automationRuleMapper).insert(ruleCaptor.capture());
+        assertEquals(88L, ruleCaptor.getValue().getTenantId());
+        assertEquals(10L, ruleCaptor.getValue().getCreatedBy());
+        ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditCaptor.capture());
+        assertEquals("automation_rule.created", auditCaptor.getValue().getAction());
+    }
+
+    /**
+     * 验证自动化规则达到套餐上限时拒绝继续创建，避免租户绕过商业权益限制。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectAutomationRuleCreationWhenPlanLimitReached() {
+        AutomationRuleMapper automationRuleMapper = mock(AutomationRuleMapper.class);
+        PlanEntitlementService entitlementService = mock(PlanEntitlementService.class);
+        when(entitlementService.currentEntitlement(88L)).thenReturn(new PlanEntitlementService.PlanEntitlement(
+                88L, "basic", "基础版", 500, 10L, 2000, 30L, 20, 5L,
+                true, false, 20, 3, "basic"));
+        when(automationRuleMapper.selectCount(any(QueryWrapper.class))).thenReturn(3L);
+        TenantAutomationService service = new TenantAutomationService(provider(automationRuleMapper),
+                missingProvider(), missingProvider(), provider(entitlementService));
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> service.createTenantAutomationRule(88L, 10L, map(
+                        "name", "逾期线索提醒",
+                        "triggerType", "lead_overdue",
+                        "actionType", "create_follow_task"
+                )));
+
+        assertEquals("自动化规则数量已达套餐上限", exception.getMessage());
+        verify(automationRuleMapper, never()).insert(any(AutomationRule.class));
+    }
+
+    /**
+     * 验证自动化执行日志查询始终绑定租户并按规则编码二次过滤，避免工作台串读其他租户记录。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldReturnTenantAutomationExecutionLogsWithinCurrentTenantAndRule() {
+        AutomationExecutionLogMapper executionLogMapper = mock(AutomationExecutionLogMapper.class);
+        AutomationExecutionLog staleLog = new AutomationExecutionLog(701L, 88L, "stale_customer_follow_task",
+                "长期未跟进客户跟进任务", "manual", "success", 2, 1, "长期未跟进阈值=30天",
+                LocalDateTime.now().minusHours(1));
+        AutomationExecutionLog priorityLog = new AutomationExecutionLog(702L, 88L, "priority_customer_follow_task",
+                "重点客户跟进任务", "manual", "success", 1, 0, "重点客户=2",
+                LocalDateTime.now());
+        AutomationExecutionLog otherTenantLog = new AutomationExecutionLog(703L, 99L, "priority_customer_follow_task",
+                "其他租户重点客户跟进任务", "manual", "success", 9, 0, "其他租户",
+                LocalDateTime.now());
+        when(executionLogMapper.selectList(any(QueryWrapper.class)))
+                .thenReturn(Arrays.asList(priorityLog, staleLog, otherTenantLog));
+        TenantAutomationService service = new TenantAutomationService(missingProvider(),
+                provider(executionLogMapper), missingProvider(), missingProvider());
+
+        List<Map<String, Object>> rows = service.tenantAutomationExecutionLogs(88L, "priority_customer_follow_task");
+
+        assertEquals(1, rows.size());
+        assertEquals("priority_customer_follow_task", rows.get(0).get("ruleCode"));
+        assertEquals("重点客户跟进任务", rows.get(0).get("ruleName"));
+        assertEquals(1, rows.get(0).get("createdCount"));
+        assertNotNull(rows.get(0).get("executedAt"));
+        ArgumentCaptor<QueryWrapper> logQueryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(executionLogMapper).selectList(logQueryCaptor.capture());
+        assertTenantScoped(logQueryCaptor.getValue(), 88L);
+    }
+
+    /**
+     * 断言查询条件包含 tenant_id 及当前租户值，防止自动化能力读取跨租户数据。
+     */
+    private void assertTenantScoped(QueryWrapper<?> wrapper, Long tenantId) {
+        org.junit.jupiter.api.Assertions.assertTrue(wrapper.getSqlSegment().contains("tenant_id"));
+        org.junit.jupiter.api.Assertions.assertTrue(wrapper.getParamNameValuePairs().containsValue(tenantId));
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> ObjectProvider<T> provider(T value) {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(value);
+        return provider;
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> ObjectProvider<T> missingProvider() {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(null);
+        return provider;
+    }
+
+    private Map<String, Object> map(Object... values) {
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < values.length; i += 2) {
+            data.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return data;
+    }
+}

@@ -1,0 +1,164 @@
+package com.aicode.saas;
+
+import com.aicode.saas.module.crm.mapper.LeadMapper;
+import com.aicode.saas.module.crm.model.Lead;
+import com.aicode.saas.service.TenantLeadService;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.ObjectProvider;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * 租户线索服务测试，验证线索查询、分页、质量摘要和重复检测从旧控制台门面迁入独立领域服务。
+ */
+class TenantLeadServiceTest {
+
+    /**
+     * 验证线索分页查询会保留租户隔离、关键字搜索、状态、来源和负责人筛选，并返回分页元数据。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldPageTenantLeadsWithinCurrentTenant() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = provider(leadMapper);
+        Page<Lead> pageResult = new Page<>(2, 10);
+        pageResult.setTotal(18);
+        pageResult.setRecords(Arrays.asList(new Lead(301L, 88L, "未来线索", "官网表单", 10L)));
+        when(leadMapper.selectPage(any(Page.class), any(QueryWrapper.class))).thenReturn(pageResult);
+        TenantLeadService service = new TenantLeadService(leadMapperProvider);
+
+        Map<String, Object> result = service.tenantLeadsPage(88L, "官网", "following", "展会",
+                10L, 2, 10);
+
+        assertEquals(2L, result.get("page"));
+        assertEquals(10L, result.get("pageSize"));
+        assertEquals(18L, result.get("total"));
+        List<Map<String, Object>> records = (List<Map<String, Object>>) result.get("records");
+        assertEquals(1, records.size());
+        assertEquals(301L, records.get(0).get("id"));
+        ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(leadMapper).selectPage(any(Page.class), queryCaptor.capture());
+        String sqlSegment = queryCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("name"));
+        assertTrue(sqlSegment.contains("source"));
+        assertTrue(sqlSegment.contains("status"));
+        assertTrue(sqlSegment.contains("owner_user_id"));
+        assertTrue(queryCaptor.getValue().getParamNameValuePairs().containsValue("展会"));
+        assertTrue(queryCaptor.getValue().getParamNameValuePairs().containsValue(10L));
+    }
+
+    /**
+     * 验证线索质量摘要按当前租户真实线索聚合来源和重复名称，普通成员只能统计本人负责范围。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildLeadQualitySummaryWithinCurrentTenantAndOwnerScope() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = provider(leadMapper);
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Lead(301L, 88L, "未来科技", "官网表单", 10L),
+                new Lead(302L, 88L, "未来科技", "展会", 10L),
+                new Lead(303L, 88L, "北辰制造", "官网表单", 10L),
+                new Lead(304L, 88L, "空来源线索", "   ", 10L)
+        ));
+        TenantLeadService service = new TenantLeadService(leadMapperProvider);
+
+        Map<String, Object> result = service.tenantLeadQualitySummary(88L, 10L, "member");
+
+        assertEquals(4, result.get("totalCount"));
+        List<Map<String, Object>> sourceStats = (List<Map<String, Object>>) result.get("sourceStats");
+        assertEquals("官网表单", sourceStats.get(0).get("source"));
+        assertEquals(2, sourceStats.get(0).get("count"));
+        assertEquals("展会", sourceStats.get(1).get("source"));
+        assertEquals(1, sourceStats.get(1).get("count"));
+        assertEquals("未标注", sourceStats.get(2).get("source"));
+        List<Map<String, Object>> duplicateNameGroups = (List<Map<String, Object>>) result.get("duplicateNameGroups");
+        assertEquals(1, duplicateNameGroups.size());
+        assertEquals("未来科技", duplicateNameGroups.get(0).get("name"));
+        assertEquals(2, duplicateNameGroups.get(0).get("count"));
+        assertEquals(Arrays.asList(301L, 302L), duplicateNameGroups.get(0).get("leadIds"));
+        ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(leadMapper).selectList(queryCaptor.capture());
+        String sqlSegment = queryCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("owner_user_id"));
+        assertTrue(queryCaptor.getValue().getParamNameValuePairs().containsValue(10L));
+    }
+
+    /**
+     * 验证重复线索检测支持名称、手机号和邮箱，并为 owner/admin 保留当前租户全量检测范围。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildTenantLeadDuplicatesForAdminWithinCurrentTenant() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = provider(leadMapper);
+        Lead websiteLead = new Lead(301L, 88L, "未来科技", "官网表单", 10L);
+        websiteLead.updateContactInfo("13800000001", "same@example.com");
+        Lead exhibitionLead = new Lead(302L, 88L, " 未来科技 ", "展会", 11L);
+        exhibitionLead.updateContactInfo("13800000002", "same@example.com");
+        Lead phoneLead = new Lead(303L, 88L, "北辰制造", "官网表单", 10L);
+        phoneLead.updateContactInfo("13800000001", "beichen@example.com");
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                websiteLead,
+                exhibitionLead,
+                phoneLead
+        ));
+        TenantLeadService service = new TenantLeadService(leadMapperProvider);
+
+        Map<String, Object> result = service.tenantLeadDuplicates(88L, 10L, "admin");
+
+        assertEquals(Arrays.asList("name", "phone", "email"), result.get("supportedTypes"));
+        List<Map<String, Object>> groups = (List<Map<String, Object>>) result.get("duplicateGroups");
+        assertEquals(3, groups.size());
+        assertTrue(hasDuplicateLeadGroup(groups, "name", "未来科技", Arrays.asList(301L, 302L)));
+        assertTrue(hasDuplicateLeadGroup(groups, "phone", "13800000001", Arrays.asList(301L, 303L)));
+        assertTrue(hasDuplicateLeadGroup(groups, "email", "same@example.com", Arrays.asList(301L, 302L)));
+        List<Map<String, Object>> leads = (List<Map<String, Object>>) groups.get(0).get("leads");
+        assertEquals(301L, leads.get(0).get("id"));
+        assertEquals("官网表单", leads.get(0).get("source"));
+        assertEquals("13800000001", leads.get(0).get("phone"));
+        assertEquals("same@example.com", leads.get(0).get("email"));
+        assertTrue(leads.get(0).containsKey("createdAt"));
+        assertTrue(leads.get(0).containsKey("lastFollowAt"));
+        assertTrue(leads.get(0).containsKey("unfollowedDays"));
+        ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(leadMapper).selectList(queryCaptor.capture());
+        String sqlSegment = queryCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertFalse(sqlSegment.contains("owner_user_id"));
+    }
+
+    private boolean hasDuplicateLeadGroup(List<Map<String, Object>> groups, String type,
+                                          String key, List<Long> leadIds) {
+        for (Map<String, Object> group : groups) {
+            if (type.equals(group.get("duplicateType"))
+                    && key.equals(group.get("duplicateKey"))
+                    && leadIds.equals(group.get("leadIds"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> ObjectProvider<T> provider(T value) {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(value);
+        return provider;
+    }
+}

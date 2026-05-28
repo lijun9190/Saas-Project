@@ -1,0 +1,734 @@
+package com.aicode.saas.service;
+
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.billing.mapper.PlanMapper;
+import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
+import com.aicode.saas.module.billing.model.Plan;
+import com.aicode.saas.module.billing.model.Subscription;
+import com.aicode.saas.module.crm.mapper.CustomerMapper;
+import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
+import com.aicode.saas.module.crm.mapper.OpportunityMapper;
+import com.aicode.saas.module.crm.mapper.OpportunityStageHistoryMapper;
+import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.FollowTask;
+import com.aicode.saas.module.crm.model.Opportunity;
+import com.aicode.saas.module.crm.model.OpportunityStageHistory;
+import com.aicode.saas.module.system.mapper.UserAccountMapper;
+import com.aicode.saas.module.system.model.UserAccount;
+import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
+import com.aicode.saas.module.tenant.model.TenantMember;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * 租户商机命令服务，负责当前租户商机创建、阶段推进、资料编辑和自动跟进任务同步。
+ */
+@Service
+public class TenantOpportunityCommandService {
+    private static final int DEFAULT_OPPORTUNITY_CLOSE_REMINDER_DAYS = 7;
+
+    private final ObjectProvider<PlanMapper> planMapperProvider;
+    private final ObjectProvider<SubscriptionMapper> subscriptionMapperProvider;
+    private final ObjectProvider<CustomerMapper> customerMapperProvider;
+    private final ObjectProvider<OpportunityMapper> opportunityMapperProvider;
+    private final ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
+    private final ObjectProvider<UserAccountMapper> userAccountMapperProvider;
+    private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private OpportunityMapper opportunityMapper;
+    private FollowTaskMapper followTaskMapper;
+    private OpportunityStageHistoryMapper opportunityStageHistoryMapper;
+
+    /**
+     * 注入商机命令所需 Mapper，所有商机写操作都基于服务端可信租户和当前登录用户完成。
+     */
+    @Autowired
+    public TenantOpportunityCommandService(ObjectProvider<PlanMapper> planMapperProvider,
+                                           ObjectProvider<SubscriptionMapper> subscriptionMapperProvider,
+                                           ObjectProvider<CustomerMapper> customerMapperProvider,
+                                           ObjectProvider<OpportunityMapper> opportunityMapperProvider,
+                                           ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                                           ObjectProvider<UserAccountMapper> userAccountMapperProvider,
+                                           ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
+        this.planMapperProvider = planMapperProvider;
+        this.subscriptionMapperProvider = subscriptionMapperProvider;
+        this.customerMapperProvider = customerMapperProvider;
+        this.opportunityMapperProvider = opportunityMapperProvider;
+        this.tenantMemberMapperProvider = tenantMemberMapperProvider;
+        this.userAccountMapperProvider = userAccountMapperProvider;
+        this.auditLogMapperProvider = auditLogMapperProvider;
+    }
+
+    /**
+     * 提供旧门面手动构造入口，商机 Mapper 由门面可选字段直接传入。
+     */
+    public TenantOpportunityCommandService(ObjectProvider<PlanMapper> planMapperProvider,
+                                           ObjectProvider<SubscriptionMapper> subscriptionMapperProvider,
+                                           ObjectProvider<CustomerMapper> customerMapperProvider,
+                                           OpportunityMapper opportunityMapper,
+                                           ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                                           ObjectProvider<UserAccountMapper> userAccountMapperProvider,
+                                           ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
+        this(planMapperProvider, subscriptionMapperProvider, customerMapperProvider,
+                (ObjectProvider<OpportunityMapper>) null,
+                tenantMemberMapperProvider, userAccountMapperProvider, auditLogMapperProvider);
+        this.opportunityMapper = opportunityMapper;
+    }
+
+    /**
+     * 注入跟进任务 Mapper，用于商机下次跟进计划和赢输单状态同步待办。
+     */
+    @Autowired(required = false)
+    public void setFollowTaskMapper(FollowTaskMapper followTaskMapper) {
+        this.followTaskMapper = followTaskMapper;
+    }
+
+    /**
+     * 注入商机阶段历史 Mapper，用于客户时间线记录商机推进轨迹。
+     */
+    @Autowired(required = false)
+    public void setOpportunityStageHistoryMapper(OpportunityStageHistoryMapper opportunityStageHistoryMapper) {
+        this.opportunityStageHistoryMapper = opportunityStageHistoryMapper;
+    }
+
+    /**
+     * 创建当前租户销售商机，客户归属、负责人和套餐层级都由服务端校验。
+     */
+    public Map<String, Object> createTenantOpportunity(Long tenantId, Long actorUserId,
+                                                       String roleCode, Map<String, Object> body) {
+        ensurePaidCrmFeatureEnabled(tenantId);
+        Long customerId = longValue(body.get("customerId"), "客户不能为空");
+        Customer customer = loadTenantCustomerForRead(requireCustomerMapper(), tenantId, customerId,
+                actorUserId, roleCode);
+        String name = stringValue(body.get("name"), "商机名称不能为空");
+        Integer amountCent = nonNegativeIntValue(body.get("amountCent"), "预计金额不能为空", "预计金额不能小于 0");
+        String stage = normalizeOpportunityStage(body.get("stage"));
+        LocalDate expectedCloseDate = optionalLocalDate(body.get("expectedCloseDate"), "预计成交日期格式必须是 yyyy-MM-dd");
+        LocalDateTime nextFollowAt = optionalLocalDateTime(body.get("nextFollowAt"), "下次跟进时间格式无效");
+        Long ownerUserId = optionalLongValue(body.get("ownerUserId"), customer.getOwnerUserId());
+        if (!canReadAllCrm(roleCode)) {
+            // 普通成员只能为自己负责的客户创建本人商机，避免通过 ownerUserId 把商机写给其他成员。
+            ownerUserId = actorUserId;
+        }
+        ensureAssignableTenantMember(tenantId, ownerUserId);
+        Opportunity opportunity = new Opportunity(null, tenantId, customerId, name, ownerUserId,
+                amountCent, stage, expectedCloseDate, nextFollowAt);
+        requireOpportunityMapper().insert(opportunity);
+        createOpportunityFollowTaskIfNeeded(opportunity);
+        writeTenantAuditLog(tenantId, actorUserId, "opportunity.created",
+                "客户 " + customerId + " 新增商机 " + name + "，阶段=" + stage);
+        return opportunityRow(opportunity);
+    }
+
+    /**
+     * 更新当前租户销售商机阶段，赢单和输单会进入关闭状态，其他阶段保持推进中。
+     */
+    public Map<String, Object> updateTenantOpportunityStage(Long tenantId, Long actorUserId,
+                                                            String roleCode, Long opportunityId,
+                                                            Map<String, Object> body) {
+        ensurePaidCrmFeatureEnabled(tenantId);
+        Opportunity opportunity = loadTenantOpportunityForRead(requireOpportunityMapper(), tenantId,
+                opportunityId, actorUserId, roleCode);
+        String stage = normalizeOpportunityStage(body.get("stage"));
+        String status = opportunityStatusForStage(stage);
+        String lossReason = normalizeOpportunityLossReason(firstPresent(body, "lossReason", "reason"));
+        String previousStage = opportunity.getStage();
+        opportunity.changeStage(stage, status, lossReason);
+        updateTenantOpportunityWithinTenant(requireOpportunityMapper(), tenantId, opportunity);
+        recordOpportunityStageHistoryIfChanged(tenantId, actorUserId, opportunity, previousStage, stage);
+        syncOpportunityFollowTask(opportunity);
+        writeTenantAuditLog(tenantId, actorUserId, "opportunity.stage_changed",
+                "商机 " + opportunityId + " 阶段更新为 " + stage);
+        return opportunityRow(opportunity);
+    }
+
+    /**
+     * 编辑当前租户商机基础字段，租户、客户和负责人沿用原商机记录，避免前端伪造归属。
+     */
+    public Map<String, Object> updateTenantOpportunity(Long tenantId, Long actorUserId,
+                                                       String roleCode, Long opportunityId,
+                                                       Map<String, Object> body) {
+        ensurePaidCrmFeatureEnabled(tenantId);
+        Opportunity opportunity = loadTenantOpportunityForRead(requireOpportunityMapper(), tenantId,
+                opportunityId, actorUserId, roleCode);
+        String name = stringValue(body.get("name"), "商机名称不能为空");
+        Integer amountCent = nonNegativeIntValue(body.get("amountCent"), "预计金额不能为空", "预计金额不能小于 0");
+        String stage = normalizeOpportunityStage(body.get("stage"));
+        String status = opportunityStatusForStage(stage);
+        String lossReason = normalizeOpportunityLossReason(firstPresent(body, "lossReason", "reason"));
+        LocalDate expectedCloseDate = optionalLocalDate(body.get("expectedCloseDate"), "预计成交日期格式必须是 yyyy-MM-dd");
+        LocalDateTime nextFollowAt = optionalLocalDateTime(body.get("nextFollowAt"), "下次跟进时间格式无效");
+        String previousStage = opportunity.getStage();
+        opportunity.updateBasicInfo(name, amountCent, stage, status, expectedCloseDate, nextFollowAt, lossReason);
+        updateTenantOpportunityWithinTenant(requireOpportunityMapper(), tenantId, opportunity);
+        recordOpportunityStageHistoryIfChanged(tenantId, actorUserId, opportunity, previousStage, stage);
+        syncOpportunityFollowTask(opportunity);
+        writeTenantAuditLog(tenantId, actorUserId, "opportunity.updated",
+                "编辑商机 " + opportunityId + "，阶段=" + stage);
+        return opportunityRow(opportunity);
+    }
+
+    /**
+     * 为仍需跟进的商机创建自动待办，任务归属完全继承已校验的商机数据。
+     */
+    private void createOpportunityFollowTaskIfNeeded(Opportunity opportunity) {
+        LocalDateTime dueAt = opportunityFollowTaskDueAt(opportunity);
+        if (!"open".equals(opportunity.getStatus()) || dueAt == null) {
+            return;
+        }
+        FollowTask task = new FollowTask(null, opportunity.getTenantId(), opportunity.getOwnerUserId(),
+                "opportunity", opportunity.getId(), "跟进商机：" + opportunity.getName(),
+                opportunityFollowTaskContent(opportunity), dueAt);
+        requireFollowTaskMapper().insert(task);
+    }
+
+    /**
+     * 同步商机当前待完成任务，避免改期后工作台继续展示旧计划。
+     */
+    private void syncOpportunityFollowTask(Opportunity opportunity) {
+        FollowTask pendingTask = pendingOpportunityFollowTask(opportunity);
+        LocalDateTime dueAt = opportunityFollowTaskDueAt(opportunity);
+        if (!"open".equals(opportunity.getStatus()) || dueAt == null) {
+            closePendingOpportunityFollowTask(pendingTask);
+            return;
+        }
+        if (pendingTask == null) {
+            createOpportunityFollowTaskIfNeeded(opportunity);
+            return;
+        }
+        pendingTask.reschedule(dueAt, LocalDateTime.now());
+        updateTenantFollowTaskWithinTenant(requireFollowTaskMapper(), opportunity.getTenantId(), pendingTask);
+    }
+
+    /**
+     * 计算商机自动待办时间，优先使用显式下次跟进；近期预计成交但未填跟进计划时自动提前一天承接。
+     */
+    private LocalDateTime opportunityFollowTaskDueAt(Opportunity opportunity) {
+        if (opportunity.getNextFollowAt() != null) {
+            return opportunity.getNextFollowAt();
+        }
+        LocalDate expectedCloseDate = opportunity.getExpectedCloseDate();
+        if (expectedCloseDate == null) {
+            return null;
+        }
+        LocalDate today = LocalDate.now();
+        if (expectedCloseDate.isBefore(today)
+                || expectedCloseDate.isAfter(today.plusDays(DEFAULT_OPPORTUNITY_CLOSE_REMINDER_DAYS))) {
+            return null;
+        }
+        LocalDate followDate = expectedCloseDate.minusDays(1);
+        if (followDate.isBefore(today)) {
+            followDate = today;
+        }
+        return followDate.atTime(18, 0);
+    }
+
+    /**
+     * 生成商机自动待办说明，区分显式跟进计划和预计成交日期承接，便于销售理解任务来源。
+     */
+    private String opportunityFollowTaskContent(Opportunity opportunity) {
+        if (opportunity.getNextFollowAt() != null) {
+            return "商机下次跟进时间自动生成";
+        }
+        return "系统根据近期预计成交日期自动生成，请在成交日前确认推进状态。预计成交日期="
+                + opportunity.getExpectedCloseDate();
+    }
+
+    /**
+     * 读取当前租户商机关联的待完成任务，自动化同步不得触碰历史状态任务。
+     */
+    private FollowTask pendingOpportunityFollowTask(Opportunity opportunity) {
+        FollowTask task = requireFollowTaskMapper().selectOne(tenantScope(opportunity.getTenantId()).followTaskQuery()
+                .eq("source_type", "opportunity")
+                .eq("source_id", opportunity.getId())
+                .eq("status", "pending"));
+        if (!isCurrentPendingOpportunityTask(task, opportunity)) {
+            return null;
+        }
+        return task;
+    }
+
+    /**
+     * 校验商机自动待办确实属于当前租户和当前商机，防止异常 Mapper 返回值被后续同步流程直接改写。
+     */
+    private boolean isCurrentPendingOpportunityTask(FollowTask task, Opportunity opportunity) {
+        return task != null
+                && opportunity != null
+                && opportunity.getTenantId().equals(task.getTenantId())
+                && "opportunity".equals(task.getSourceType())
+                && opportunity.getId().equals(task.getSourceId())
+                && "pending".equals(task.getStatus());
+    }
+
+    /**
+     * 关闭商机当前待办，不影响已完成和已关闭的历史记录。
+     */
+    private void closePendingOpportunityFollowTask(FollowTask pendingTask) {
+        if (pendingTask == null) {
+            return;
+        }
+        pendingTask.close(LocalDateTime.now());
+        updateTenantFollowTaskWithinTenant(requireFollowTaskMapper(), pendingTask.getTenantId(), pendingTask);
+    }
+
+    /**
+     * 记录商机阶段变化历史，只有阶段实际变化时才写入，避免重复保存污染客户时间线。
+     */
+    private void recordOpportunityStageHistoryIfChanged(Long tenantId, Long actorUserId,
+                                                        Opportunity opportunity, String fromStage, String toStage) {
+        if (fromStage == null ? toStage == null : fromStage.equals(toStage)) {
+            return;
+        }
+        OpportunityStageHistory history = new OpportunityStageHistory(null, tenantId, opportunity.getCustomerId(),
+                opportunity.getId(), fromStage, toStage, actorUserId);
+        requireOpportunityStageHistoryMapper().insert(history);
+    }
+
+    /**
+     * 按最小 CRM 数据权限读取客户，普通成员必须同时命中本人负责范围。
+     */
+    private Customer loadTenantCustomerForRead(CustomerMapper customerMapper, Long tenantId, Long customerId,
+                                               Long currentUserId, String roleCode) {
+        Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, null);
+        QueryWrapper<Customer> query = tenantScope(tenantId).customerQuery().eq("id", customerId);
+        if (ownerScope != null) {
+            query.eq("owner_user_id", ownerScope);
+        }
+        Customer customer = customerMapper.selectOne(query);
+        if (customer == null) {
+            throw new IllegalArgumentException("客户不存在或不属于当前企业");
+        }
+        ensureCrmOwnerReadable(customer.getOwnerUserId(), currentUserId, roleCode);
+        return customer;
+    }
+
+    /**
+     * 按最小 CRM 数据权限读取商机，普通成员必须同时命中本人负责范围。
+     */
+    private Opportunity loadTenantOpportunityForRead(OpportunityMapper mapper, Long tenantId, Long opportunityId,
+                                                     Long currentUserId, String roleCode) {
+        Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, null);
+        QueryWrapper<Opportunity> query = tenantScope(tenantId).opportunityQuery().eq("id", opportunityId);
+        if (ownerScope != null) {
+            query.eq("owner_user_id", ownerScope);
+        }
+        Opportunity opportunity = mapper.selectOne(query);
+        if (opportunity == null) {
+            throw new IllegalArgumentException("商机不存在或不属于当前企业");
+        }
+        ensureCrmOwnerReadable(opportunity.getOwnerUserId(), currentUserId, roleCode);
+        return opportunity;
+    }
+
+    /**
+     * 按当前租户和商机编号执行商机更新，避免阶段推进或资料编辑最终退化为只按主键更新。
+     */
+    private void updateTenantOpportunityWithinTenant(OpportunityMapper mapper, Long tenantId, Opportunity opportunity) {
+        mapper.update(opportunity, tenantScope(tenantId).opportunityQuery().eq("id", opportunity.getId()));
+    }
+
+    /**
+     * 按当前租户和跟进任务编号执行任务更新，避免状态变更最终退化为只按主键更新。
+     */
+    private void updateTenantFollowTaskWithinTenant(FollowTaskMapper mapper, Long tenantId, FollowTask task) {
+        mapper.update(task, tenantScope(tenantId).followTaskQuery().eq("id", task.getId()));
+    }
+
+    /**
+     * 校验付费 CRM 能力，免费版只保留基础客户和线索管理，不开放商机和销售漏斗。
+     */
+    private Plan ensurePaidCrmFeatureEnabled(Long tenantId) {
+        Subscription subscription = loadActiveSubscription(tenantId);
+        Plan plan = loadPlan(subscription);
+        if (subscription == null || plan == null || "free".equals(plan.getCode())) {
+            throw new IllegalStateException("当前套餐未开通销售工作台");
+        }
+        return plan;
+    }
+
+    /**
+     * 查询当前租户的生效订阅，套餐摘要以这条记录为准。
+     */
+    private Subscription loadActiveSubscription(Long tenantId) {
+        SubscriptionMapper subscriptionMapper = subscriptionMapperProvider.getIfAvailable();
+        if (subscriptionMapper == null) {
+            return null;
+        }
+        return subscriptionMapper.selectOne(tenantScope(tenantId).subscriptionQuery()
+                .eq("status", "active"));
+    }
+
+    /**
+     * 根据订阅套餐编码查询套餐权益，用于判断商机能力是否开放。
+     */
+    private Plan loadPlan(Subscription subscription) {
+        if (subscription == null) {
+            return null;
+        }
+        PlanMapper planMapper = planMapperProvider.getIfAvailable();
+        if (planMapper == null) {
+            return null;
+        }
+        return planMapper.selectById(subscription.getPlanCode());
+    }
+
+    /**
+     * 校验商机负责人必须是当前租户内 active 成员，避免把业务数据分配给停用或外部账号。
+     */
+    private void ensureAssignableTenantMember(Long tenantId, Long ownerUserId) {
+        TenantMember member = requireTenantMemberMapper().selectOne(tenantScope(tenantId).tenantMemberQuery()
+                .eq("user_id", ownerUserId));
+        if (member == null) {
+            throw new IllegalArgumentException("负责人不存在或不属于当前企业");
+        }
+        if (!"active".equals(member.getStatus())) {
+            throw new IllegalStateException("负责人不可用");
+        }
+        UserAccount account = loadUserAccount(ownerUserId);
+        if (account == null || !"active".equals(account.getStatus())) {
+            throw new IllegalStateException("负责人账号不可用");
+        }
+    }
+
+    /**
+     * 计算 CRM 读取负责人范围：owner/admin 可使用请求筛选，其他租户角色只能使用当前登录用户编号。
+     */
+    private Long effectiveCrmOwnerScope(Long currentUserId, String roleCode, Long requestedOwnerUserId) {
+        if (canReadAllCrm(roleCode)) {
+            return requestedOwnerUserId;
+        }
+        return currentUserId;
+    }
+
+    /**
+     * 判断当前租户角色是否拥有 CRM 全量读取范围，现阶段仅开放给 owner 和 admin。
+     */
+    private boolean canReadAllCrm(String roleCode) {
+        return roleCode == null || "owner".equals(roleCode) || "admin".equals(roleCode);
+    }
+
+    /**
+     * 对已加载实体再做负责人校验，避免异常 Mapper 或测试桩返回了不符合查询条件的数据。
+     */
+    private void ensureCrmOwnerReadable(Long ownerUserId, Long currentUserId, String roleCode) {
+        if (canReadAllCrm(roleCode)) {
+            return;
+        }
+        if (currentUserId == null || ownerUserId == null || !currentUserId.equals(ownerUserId)) {
+            throw new IllegalStateException("无权读取该 CRM 数据");
+        }
+    }
+
+    /**
+     * 将销售商机转换为租户 CRM 展示字段，保留金额、阶段和下次跟进时间用于销售工作台统计。
+     */
+    private Map<String, Object> opportunityRow(Opportunity opportunity) {
+        return row(
+                "id", opportunity.getId(),
+                "tenantId", opportunity.getTenantId(),
+                "customerId", opportunity.getCustomerId(),
+                "name", opportunity.getName(),
+                "ownerUserId", opportunity.getOwnerUserId(),
+                "ownerName", actorName(opportunity.getOwnerUserId()),
+                "amountCent", opportunity.getAmountCent(),
+                "stage", opportunity.getStage(),
+                "stageName", opportunityStageName(opportunity.getStage()),
+                "status", opportunity.getStatus(),
+                "lossReason", opportunity.getLossReason(),
+                "expectedCloseDate", opportunity.getExpectedCloseDate(),
+                "nextFollowAt", opportunity.getNextFollowAt(),
+                "createdAt", opportunity.getCreatedAt(),
+                "updatedAt", opportunity.getUpdatedAt()
+        );
+    }
+
+    /**
+     * 根据商机阶段推导商机状态，赢单和输单视为关闭，其余阶段仍在推进中。
+     */
+    private String opportunityStatusForStage(String stage) {
+        if ("won".equals(stage)) {
+            return "won";
+        }
+        if ("lost".equals(stage)) {
+            return "lost";
+        }
+        return "open";
+    }
+
+    /**
+     * 将商机阶段转换为中文名称，前端和导出展示统一复用该口径。
+     */
+    private String opportunityStageName(String stage) {
+        if ("qualified".equals(stage)) {
+            return "需求确认";
+        }
+        if ("proposal".equals(stage)) {
+            return "报价方案";
+        }
+        if ("negotiation".equals(stage)) {
+            return "谈判推进";
+        }
+        if ("won".equals(stage)) {
+            return "赢单";
+        }
+        if ("lost".equals(stage)) {
+            return "输单";
+        }
+        return "未知阶段";
+    }
+
+    /**
+     * 规范化商机阶段，阶段直接影响销售漏斗统计和赢单金额口径。
+     */
+    private String normalizeOpportunityStage(Object value) {
+        String stage = optionalString(value);
+        if (stage == null) {
+            return "qualified";
+        }
+        if ("qualified".equals(stage) || "proposal".equals(stage) || "negotiation".equals(stage)
+                || "won".equals(stage) || "lost".equals(stage)) {
+            return stage;
+        }
+        throw new IllegalArgumentException("商机阶段只能是 qualified、proposal、negotiation、won 或 lost");
+    }
+
+    /**
+     * 规范化输单原因，当前允许为空以兼容旧数据，统计时会归入未标注。
+     */
+    private String normalizeOpportunityLossReason(Object value) {
+        String reason = optionalString(value);
+        if (reason == null) {
+            return null;
+        }
+        if (reason.length() > 255) {
+            throw new IllegalArgumentException("输单原因不能超过 255 个字符");
+        }
+        return reason;
+    }
+
+    /**
+     * 获取客户 Mapper，商机创建前必须先校验客户真实属于当前租户和当前可见范围。
+     */
+    private CustomerMapper requireCustomerMapper() {
+        CustomerMapper customerMapper = customerMapperProvider.getIfAvailable();
+        if (customerMapper == null) {
+            throw new IllegalStateException("客户查询组件不可用");
+        }
+        return customerMapper;
+    }
+
+    /**
+     * 获取商机 Mapper，商机创建、推进和编辑必须真实写入商机表。
+     */
+    private OpportunityMapper requireOpportunityMapper() {
+        OpportunityMapper opportunityMapper = this.opportunityMapper;
+        if (opportunityMapper == null && opportunityMapperProvider != null) {
+            opportunityMapper = opportunityMapperProvider.getIfAvailable();
+        }
+        if (opportunityMapper == null) {
+            throw new IllegalStateException("商机查询组件不可用");
+        }
+        return opportunityMapper;
+    }
+
+    /**
+     * 获取跟进任务 Mapper，商机自动待办必须真实写入并按租户边界同步。
+     */
+    private FollowTaskMapper requireFollowTaskMapper() {
+        if (followTaskMapper == null) {
+            throw new IllegalStateException("跟进任务组件不可用");
+        }
+        return followTaskMapper;
+    }
+
+    /**
+     * 获取商机阶段历史 Mapper，商机推进过程必须结构化留痕以支撑客户时间线。
+     */
+    private OpportunityStageHistoryMapper requireOpportunityStageHistoryMapper() {
+        if (opportunityStageHistoryMapper == null) {
+            throw new IllegalStateException("商机阶段历史组件不可用");
+        }
+        return opportunityStageHistoryMapper;
+    }
+
+    /**
+     * 获取成员 Mapper，负责人校验必须真实读取租户成员关系。
+     */
+    private TenantMemberMapper requireTenantMemberMapper() {
+        TenantMemberMapper tenantMemberMapper = tenantMemberMapperProvider.getIfAvailable();
+        if (tenantMemberMapper == null) {
+            throw new IllegalStateException("成员查询组件不可用");
+        }
+        return tenantMemberMapper;
+    }
+
+    /**
+     * 查询用户账号基础信息，调用方只使用姓名和启停状态等非敏感字段。
+     */
+    private UserAccount loadUserAccount(Long userId) {
+        UserAccountMapper userAccountMapper = userAccountMapperProvider.getIfAvailable();
+        if (userAccountMapper == null || userId == null) {
+            return null;
+        }
+        return userAccountMapper.selectById(userId);
+    }
+
+    /**
+     * 查询操作者或负责人姓名，账号缺失时保留用户编号便于排查数据。
+     */
+    private String actorName(Long userId) {
+        UserAccount account = loadUserAccount(userId);
+        return account == null ? "用户-" + userId : account.getName();
+    }
+
+    /**
+     * 写入租户侧关键动作审计日志，Mapper 缺失时保持静默兼容无数据库测试场景。
+     */
+    private void writeTenantAuditLog(Long tenantId, Long actorUserId, String action, String detail) {
+        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
+        if (auditLogMapper == null) {
+            return;
+        }
+        auditLogMapper.insert(new AuditLog(null, tenantId, actorUserId, action, detail));
+    }
+
+    /**
+     * 创建当前租户的查询工厂，CRM 读写入口必须通过该工厂追加租户边界。
+     */
+    private TenantScopedQueryFactory tenantScope(Long tenantId) {
+        return TenantScopedQueryFactory.forTenant(tenantId);
+    }
+
+    /**
+     * 读取必填文本参数并做基础清洗，避免空名称写入 CRM 核心表。
+     */
+    private String stringValue(Object value, String message) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            throw new IllegalArgumentException(message);
+        }
+        return String.valueOf(value).trim();
+    }
+
+    /**
+     * 读取可选文本参数，空白值统一转换为 null，便于数据库表达未填写。
+     */
+    private String optionalString(Object value) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return null;
+        }
+        return String.valueOf(value).trim();
+    }
+
+    /**
+     * 按顺序读取请求体中的候选字段，用于兼容前端新旧参数名但仍保持服务端统一语义。
+     */
+    private Object firstPresent(Map<String, Object> body, String... keys) {
+        for (String key : keys) {
+            if (body.containsKey(key)) {
+                return body.get(key);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 读取必填数字参数，供客户和商机编号等服务端可信业务动作使用。
+     */
+    private Long longValue(Object value, String message) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            throw new IllegalArgumentException(message);
+        }
+        try {
+            return Long.valueOf(String.valueOf(value).trim());
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+
+    /**
+     * 读取可选数字参数，未传值时使用服务端默认编号，避免前端必须传入当前操作者编号。
+     */
+    private Long optionalLongValue(Object value, Long defaultValue) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return defaultValue;
+        }
+        return longValue(value, "编号格式无效");
+    }
+
+    /**
+     * 读取非负整数参数，商机预计金额允许为 0 但不允许负数破坏销售预测口径。
+     */
+    private int nonNegativeIntValue(Object value, String missingMessage, String negativeMessage) {
+        int parsedValue = intValue(value, missingMessage);
+        if (parsedValue < 0) {
+            throw new IllegalArgumentException(negativeMessage);
+        }
+        return parsedValue;
+    }
+
+    /**
+     * 读取整数参数，兼容 JSON 数字和字符串数字，错误时返回清晰业务提示。
+     */
+    private int intValue(Object value, String message) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            throw new IllegalArgumentException(message);
+        }
+        try {
+            return Integer.parseInt(String.valueOf(value).trim());
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+
+    /**
+     * 读取可选日期，商机预计成交日期允许为空但格式必须稳定。
+     */
+    private LocalDate optionalLocalDate(Object value, String message) {
+        String text = optionalString(value);
+        if (text == null) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(text);
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+
+    /**
+     * 读取可选日期时间，下次跟进时间用于今日待办和逾期统计。
+     */
+    private LocalDateTime optionalLocalDateTime(Object value, String message) {
+        String text = optionalString(value);
+        if (text == null) {
+            return null;
+        }
+        try {
+            if (text.length() == 10) {
+                return LocalDate.parse(text).atStartOfDay();
+            }
+            return LocalDateTime.parse(text);
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+
+    /**
+     * 按顺序构造接口返回行，保持旧控制台接口字段顺序稳定。
+     */
+    private Map<String, Object> row(Object... values) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        for (int i = 0; i < values.length; i += 2) {
+            data.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return data;
+    }
+}

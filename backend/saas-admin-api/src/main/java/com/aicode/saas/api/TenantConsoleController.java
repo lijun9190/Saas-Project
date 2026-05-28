@@ -3,8 +3,35 @@ package com.aicode.saas.api;
 import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.security.SecurityUsers;
 import com.aicode.saas.security.TenantContext;
+import com.aicode.saas.service.PlatformPlanQueryService;
 import com.aicode.saas.service.RbacPermissionService;
-import com.aicode.saas.service.SaasConsoleQueryService;
+import com.aicode.saas.service.TenantBossDashboardQueryService;
+import com.aicode.saas.service.TenantBillingService;
+import com.aicode.saas.service.TenantAutomationService;
+import com.aicode.saas.service.TenantCrmSettingsService;
+import com.aicode.saas.service.TenantCustomerContactCommandService;
+import com.aicode.saas.service.TenantCustomerContactQueryService;
+import com.aicode.saas.service.TenantCustomerCommandService;
+import com.aicode.saas.service.TenantCustomerNoteCommandService;
+import com.aicode.saas.service.TenantCustomerQueryService;
+import com.aicode.saas.service.TenantFollowTaskCommandService;
+import com.aicode.saas.service.TenantFollowTaskGenerationService;
+import com.aicode.saas.service.TenantFollowTaskQueryService;
+import com.aicode.saas.service.TenantLeadAssignmentService;
+import com.aicode.saas.service.TenantLeadCommandService;
+import com.aicode.saas.service.TenantLeadConvertService;
+import com.aicode.saas.service.TenantLeadFollowService;
+import com.aicode.saas.service.TenantLeadImportExportService;
+import com.aicode.saas.service.TenantLeadMergeService;
+import com.aicode.saas.service.TenantLeadOwnerLoadService;
+import com.aicode.saas.service.TenantLeadService;
+import com.aicode.saas.service.TenantMemberService;
+import com.aicode.saas.service.TenantMemberSalesTargetService;
+import com.aicode.saas.service.TenantOpportunityCommandService;
+import com.aicode.saas.service.TenantOpportunityQueryService;
+import com.aicode.saas.service.TenantProfileService;
+import com.aicode.saas.service.TenantSalesWorkbenchQueryService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -26,19 +53,959 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/tenant")
 public class TenantConsoleController {
-    private final SaasConsoleQueryService queryService;
+    private final TenantProfileService tenantProfileService;
+    private final TenantMemberService tenantMemberService;
+    private final TenantCrmSettingsService tenantCrmSettingsService;
+    private final PlatformPlanQueryService platformPlanQueryService;
+    private final TenantBillingService tenantBillingService;
+    private final TenantLeadService tenantLeadService;
+    private final TenantLeadOwnerLoadService tenantLeadOwnerLoadService;
+    private final TenantLeadImportExportService tenantLeadImportExportService;
+    private final TenantLeadCommandService tenantLeadCommandService;
+    private final TenantLeadFollowService tenantLeadFollowService;
+    private final TenantLeadAssignmentService tenantLeadAssignmentService;
+    private final TenantLeadMergeService tenantLeadMergeService;
+    private final TenantLeadConvertService tenantLeadConvertService;
+    private final TenantCustomerCommandService tenantCustomerCommandService;
+    private final TenantCustomerContactCommandService tenantCustomerContactCommandService;
+    private final TenantOpportunityQueryService tenantOpportunityQueryService;
+    private final TenantOpportunityCommandService tenantOpportunityCommandService;
+    private final TenantCustomerNoteCommandService tenantCustomerNoteCommandService;
+    private final TenantFollowTaskCommandService tenantFollowTaskCommandService;
+    private final TenantFollowTaskGenerationService tenantFollowTaskGenerationService;
+    private final TenantMemberSalesTargetService tenantMemberSalesTargetService;
+    private final TenantAutomationService tenantAutomationService;
+    private TenantCustomerContactQueryService tenantCustomerContactQueryService;
+    private TenantFollowTaskQueryService tenantFollowTaskQueryService;
+    private TenantCustomerQueryService tenantCustomerQueryService;
+    private TenantBossDashboardQueryService tenantBossDashboardQueryService;
+    private TenantSalesWorkbenchQueryService tenantSalesWorkbenchQueryService;
     private final RbacPermissionService rbacPermissionService;
     private final SecurityUsers securityUsers;
 
     /**
-     * 注入查询服务，用于返回租户后台首批页面数据。
+     * 注入租户后台控制器完整依赖，生产路径优先使用已拆分的租户领域服务。
      */
-    public TenantConsoleController(SaasConsoleQueryService queryService,
-                                   RbacPermissionService rbacPermissionService,
-                                   SecurityUsers securityUsers) {
-        this.queryService = queryService;
+    @Autowired
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers,
+                                   TenantProfileService tenantProfileService,
+                                   TenantMemberService tenantMemberService,
+                                   TenantCrmSettingsService tenantCrmSettingsService,
+                                   PlatformPlanQueryService platformPlanQueryService,
+                                   TenantBillingService tenantBillingService,
+                                   TenantLeadService tenantLeadService,
+                                   TenantLeadOwnerLoadService tenantLeadOwnerLoadService,
+                                   TenantLeadImportExportService tenantLeadImportExportService,
+                                   TenantLeadCommandService tenantLeadCommandService,
+                                   TenantLeadFollowService tenantLeadFollowService,
+                                   TenantLeadAssignmentService tenantLeadAssignmentService,
+                                   TenantLeadMergeService tenantLeadMergeService,
+                                   TenantLeadConvertService tenantLeadConvertService,
+                                   TenantCustomerCommandService tenantCustomerCommandService,
+                                   TenantCustomerContactCommandService tenantCustomerContactCommandService,
+                                   TenantOpportunityQueryService tenantOpportunityQueryService,
+                                   TenantOpportunityCommandService tenantOpportunityCommandService,
+                                   TenantCustomerNoteCommandService tenantCustomerNoteCommandService,
+                                   TenantFollowTaskCommandService tenantFollowTaskCommandService,
+                                   TenantFollowTaskGenerationService tenantFollowTaskGenerationService,
+                                   TenantMemberSalesTargetService tenantMemberSalesTargetService,
+                                   TenantAutomationService tenantAutomationService,
+                                   TenantCustomerContactQueryService tenantCustomerContactQueryService,
+                                   TenantFollowTaskQueryService tenantFollowTaskQueryService,
+                                   TenantCustomerQueryService tenantCustomerQueryService,
+                                   TenantBossDashboardQueryService tenantBossDashboardQueryService,
+                                   TenantSalesWorkbenchQueryService tenantSalesWorkbenchQueryService) {
+        this(rbacPermissionService, securityUsers, tenantProfileService, tenantMemberService,
+                tenantCrmSettingsService, platformPlanQueryService, tenantBillingService, tenantLeadService,
+                tenantLeadOwnerLoadService, tenantLeadImportExportService, tenantLeadCommandService,
+                tenantLeadFollowService, tenantLeadAssignmentService, tenantLeadMergeService,
+                tenantLeadConvertService, tenantCustomerCommandService, tenantCustomerContactCommandService,
+                tenantOpportunityQueryService, tenantOpportunityCommandService, tenantCustomerNoteCommandService,
+                tenantFollowTaskCommandService, tenantFollowTaskGenerationService, tenantMemberSalesTargetService,
+                tenantAutomationService);
+        this.tenantCustomerContactQueryService = tenantCustomerContactQueryService;
+        this.tenantFollowTaskQueryService = tenantFollowTaskQueryService;
+        this.tenantCustomerQueryService = tenantCustomerQueryService;
+        this.tenantBossDashboardQueryService = tenantBossDashboardQueryService;
+        this.tenantSalesWorkbenchQueryService = tenantSalesWorkbenchQueryService;
+    }
+
+    /**
+     * 保留老板看板查询迁移阶段的测试构造器，销售工作台查询切片尚未覆盖的旧测试可继续复用。
+     */
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers,
+                                   TenantProfileService tenantProfileService,
+                                   TenantMemberService tenantMemberService,
+                                   TenantCrmSettingsService tenantCrmSettingsService,
+                                   PlatformPlanQueryService platformPlanQueryService,
+                                   TenantBillingService tenantBillingService,
+                                   TenantLeadService tenantLeadService,
+                                   TenantLeadOwnerLoadService tenantLeadOwnerLoadService,
+                                   TenantLeadImportExportService tenantLeadImportExportService,
+                                   TenantLeadCommandService tenantLeadCommandService,
+                                   TenantLeadFollowService tenantLeadFollowService,
+                                   TenantLeadAssignmentService tenantLeadAssignmentService,
+                                   TenantLeadMergeService tenantLeadMergeService,
+                                   TenantLeadConvertService tenantLeadConvertService,
+                                   TenantCustomerCommandService tenantCustomerCommandService,
+                                   TenantCustomerContactCommandService tenantCustomerContactCommandService,
+                                   TenantOpportunityQueryService tenantOpportunityQueryService,
+                                   TenantOpportunityCommandService tenantOpportunityCommandService,
+                                   TenantCustomerNoteCommandService tenantCustomerNoteCommandService,
+                                   TenantFollowTaskCommandService tenantFollowTaskCommandService,
+                                   TenantFollowTaskGenerationService tenantFollowTaskGenerationService,
+                                   TenantMemberSalesTargetService tenantMemberSalesTargetService,
+                                   TenantAutomationService tenantAutomationService,
+                                   TenantCustomerContactQueryService tenantCustomerContactQueryService,
+                                   TenantFollowTaskQueryService tenantFollowTaskQueryService,
+                                   TenantCustomerQueryService tenantCustomerQueryService,
+                                   TenantBossDashboardQueryService tenantBossDashboardQueryService) {
+        this(rbacPermissionService, securityUsers, tenantProfileService, tenantMemberService,
+                tenantCrmSettingsService, platformPlanQueryService, tenantBillingService, tenantLeadService,
+                tenantLeadOwnerLoadService, tenantLeadImportExportService, tenantLeadCommandService,
+                tenantLeadFollowService, tenantLeadAssignmentService, tenantLeadMergeService,
+                tenantLeadConvertService, tenantCustomerCommandService, tenantCustomerContactCommandService,
+                tenantOpportunityQueryService, tenantOpportunityCommandService, tenantCustomerNoteCommandService,
+                tenantFollowTaskCommandService, tenantFollowTaskGenerationService, tenantMemberSalesTargetService,
+                tenantAutomationService);
+        this.tenantCustomerContactQueryService = tenantCustomerContactQueryService;
+        this.tenantFollowTaskQueryService = tenantFollowTaskQueryService;
+        this.tenantCustomerQueryService = tenantCustomerQueryService;
+        this.tenantBossDashboardQueryService = tenantBossDashboardQueryService;
+    }
+
+    /**
+     * 保留客户查询迁移阶段的测试构造器，老板看板查询切片尚未覆盖的旧测试可继续复用。
+     */
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers,
+                                   TenantProfileService tenantProfileService,
+                                   TenantMemberService tenantMemberService,
+                                   TenantCrmSettingsService tenantCrmSettingsService,
+                                   PlatformPlanQueryService platformPlanQueryService,
+                                   TenantBillingService tenantBillingService,
+                                   TenantLeadService tenantLeadService,
+                                   TenantLeadOwnerLoadService tenantLeadOwnerLoadService,
+                                   TenantLeadImportExportService tenantLeadImportExportService,
+                                   TenantLeadCommandService tenantLeadCommandService,
+                                   TenantLeadFollowService tenantLeadFollowService,
+                                   TenantLeadAssignmentService tenantLeadAssignmentService,
+                                   TenantLeadMergeService tenantLeadMergeService,
+                                   TenantLeadConvertService tenantLeadConvertService,
+                                   TenantCustomerCommandService tenantCustomerCommandService,
+                                   TenantCustomerContactCommandService tenantCustomerContactCommandService,
+                                   TenantOpportunityQueryService tenantOpportunityQueryService,
+                                   TenantOpportunityCommandService tenantOpportunityCommandService,
+                                   TenantCustomerNoteCommandService tenantCustomerNoteCommandService,
+                                   TenantFollowTaskCommandService tenantFollowTaskCommandService,
+                                   TenantFollowTaskGenerationService tenantFollowTaskGenerationService,
+                                   TenantMemberSalesTargetService tenantMemberSalesTargetService,
+                                   TenantAutomationService tenantAutomationService,
+                                   TenantCustomerContactQueryService tenantCustomerContactQueryService,
+                                   TenantFollowTaskQueryService tenantFollowTaskQueryService,
+                                   TenantCustomerQueryService tenantCustomerQueryService) {
+        this(rbacPermissionService, securityUsers, tenantProfileService, tenantMemberService,
+                tenantCrmSettingsService, platformPlanQueryService, tenantBillingService, tenantLeadService,
+                tenantLeadOwnerLoadService, tenantLeadImportExportService, tenantLeadCommandService,
+                tenantLeadFollowService, tenantLeadAssignmentService, tenantLeadMergeService,
+                tenantLeadConvertService, tenantCustomerCommandService, tenantCustomerContactCommandService,
+                tenantOpportunityQueryService, tenantOpportunityCommandService, tenantCustomerNoteCommandService,
+                tenantFollowTaskCommandService, tenantFollowTaskGenerationService, tenantMemberSalesTargetService,
+                tenantAutomationService);
+        this.tenantCustomerContactQueryService = tenantCustomerContactQueryService;
+        this.tenantFollowTaskQueryService = tenantFollowTaskQueryService;
+        this.tenantCustomerQueryService = tenantCustomerQueryService;
+    }
+
+    /**
+     * 保留跟进任务查询迁移阶段的测试构造器，客户查询切片尚未覆盖的旧测试可继续复用。
+     */
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers,
+                                   TenantProfileService tenantProfileService,
+                                   TenantMemberService tenantMemberService,
+                                   TenantCrmSettingsService tenantCrmSettingsService,
+                                   PlatformPlanQueryService platformPlanQueryService,
+                                   TenantBillingService tenantBillingService,
+                                   TenantLeadService tenantLeadService,
+                                   TenantLeadOwnerLoadService tenantLeadOwnerLoadService,
+                                   TenantLeadImportExportService tenantLeadImportExportService,
+                                   TenantLeadCommandService tenantLeadCommandService,
+                                   TenantLeadFollowService tenantLeadFollowService,
+                                   TenantLeadAssignmentService tenantLeadAssignmentService,
+                                   TenantLeadMergeService tenantLeadMergeService,
+                                   TenantLeadConvertService tenantLeadConvertService,
+                                   TenantCustomerCommandService tenantCustomerCommandService,
+                                   TenantCustomerContactCommandService tenantCustomerContactCommandService,
+                                   TenantOpportunityQueryService tenantOpportunityQueryService,
+                                   TenantOpportunityCommandService tenantOpportunityCommandService,
+                                   TenantCustomerNoteCommandService tenantCustomerNoteCommandService,
+                                   TenantFollowTaskCommandService tenantFollowTaskCommandService,
+                                   TenantFollowTaskGenerationService tenantFollowTaskGenerationService,
+                                   TenantMemberSalesTargetService tenantMemberSalesTargetService,
+                                   TenantAutomationService tenantAutomationService,
+                                   TenantCustomerContactQueryService tenantCustomerContactQueryService,
+                                   TenantFollowTaskQueryService tenantFollowTaskQueryService) {
+        this(rbacPermissionService, securityUsers, tenantProfileService, tenantMemberService,
+                tenantCrmSettingsService, platformPlanQueryService, tenantBillingService, tenantLeadService,
+                tenantLeadOwnerLoadService, tenantLeadImportExportService, tenantLeadCommandService,
+                tenantLeadFollowService, tenantLeadAssignmentService, tenantLeadMergeService,
+                tenantLeadConvertService, tenantCustomerCommandService, tenantCustomerContactCommandService,
+                tenantOpportunityQueryService, tenantOpportunityCommandService, tenantCustomerNoteCommandService,
+                tenantFollowTaskCommandService, tenantFollowTaskGenerationService, tenantMemberSalesTargetService,
+                tenantAutomationService);
+        this.tenantCustomerContactQueryService = tenantCustomerContactQueryService;
+        this.tenantFollowTaskQueryService = tenantFollowTaskQueryService;
+    }
+
+    /**
+     * 保留客户联系人查询迁移阶段的测试构造器，跟进任务查询切片尚未覆盖的旧测试可继续复用。
+     */
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers,
+                                   TenantProfileService tenantProfileService,
+                                   TenantMemberService tenantMemberService,
+                                   TenantCrmSettingsService tenantCrmSettingsService,
+                                   PlatformPlanQueryService platformPlanQueryService,
+                                   TenantBillingService tenantBillingService,
+                                   TenantLeadService tenantLeadService,
+                                   TenantLeadOwnerLoadService tenantLeadOwnerLoadService,
+                                   TenantLeadImportExportService tenantLeadImportExportService,
+                                   TenantLeadCommandService tenantLeadCommandService,
+                                   TenantLeadFollowService tenantLeadFollowService,
+                                   TenantLeadAssignmentService tenantLeadAssignmentService,
+                                   TenantLeadMergeService tenantLeadMergeService,
+                                   TenantLeadConvertService tenantLeadConvertService,
+                                   TenantCustomerCommandService tenantCustomerCommandService,
+                                   TenantCustomerContactCommandService tenantCustomerContactCommandService,
+                                   TenantOpportunityQueryService tenantOpportunityQueryService,
+                                   TenantOpportunityCommandService tenantOpportunityCommandService,
+                                   TenantCustomerNoteCommandService tenantCustomerNoteCommandService,
+                                   TenantFollowTaskCommandService tenantFollowTaskCommandService,
+                                   TenantFollowTaskGenerationService tenantFollowTaskGenerationService,
+                                   TenantMemberSalesTargetService tenantMemberSalesTargetService,
+                                   TenantAutomationService tenantAutomationService,
+                                   TenantCustomerContactQueryService tenantCustomerContactQueryService) {
+        this(rbacPermissionService, securityUsers, tenantProfileService, tenantMemberService,
+                tenantCrmSettingsService, platformPlanQueryService, tenantBillingService, tenantLeadService,
+                tenantLeadOwnerLoadService, tenantLeadImportExportService, tenantLeadCommandService,
+                tenantLeadFollowService, tenantLeadAssignmentService, tenantLeadMergeService,
+                tenantLeadConvertService, tenantCustomerCommandService, tenantCustomerContactCommandService,
+                tenantOpportunityQueryService, tenantOpportunityCommandService, tenantCustomerNoteCommandService,
+                tenantFollowTaskCommandService, tenantFollowTaskGenerationService, tenantMemberSalesTargetService,
+                tenantAutomationService);
+        this.tenantCustomerContactQueryService = tenantCustomerContactQueryService;
+    }
+
+    /**
+     * 保留运营类迁移阶段的测试构造器，客户联系人查询切片尚未覆盖的旧测试可继续复用。
+     */
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers,
+                                   TenantProfileService tenantProfileService,
+                                   TenantMemberService tenantMemberService,
+                                   TenantCrmSettingsService tenantCrmSettingsService,
+                                   PlatformPlanQueryService platformPlanQueryService,
+                                   TenantBillingService tenantBillingService,
+                                   TenantLeadService tenantLeadService,
+                                   TenantLeadOwnerLoadService tenantLeadOwnerLoadService,
+                                   TenantLeadImportExportService tenantLeadImportExportService,
+                                   TenantLeadCommandService tenantLeadCommandService,
+                                   TenantLeadFollowService tenantLeadFollowService,
+                                   TenantLeadAssignmentService tenantLeadAssignmentService,
+                                   TenantLeadMergeService tenantLeadMergeService,
+                                   TenantLeadConvertService tenantLeadConvertService,
+                                   TenantCustomerCommandService tenantCustomerCommandService,
+                                   TenantCustomerContactCommandService tenantCustomerContactCommandService,
+                                   TenantOpportunityQueryService tenantOpportunityQueryService,
+                                   TenantOpportunityCommandService tenantOpportunityCommandService,
+                                   TenantCustomerNoteCommandService tenantCustomerNoteCommandService,
+                                   TenantFollowTaskCommandService tenantFollowTaskCommandService,
+                                   TenantFollowTaskGenerationService tenantFollowTaskGenerationService,
+                                   TenantMemberSalesTargetService tenantMemberSalesTargetService,
+                                   TenantAutomationService tenantAutomationService) {
+        this.tenantProfileService = tenantProfileService;
+        this.tenantMemberService = tenantMemberService;
+        this.tenantCrmSettingsService = tenantCrmSettingsService;
+        this.platformPlanQueryService = platformPlanQueryService;
+        this.tenantBillingService = tenantBillingService;
+        this.tenantLeadService = tenantLeadService;
+        this.tenantLeadOwnerLoadService = tenantLeadOwnerLoadService;
+        this.tenantLeadImportExportService = tenantLeadImportExportService;
+        this.tenantLeadCommandService = tenantLeadCommandService;
+        this.tenantLeadFollowService = tenantLeadFollowService;
+        this.tenantLeadAssignmentService = tenantLeadAssignmentService;
+        this.tenantLeadMergeService = tenantLeadMergeService;
+        this.tenantLeadConvertService = tenantLeadConvertService;
+        this.tenantCustomerCommandService = tenantCustomerCommandService;
+        this.tenantCustomerContactCommandService = tenantCustomerContactCommandService;
+        this.tenantOpportunityQueryService = tenantOpportunityQueryService;
+        this.tenantOpportunityCommandService = tenantOpportunityCommandService;
+        this.tenantCustomerNoteCommandService = tenantCustomerNoteCommandService;
+        this.tenantFollowTaskCommandService = tenantFollowTaskCommandService;
+        this.tenantFollowTaskGenerationService = tenantFollowTaskGenerationService;
+        this.tenantMemberSalesTargetService = tenantMemberSalesTargetService;
+        this.tenantAutomationService = tenantAutomationService;
         this.rbacPermissionService = rbacPermissionService;
         this.securityUsers = securityUsers;
+    }
+
+    /**
+     * 保留跟进任务迁移阶段的测试构造器，销售目标和自动化日志切片尚未覆盖的旧测试可继续复用。
+     */
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers,
+                                   TenantProfileService tenantProfileService,
+                                   TenantMemberService tenantMemberService,
+                                   TenantCrmSettingsService tenantCrmSettingsService,
+                                   PlatformPlanQueryService platformPlanQueryService,
+                                   TenantBillingService tenantBillingService,
+                                   TenantLeadService tenantLeadService,
+                                   TenantLeadOwnerLoadService tenantLeadOwnerLoadService,
+                                   TenantLeadImportExportService tenantLeadImportExportService,
+                                   TenantLeadCommandService tenantLeadCommandService,
+                                   TenantLeadFollowService tenantLeadFollowService,
+                                   TenantLeadAssignmentService tenantLeadAssignmentService,
+                                   TenantLeadMergeService tenantLeadMergeService,
+                                   TenantLeadConvertService tenantLeadConvertService,
+                                   TenantCustomerCommandService tenantCustomerCommandService,
+                                   TenantCustomerContactCommandService tenantCustomerContactCommandService,
+                                   TenantOpportunityQueryService tenantOpportunityQueryService,
+                                   TenantOpportunityCommandService tenantOpportunityCommandService,
+                                   TenantCustomerNoteCommandService tenantCustomerNoteCommandService,
+                                   TenantFollowTaskCommandService tenantFollowTaskCommandService,
+                                   TenantFollowTaskGenerationService tenantFollowTaskGenerationService) {
+        this.tenantProfileService = tenantProfileService;
+        this.tenantMemberService = tenantMemberService;
+        this.tenantCrmSettingsService = tenantCrmSettingsService;
+        this.platformPlanQueryService = platformPlanQueryService;
+        this.tenantBillingService = tenantBillingService;
+        this.tenantLeadService = tenantLeadService;
+        this.tenantLeadOwnerLoadService = tenantLeadOwnerLoadService;
+        this.tenantLeadImportExportService = tenantLeadImportExportService;
+        this.tenantLeadCommandService = tenantLeadCommandService;
+        this.tenantLeadFollowService = tenantLeadFollowService;
+        this.tenantLeadAssignmentService = tenantLeadAssignmentService;
+        this.tenantLeadMergeService = tenantLeadMergeService;
+        this.tenantLeadConvertService = tenantLeadConvertService;
+        this.tenantCustomerCommandService = tenantCustomerCommandService;
+        this.tenantCustomerContactCommandService = tenantCustomerContactCommandService;
+        this.tenantOpportunityQueryService = tenantOpportunityQueryService;
+        this.tenantOpportunityCommandService = tenantOpportunityCommandService;
+        this.tenantCustomerNoteCommandService = tenantCustomerNoteCommandService;
+        this.tenantFollowTaskCommandService = tenantFollowTaskCommandService;
+        this.tenantFollowTaskGenerationService = tenantFollowTaskGenerationService;
+        this.tenantMemberSalesTargetService = null;
+        this.tenantAutomationService = null;
+        this.rbacPermissionService = rbacPermissionService;
+        this.securityUsers = securityUsers;
+    }
+
+    /**
+     * 保留客户备注命令迁移阶段的测试构造器，跟进任务切片尚未覆盖的旧测试可继续复用。
+     */
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers,
+                                   TenantProfileService tenantProfileService,
+                                   TenantMemberService tenantMemberService,
+                                   TenantCrmSettingsService tenantCrmSettingsService,
+                                   PlatformPlanQueryService platformPlanQueryService,
+                                   TenantBillingService tenantBillingService,
+                                   TenantLeadService tenantLeadService,
+                                   TenantLeadOwnerLoadService tenantLeadOwnerLoadService,
+                                   TenantLeadImportExportService tenantLeadImportExportService,
+                                   TenantLeadCommandService tenantLeadCommandService,
+                                   TenantLeadFollowService tenantLeadFollowService,
+                                   TenantLeadAssignmentService tenantLeadAssignmentService,
+                                   TenantLeadMergeService tenantLeadMergeService,
+                                   TenantLeadConvertService tenantLeadConvertService,
+                                   TenantCustomerCommandService tenantCustomerCommandService,
+                                   TenantCustomerContactCommandService tenantCustomerContactCommandService,
+                                   TenantOpportunityQueryService tenantOpportunityQueryService,
+                                   TenantOpportunityCommandService tenantOpportunityCommandService,
+                                   TenantCustomerNoteCommandService tenantCustomerNoteCommandService) {
+        this.tenantProfileService = tenantProfileService;
+        this.tenantMemberService = tenantMemberService;
+        this.tenantCrmSettingsService = tenantCrmSettingsService;
+        this.platformPlanQueryService = platformPlanQueryService;
+        this.tenantBillingService = tenantBillingService;
+        this.tenantLeadService = tenantLeadService;
+        this.tenantLeadOwnerLoadService = tenantLeadOwnerLoadService;
+        this.tenantLeadImportExportService = tenantLeadImportExportService;
+        this.tenantLeadCommandService = tenantLeadCommandService;
+        this.tenantLeadFollowService = tenantLeadFollowService;
+        this.tenantLeadAssignmentService = tenantLeadAssignmentService;
+        this.tenantLeadMergeService = tenantLeadMergeService;
+        this.tenantLeadConvertService = tenantLeadConvertService;
+        this.tenantCustomerCommandService = tenantCustomerCommandService;
+        this.tenantCustomerContactCommandService = tenantCustomerContactCommandService;
+        this.tenantOpportunityQueryService = tenantOpportunityQueryService;
+        this.tenantOpportunityCommandService = tenantOpportunityCommandService;
+        this.tenantCustomerNoteCommandService = tenantCustomerNoteCommandService;
+        this.tenantFollowTaskCommandService = null;
+        this.tenantFollowTaskGenerationService = null;
+        this.tenantMemberSalesTargetService = null;
+        this.tenantAutomationService = null;
+        this.rbacPermissionService = rbacPermissionService;
+        this.securityUsers = securityUsers;
+    }
+
+    /**
+     * 保留商机迁移阶段的测试构造器，客户备注命令切片尚未覆盖的旧测试可继续复用。
+     */
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers,
+                                   TenantProfileService tenantProfileService,
+                                   TenantMemberService tenantMemberService,
+                                   TenantCrmSettingsService tenantCrmSettingsService,
+                                   PlatformPlanQueryService platformPlanQueryService,
+                                   TenantBillingService tenantBillingService,
+                                   TenantLeadService tenantLeadService,
+                                   TenantLeadOwnerLoadService tenantLeadOwnerLoadService,
+                                   TenantLeadImportExportService tenantLeadImportExportService,
+                                   TenantLeadCommandService tenantLeadCommandService,
+                                   TenantLeadFollowService tenantLeadFollowService,
+                                   TenantLeadAssignmentService tenantLeadAssignmentService,
+                                   TenantLeadMergeService tenantLeadMergeService,
+                                   TenantLeadConvertService tenantLeadConvertService,
+                                   TenantCustomerCommandService tenantCustomerCommandService,
+                                   TenantCustomerContactCommandService tenantCustomerContactCommandService,
+                                   TenantOpportunityQueryService tenantOpportunityQueryService,
+                                   TenantOpportunityCommandService tenantOpportunityCommandService) {
+        this.tenantProfileService = tenantProfileService;
+        this.tenantMemberService = tenantMemberService;
+        this.tenantCrmSettingsService = tenantCrmSettingsService;
+        this.platformPlanQueryService = platformPlanQueryService;
+        this.tenantBillingService = tenantBillingService;
+        this.tenantLeadService = tenantLeadService;
+        this.tenantLeadOwnerLoadService = tenantLeadOwnerLoadService;
+        this.tenantLeadImportExportService = tenantLeadImportExportService;
+        this.tenantLeadCommandService = tenantLeadCommandService;
+        this.tenantLeadFollowService = tenantLeadFollowService;
+        this.tenantLeadAssignmentService = tenantLeadAssignmentService;
+        this.tenantLeadMergeService = tenantLeadMergeService;
+        this.tenantLeadConvertService = tenantLeadConvertService;
+        this.tenantCustomerCommandService = tenantCustomerCommandService;
+        this.tenantCustomerContactCommandService = tenantCustomerContactCommandService;
+        this.tenantOpportunityQueryService = tenantOpportunityQueryService;
+        this.tenantOpportunityCommandService = tenantOpportunityCommandService;
+        this.tenantCustomerNoteCommandService = null;
+        this.tenantFollowTaskCommandService = null;
+        this.tenantFollowTaskGenerationService = null;
+        this.tenantMemberSalesTargetService = null;
+        this.tenantAutomationService = null;
+        this.rbacPermissionService = rbacPermissionService;
+        this.securityUsers = securityUsers;
+    }
+
+    /**
+     * 保留客户联系人命令迁移阶段的测试构造器，商机切片尚未覆盖的旧测试可继续复用。
+     */
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers,
+                                   TenantProfileService tenantProfileService,
+                                   TenantMemberService tenantMemberService,
+                                   TenantCrmSettingsService tenantCrmSettingsService,
+                                   PlatformPlanQueryService platformPlanQueryService,
+                                   TenantBillingService tenantBillingService,
+                                   TenantLeadService tenantLeadService,
+                                   TenantLeadOwnerLoadService tenantLeadOwnerLoadService,
+                                   TenantLeadImportExportService tenantLeadImportExportService,
+                                   TenantLeadCommandService tenantLeadCommandService,
+                                   TenantLeadFollowService tenantLeadFollowService,
+                                   TenantLeadAssignmentService tenantLeadAssignmentService,
+                                   TenantLeadMergeService tenantLeadMergeService,
+                                   TenantLeadConvertService tenantLeadConvertService,
+                                   TenantCustomerCommandService tenantCustomerCommandService,
+                                   TenantCustomerContactCommandService tenantCustomerContactCommandService) {
+        this.tenantProfileService = tenantProfileService;
+        this.tenantMemberService = tenantMemberService;
+        this.tenantCrmSettingsService = tenantCrmSettingsService;
+        this.platformPlanQueryService = platformPlanQueryService;
+        this.tenantBillingService = tenantBillingService;
+        this.tenantLeadService = tenantLeadService;
+        this.tenantLeadOwnerLoadService = tenantLeadOwnerLoadService;
+        this.tenantLeadImportExportService = tenantLeadImportExportService;
+        this.tenantLeadCommandService = tenantLeadCommandService;
+        this.tenantLeadFollowService = tenantLeadFollowService;
+        this.tenantLeadAssignmentService = tenantLeadAssignmentService;
+        this.tenantLeadMergeService = tenantLeadMergeService;
+        this.tenantLeadConvertService = tenantLeadConvertService;
+        this.tenantCustomerCommandService = tenantCustomerCommandService;
+        this.tenantCustomerContactCommandService = tenantCustomerContactCommandService;
+        this.tenantOpportunityQueryService = null;
+        this.tenantOpportunityCommandService = null;
+        this.tenantCustomerNoteCommandService = null;
+        this.tenantFollowTaskCommandService = null;
+        this.tenantFollowTaskGenerationService = null;
+        this.tenantMemberSalesTargetService = null;
+        this.tenantAutomationService = null;
+        this.rbacPermissionService = rbacPermissionService;
+        this.securityUsers = securityUsers;
+    }
+
+    /**
+     * 保留客户命令迁移阶段的测试构造器，客户联系人命令切片尚未覆盖的旧测试可继续复用。
+     */
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers,
+                                   TenantProfileService tenantProfileService,
+                                   TenantMemberService tenantMemberService,
+                                   TenantCrmSettingsService tenantCrmSettingsService,
+                                   PlatformPlanQueryService platformPlanQueryService,
+                                   TenantBillingService tenantBillingService,
+                                   TenantLeadService tenantLeadService,
+                                   TenantLeadOwnerLoadService tenantLeadOwnerLoadService,
+                                   TenantLeadImportExportService tenantLeadImportExportService,
+                                   TenantLeadCommandService tenantLeadCommandService,
+                                   TenantLeadFollowService tenantLeadFollowService,
+                                   TenantLeadAssignmentService tenantLeadAssignmentService,
+                                   TenantLeadMergeService tenantLeadMergeService,
+                                   TenantLeadConvertService tenantLeadConvertService,
+                                   TenantCustomerCommandService tenantCustomerCommandService) {
+        this.tenantProfileService = tenantProfileService;
+        this.tenantMemberService = tenantMemberService;
+        this.tenantCrmSettingsService = tenantCrmSettingsService;
+        this.platformPlanQueryService = platformPlanQueryService;
+        this.tenantBillingService = tenantBillingService;
+        this.tenantLeadService = tenantLeadService;
+        this.tenantLeadOwnerLoadService = tenantLeadOwnerLoadService;
+        this.tenantLeadImportExportService = tenantLeadImportExportService;
+        this.tenantLeadCommandService = tenantLeadCommandService;
+        this.tenantLeadFollowService = tenantLeadFollowService;
+        this.tenantLeadAssignmentService = tenantLeadAssignmentService;
+        this.tenantLeadMergeService = tenantLeadMergeService;
+        this.tenantLeadConvertService = tenantLeadConvertService;
+        this.tenantCustomerCommandService = tenantCustomerCommandService;
+        this.tenantCustomerContactCommandService = null;
+        this.tenantOpportunityQueryService = null;
+        this.tenantOpportunityCommandService = null;
+        this.tenantCustomerNoteCommandService = null;
+        this.tenantFollowTaskCommandService = null;
+        this.tenantFollowTaskGenerationService = null;
+        this.tenantMemberSalesTargetService = null;
+        this.tenantAutomationService = null;
+        this.rbacPermissionService = rbacPermissionService;
+        this.securityUsers = securityUsers;
+    }
+
+    /**
+     * 保留线索合并和转化迁移阶段的测试构造器，客户命令切片尚未覆盖的旧测试可继续复用。
+     */
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers,
+                                   TenantProfileService tenantProfileService,
+                                   TenantMemberService tenantMemberService,
+                                   TenantCrmSettingsService tenantCrmSettingsService,
+                                   PlatformPlanQueryService platformPlanQueryService,
+                                   TenantBillingService tenantBillingService,
+                                   TenantLeadService tenantLeadService,
+                                   TenantLeadOwnerLoadService tenantLeadOwnerLoadService,
+                                   TenantLeadImportExportService tenantLeadImportExportService,
+                                   TenantLeadCommandService tenantLeadCommandService,
+                                   TenantLeadFollowService tenantLeadFollowService,
+                                   TenantLeadAssignmentService tenantLeadAssignmentService,
+                                   TenantLeadMergeService tenantLeadMergeService,
+                                   TenantLeadConvertService tenantLeadConvertService) {
+        this.tenantProfileService = tenantProfileService;
+        this.tenantMemberService = tenantMemberService;
+        this.tenantCrmSettingsService = tenantCrmSettingsService;
+        this.platformPlanQueryService = platformPlanQueryService;
+        this.tenantBillingService = tenantBillingService;
+        this.tenantLeadService = tenantLeadService;
+        this.tenantLeadOwnerLoadService = tenantLeadOwnerLoadService;
+        this.tenantLeadImportExportService = tenantLeadImportExportService;
+        this.tenantLeadCommandService = tenantLeadCommandService;
+        this.tenantLeadFollowService = tenantLeadFollowService;
+        this.tenantLeadAssignmentService = tenantLeadAssignmentService;
+        this.tenantLeadMergeService = tenantLeadMergeService;
+        this.tenantLeadConvertService = tenantLeadConvertService;
+        this.tenantCustomerCommandService = null;
+        this.tenantCustomerContactCommandService = null;
+        this.tenantOpportunityQueryService = null;
+        this.tenantOpportunityCommandService = null;
+        this.tenantCustomerNoteCommandService = null;
+        this.tenantFollowTaskCommandService = null;
+        this.tenantFollowTaskGenerationService = null;
+        this.tenantMemberSalesTargetService = null;
+        this.tenantAutomationService = null;
+        this.rbacPermissionService = rbacPermissionService;
+        this.securityUsers = securityUsers;
+    }
+
+    /**
+     * 保留线索分配迁移阶段的测试构造器，线索合并和转化切片尚未覆盖的旧测试可继续复用。
+     */
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers,
+                                   TenantProfileService tenantProfileService,
+                                   TenantMemberService tenantMemberService,
+                                   TenantCrmSettingsService tenantCrmSettingsService,
+                                   PlatformPlanQueryService platformPlanQueryService,
+                                   TenantBillingService tenantBillingService,
+                                   TenantLeadService tenantLeadService,
+                                   TenantLeadOwnerLoadService tenantLeadOwnerLoadService,
+                                   TenantLeadImportExportService tenantLeadImportExportService,
+                                   TenantLeadCommandService tenantLeadCommandService,
+                                   TenantLeadFollowService tenantLeadFollowService,
+                                   TenantLeadAssignmentService tenantLeadAssignmentService) {
+        this.tenantProfileService = tenantProfileService;
+        this.tenantMemberService = tenantMemberService;
+        this.tenantCrmSettingsService = tenantCrmSettingsService;
+        this.platformPlanQueryService = platformPlanQueryService;
+        this.tenantBillingService = tenantBillingService;
+        this.tenantLeadService = tenantLeadService;
+        this.tenantLeadOwnerLoadService = tenantLeadOwnerLoadService;
+        this.tenantLeadImportExportService = tenantLeadImportExportService;
+        this.tenantLeadCommandService = tenantLeadCommandService;
+        this.tenantLeadFollowService = tenantLeadFollowService;
+        this.tenantLeadAssignmentService = tenantLeadAssignmentService;
+        this.tenantLeadMergeService = null;
+        this.tenantLeadConvertService = null;
+        this.tenantCustomerCommandService = null;
+        this.tenantCustomerContactCommandService = null;
+        this.tenantOpportunityQueryService = null;
+        this.tenantOpportunityCommandService = null;
+        this.tenantCustomerNoteCommandService = null;
+        this.tenantFollowTaskCommandService = null;
+        this.tenantFollowTaskGenerationService = null;
+        this.tenantMemberSalesTargetService = null;
+        this.tenantAutomationService = null;
+        this.rbacPermissionService = rbacPermissionService;
+        this.securityUsers = securityUsers;
+    }
+
+    /**
+     * 保留线索跟进迁移阶段的测试构造器，线索分配切片尚未覆盖的旧测试可继续复用。
+     */
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers,
+                                   TenantProfileService tenantProfileService,
+                                   TenantMemberService tenantMemberService,
+                                   TenantCrmSettingsService tenantCrmSettingsService,
+                                   PlatformPlanQueryService platformPlanQueryService,
+                                   TenantBillingService tenantBillingService,
+                                   TenantLeadService tenantLeadService,
+                                   TenantLeadOwnerLoadService tenantLeadOwnerLoadService,
+                                   TenantLeadImportExportService tenantLeadImportExportService,
+                                   TenantLeadCommandService tenantLeadCommandService,
+                                   TenantLeadFollowService tenantLeadFollowService) {
+        this.tenantProfileService = tenantProfileService;
+        this.tenantMemberService = tenantMemberService;
+        this.tenantCrmSettingsService = tenantCrmSettingsService;
+        this.platformPlanQueryService = platformPlanQueryService;
+        this.tenantBillingService = tenantBillingService;
+        this.tenantLeadService = tenantLeadService;
+        this.tenantLeadOwnerLoadService = tenantLeadOwnerLoadService;
+        this.tenantLeadImportExportService = tenantLeadImportExportService;
+        this.tenantLeadCommandService = tenantLeadCommandService;
+        this.tenantLeadFollowService = tenantLeadFollowService;
+        this.tenantLeadAssignmentService = null;
+        this.tenantLeadMergeService = null;
+        this.tenantLeadConvertService = null;
+        this.tenantCustomerCommandService = null;
+        this.tenantCustomerContactCommandService = null;
+        this.tenantOpportunityQueryService = null;
+        this.tenantOpportunityCommandService = null;
+        this.tenantCustomerNoteCommandService = null;
+        this.tenantFollowTaskCommandService = null;
+        this.tenantFollowTaskGenerationService = null;
+        this.tenantMemberSalesTargetService = null;
+        this.tenantAutomationService = null;
+        this.rbacPermissionService = rbacPermissionService;
+        this.securityUsers = securityUsers;
+    }
+
+    /**
+     * 保留线索命令迁移阶段的测试构造器，线索跟进切片尚未覆盖的旧测试可继续复用。
+     */
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers,
+                                   TenantProfileService tenantProfileService,
+                                   TenantMemberService tenantMemberService,
+                                   TenantCrmSettingsService tenantCrmSettingsService,
+                                   PlatformPlanQueryService platformPlanQueryService,
+                                   TenantBillingService tenantBillingService,
+                                   TenantLeadService tenantLeadService,
+                                   TenantLeadOwnerLoadService tenantLeadOwnerLoadService,
+                                   TenantLeadImportExportService tenantLeadImportExportService,
+                                   TenantLeadCommandService tenantLeadCommandService) {
+        this.tenantProfileService = tenantProfileService;
+        this.tenantMemberService = tenantMemberService;
+        this.tenantCrmSettingsService = tenantCrmSettingsService;
+        this.platformPlanQueryService = platformPlanQueryService;
+        this.tenantBillingService = tenantBillingService;
+        this.tenantLeadService = tenantLeadService;
+        this.tenantLeadOwnerLoadService = tenantLeadOwnerLoadService;
+        this.tenantLeadImportExportService = tenantLeadImportExportService;
+        this.tenantLeadCommandService = tenantLeadCommandService;
+        this.tenantLeadFollowService = null;
+        this.tenantLeadAssignmentService = null;
+        this.tenantLeadMergeService = null;
+        this.tenantLeadConvertService = null;
+        this.tenantCustomerCommandService = null;
+        this.tenantCustomerContactCommandService = null;
+        this.tenantOpportunityQueryService = null;
+        this.tenantOpportunityCommandService = null;
+        this.tenantCustomerNoteCommandService = null;
+        this.tenantFollowTaskCommandService = null;
+        this.tenantFollowTaskGenerationService = null;
+        this.tenantMemberSalesTargetService = null;
+        this.tenantAutomationService = null;
+        this.rbacPermissionService = rbacPermissionService;
+        this.securityUsers = securityUsers;
+    }
+
+    /**
+     * 保留线索导入导出迁移阶段的测试构造器，线索命令切片尚未覆盖的旧测试可继续复用。
+     */
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers,
+                                   TenantProfileService tenantProfileService,
+                                   TenantMemberService tenantMemberService,
+                                   TenantCrmSettingsService tenantCrmSettingsService,
+                                   PlatformPlanQueryService platformPlanQueryService,
+                                   TenantBillingService tenantBillingService,
+                                   TenantLeadService tenantLeadService,
+                                   TenantLeadOwnerLoadService tenantLeadOwnerLoadService,
+                                   TenantLeadImportExportService tenantLeadImportExportService) {
+        this.tenantProfileService = tenantProfileService;
+        this.tenantMemberService = tenantMemberService;
+        this.tenantCrmSettingsService = tenantCrmSettingsService;
+        this.platformPlanQueryService = platformPlanQueryService;
+        this.tenantBillingService = tenantBillingService;
+        this.tenantLeadService = tenantLeadService;
+        this.tenantLeadOwnerLoadService = tenantLeadOwnerLoadService;
+        this.tenantLeadImportExportService = tenantLeadImportExportService;
+        this.tenantLeadCommandService = null;
+        this.tenantLeadFollowService = null;
+        this.tenantLeadAssignmentService = null;
+        this.tenantLeadMergeService = null;
+        this.tenantLeadConvertService = null;
+        this.tenantCustomerCommandService = null;
+        this.tenantCustomerContactCommandService = null;
+        this.tenantOpportunityQueryService = null;
+        this.tenantOpportunityCommandService = null;
+        this.tenantCustomerNoteCommandService = null;
+        this.tenantFollowTaskCommandService = null;
+        this.tenantFollowTaskGenerationService = null;
+        this.tenantMemberSalesTargetService = null;
+        this.tenantAutomationService = null;
+        this.rbacPermissionService = rbacPermissionService;
+        this.securityUsers = securityUsers;
+    }
+
+    /**
+     * 保留线索查询迁移阶段的测试构造器，线索导入导出切片尚未覆盖的旧测试可继续复用。
+     */
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers,
+                                   TenantProfileService tenantProfileService,
+                                   TenantMemberService tenantMemberService,
+                                   TenantCrmSettingsService tenantCrmSettingsService,
+                                   PlatformPlanQueryService platformPlanQueryService,
+                                   TenantBillingService tenantBillingService,
+                                   TenantLeadService tenantLeadService,
+                                   TenantLeadOwnerLoadService tenantLeadOwnerLoadService) {
+        this.tenantProfileService = tenantProfileService;
+        this.tenantMemberService = tenantMemberService;
+        this.tenantCrmSettingsService = tenantCrmSettingsService;
+        this.platformPlanQueryService = platformPlanQueryService;
+        this.tenantBillingService = tenantBillingService;
+        this.tenantLeadService = tenantLeadService;
+        this.tenantLeadOwnerLoadService = tenantLeadOwnerLoadService;
+        this.tenantLeadImportExportService = null;
+        this.tenantLeadCommandService = null;
+        this.tenantLeadFollowService = null;
+        this.tenantLeadAssignmentService = null;
+        this.tenantLeadMergeService = null;
+        this.tenantLeadConvertService = null;
+        this.tenantCustomerCommandService = null;
+        this.tenantCustomerContactCommandService = null;
+        this.tenantOpportunityQueryService = null;
+        this.tenantOpportunityCommandService = null;
+        this.tenantCustomerNoteCommandService = null;
+        this.tenantFollowTaskCommandService = null;
+        this.tenantFollowTaskGenerationService = null;
+        this.tenantMemberSalesTargetService = null;
+        this.tenantAutomationService = null;
+        this.rbacPermissionService = rbacPermissionService;
+        this.securityUsers = securityUsers;
+    }
+
+    /**
+     * 保留计费迁移阶段的测试构造器，线索查询切片尚未覆盖的旧测试可继续复用。
+     */
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers,
+                                   TenantProfileService tenantProfileService,
+                                   TenantMemberService tenantMemberService,
+                                   TenantCrmSettingsService tenantCrmSettingsService,
+                                   PlatformPlanQueryService platformPlanQueryService,
+                                   TenantBillingService tenantBillingService) {
+        this.tenantProfileService = tenantProfileService;
+        this.tenantMemberService = tenantMemberService;
+        this.tenantCrmSettingsService = tenantCrmSettingsService;
+        this.platformPlanQueryService = platformPlanQueryService;
+        this.tenantBillingService = tenantBillingService;
+        this.tenantLeadService = null;
+        this.tenantLeadOwnerLoadService = null;
+        this.tenantLeadImportExportService = null;
+        this.tenantLeadCommandService = null;
+        this.tenantLeadFollowService = null;
+        this.tenantLeadAssignmentService = null;
+        this.tenantLeadMergeService = null;
+        this.tenantLeadConvertService = null;
+        this.tenantCustomerCommandService = null;
+        this.tenantCustomerContactCommandService = null;
+        this.tenantOpportunityQueryService = null;
+        this.tenantOpportunityCommandService = null;
+        this.tenantCustomerNoteCommandService = null;
+        this.tenantFollowTaskCommandService = null;
+        this.tenantFollowTaskGenerationService = null;
+        this.tenantMemberSalesTargetService = null;
+        this.tenantAutomationService = null;
+        this.rbacPermissionService = rbacPermissionService;
+        this.securityUsers = securityUsers;
+    }
+
+    /**
+     * 保留 CRM 设置迁移阶段的测试构造器，计费切片尚未覆盖的旧测试可继续复用。
+     */
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers,
+                                   TenantProfileService tenantProfileService,
+                                   TenantMemberService tenantMemberService,
+                                   TenantCrmSettingsService tenantCrmSettingsService) {
+        this.tenantProfileService = tenantProfileService;
+        this.tenantMemberService = tenantMemberService;
+        this.tenantCrmSettingsService = tenantCrmSettingsService;
+        this.platformPlanQueryService = null;
+        this.tenantBillingService = null;
+        this.tenantLeadService = null;
+        this.tenantLeadOwnerLoadService = null;
+        this.tenantLeadImportExportService = null;
+        this.tenantLeadCommandService = null;
+        this.tenantLeadFollowService = null;
+        this.tenantLeadAssignmentService = null;
+        this.tenantLeadMergeService = null;
+        this.tenantLeadConvertService = null;
+        this.tenantCustomerCommandService = null;
+        this.tenantCustomerContactCommandService = null;
+        this.tenantOpportunityQueryService = null;
+        this.tenantOpportunityCommandService = null;
+        this.tenantCustomerNoteCommandService = null;
+        this.tenantFollowTaskCommandService = null;
+        this.tenantFollowTaskGenerationService = null;
+        this.tenantMemberSalesTargetService = null;
+        this.tenantAutomationService = null;
+        this.rbacPermissionService = rbacPermissionService;
+        this.securityUsers = securityUsers;
+    }
+
+    /**
+     * 保留成员管理迁移阶段的测试构造器，CRM 设置切片尚未覆盖的旧测试可继续复用。
+     */
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers,
+                                   TenantProfileService tenantProfileService,
+                                   TenantMemberService tenantMemberService) {
+        this.tenantProfileService = tenantProfileService;
+        this.tenantMemberService = tenantMemberService;
+        this.tenantCrmSettingsService = null;
+        this.platformPlanQueryService = null;
+        this.tenantBillingService = null;
+        this.tenantLeadService = null;
+        this.tenantLeadOwnerLoadService = null;
+        this.tenantLeadImportExportService = null;
+        this.tenantLeadCommandService = null;
+        this.tenantLeadFollowService = null;
+        this.tenantLeadAssignmentService = null;
+        this.tenantLeadMergeService = null;
+        this.tenantLeadConvertService = null;
+        this.tenantCustomerCommandService = null;
+        this.tenantCustomerContactCommandService = null;
+        this.tenantOpportunityQueryService = null;
+        this.tenantOpportunityCommandService = null;
+        this.tenantCustomerNoteCommandService = null;
+        this.tenantFollowTaskCommandService = null;
+        this.tenantFollowTaskGenerationService = null;
+        this.tenantMemberSalesTargetService = null;
+        this.tenantAutomationService = null;
+        this.rbacPermissionService = rbacPermissionService;
+        this.securityUsers = securityUsers;
+    }
+
+    /**
+     * 保留资料服务迁移阶段的测试构造器，成员管理切片尚未覆盖的旧测试可继续复用。
+     */
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers,
+                                   TenantProfileService tenantProfileService) {
+        this.tenantProfileService = tenantProfileService;
+        this.tenantMemberService = null;
+        this.tenantCrmSettingsService = null;
+        this.platformPlanQueryService = null;
+        this.tenantBillingService = null;
+        this.tenantLeadService = null;
+        this.tenantLeadOwnerLoadService = null;
+        this.tenantLeadImportExportService = null;
+        this.tenantLeadCommandService = null;
+        this.tenantLeadFollowService = null;
+        this.tenantLeadAssignmentService = null;
+        this.tenantLeadMergeService = null;
+        this.tenantLeadConvertService = null;
+        this.tenantCustomerCommandService = null;
+        this.tenantCustomerContactCommandService = null;
+        this.tenantOpportunityQueryService = null;
+        this.tenantOpportunityCommandService = null;
+        this.tenantCustomerNoteCommandService = null;
+        this.tenantFollowTaskCommandService = null;
+        this.tenantFollowTaskGenerationService = null;
+        this.tenantMemberSalesTargetService = null;
+        this.tenantAutomationService = null;
+        this.rbacPermissionService = rbacPermissionService;
+        this.securityUsers = securityUsers;
+    }
+
+    /**
+     * 保留旧单元测试构造器，未迁移的测试可继续按旧门面装配控制器。
+     */
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers) {
+        this.tenantProfileService = null;
+        this.tenantMemberService = null;
+        this.tenantCrmSettingsService = null;
+        this.platformPlanQueryService = null;
+        this.tenantBillingService = null;
+        this.tenantLeadService = null;
+        this.tenantLeadOwnerLoadService = null;
+        this.tenantLeadImportExportService = null;
+        this.tenantLeadCommandService = null;
+        this.tenantLeadFollowService = null;
+        this.tenantLeadAssignmentService = null;
+        this.tenantLeadMergeService = null;
+        this.tenantLeadConvertService = null;
+        this.tenantCustomerCommandService = null;
+        this.tenantCustomerContactCommandService = null;
+        this.tenantOpportunityQueryService = null;
+        this.tenantOpportunityCommandService = null;
+        this.tenantCustomerNoteCommandService = null;
+        this.tenantFollowTaskCommandService = null;
+        this.tenantFollowTaskGenerationService = null;
+        this.tenantMemberSalesTargetService = null;
+        this.tenantAutomationService = null;
+        this.rbacPermissionService = rbacPermissionService;
+        this.securityUsers = securityUsers;
+    }
+
+    /**
+     * 校验租户启用状态，统一走租户资料服务，避免租户后台入口继续依赖旧控制台巨型门面。
+     */
+    private void ensureTenantActive(Long tenantId) {
+        tenantProfileService.ensureTenantActive(tenantId);
     }
 
     /**
@@ -46,8 +1013,570 @@ public class TenantConsoleController {
      */
     private TenantContext tenantContext(Authentication authentication) {
         TenantContext context = TenantContext.from(authentication);
-        queryService.ensureTenantActive(context.getTenantId());
+        ensureTenantActive(context.getTenantId());
         return context;
+    }
+
+    /**
+     * 查询当前租户资料，由租户资料服务负责状态和套餐摘要聚合。
+     */
+    private Map<String, Object> currentTenant(Long tenantId) {
+        return tenantProfileService.currentTenant(tenantId);
+    }
+
+    /**
+     * 查询租户看板资料，由租户资料服务负责订阅权益和用量摘要。
+     */
+    private Map<String, Object> tenantDashboard(Long tenantId) {
+        return tenantProfileService.tenantDashboard(tenantId);
+    }
+
+    /**
+     * 更新当前租户资料，控制器只传递登录态上下文，业务校验下沉到租户资料服务。
+     */
+    private Map<String, Object> updateCurrentTenantProfile(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        return tenantProfileService.updateCurrentTenantProfile(tenantId, actorUserId, body);
+    }
+
+    /**
+     * 查询租户成员列表，统一走成员领域服务，保持成员读模型边界清晰。
+     */
+    private List<Map<String, Object>> tenantMembers(Long tenantId) {
+        return tenantMemberService.tenantMembers(tenantId);
+    }
+
+    /**
+     * 邀请租户成员，租户编号和操作者编号都来自服务端登录态。
+     */
+    private Map<String, Object> inviteTenantMember(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        return tenantMemberService.inviteTenantMember(tenantId, actorUserId, body);
+    }
+
+    /**
+     * 更新租户成员状态，走成员领域服务保证租户边界和审计一致。
+     */
+    private Map<String, Object> updateTenantMemberStatus(Long tenantId, Long actorUserId,
+                                                         Long memberId, Map<String, Object> body) {
+        return tenantMemberService.updateTenantMemberStatus(tenantId, actorUserId, memberId, body);
+    }
+
+    /**
+     * 更新租户成员角色，走成员领域服务保证角色变更逻辑集中维护。
+     */
+    private Map<String, Object> updateTenantMemberRole(Long tenantId, Long actorUserId,
+                                                       Long memberId, Map<String, Object> body) {
+        return tenantMemberService.updateTenantMemberRole(tenantId, actorUserId, memberId, body);
+    }
+
+    /**
+     * 查询 CRM 设置，走 CRM 设置领域服务维护租户配置边界。
+     */
+    private Map<String, Object> tenantCrmSettings(Long tenantId) {
+        return tenantCrmSettingsService.tenantCrmSettings(tenantId);
+    }
+
+    /**
+     * 更新 CRM 设置，走 CRM 设置领域服务统一处理校验、落库和审计。
+     */
+    private Map<String, Object> updateTenantCrmSettings(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        return tenantCrmSettingsService.updateTenantCrmSettings(tenantId, actorUserId, body);
+    }
+
+    /**
+     * 查询可购买套餐列表，统一复用平台套餐查询服务。
+     */
+    private List<Map<String, Object>> billingPlans() {
+        return platformPlanQueryService.plans();
+    }
+
+    /**
+     * 创建租户套餐订单，生产路径走租户计费服务，避免控制器承载订单金额和套餐逻辑。
+     */
+    private Map<String, Object> createTenantOrder(Long tenantId, Map<String, Object> body) {
+        return tenantBillingService.createTenantOrder(tenantId, body);
+    }
+
+    /**
+     * 创建租户续费订单，生产路径走租户计费服务统一识别当前订阅。
+     */
+    private Map<String, Object> createTenantRenewalOrder(Long tenantId, Map<String, Object> body) {
+        return tenantBillingService.createTenantRenewalOrder(tenantId, body);
+    }
+
+    /**
+     * 查询租户计费订单详情，生产路径走租户计费服务保证订单租户边界。
+     */
+    private Map<String, Object> tenantBillingOrderDetail(Long tenantId, String orderNo) {
+        return tenantBillingService.tenantBillingOrderDetail(tenantId, orderNo);
+    }
+
+    /**
+     * 标记租户订单支付成功，生产路径走租户计费服务完成订阅激活闭环。
+     */
+    private Map<String, Object> markTenantOrderPaid(Long tenantId, Long actorUserId,
+                                                    String orderNo, Map<String, Object> body) {
+        return tenantBillingService.markTenantOrderPaid(tenantId, actorUserId, orderNo, body);
+    }
+
+    /**
+     * 标记租户订单支付失败，生产路径走租户计费服务完成失败订单审计。
+     */
+    private Map<String, Object> markTenantOrderFailed(Long tenantId, Long actorUserId,
+                                                      String orderNo, Map<String, Object> body) {
+        return tenantBillingService.markTenantOrderFailed(tenantId, actorUserId, orderNo, body);
+    }
+
+    /**
+     * 查询租户线索列表，生产路径走线索领域服务统一处理租户和角色数据范围。
+     */
+    private List<Map<String, Object>> tenantLeads(Long tenantId, String keyword,
+                                                  Long currentUserId, String roleCode) {
+        return tenantLeadService.tenantLeads(tenantId, keyword, currentUserId, roleCode);
+    }
+
+    /**
+     * 分页查询租户线索池，生产路径走线索领域服务统一处理筛选、分页和成员可见范围。
+     */
+    private Map<String, Object> tenantLeadsPage(Long tenantId, String keyword, String status, String source,
+                                                Long ownerUserId, String viewScope, String followScope,
+                                                String createdStart, String createdEnd, long page, long pageSize,
+                                                Long currentUserId, String roleCode) {
+        return tenantLeadService.tenantLeadsPage(tenantId, keyword, status, source, ownerUserId,
+                viewScope, followScope, createdStart, createdEnd, page, pageSize, currentUserId, roleCode);
+    }
+
+    /**
+     * 汇总线索质量，生产路径走线索领域服务避免统计逻辑继续堆在旧门面。
+     */
+    private Map<String, Object> tenantLeadQualitySummary(Long tenantId, Long currentUserId, String roleCode) {
+        return tenantLeadService.tenantLeadQualitySummary(tenantId, currentUserId, roleCode);
+    }
+
+    /**
+     * 查询重复线索，生产路径走线索领域服务统一维护重复规则。
+     */
+    private Map<String, Object> tenantLeadDuplicates(Long tenantId, Long currentUserId, String roleCode) {
+        return tenantLeadService.tenantLeadDuplicates(tenantId, currentUserId, roleCode);
+    }
+
+    /**
+     * 汇总线索负责人负载，生产路径走负责人负载服务隔离分配容量计算。
+     */
+    private Map<String, Object> tenantLeadOwnerLoads(Long tenantId) {
+        return tenantLeadOwnerLoadService.tenantLeadOwnerLoads(tenantId);
+    }
+
+    /**
+     * 导出租户线索，生产路径走线索导入导出服务统一处理套餐权益和角色数据范围。
+     */
+    private Map<String, Object> exportTenantLeads(Long tenantId, Long actorUserId, String roleCode) {
+        return tenantLeadImportExportService.exportTenantLeads(tenantId, actorUserId, roleCode);
+    }
+
+    /**
+     * 预览租户线索导入，生产路径走线索导入导出服务完成 CSV 解析和冲突摘要。
+     */
+    private Map<String, Object> previewTenantLeadImport(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        return tenantLeadImportExportService.previewTenantLeadImport(tenantId, actorUserId, body);
+    }
+
+    /**
+     * 导入租户线索，生产路径走线索导入导出服务集中处理容量、落库和审计。
+     */
+    private Map<String, Object> importTenantLeads(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        return tenantLeadImportExportService.importTenantLeads(tenantId, actorUserId, body);
+    }
+
+    /**
+     * 新增租户线索，生产路径走线索命令服务统一处理容量、字段校验和审计。
+     */
+    private Map<String, Object> createTenantLead(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        return tenantLeadCommandService.createTenantLead(tenantId, actorUserId, body);
+    }
+
+    /**
+     * 编辑租户线索，生产路径走线索命令服务保证只更新当前租户内数据。
+     */
+    private Map<String, Object> updateTenantLead(Long tenantId, Long actorUserId,
+                                                 Long leadId, Map<String, Object> body) {
+        return tenantLeadCommandService.updateTenantLead(tenantId, actorUserId, leadId, body);
+    }
+
+    /**
+     * 删除租户线索，生产路径走线索命令服务统一保护已转化线索和审计链路。
+     */
+    private Map<String, Object> deleteTenantLead(Long tenantId, Long actorUserId, Long leadId) {
+        return tenantLeadCommandService.deleteTenantLead(tenantId, actorUserId, leadId);
+    }
+
+    /**
+     * 查询租户线索跟进记录，生产路径走线索跟进服务统一处理线索归属和角色范围。
+     */
+    private List<Map<String, Object>> tenantLeadFollowRecords(Long tenantId, Long leadId,
+                                                              Long currentUserId, String roleCode) {
+        return tenantLeadFollowService.tenantLeadFollowRecords(tenantId, leadId, currentUserId, roleCode);
+    }
+
+    /**
+     * 新增租户线索跟进记录，生产路径走线索跟进服务集中处理记录落库、待办派生和审计。
+     */
+    private Map<String, Object> createTenantLeadFollowRecord(Long tenantId, Long actorUserId,
+                                                             Long leadId, Map<String, Object> body) {
+        return tenantLeadFollowService.createTenantLeadFollowRecord(tenantId, actorUserId, leadId, body);
+    }
+
+    /**
+     * 分配租户线索负责人，生产路径走线索分配服务统一校验负责人归属和写入变更历史。
+     */
+    private Map<String, Object> assignTenantLead(Long tenantId, Long actorUserId,
+                                                 Long leadId, Map<String, Object> body) {
+        return tenantLeadAssignmentService.assignTenantLead(tenantId, actorUserId, leadId, body);
+    }
+
+    /**
+     * 批量分配租户线索，生产路径走线索分配服务逐条收敛当前租户线索范围。
+     */
+    private Map<String, Object> batchAssignTenantLeads(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        return tenantLeadAssignmentService.batchAssignTenantLeads(tenantId, actorUserId, body);
+    }
+
+    /**
+     * 自动分配租户线索，生产路径走线索分配服务统一计算成员负载和分配结果。
+     */
+    private Map<String, Object> autoAssignTenantLeads(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        return tenantLeadAssignmentService.autoAssignTenantLeads(tenantId, actorUserId, body);
+    }
+
+    /**
+     * 查询租户线索负责人变更历史，生产路径走线索分配服务复用线索可见范围校验。
+     */
+    private List<Map<String, Object>> tenantLeadAssignmentHistory(Long tenantId, Long leadId,
+                                                                  Long currentUserId, String roleCode) {
+        return tenantLeadAssignmentService.tenantLeadAssignmentHistory(tenantId, leadId, currentUserId, roleCode);
+    }
+
+    /**
+     * 合并重复线索，生产路径走线索合并服务统一处理主线索选择、从线索归档和审计。
+     */
+    private Map<String, Object> mergeTenantLeads(Long tenantId, Long actorUserId,
+                                                 String roleCode, Map<String, Object> body) {
+        return tenantLeadMergeService.mergeTenantLeads(tenantId, actorUserId, roleCode, body);
+    }
+
+    /**
+     * 将线索转化为客户，生产路径走线索转化服务维护客户创建和线索状态一致性。
+     */
+    private Map<String, Object> convertTenantLead(Long tenantId, Long actorUserId,
+                                                  Long leadId, Map<String, Object> body) {
+        return tenantLeadConvertService.convertTenantLead(tenantId, actorUserId, leadId, body);
+    }
+
+    /**
+     * 新增租户客户，生产路径走客户命令服务统一执行套餐容量和负责人归属校验。
+     */
+    private Map<String, Object> createTenantCustomer(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        return tenantCustomerCommandService.createTenantCustomer(tenantId, actorUserId, body);
+    }
+
+    /**
+     * 编辑租户客户，生产路径走客户命令服务维护负责人历史和客户评分变化。
+     */
+    private Map<String, Object> updateTenantCustomer(Long tenantId, Long actorUserId,
+                                                     Long customerId, Map<String, Object> body) {
+        return tenantCustomerCommandService.updateTenantCustomer(tenantId, actorUserId, customerId, body);
+    }
+
+    /**
+     * 删除租户客户，生产路径走客户命令服务保护来源线索客户的追溯链路。
+     */
+    private Map<String, Object> deleteTenantCustomer(Long tenantId, Long actorUserId, Long customerId) {
+        return tenantCustomerCommandService.deleteTenantCustomer(tenantId, actorUserId, customerId);
+    }
+
+    /**
+     * 查询客户列表，生产路径走客户查询服务按租户、关键字和当前角色范围读取。
+     */
+    private List<Map<String, Object>> tenantCustomers(Long tenantId, String keyword,
+                                                      Long currentUserId, String roleCode) {
+        return tenantCustomerQueryService.tenantCustomers(tenantId, keyword, currentUserId, roleCode);
+    }
+
+    /**
+     * 分页查询客户，生产路径走客户查询服务统一规范分页参数和优先级筛选。
+     */
+    private Map<String, Object> tenantCustomersPage(Long tenantId, String keyword, String priority,
+                                                    long page, long pageSize, Long currentUserId, String roleCode) {
+        return tenantCustomerQueryService.tenantCustomersPage(tenantId, keyword, priority, page, pageSize,
+                currentUserId, roleCode);
+    }
+
+    /**
+     * 查询客户详情，生产路径走客户查询服务按当前租户和负责人范围读取。
+     */
+    private Map<String, Object> tenantCustomerDetail(Long tenantId, Long customerId,
+                                                     Long currentUserId, String roleCode) {
+        return tenantCustomerQueryService.tenantCustomerDetail(tenantId, customerId, currentUserId, roleCode);
+    }
+
+    /**
+     * 查询客户时间线，生产路径走客户查询服务聚合当前租户客户生命周期事件。
+     */
+    private List<Map<String, Object>> tenantCustomerTimeline(Long tenantId, Long customerId,
+                                                            Long currentUserId, String roleCode) {
+        return tenantCustomerQueryService.tenantCustomerTimeline(tenantId, customerId, currentUserId, roleCode);
+    }
+
+    /**
+     * 查询重点客户视图，生产路径走客户查询服务统一处理客户优先级和商机摘要。
+     */
+    private List<Map<String, Object>> tenantPriorityCustomers(Long tenantId, Long currentUserId, String roleCode) {
+        return tenantCustomerQueryService.tenantPriorityCustomers(tenantId, currentUserId, roleCode);
+    }
+
+    /**
+     * 查询销售工作台，生产路径走销售工作台查询服务统一处理套餐权益和销售驾驶舱聚合口径。
+     */
+    private Map<String, Object> tenantSalesWorkbench(Long tenantId, Long currentUserId, String roleCode) {
+        return tenantSalesWorkbenchQueryService.tenantSalesWorkbench(tenantId, currentUserId, roleCode);
+    }
+
+    /**
+     * 查询老板看板汇总，生产路径走老板看板查询服务收敛租户、角色和套餐指标。
+     */
+    private Map<String, Object> tenantBossDashboardSummary(Long tenantId, Long currentUserId, String roleCode) {
+        return tenantBossDashboardQueryService.tenantBossDashboardSummary(tenantId, currentUserId, roleCode);
+    }
+
+    /**
+     * 查询老板看板成员排行，生产路径走老板看板查询服务统一处理团队读取范围。
+     */
+    private List<Map<String, Object>> tenantBossDashboardMemberRanking(Long tenantId, Long currentUserId,
+                                                                       String roleCode) {
+        return tenantBossDashboardQueryService.tenantBossDashboardMemberRanking(tenantId, currentUserId, roleCode);
+    }
+
+    /**
+     * 查询老板看板转化统计，生产路径走老板看板查询服务统一处理租户和角色数据边界。
+     */
+    private Map<String, Object> tenantBossDashboardConversionStats(Long tenantId, Long currentUserId,
+                                                                   String roleCode) {
+        return tenantBossDashboardQueryService.tenantBossDashboardConversionStats(tenantId, currentUserId, roleCode);
+    }
+
+    /**
+     * 查询老板看板丢单原因统计，生产路径走老板看板查询服务统一处理租户和角色数据边界。
+     */
+    private List<Map<String, Object>> tenantBossDashboardLossReasonStats(Long tenantId, Long currentUserId,
+                                                                         String roleCode) {
+        return tenantBossDashboardQueryService.tenantBossDashboardLossReasonStats(tenantId, currentUserId, roleCode);
+    }
+
+    /**
+     * 导出租户客户，生产路径走客户查询服务统一校验套餐权益、导出范围和审计。
+     */
+    private Map<String, Object> exportTenantCustomers(Long tenantId, Long actorUserId, String roleCode) {
+        return tenantCustomerQueryService.exportTenantCustomers(tenantId, actorUserId, roleCode);
+    }
+
+    /**
+     * 导入租户客户，生产路径走客户查询服务按服务端租户和操作者写入。
+     */
+    private Map<String, Object> importTenantCustomers(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        return tenantCustomerQueryService.importTenantCustomers(tenantId, actorUserId, body);
+    }
+
+    /**
+     * 新增客户联系人，生产路径走联系人命令服务集中校验客户归属和联系人字段。
+     */
+    private Map<String, Object> createTenantCustomerContact(Long tenantId, Long actorUserId,
+                                                            Long customerId, Map<String, Object> body) {
+        return tenantCustomerContactCommandService.createTenantCustomerContact(tenantId, actorUserId, customerId, body);
+    }
+
+    /**
+     * 编辑客户联系人，生产路径走联系人命令服务统一维护租户、客户和联系人边界。
+     */
+    private Map<String, Object> updateTenantCustomerContact(Long tenantId, Long actorUserId,
+                                                            Long customerId, Long contactId,
+                                                            Map<String, Object> body) {
+        return tenantCustomerContactCommandService.updateTenantCustomerContact(tenantId, actorUserId,
+                customerId, contactId, body);
+    }
+
+    /**
+     * 删除客户联系人，生产路径走联系人命令服务保证删除范围只落在当前租户客户下。
+     */
+    private Map<String, Object> deleteTenantCustomerContact(Long tenantId, Long actorUserId,
+                                                            Long customerId, Long contactId) {
+        return tenantCustomerContactCommandService.deleteTenantCustomerContact(tenantId, actorUserId,
+                customerId, contactId);
+    }
+
+    /**
+     * 查询客户联系人列表，生产路径走联系人查询服务统一收敛租户、客户和角色读取范围。
+     */
+    private List<Map<String, Object>> tenantCustomerContacts(Long tenantId, Long customerId,
+                                                             Long currentUserId, String roleCode) {
+        return tenantCustomerContactQueryService.tenantCustomerContacts(tenantId, customerId, currentUserId, roleCode);
+    }
+
+    /**
+     * 导出客户联系人，生产路径走联系人查询服务复用读取范围、套餐权益和导出审计。
+     */
+    private Map<String, Object> exportTenantCustomerContacts(Long tenantId, Long actorUserId,
+                                                             Long customerId, String roleCode) {
+        return tenantCustomerContactQueryService.exportTenantCustomerContacts(tenantId, actorUserId,
+                customerId, roleCode);
+    }
+
+    /**
+     * 导入客户联系人，生产路径走联系人查询服务统一校验客户归属、容量权益和服务端租户边界。
+     */
+    private Map<String, Object> importTenantCustomerContacts(Long tenantId, Long actorUserId,
+                                                             Long customerId, Map<String, Object> body) {
+        return tenantCustomerContactQueryService.importTenantCustomerContacts(tenantId, actorUserId,
+                customerId, body);
+    }
+
+    /**
+     * 查询租户商机列表，生产路径走商机查询服务按角色收敛客户和负责人范围。
+     */
+    private List<Map<String, Object>> tenantOpportunities(Long tenantId, String stage, String status,
+                                                          Long ownerUserId, Integer minAmountCent,
+                                                          Integer maxAmountCent, String expectedCloseStart,
+                                                          String expectedCloseEnd, Long currentUserId,
+                                                          String roleCode) {
+        return tenantOpportunityQueryService.tenantOpportunities(tenantId, stage, status, ownerUserId,
+                minAmountCent, maxAmountCent, expectedCloseStart, expectedCloseEnd, currentUserId, roleCode);
+    }
+
+    /**
+     * 创建租户商机，生产路径走商机命令服务统一校验客户归属、负责人和金额。
+     */
+    private Map<String, Object> createTenantOpportunity(Long tenantId, Long actorUserId,
+                                                        String roleCode, Map<String, Object> body) {
+        return tenantOpportunityCommandService.createTenantOpportunity(tenantId, actorUserId, roleCode, body);
+    }
+
+    /**
+     * 推进租户商机阶段，生产路径走商机命令服务维护赢单、输单和漏斗状态一致性。
+     */
+    private Map<String, Object> updateTenantOpportunityStage(Long tenantId, Long actorUserId,
+                                                             String roleCode, Long opportunityId,
+                                                             Map<String, Object> body) {
+        return tenantOpportunityCommandService.updateTenantOpportunityStage(tenantId, actorUserId,
+                roleCode, opportunityId, body);
+    }
+
+    /**
+     * 编辑租户商机基础资料，生产路径走商机命令服务保护租户、客户和负责人边界。
+     */
+    private Map<String, Object> updateTenantOpportunity(Long tenantId, Long actorUserId,
+                                                        String roleCode, Long opportunityId,
+                                                        Map<String, Object> body) {
+        return tenantOpportunityCommandService.updateTenantOpportunity(tenantId, actorUserId,
+                roleCode, opportunityId, body);
+    }
+
+    /**
+     * 新增客户内部备注，生产路径走客户备注命令服务统一处理读取权限、写入和审计。
+     */
+    private Map<String, Object> createTenantCustomerNote(Long tenantId, Long actorUserId,
+                                                         String roleCode, Long customerId,
+                                                         Map<String, Object> body) {
+        return tenantCustomerNoteCommandService.createTenantCustomerNote(tenantId, actorUserId,
+                roleCode, customerId, body);
+    }
+
+    /**
+     * 创建跟进任务，生产路径走跟进任务命令服务校验来源对象、负责人和租户边界。
+     */
+    private Map<String, Object> createTenantFollowTask(Long tenantId, Long actorUserId,
+                                                       String roleCode, Map<String, Object> body) {
+        return tenantFollowTaskCommandService.createTenantFollowTask(tenantId, actorUserId, roleCode, body);
+    }
+
+    /**
+     * 完成跟进任务，生产路径走跟进任务命令服务保证普通成员只能操作本人任务。
+     */
+    private Map<String, Object> completeTenantFollowTask(Long tenantId, Long actorUserId,
+                                                         String roleCode, Long taskId) {
+        return tenantFollowTaskCommandService.completeTenantFollowTask(tenantId, actorUserId, roleCode, taskId);
+    }
+
+    /**
+     * 延期跟进任务，生产路径走跟进任务命令服务统一解析和校验新的截止时间。
+     */
+    private Map<String, Object> postponeTenantFollowTask(Long tenantId, Long actorUserId,
+                                                         String roleCode, Long taskId,
+                                                         Map<String, Object> body) {
+        return tenantFollowTaskCommandService.postponeTenantFollowTask(tenantId, actorUserId,
+                roleCode, taskId, body);
+    }
+
+    /**
+     * 关闭跟进任务，生产路径走跟进任务命令服务维护关闭状态和操作范围。
+     */
+    private Map<String, Object> closeTenantFollowTask(Long tenantId, Long actorUserId,
+                                                      String roleCode, Long taskId) {
+        return tenantFollowTaskCommandService.closeTenantFollowTask(tenantId, actorUserId, roleCode, taskId);
+    }
+
+    /**
+     * 重开跟进任务，生产路径走跟进任务命令服务恢复待办状态并保持租户边界。
+     */
+    private Map<String, Object> reopenTenantFollowTask(Long tenantId, Long actorUserId,
+                                                       String roleCode, Long taskId) {
+        return tenantFollowTaskCommandService.reopenTenantFollowTask(tenantId, actorUserId, roleCode, taskId);
+    }
+
+    /**
+     * 为重点客户生成跟进任务，生产路径走任务生成服务集中处理客户筛选和去重。
+     */
+    private Map<String, Object> createPriorityCustomerFollowTasks(Long tenantId, Long actorUserId,
+                                                                  String roleCode) {
+        return tenantFollowTaskGenerationService.createPriorityCustomerFollowTasks(tenantId, actorUserId, roleCode);
+    }
+
+    /**
+     * 为长期未跟进客户生成任务，生产路径走任务生成服务按租户 CRM 设置执行规则。
+     */
+    private Map<String, Object> createStaleCustomerFollowTasks(Long tenantId, Long actorUserId,
+                                                               String roleCode) {
+        return tenantFollowTaskGenerationService.createStaleCustomerFollowTasks(tenantId, actorUserId, roleCode);
+    }
+
+    /**
+     * 查询跟进任务列表，生产路径走跟进任务查询服务统一处理租户边界、负责人范围和优先级排序。
+     */
+    private List<Map<String, Object>> tenantFollowTasks(Long tenantId, Long currentUserId, String roleCode,
+                                                        String scope, Long ownerUserId) {
+        return tenantFollowTaskQueryService.tenantFollowTasks(tenantId, currentUserId, roleCode, scope, ownerUserId);
+    }
+
+    /**
+     * 查询成员销售目标，生产路径走销售目标服务按角色收敛目标成员范围。
+     */
+    private List<Map<String, Object>> tenantMemberSalesTargets(Long tenantId, Long currentUserId,
+                                                               String roleCode, String targetMonth) {
+        return tenantMemberSalesTargetService.tenantMemberSalesTargets(tenantId, currentUserId, roleCode, targetMonth);
+    }
+
+    /**
+     * 保存成员销售目标，生产路径走销售目标服务统一校验目标成员归属和可写范围。
+     */
+    private List<Map<String, Object>> saveTenantMemberSalesTargets(Long tenantId, Long actorUserId,
+                                                                   String roleCode, String targetMonth,
+                                                                   List<Map<String, Object>> targets) {
+        return tenantMemberSalesTargetService.saveTenantMemberSalesTargets(tenantId, actorUserId,
+                roleCode, targetMonth, targets);
+    }
+
+    /**
+     * 查询自动化执行日志，生产路径走自动化服务按租户和规则编码限定日志范围。
+     */
+    private List<Map<String, Object>> tenantAutomationExecutionLogs(Long tenantId, String ruleCode) {
+        return tenantAutomationService.tenantAutomationExecutionLogs(tenantId, ruleCode);
     }
 
     /**
@@ -56,7 +1585,7 @@ public class TenantConsoleController {
     @GetMapping("/current")
     public ApiResponse<Map<String, Object>> current(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.currentTenant(context.getTenantId()));
+        return ApiResponse.success(currentTenant(context.getTenantId()));
     }
 
     /**
@@ -87,7 +1616,7 @@ public class TenantConsoleController {
     @GetMapping("/dashboard")
     public ApiResponse<Map<String, Object>> dashboard(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantDashboard(context.getTenantId()));
+        return ApiResponse.success(tenantDashboard(context.getTenantId()));
     }
 
     /**
@@ -98,8 +1627,7 @@ public class TenantConsoleController {
                                                           @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "tenant.profile.manage");
-        return ApiResponse.success(queryService.updateCurrentTenantProfile(context.getTenantId(),
-                context.getUserId(), body));
+        return ApiResponse.success(updateCurrentTenantProfile(context.getTenantId(), context.getUserId(), body));
     }
 
     /**
@@ -108,7 +1636,7 @@ public class TenantConsoleController {
     @GetMapping("/members")
     public ApiResponse<List<Map<String, Object>>> members(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantMembers(context.getTenantId()));
+        return ApiResponse.success(tenantMembers(context.getTenantId()));
     }
 
     /**
@@ -118,8 +1646,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> inviteMember(Authentication authentication, @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "member.manage");
-        return ApiResponse.success(queryService.inviteTenantMember(context.getTenantId(),
-                context.getUserId(), body));
+        return ApiResponse.success(inviteTenantMember(context.getTenantId(), context.getUserId(), body));
     }
 
     /**
@@ -131,7 +1658,7 @@ public class TenantConsoleController {
                                                                @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "member.status");
-        return ApiResponse.success(queryService.updateTenantMemberStatus(context.getTenantId(),
+        return ApiResponse.success(updateTenantMemberStatus(context.getTenantId(),
                 context.getUserId(), memberId, body));
     }
 
@@ -144,7 +1671,7 @@ public class TenantConsoleController {
                                                              @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "member.manage");
-        return ApiResponse.success(queryService.updateTenantMemberRole(context.getTenantId(),
+        return ApiResponse.success(updateTenantMemberRole(context.getTenantId(),
                 context.getUserId(), memberId, body));
     }
 
@@ -155,7 +1682,7 @@ public class TenantConsoleController {
     public ApiResponse<List<Map<String, Object>>> leads(Authentication authentication,
                                                         @RequestParam(required = false) String keyword) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantLeads(context.getTenantId(), keyword,
+        return ApiResponse.success(tenantLeads(context.getTenantId(), keyword,
                 context.getUserId(), context.getRoleCode()));
     }
 
@@ -172,10 +1699,10 @@ public class TenantConsoleController {
                                                        @RequestParam(required = false) String followScope,
                                                        @RequestParam(required = false) String createdStart,
                                                        @RequestParam(required = false) String createdEnd,
-                                                       @RequestParam(defaultValue = "1") long page,
-                                                       @RequestParam(defaultValue = "10") long pageSize) {
+                                                      @RequestParam(defaultValue = "1") long page,
+                                                      @RequestParam(defaultValue = "10") long pageSize) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantLeadsPage(context.getTenantId(),
+        return ApiResponse.success(tenantLeadsPage(context.getTenantId(),
                 keyword, status, source, ownerUserId, viewScope, followScope, createdStart, createdEnd, page, pageSize,
                 context.getUserId(), context.getRoleCode()));
     }
@@ -186,7 +1713,7 @@ public class TenantConsoleController {
     @GetMapping("/crm/leads/quality-summary")
     public ApiResponse<Map<String, Object>> leadQualitySummary(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantLeadQualitySummary(context.getTenantId(),
+        return ApiResponse.success(tenantLeadQualitySummary(context.getTenantId(),
                 context.getUserId(), context.getRoleCode()));
     }
 
@@ -196,7 +1723,7 @@ public class TenantConsoleController {
     @GetMapping("/crm/leads/duplicates")
     public ApiResponse<Map<String, Object>> leadDuplicates(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantLeadDuplicates(context.getTenantId(),
+        return ApiResponse.success(tenantLeadDuplicates(context.getTenantId(),
                 context.getUserId(), context.getRoleCode()));
     }
 
@@ -208,7 +1735,7 @@ public class TenantConsoleController {
                                                        @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.lead.manage");
-        return ApiResponse.success(queryService.mergeTenantLeads(context.getTenantId(),
+        return ApiResponse.success(mergeTenantLeads(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), body));
     }
 
@@ -219,7 +1746,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> leadOwnerLoads(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.assignment.manage");
-        return ApiResponse.success(queryService.tenantLeadOwnerLoads(context.getTenantId()));
+        return ApiResponse.success(tenantLeadOwnerLoads(context.getTenantId()));
     }
 
     /**
@@ -229,7 +1756,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> exportLeads(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "customer.export");
-        return ApiResponse.success(queryService.exportTenantLeads(context.getTenantId(),
+        return ApiResponse.success(exportTenantLeads(context.getTenantId(),
                 context.getUserId(), context.getRoleCode()));
     }
 
@@ -241,7 +1768,7 @@ public class TenantConsoleController {
                                                               @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.lead.manage");
-        return ApiResponse.success(queryService.previewTenantLeadImport(context.getTenantId(),
+        return ApiResponse.success(previewTenantLeadImport(context.getTenantId(),
                 context.getUserId(), body));
     }
 
@@ -253,7 +1780,7 @@ public class TenantConsoleController {
                                                         @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.lead.manage");
-        return ApiResponse.success(queryService.importTenantLeads(context.getTenantId(),
+        return ApiResponse.success(importTenantLeads(context.getTenantId(),
                 context.getUserId(), body));
     }
 
@@ -264,7 +1791,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> createLead(Authentication authentication, @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.lead.manage");
-        return ApiResponse.success(queryService.createTenantLead(context.getTenantId(),
+        return ApiResponse.success(createTenantLead(context.getTenantId(),
                 context.getUserId(), body));
     }
 
@@ -277,7 +1804,7 @@ public class TenantConsoleController {
                                                        @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.lead.manage");
-        return ApiResponse.success(queryService.updateTenantLead(context.getTenantId(),
+        return ApiResponse.success(updateTenantLead(context.getTenantId(),
                 context.getUserId(), leadId, body));
     }
 
@@ -288,7 +1815,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> deleteLead(Authentication authentication, @PathVariable Long leadId) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.lead.manage");
-        return ApiResponse.success(queryService.deleteTenantLead(context.getTenantId(),
+        return ApiResponse.success(deleteTenantLead(context.getTenantId(),
                 context.getUserId(), leadId));
     }
 
@@ -299,7 +1826,7 @@ public class TenantConsoleController {
     public ApiResponse<List<Map<String, Object>>> leadFollowRecords(Authentication authentication,
                                                                     @PathVariable Long leadId) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantLeadFollowRecords(context.getTenantId(), leadId,
+        return ApiResponse.success(tenantLeadFollowRecords(context.getTenantId(), leadId,
                 context.getUserId(), context.getRoleCode()));
     }
 
@@ -312,7 +1839,7 @@ public class TenantConsoleController {
                                                                    @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.follow.manage");
-        return ApiResponse.success(queryService.createTenantLeadFollowRecord(context.getTenantId(),
+        return ApiResponse.success(createTenantLeadFollowRecord(context.getTenantId(),
                 context.getUserId(), leadId, body));
     }
 
@@ -323,7 +1850,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> assignLead(Authentication authentication, @PathVariable Long leadId, @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.assignment.manage");
-        return ApiResponse.success(queryService.assignTenantLead(context.getTenantId(),
+        return ApiResponse.success(assignTenantLead(context.getTenantId(),
                 context.getUserId(), leadId, body));
     }
 
@@ -335,7 +1862,7 @@ public class TenantConsoleController {
                                                              @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.assignment.manage");
-        return ApiResponse.success(queryService.batchAssignTenantLeads(context.getTenantId(),
+        return ApiResponse.success(batchAssignTenantLeads(context.getTenantId(),
                 context.getUserId(), body));
     }
 
@@ -347,7 +1874,7 @@ public class TenantConsoleController {
                                                             @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.assignment.manage");
-        return ApiResponse.success(queryService.autoAssignTenantLeads(context.getTenantId(),
+        return ApiResponse.success(autoAssignTenantLeads(context.getTenantId(),
                 context.getUserId(), body));
     }
 
@@ -359,7 +1886,7 @@ public class TenantConsoleController {
                                                                         @PathVariable Long leadId) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.lead.manage");
-        return ApiResponse.success(queryService.tenantLeadAssignmentHistory(context.getTenantId(), leadId,
+        return ApiResponse.success(tenantLeadAssignmentHistory(context.getTenantId(), leadId,
                 context.getUserId(), context.getRoleCode()));
     }
 
@@ -370,7 +1897,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> convertLead(Authentication authentication, @PathVariable Long leadId, @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.lead.manage");
-        return ApiResponse.success(queryService.convertTenantLead(context.getTenantId(),
+        return ApiResponse.success(convertTenantLead(context.getTenantId(),
                 context.getUserId(), leadId, body));
     }
 
@@ -381,7 +1908,7 @@ public class TenantConsoleController {
     public ApiResponse<List<Map<String, Object>>> customers(Authentication authentication,
                                                             @RequestParam(required = false) String keyword) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantCustomers(context.getTenantId(), keyword,
+        return ApiResponse.success(tenantCustomers(context.getTenantId(), keyword,
                 context.getUserId(), context.getRoleCode()));
     }
 
@@ -395,7 +1922,7 @@ public class TenantConsoleController {
                                                            @RequestParam(defaultValue = "1") long page,
                                                            @RequestParam(defaultValue = "10") long pageSize) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantCustomersPage(context.getTenantId(),
+        return ApiResponse.success(tenantCustomersPage(context.getTenantId(),
                 keyword, priority, page, pageSize, context.getUserId(), context.getRoleCode()));
     }
 
@@ -406,7 +1933,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> exportCustomers(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "customer.export");
-        return ApiResponse.success(queryService.exportTenantCustomers(context.getTenantId(),
+        return ApiResponse.success(exportTenantCustomers(context.getTenantId(),
                 context.getUserId(), context.getRoleCode()));
     }
 
@@ -418,7 +1945,7 @@ public class TenantConsoleController {
                                                             @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.customer.manage");
-        return ApiResponse.success(queryService.importTenantCustomers(context.getTenantId(),
+        return ApiResponse.success(importTenantCustomers(context.getTenantId(),
                 context.getUserId(), body));
     }
 
@@ -428,7 +1955,7 @@ public class TenantConsoleController {
     @GetMapping("/crm/customers/{customerId}")
     public ApiResponse<Map<String, Object>> customerDetail(Authentication authentication, @PathVariable Long customerId) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantCustomerDetail(context.getTenantId(), customerId,
+        return ApiResponse.success(tenantCustomerDetail(context.getTenantId(), customerId,
                 context.getUserId(), context.getRoleCode()));
     }
 
@@ -439,7 +1966,7 @@ public class TenantConsoleController {
     public ApiResponse<List<Map<String, Object>>> customerTimeline(Authentication authentication,
                                                                    @PathVariable Long customerId) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantCustomerTimeline(context.getTenantId(), customerId,
+        return ApiResponse.success(tenantCustomerTimeline(context.getTenantId(), customerId,
                 context.getUserId(), context.getRoleCode()));
     }
 
@@ -451,7 +1978,8 @@ public class TenantConsoleController {
                                                                @PathVariable Long customerId,
                                                                @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.createTenantCustomerNote(context.getTenantId(),
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(createTenantCustomerNote(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), customerId, body));
     }
 
@@ -468,7 +1996,7 @@ public class TenantConsoleController {
                                                                 @RequestParam(required = false) String expectedCloseStart,
                                                                 @RequestParam(required = false) String expectedCloseEnd) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantOpportunities(context.getTenantId(), stage, status,
+        return ApiResponse.success(tenantOpportunities(context.getTenantId(), stage, status,
                 ownerUserId, minAmountCent, maxAmountCent, expectedCloseStart, expectedCloseEnd,
                 context.getUserId(), context.getRoleCode()));
     }
@@ -481,7 +2009,7 @@ public class TenantConsoleController {
                                                               @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.opportunity.manage");
-        return ApiResponse.success(queryService.createTenantOpportunity(context.getTenantId(),
+        return ApiResponse.success(createTenantOpportunity(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), body));
     }
 
@@ -494,7 +2022,7 @@ public class TenantConsoleController {
                                                                    @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.opportunity.manage");
-        return ApiResponse.success(queryService.updateTenantOpportunityStage(context.getTenantId(),
+        return ApiResponse.success(updateTenantOpportunityStage(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), opportunityId, body));
     }
 
@@ -507,7 +2035,7 @@ public class TenantConsoleController {
                                                               @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.opportunity.manage");
-        return ApiResponse.success(queryService.updateTenantOpportunity(context.getTenantId(),
+        return ApiResponse.success(updateTenantOpportunity(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), opportunityId, body));
     }
 
@@ -519,7 +2047,7 @@ public class TenantConsoleController {
                                                               @RequestParam(required = false) String scope,
                                                               @RequestParam(required = false) Long ownerUserId) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantFollowTasks(context.getTenantId(),
+        return ApiResponse.success(tenantFollowTasks(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), scope, ownerUserId));
     }
 
@@ -531,7 +2059,7 @@ public class TenantConsoleController {
                                                              @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.follow.manage");
-        return ApiResponse.success(queryService.createTenantFollowTask(context.getTenantId(),
+        return ApiResponse.success(createTenantFollowTask(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), body));
     }
 
@@ -543,7 +2071,7 @@ public class TenantConsoleController {
                                                                @PathVariable Long taskId) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.follow.manage");
-        return ApiResponse.success(queryService.completeTenantFollowTask(context.getTenantId(),
+        return ApiResponse.success(completeTenantFollowTask(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), taskId));
     }
 
@@ -556,7 +2084,7 @@ public class TenantConsoleController {
                                                                @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.follow.manage");
-        return ApiResponse.success(queryService.postponeTenantFollowTask(context.getTenantId(),
+        return ApiResponse.success(postponeTenantFollowTask(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), taskId, body));
     }
 
@@ -568,7 +2096,7 @@ public class TenantConsoleController {
                                                             @PathVariable Long taskId) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.follow.manage");
-        return ApiResponse.success(queryService.closeTenantFollowTask(context.getTenantId(),
+        return ApiResponse.success(closeTenantFollowTask(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), taskId));
     }
 
@@ -580,7 +2108,7 @@ public class TenantConsoleController {
                                                              @PathVariable Long taskId) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.follow.manage");
-        return ApiResponse.success(queryService.reopenTenantFollowTask(context.getTenantId(),
+        return ApiResponse.success(reopenTenantFollowTask(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), taskId));
     }
 
@@ -590,7 +2118,7 @@ public class TenantConsoleController {
     @GetMapping("/crm/sales-workbench")
     public ApiResponse<Map<String, Object>> salesWorkbench(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantSalesWorkbench(context.getTenantId(),
+        return ApiResponse.success(tenantSalesWorkbench(context.getTenantId(),
                 context.getUserId(), context.getRoleCode()));
     }
 
@@ -600,7 +2128,7 @@ public class TenantConsoleController {
     @GetMapping("/crm/priority-customers")
     public ApiResponse<List<Map<String, Object>>> priorityCustomers(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantPriorityCustomers(context.getTenantId(),
+        return ApiResponse.success(tenantPriorityCustomers(context.getTenantId(),
                 context.getUserId(), context.getRoleCode()));
     }
 
@@ -611,7 +2139,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> createPriorityCustomerFollowTasks(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.follow.manage");
-        return ApiResponse.success(queryService.createPriorityCustomerFollowTasks(context.getTenantId(),
+        return ApiResponse.success(createPriorityCustomerFollowTasks(context.getTenantId(),
                 context.getUserId(), context.getRoleCode()));
     }
 
@@ -622,7 +2150,7 @@ public class TenantConsoleController {
     public ApiResponse<List<Map<String, Object>>> automationExecutionLogs(Authentication authentication,
                                                                          @RequestParam(required = false) String ruleCode) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantAutomationExecutionLogs(context.getTenantId(), ruleCode));
+        return ApiResponse.success(tenantAutomationExecutionLogs(context.getTenantId(), ruleCode));
     }
 
     /**
@@ -631,7 +2159,7 @@ public class TenantConsoleController {
     @GetMapping("/crm/settings")
     public ApiResponse<Map<String, Object>> crmSettings(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantCrmSettings(context.getTenantId()));
+        return ApiResponse.success(tenantCrmSettings(context.getTenantId()));
     }
 
     /**
@@ -642,8 +2170,7 @@ public class TenantConsoleController {
                                                              @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.customer.manage");
-        return ApiResponse.success(queryService.updateTenantCrmSettings(context.getTenantId(),
-                context.getUserId(), body));
+        return ApiResponse.success(updateTenantCrmSettings(context.getTenantId(), context.getUserId(), body));
     }
 
     /**
@@ -653,7 +2180,7 @@ public class TenantConsoleController {
     public ApiResponse<List<Map<String, Object>>> memberSalesTargets(Authentication authentication,
                                                                     @RequestParam(required = false) String targetMonth) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantMemberSalesTargets(context.getTenantId(),
+        return ApiResponse.success(tenantMemberSalesTargets(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), targetMonth));
     }
 
@@ -666,7 +2193,7 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         String targetMonth = body == null || body.get("targetMonth") == null ? null : String.valueOf(body.get("targetMonth"));
         List<Map<String, Object>> targets = body == null ? null : (List<Map<String, Object>>) body.get("targets");
-        return ApiResponse.success(queryService.saveTenantMemberSalesTargets(context.getTenantId(),
+        return ApiResponse.success(saveTenantMemberSalesTargets(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), targetMonth, targets));
     }
 
@@ -677,7 +2204,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> createStaleCustomerFollowTasks(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.follow.manage");
-        return ApiResponse.success(queryService.createStaleCustomerFollowTasks(context.getTenantId(),
+        return ApiResponse.success(createStaleCustomerFollowTasks(context.getTenantId(),
                 context.getUserId(), context.getRoleCode()));
     }
 
@@ -687,7 +2214,7 @@ public class TenantConsoleController {
     @GetMapping("/crm/boss-dashboard/summary")
     public ApiResponse<Map<String, Object>> bossDashboardSummary(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantBossDashboardSummary(context.getTenantId(),
+        return ApiResponse.success(tenantBossDashboardSummary(context.getTenantId(),
                 context.getUserId(), context.getRoleCode()));
     }
 
@@ -697,7 +2224,7 @@ public class TenantConsoleController {
     @GetMapping("/crm/boss-dashboard/member-ranking")
     public ApiResponse<List<Map<String, Object>>> bossDashboardMemberRanking(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantBossDashboardMemberRanking(context.getTenantId(),
+        return ApiResponse.success(tenantBossDashboardMemberRanking(context.getTenantId(),
                 context.getUserId(), context.getRoleCode()));
     }
 
@@ -707,7 +2234,7 @@ public class TenantConsoleController {
     @GetMapping("/crm/boss-dashboard/conversion-stats")
     public ApiResponse<Map<String, Object>> bossDashboardConversionStats(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantBossDashboardConversionStats(context.getTenantId(),
+        return ApiResponse.success(tenantBossDashboardConversionStats(context.getTenantId(),
                 context.getUserId(), context.getRoleCode()));
     }
 
@@ -717,7 +2244,7 @@ public class TenantConsoleController {
     @GetMapping("/crm/boss-dashboard/loss-reasons")
     public ApiResponse<List<Map<String, Object>>> bossDashboardLossReasons(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantBossDashboardLossReasonStats(context.getTenantId(),
+        return ApiResponse.success(tenantBossDashboardLossReasonStats(context.getTenantId(),
                 context.getUserId(), context.getRoleCode()));
     }
 
@@ -728,7 +2255,7 @@ public class TenantConsoleController {
     public ApiResponse<List<Map<String, Object>>> customerContacts(Authentication authentication,
                                                                    @PathVariable Long customerId) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(queryService.tenantCustomerContacts(context.getTenantId(), customerId,
+        return ApiResponse.success(tenantCustomerContacts(context.getTenantId(), customerId,
                 context.getUserId(), context.getRoleCode()));
     }
 
@@ -740,7 +2267,7 @@ public class TenantConsoleController {
                                                                    @PathVariable Long customerId) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "contact.export");
-        return ApiResponse.success(queryService.exportTenantCustomerContacts(context.getTenantId(),
+        return ApiResponse.success(exportTenantCustomerContacts(context.getTenantId(),
                 context.getUserId(), customerId, context.getRoleCode()));
     }
 
@@ -753,7 +2280,7 @@ public class TenantConsoleController {
                                                                    @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "contact.import");
-        return ApiResponse.success(queryService.importTenantCustomerContacts(context.getTenantId(),
+        return ApiResponse.success(importTenantCustomerContacts(context.getTenantId(),
                 context.getUserId(), customerId, body));
     }
 
@@ -766,7 +2293,7 @@ public class TenantConsoleController {
                                                                   @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "contact.manage");
-        return ApiResponse.success(queryService.createTenantCustomerContact(context.getTenantId(),
+        return ApiResponse.success(createTenantCustomerContact(context.getTenantId(),
                 context.getUserId(), customerId, body));
     }
 
@@ -780,7 +2307,7 @@ public class TenantConsoleController {
                                                                   @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "contact.manage");
-        return ApiResponse.success(queryService.updateTenantCustomerContact(context.getTenantId(),
+        return ApiResponse.success(updateTenantCustomerContact(context.getTenantId(),
                 context.getUserId(), customerId, contactId, body));
     }
 
@@ -793,7 +2320,7 @@ public class TenantConsoleController {
                                                                   @PathVariable Long contactId) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "contact.manage");
-        return ApiResponse.success(queryService.deleteTenantCustomerContact(context.getTenantId(),
+        return ApiResponse.success(deleteTenantCustomerContact(context.getTenantId(),
                 context.getUserId(), customerId, contactId));
     }
 
@@ -805,7 +2332,7 @@ public class TenantConsoleController {
                                                            @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.customer.manage");
-        return ApiResponse.success(queryService.createTenantCustomer(context.getTenantId(),
+        return ApiResponse.success(createTenantCustomer(context.getTenantId(),
                 context.getUserId(), body));
     }
 
@@ -818,7 +2345,7 @@ public class TenantConsoleController {
                                                            @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.customer.manage");
-        return ApiResponse.success(queryService.updateTenantCustomer(context.getTenantId(),
+        return ApiResponse.success(updateTenantCustomer(context.getTenantId(),
                 context.getUserId(), customerId, body));
     }
 
@@ -829,7 +2356,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> deleteCustomer(Authentication authentication, @PathVariable Long customerId) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "customer.delete");
-        return ApiResponse.success(queryService.deleteTenantCustomer(context.getTenantId(),
+        return ApiResponse.success(deleteTenantCustomer(context.getTenantId(),
                 context.getUserId(), customerId));
     }
 
@@ -838,7 +2365,7 @@ public class TenantConsoleController {
      */
     @GetMapping("/billing/plans")
     public ApiResponse<List<Map<String, Object>>> plans() {
-        return ApiResponse.success(queryService.plans());
+        return ApiResponse.success(billingPlans());
     }
 
     /**
@@ -862,7 +2389,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> createOrder(Authentication authentication, @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "billing.manage");
-        return ApiResponse.success(queryService.createTenantOrder(context.getTenantId(), body));
+        return ApiResponse.success(createTenantOrder(context.getTenantId(), body));
     }
 
     /**
@@ -873,7 +2400,7 @@ public class TenantConsoleController {
                                                               @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "billing.manage");
-        return ApiResponse.success(queryService.createTenantRenewalOrder(context.getTenantId(), body));
+        return ApiResponse.success(createTenantRenewalOrder(context.getTenantId(), body));
     }
 
     /**
@@ -884,7 +2411,7 @@ public class TenantConsoleController {
                                                                @PathVariable String orderNo) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "billing.manage");
-        return ApiResponse.success(queryService.tenantBillingOrderDetail(context.getTenantId(), orderNo));
+        return ApiResponse.success(tenantBillingOrderDetail(context.getTenantId(), orderNo));
     }
 
     /**
@@ -896,7 +2423,7 @@ public class TenantConsoleController {
                                                             @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "billing.manage");
-        return ApiResponse.success(queryService.markTenantOrderPaid(context.getTenantId(),
+        return ApiResponse.success(markTenantOrderPaid(context.getTenantId(),
                 context.getUserId(), orderNo, body));
     }
 
@@ -909,7 +2436,7 @@ public class TenantConsoleController {
                                                            @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "billing.manage");
-        return ApiResponse.success(queryService.markTenantOrderFailed(context.getTenantId(),
+        return ApiResponse.success(markTenantOrderFailed(context.getTenantId(),
                 context.getUserId(), orderNo, body));
     }
 

@@ -1,0 +1,612 @@
+package com.aicode.saas.service;
+
+import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
+import com.aicode.saas.module.crm.mapper.LeadMapper;
+import com.aicode.saas.module.crm.model.Lead;
+import com.aicode.saas.module.crm.model.LeadFollowRecord;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 租户线索服务，负责当前租户线索查询、分页、质量摘要和重复线索检测等线索领域业务。
+ */
+@Service
+public class TenantLeadService {
+    private final ObjectProvider<LeadMapper> leadMapperProvider;
+    private LeadFollowRecordMapper leadFollowRecordMapper;
+
+    /**
+     * 注入线索 Mapper，Mapper 不可用时仅保留列表演示兜底，分页和统计类入口必须真实查询。
+     */
+    public TenantLeadService(ObjectProvider<LeadMapper> leadMapperProvider) {
+        this.leadMapperProvider = leadMapperProvider;
+    }
+
+    /**
+     * 注入线索跟进记录 Mapper，用于列表和重复检测中补充最近跟进摘要。
+     */
+    @Autowired(required = false)
+    public void setLeadFollowRecordMapper(LeadFollowRecordMapper leadFollowRecordMapper) {
+        this.leadFollowRecordMapper = leadFollowRecordMapper;
+    }
+
+    /**
+     * 查询租户线索列表，优先从 crm_lead 表按当前租户读取，避免继续依赖固定演示数据。
+     */
+    public List<Map<String, Object>> tenantLeads(Long tenantId) {
+        return tenantLeads(tenantId, null);
+    }
+
+    /**
+     * 查询租户线索列表，可在当前租户范围内按线索名称或来源做关键字搜索。
+     */
+    public List<Map<String, Object>> tenantLeads(Long tenantId, String keyword) {
+        return tenantLeads(tenantId, keyword, null, null);
+    }
+
+    /**
+     * 查询租户线索列表，普通成员只能读取本人负责线索，owner/admin 保留当前租户全量视图。
+     */
+    public List<Map<String, Object>> tenantLeads(Long tenantId, String keyword,
+                                                 Long currentUserId, String roleCode) {
+        LeadMapper leadMapper = leadMapperProvider.getIfAvailable();
+        if (leadMapper != null) {
+            QueryWrapper<Lead> query = tenantLeadQuery(tenantId, keyword,
+                    effectiveCrmOwnerScope(currentUserId, roleCode, null)).orderByDesc("created_at");
+            List<Lead> persistedLeads = leadMapper.selectList(query);
+            if (persistedLeads != null && !persistedLeads.isEmpty()) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                for (Lead lead : persistedLeads) {
+                    rows.add(leadRow(lead));
+                }
+                return rows;
+            }
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        rows.add(row("tenantId", tenantId, "id", 1L, "name", "海风制造", "source", "官网表单",
+                "owner", "林一", "status", "new"));
+        rows.add(row("tenantId", tenantId, "id", 2L, "name", "云杉贸易", "source", "展会",
+                "owner", "销售A", "status", "following"));
+        return rows;
+    }
+
+    /**
+     * 分页查询当前租户线索列表，分页查询仍必须携带 tenant_id 条件，状态、来源和负责人筛选不得扩大数据范围。
+     */
+    public Map<String, Object> tenantLeadsPage(Long tenantId, String keyword, String status, String source,
+                                               Long ownerUserId, long page, long pageSize) {
+        return tenantLeadsPage(tenantId, keyword, status, source, ownerUserId, page, pageSize, null, null);
+    }
+
+    /**
+     * 分页查询当前租户线索，普通成员忽略前端 ownerUserId 并强制使用当前用户作为负责人范围。
+     */
+    public Map<String, Object> tenantLeadsPage(Long tenantId, String keyword, String status, String source,
+                                               Long ownerUserId, long page, long pageSize,
+                                               Long currentUserId, String roleCode) {
+        return tenantLeadsPage(tenantId, keyword, status, source, ownerUserId, null, null, null, null,
+                page, pageSize, currentUserId, roleCode);
+    }
+
+    /**
+     * 分页查询当前租户线索池，支持销售日常视图、未跟进风险和创建时间筛选。
+     */
+    public Map<String, Object> tenantLeadsPage(Long tenantId, String keyword, String status, String source,
+                                               Long ownerUserId, String viewScope, String followScope,
+                                               String createdStart, String createdEnd, long page, long pageSize,
+                                               Long currentUserId, String roleCode) {
+        LeadMapper leadMapper = requireLeadMapper();
+        long normalizedPage = normalizePageNumber(page);
+        long normalizedPageSize = normalizePageSize(pageSize);
+        String normalizedViewScope = normalizeLeadViewScope(viewScope);
+        Long ownerScope = effectiveLeadPoolOwnerScope(currentUserId, roleCode, ownerUserId, normalizedViewScope);
+        boolean unassignedOnly = canReadAllCrm(roleCode) && "unassigned".equals(normalizedViewScope);
+        QueryWrapper<Lead> query = tenantLeadQuery(tenantId, keyword, status, source,
+                ownerScope, unassignedOnly, followScope, createdStart, createdEnd).orderByDesc("created_at");
+        Page<Lead> pageResult = leadMapper.selectPage(new Page<Lead>(normalizedPage, normalizedPageSize), query);
+        List<Map<String, Object>> records = new ArrayList<>();
+        for (Lead lead : pageResult.getRecords()) {
+            records.add(leadRow(lead));
+        }
+        return row(
+                "records", records,
+                "total", pageResult.getTotal(),
+                "page", pageResult.getCurrent(),
+                "pageSize", pageResult.getSize()
+        );
+    }
+
+    /**
+     * 汇总当前登录用户可见线索质量，来源聚合和重复名称都必须先限定在服务端租户与数据权限范围内。
+     */
+    public Map<String, Object> tenantLeadQualitySummary(Long tenantId, Long currentUserId, String roleCode) {
+        LeadMapper leadMapper = requireLeadMapper();
+        QueryWrapper<Lead> query = tenantLeadQuery(tenantId, null,
+                effectiveCrmOwnerScope(currentUserId, roleCode, null)).orderByDesc("created_at");
+        List<Lead> leads = leadMapper.selectList(query);
+        List<Lead> safeLeads = leads == null ? new ArrayList<Lead>() : leads;
+        return row(
+                "totalCount", safeLeads.size(),
+                "sourceStats", leadSourceStats(safeLeads),
+                "duplicateNameGroups", duplicateLeadNameGroups(safeLeads)
+        );
+    }
+
+    /**
+     * 检测当前登录用户可见范围内的重复线索，按名称、手机号和邮箱分别分组。
+     */
+    public Map<String, Object> tenantLeadDuplicates(Long tenantId, Long currentUserId, String roleCode) {
+        LeadMapper leadMapper = requireLeadMapper();
+        QueryWrapper<Lead> query = tenantLeadQuery(tenantId, null,
+                effectiveCrmOwnerScope(currentUserId, roleCode, null)).orderByDesc("created_at");
+        List<Lead> leads = leadMapper.selectList(query);
+        List<Lead> safeLeads = leads == null ? new ArrayList<Lead>() : leads;
+        List<Map<String, Object>> duplicateGroups = new ArrayList<>();
+        duplicateGroups.addAll(duplicateLeadGroupsByName(safeLeads));
+        duplicateGroups.addAll(duplicateLeadGroupsByContact(safeLeads, "phone"));
+        duplicateGroups.addAll(duplicateLeadGroupsByContact(safeLeads, "email"));
+        return row(
+                "supportedTypes", Arrays.asList("name", "phone", "email"),
+                "duplicateGroups", duplicateGroups
+        );
+    }
+
+    /**
+     * 将线索实体转换为租户 CRM 列表字段，保留负责人编号用于后续权限和分配展示。
+     */
+    private Map<String, Object> leadRow(Lead lead) {
+        Map<String, Object> data = row(
+                "id", lead.getId(),
+                "tenantId", lead.getTenantId(),
+                "name", lead.getName(),
+                "source", lead.getSource(),
+                "phone", lead.getPhone(),
+                "email", lead.getEmail(),
+                "ownerUserId", lead.getOwnerUserId(),
+                "status", lead.getStatus(),
+                "convertedCustomerId", lead.getConvertedCustomerId(),
+                "createdAt", lead.getCreatedAt(),
+                "unassigned", lead.getOwnerUserId() == null
+        );
+        data.putAll(leadFollowSummary(lead));
+        return data;
+    }
+
+    /**
+     * 汇总线索最近跟进情况，供销售按未跟进天数判断优先级。
+     */
+    private Map<String, Object> leadFollowSummary(Lead lead) {
+        LocalDateTime lastFollowAt = null;
+        if (leadFollowRecordMapper != null && lead.getId() != null) {
+            List<LeadFollowRecord> records = leadFollowRecordMapper.selectList(tenantScope(lead.getTenantId())
+                    .leadFollowRecordQuery(lead.getId())
+                    .orderByDesc("followed_at"));
+            if (records != null && !records.isEmpty()) {
+                lastFollowAt = records.get(0).getFollowedAt();
+            }
+        }
+        LocalDateTime baseline = lastFollowAt == null ? lead.getCreatedAt() : lastFollowAt;
+        Long unfollowedDays = baseline == null ? null : ChronoUnit.DAYS.between(baseline.toLocalDate(), LocalDate.now());
+        boolean overdue = unfollowedDays != null && unfollowedDays >= 3 && !"converted".equals(lead.getStatus());
+        return row(
+                "lastFollowAt", lastFollowAt,
+                "unfollowedDays", unfollowedDays,
+                "overdue", overdue
+        );
+    }
+
+    /**
+     * 按来源统计线索数量，空来源归入未标注，便于销售主管发现导入或录入质量问题。
+     */
+    private List<Map<String, Object>> leadSourceStats(List<Lead> leads) {
+        Map<String, Integer> sourceCounts = new LinkedHashMap<>();
+        for (Lead lead : leads) {
+            String source = optionalString(lead.getSource());
+            String sourceName = source == null ? "未标注" : source;
+            sourceCounts.put(sourceName, sourceCounts.getOrDefault(sourceName, 0) + 1);
+        }
+        List<Map<String, Object>> stats = new ArrayList<>();
+        sourceCounts.entrySet().stream()
+                .sorted(Comparator.<Map.Entry<String, Integer>>comparingInt(Map.Entry::getValue).reversed()
+                        .thenComparing(Map.Entry::getKey))
+                .forEach(entry -> stats.add(row(
+                        "source", entry.getKey(),
+                        "count", entry.getValue()
+                )));
+        return stats;
+    }
+
+    /**
+     * 按线索名称查找重复分组，只返回同名数量大于 1 的分组，供前端提示销售去重。
+     */
+    private List<Map<String, Object>> duplicateLeadNameGroups(List<Lead> leads) {
+        Map<String, List<Long>> nameToLeadIds = new LinkedHashMap<>();
+        for (Lead lead : leads) {
+            String name = optionalString(lead.getName());
+            if (name == null) {
+                continue;
+            }
+            nameToLeadIds.computeIfAbsent(name, key -> new ArrayList<>()).add(lead.getId());
+        }
+        List<Map<String, Object>> groups = new ArrayList<>();
+        nameToLeadIds.entrySet().stream()
+                .filter(entry -> entry.getValue().size() > 1)
+                .sorted(Comparator.<Map.Entry<String, List<Long>>>comparingInt(entry -> entry.getValue().size())
+                        .reversed()
+                        .thenComparing(Map.Entry::getKey))
+                .forEach(entry -> groups.add(row(
+                        "name", entry.getKey(),
+                        "count", entry.getValue().size(),
+                        "leadIds", entry.getValue()
+                )));
+        return groups;
+    }
+
+    /**
+     * 按标准化后的线索名称构造重复检测结果，保留后续按手机号、邮箱等类型扩展的统一结构。
+     */
+    private List<Map<String, Object>> duplicateLeadGroupsByName(List<Lead> leads) {
+        Map<String, List<Lead>> nameToLeads = new LinkedHashMap<>();
+        for (Lead lead : leads) {
+            String name = optionalString(lead.getName());
+            if (name == null) {
+                continue;
+            }
+            nameToLeads.computeIfAbsent(name, key -> new ArrayList<>()).add(lead);
+        }
+        List<Map<String, Object>> groups = new ArrayList<>();
+        nameToLeads.entrySet().stream()
+                .filter(entry -> entry.getValue().size() > 1)
+                .sorted(Comparator.<Map.Entry<String, List<Lead>>>comparingInt(entry -> entry.getValue().size())
+                        .reversed()
+                        .thenComparing(Map.Entry::getKey))
+                .forEach(entry -> groups.add(row(
+                        "duplicateKey", entry.getKey(),
+                        "duplicateType", "name",
+                        "count", entry.getValue().size(),
+                        "leadIds", duplicateLeadIds(entry.getValue()),
+                        "leads", duplicateLeadRows(entry.getValue())
+                )));
+        return groups;
+    }
+
+    /**
+     * 按联系方式构造重复线索分组，忽略空值，邮箱统一小写后比较，避免大小写差异造成漏检。
+     */
+    private List<Map<String, Object>> duplicateLeadGroupsByContact(List<Lead> leads, String duplicateType) {
+        Map<String, List<Lead>> contactToLeads = new LinkedHashMap<>();
+        for (Lead lead : leads) {
+            String contact = duplicateLeadValue(lead, duplicateType);
+            if (contact == null) {
+                continue;
+            }
+            contactToLeads.computeIfAbsent(contact, key -> new ArrayList<>()).add(lead);
+        }
+        List<Map<String, Object>> groups = new ArrayList<>();
+        contactToLeads.entrySet().stream()
+                .filter(entry -> entry.getValue().size() > 1)
+                .sorted(Comparator.<Map.Entry<String, List<Lead>>>comparingInt(entry -> entry.getValue().size())
+                        .reversed()
+                        .thenComparing(Map.Entry::getKey))
+                .forEach(entry -> groups.add(row(
+                        "duplicateKey", entry.getKey(),
+                        "duplicateType", duplicateType,
+                        "count", entry.getValue().size(),
+                        "leadIds", duplicateLeadIds(entry.getValue()),
+                        "leads", duplicateLeadRows(entry.getValue())
+                )));
+        return groups;
+    }
+
+    /**
+     * 提取重复组内线索编号，供后续前端列表和合并接口直接定位候选线索。
+     */
+    private List<Long> duplicateLeadIds(List<Lead> leads) {
+        List<Long> leadIds = new ArrayList<>();
+        for (Lead lead : leads) {
+            leadIds.add(lead.getId());
+        }
+        return leadIds;
+    }
+
+    /**
+     * 返回重复检测所需的最小线索字段，避免把租户内部不需要展示的字段暴露给清洗入口。
+     */
+    private List<Map<String, Object>> duplicateLeadRows(List<Lead> leads) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Lead lead : leads) {
+            rows.add(duplicateLeadRow(lead));
+        }
+        return rows;
+    }
+
+    /**
+     * 构造重复检测列表中的单条线索展示数据，并复用最近跟进摘要帮助销售判断保留哪条线索。
+     */
+    private Map<String, Object> duplicateLeadRow(Lead lead) {
+        Map<String, Object> followSummary = leadFollowSummary(lead);
+        return row(
+                "id", lead.getId(),
+                "name", lead.getName(),
+                "source", lead.getSource(),
+                "phone", lead.getPhone(),
+                "email", lead.getEmail(),
+                "ownerUserId", lead.getOwnerUserId(),
+                "status", lead.getStatus(),
+                "createdAt", lead.getCreatedAt(),
+                "lastFollowAt", followSummary.get("lastFollowAt"),
+                "unfollowedDays", followSummary.get("unfollowedDays")
+        );
+    }
+
+    /**
+     * 读取线索重复维度值，邮箱统一小写比较，名称和电话复用去空白后的展示值。
+     */
+    private String duplicateLeadValue(Lead lead, String duplicateType) {
+        if ("phone".equals(duplicateType)) {
+            return normalizeLeadPhoneForCompare(lead.getPhone());
+        }
+        if ("email".equals(duplicateType)) {
+            return normalizeLeadEmailForCompare(lead.getEmail());
+        }
+        return optionalString(lead.getName());
+    }
+
+    /**
+     * 构造线索列表查询条件，并按调用方传入的负责人范围追加最小数据权限过滤。
+     */
+    private QueryWrapper<Lead> tenantLeadQuery(Long tenantId, String keyword, Long ownerUserId) {
+        return tenantLeadQuery(tenantId, keyword, null, null, ownerUserId);
+    }
+
+    /**
+     * 构造线索查询条件，负责人筛选只接受后端解析后的成员编号并继续服从当前租户边界。
+     */
+    private QueryWrapper<Lead> tenantLeadQuery(Long tenantId, String keyword, String status,
+                                               String source, Long ownerUserId) {
+        return tenantLeadQuery(tenantId, keyword, status, source, ownerUserId, false, null, null, null);
+    }
+
+    /**
+     * 构造线索池查询条件，销售视图、未跟进风险和创建时间都必须叠加在当前租户范围内。
+     */
+    private QueryWrapper<Lead> tenantLeadQuery(Long tenantId, String keyword, String status, String source,
+                                               Long ownerUserId, boolean unassignedOnly, String followScope,
+                                               String createdStart, String createdEnd) {
+        QueryWrapper<Lead> query = tenantScope(tenantId).leadQuery();
+        String normalizedKeyword = keyword == null ? "" : keyword.trim();
+        if (!normalizedKeyword.isEmpty()) {
+            // 搜索条件必须附着在当前租户条件之后，避免关键字查询扩大到其他企业线索。
+            query.and(wrapper -> wrapper.like("name", normalizedKeyword).or().like("source", normalizedKeyword));
+        }
+        String normalizedStatus = normalizeLeadStatus(status);
+        if (normalizedStatus != null) {
+            query.eq("status", normalizedStatus);
+        }
+        String normalizedSource = optionalString(source);
+        if (normalizedSource != null) {
+            // 来源筛选用于列表下拉的精确匹配，必须继续追加在 tenant_id 条件之后。
+            query.eq("source", normalizedSource);
+        }
+        if (ownerUserId != null) {
+            // 负责人筛选用于销售人员视角定位线索，必须与 tenant_id 组合。
+            query.eq("owner_user_id", ownerUserId);
+        }
+        if (unassignedOnly) {
+            query.isNull("owner_user_id");
+        }
+        LocalDate parsedCreatedStart = optionalLocalDate(createdStart, "线索创建开始日期格式必须是 yyyy-MM-dd");
+        LocalDate parsedCreatedEnd = optionalLocalDate(createdEnd, "线索创建结束日期格式必须是 yyyy-MM-dd");
+        if (parsedCreatedStart != null && parsedCreatedEnd != null && parsedCreatedStart.isAfter(parsedCreatedEnd)) {
+            throw new IllegalArgumentException("线索创建开始日期不能晚于结束日期");
+        }
+        if (parsedCreatedStart != null) {
+            query.ge("created_at", parsedCreatedStart.atStartOfDay());
+        }
+        if (parsedCreatedEnd != null) {
+            query.lt("created_at", parsedCreatedEnd.plusDays(1).atStartOfDay());
+        }
+        applyLeadFollowScope(query, followScope);
+        return query;
+    }
+
+    /**
+     * 按线索跟进状态追加风险筛选，未跟进和逾期都在当前线索租户范围内用子查询判断。
+     */
+    private void applyLeadFollowScope(QueryWrapper<Lead> query, String followScope) {
+        String normalizedScope = normalizeLeadFollowScope(followScope);
+        if (normalizedScope == null) {
+            return;
+        }
+        if ("unfollowed".equals(normalizedScope)) {
+            query.apply("NOT EXISTS (SELECT 1 FROM crm_lead_follow_record lfr WHERE lfr.tenant_id = crm_lead.tenant_id AND lfr.lead_id = crm_lead.id)");
+            return;
+        }
+        if ("overdue".equals(normalizedScope)) {
+            LocalDateTime threshold = LocalDate.now().minusDays(3).plusDays(1).atStartOfDay();
+            query.ne("status", "converted")
+                    .apply("(NOT EXISTS (SELECT 1 FROM crm_lead_follow_record lfr WHERE lfr.tenant_id = crm_lead.tenant_id AND lfr.lead_id = crm_lead.id) OR NOT EXISTS (SELECT 1 FROM crm_lead_follow_record recent_lfr WHERE recent_lfr.tenant_id = crm_lead.tenant_id AND recent_lfr.lead_id = crm_lead.id AND recent_lfr.followed_at >= {0}))", threshold);
+        }
+    }
+
+    /**
+     * 计算 CRM 读取负责人范围：owner/admin 可使用请求筛选，其他租户角色只能使用当前登录用户编号。
+     */
+    private Long effectiveCrmOwnerScope(Long currentUserId, String roleCode, Long requestedOwnerUserId) {
+        if (canReadAllCrm(roleCode)) {
+            return requestedOwnerUserId;
+        }
+        return currentUserId;
+    }
+
+    /**
+     * 根据线索池视图计算负责人范围，普通销售无论选择何种视图都只能回到本人线索范围。
+     */
+    private Long effectiveLeadPoolOwnerScope(Long currentUserId, String roleCode,
+                                             Long requestedOwnerUserId, String viewScope) {
+        if (!canReadAllCrm(roleCode)) {
+            return currentUserId;
+        }
+        if ("mine".equals(viewScope)) {
+            return currentUserId;
+        }
+        if ("unassigned".equals(viewScope)) {
+            return null;
+        }
+        return requestedOwnerUserId;
+    }
+
+    /**
+     * 判断当前租户角色是否拥有 CRM 全量读取范围，现阶段仅开放给 owner 和 admin。
+     */
+    private boolean canReadAllCrm(String roleCode) {
+        return roleCode == null || "owner".equals(roleCode) || "admin".equals(roleCode);
+    }
+
+    /**
+     * 获取线索 Mapper，分页和统计入口必须真实读取线索表。
+     */
+    private LeadMapper requireLeadMapper() {
+        LeadMapper leadMapper = leadMapperProvider.getIfAvailable();
+        if (leadMapper == null) {
+            throw new IllegalStateException("线索查询组件不可用");
+        }
+        return leadMapper;
+    }
+
+    /**
+     * 规范化分页页码，避免前端传入 0 或负数导致分页插件行为不可控。
+     */
+    private long normalizePageNumber(long page) {
+        return page < 1 ? 1 : page;
+    }
+
+    /**
+     * 规范化分页大小，限制最大 100 条，避免单次请求拉取过多租户业务数据。
+     */
+    private long normalizePageSize(long pageSize) {
+        if (pageSize < 1) {
+            return 10;
+        }
+        return Math.min(pageSize, 100);
+    }
+
+    /**
+     * 规范化线索状态筛选值，只允许查询系统已知状态，避免任意字段值污染查询语义。
+     */
+    private String normalizeLeadStatus(String value) {
+        String status = optionalString(value);
+        if (status == null) {
+            return null;
+        }
+        if ("new".equals(status) || "following".equals(status) || "converted".equals(status)) {
+            return status;
+        }
+        throw new IllegalArgumentException("线索状态只能是 new、following 或 converted");
+    }
+
+    /**
+     * 规范化线索池视图，避免前端传入任意视图值影响负责人范围计算。
+     */
+    private String normalizeLeadViewScope(String value) {
+        String scope = optionalString(value);
+        if (scope == null) {
+            return "team";
+        }
+        if ("team".equals(scope) || "mine".equals(scope) || "unassigned".equals(scope)) {
+            return scope;
+        }
+        throw new IllegalArgumentException("线索视图只能是 team、mine 或 unassigned");
+    }
+
+    /**
+     * 规范化跟进风险筛选，当前只开放未跟进和逾期未跟进两个销售常用范围。
+     */
+    private String normalizeLeadFollowScope(String value) {
+        String scope = optionalString(value);
+        if (scope == null) {
+            return null;
+        }
+        if ("unfollowed".equals(scope) || "overdue".equals(scope)) {
+            return scope;
+        }
+        throw new IllegalArgumentException("线索跟进筛选只能是 unfollowed 或 overdue");
+    }
+
+    /**
+     * 按重复比较口径清洗手机号，历史脏数据只做分隔符归一，不在读取路径抛出异常。
+     */
+    private String normalizeLeadPhoneForCompare(Object value) {
+        String phone = optionalString(value);
+        if (phone == null) {
+            return null;
+        }
+        String normalized = phone.replaceAll("[\\s\\-()]", "");
+        return normalized.isEmpty() ? null : normalized;
+    }
+
+    /**
+     * 按重复比较口径清洗邮箱，读取历史数据时只做小写归一，避免脏数据影响整个列表。
+     */
+    private String normalizeLeadEmailForCompare(Object value) {
+        String email = optionalString(value);
+        return email == null ? null : email.toLowerCase();
+    }
+
+    /**
+     * 读取可选日期，线索创建时间筛选允许为空但格式必须稳定。
+     */
+    private LocalDate optionalLocalDate(Object value, String message) {
+        String text = optionalString(value);
+        if (text == null) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(text);
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+
+    /**
+     * 读取可选文本参数，空白值统一转换为 null，便于数据库表达未填写。
+     */
+    private String optionalString(Object value) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return null;
+        }
+        return String.valueOf(value).trim();
+    }
+
+    /**
+     * 创建当前租户的查询工厂，CRM 读写入口必须通过该工厂追加租户边界。
+     */
+    private TenantScopedQueryFactory tenantScope(Long tenantId) {
+        return TenantScopedQueryFactory.forTenant(tenantId);
+    }
+
+    /**
+     * 按顺序构造接口返回行，保持旧控制台接口字段顺序稳定。
+     */
+    private Map<String, Object> row(Object... values) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        for (int i = 0; i < values.length; i += 2) {
+            data.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return data;
+    }
+}

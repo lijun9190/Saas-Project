@@ -8,11 +8,13 @@ import com.aicode.saas.module.billing.model.OrderHandlingRecord;
 import com.aicode.saas.module.billing.model.Order;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
 import com.aicode.saas.module.tenant.model.Tenant;
-import com.aicode.saas.service.SaasConsoleQueryService;
+import com.aicode.saas.service.PlatformOrderCommandService;
+import com.aicode.saas.service.PlatformOrderQueryService;
+import com.aicode.saas.service.PlatformTenantQueryService;
+import com.aicode.saas.service.support.ConsoleDisplayNameResolver;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -65,9 +67,9 @@ class RealMysqlPlatformCrossTenantAuditIntegrationTest {
             neighborTenantId = insertTenant(connection, "平台审计邻近企业-" + unique);
         }
 
-        SaasConsoleQueryService service = serviceWithMysqlMappers(null);
+        PlatformAuditServices services = servicesWithMysqlMappers(null, null);
 
-        service.platformTenantDetail(actorUserId, targetTenantId);
+        services.tenantQueryService.platformTenantDetail(actorUserId, targetTenantId);
 
         String expectedDetail = "平台查看租户 " + targetTenantId + " 详情";
         String neighborDetail = "平台查看租户 " + neighborTenantId + " 详情";
@@ -103,9 +105,9 @@ class RealMysqlPlatformCrossTenantAuditIntegrationTest {
             insertOrder(connection, tenantId, neighborOrderNo, "basic", "purchase");
         }
 
-        SaasConsoleQueryService service = serviceWithMysqlMappers(orderNo);
+        PlatformAuditServices services = servicesWithMysqlMappers(orderNo, null);
 
-        service.platformOrderDetail(actorUserId, orderNo);
+        services.orderQueryService.platformOrderDetail(actorUserId, orderNo);
 
         String expectedDetail = "平台查看订单 " + orderNo + " 详情";
         String neighborDetail = "平台查看订单 " + neighborOrderNo + " 详情";
@@ -140,7 +142,6 @@ class RealMysqlPlatformCrossTenantAuditIntegrationTest {
             insertFailedOrder(connection, tenantId, orderNo, "basic", "purchase");
         }
 
-        SaasConsoleQueryService service = serviceWithMysqlMappers(orderNo);
         OrderHandlingRecordMapper handlingMapper = mapperProxy(OrderHandlingRecordMapper.class, (proxy, method, args) -> {
             if ("insert".equals(method.getName())) {
                 insertOrderHandlingRecord((OrderHandlingRecord) args[0]);
@@ -151,14 +152,14 @@ class RealMysqlPlatformCrossTenantAuditIntegrationTest {
             }
             return unsupportedMapperMethod(method.getName());
         });
-        ReflectionTestUtils.setField(service, "orderHandlingRecordMapper", handlingMapper);
+        PlatformAuditServices services = servicesWithMysqlMappers(orderNo, handlingMapper);
 
-        service.updatePlatformOrderHandlingStatus(actorUserId, orderNo, map(
+        services.orderCommandService.updatePlatformOrderHandlingStatus(actorUserId, orderNo, map(
                 "handlingStatus", "resolved",
                 "handlingNote", "已联系客户改用线下转账"
         ));
 
-        Map<String, Object> detail = service.platformOrderDetail(orderNo);
+        Map<String, Object> detail = services.orderQueryService.platformOrderDetail(orderNo);
         List<Map<String, Object>> timeline = (List<Map<String, Object>>) detail.get("handlingTimeline");
 
         assertEquals(1, timeline.size());
@@ -203,7 +204,8 @@ class RealMysqlPlatformCrossTenantAuditIntegrationTest {
     /**
      * 构造只覆盖本测试所需方法的真实 MySQL Mapper，服务层仍走生产审计写入逻辑。
      */
-    private SaasConsoleQueryService serviceWithMysqlMappers(String orderNo) {
+    private PlatformAuditServices servicesWithMysqlMappers(String orderNo,
+                                                           OrderHandlingRecordMapper orderHandlingRecordMapper) {
         TenantMapper tenantMapper = mapperProxy(TenantMapper.class, (proxy, method, args) -> {
             if ("selectById".equals(method.getName())) {
                 return selectTenant(Long.valueOf(String.valueOf(args[0])));
@@ -233,10 +235,20 @@ class RealMysqlPlatformCrossTenantAuditIntegrationTest {
             }
             return unsupportedMapperMethod(method.getName());
         });
-        return new SaasConsoleQueryService(null,
-                missingProvider(), provider(tenantMapper), missingProvider(), missingProvider(),
-                missingProvider(), missingProvider(), missingProvider(), provider(auditLogMapper),
-                orderNo == null ? missingProvider() : provider(orderMapper), missingProvider());
+        ObjectProvider<TenantMapper> tenantMapperProvider = provider(tenantMapper);
+        ObjectProvider<OrderMapper> orderMapperProvider = orderNo == null ? missingProvider() : provider(orderMapper);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = provider(auditLogMapper);
+        ConsoleDisplayNameResolver displayNameResolver = new ConsoleDisplayNameResolver(
+                tenantMapperProvider, missingProvider());
+        PlatformTenantQueryService tenantQueryService = new PlatformTenantQueryService(missingProvider(),
+                tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
+                auditLogMapperProvider, orderMapperProvider, displayNameResolver, new ArrayList<Map<String, Object>>());
+        PlatformOrderQueryService orderQueryService = new PlatformOrderQueryService(orderMapperProvider,
+                missingProvider(), tenantMapperProvider, auditLogMapperProvider, null, null,
+                orderHandlingRecordMapper, displayNameResolver);
+        PlatformOrderCommandService orderCommandService = new PlatformOrderCommandService(orderMapperProvider,
+                auditLogMapperProvider, null, orderHandlingRecordMapper, orderQueryService);
+        return new PlatformAuditServices(tenantQueryService, orderQueryService, orderCommandService);
     }
 
     /**
@@ -608,6 +620,26 @@ class RealMysqlPlatformCrossTenantAuditIntegrationTest {
      */
     private String uniqueSuffix() {
         return UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+    }
+
+    /**
+     * 平台审计相关拆分服务集合，避免真实 MySQL 集成测试继续依赖旧控制台巨型门面。
+     */
+    private static class PlatformAuditServices {
+        private final PlatformTenantQueryService tenantQueryService;
+        private final PlatformOrderQueryService orderQueryService;
+        private final PlatformOrderCommandService orderCommandService;
+
+        /**
+         * 组合平台租户查询、订单查询和订单命令服务，覆盖跨租户读取审计的最小测试链路。
+         */
+        PlatformAuditServices(PlatformTenantQueryService tenantQueryService,
+                              PlatformOrderQueryService orderQueryService,
+                              PlatformOrderCommandService orderCommandService) {
+            this.tenantQueryService = tenantQueryService;
+            this.orderQueryService = orderQueryService;
+            this.orderCommandService = orderCommandService;
+        }
     }
 
     /**

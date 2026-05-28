@@ -8,13 +8,13 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class BillingOrderExpiryScheduler {
-    private final SaasConsoleQueryService queryService;
+    private final TenantBillingService tenantBillingService;
 
     /**
-     * 注入控制台查询服务，调度层只负责触发，不重复实现订单状态和审计规则。
+     * 注入租户计费服务，调度层只负责触发，不重复实现订单状态和审计规则。
      */
-    public BillingOrderExpiryScheduler(SaasConsoleQueryService queryService) {
-        this.queryService = queryService;
+    public BillingOrderExpiryScheduler(TenantBillingService tenantBillingService) {
+        this.tenantBillingService = tenantBillingService;
     }
 
     /**
@@ -25,6 +25,6 @@ public class BillingOrderExpiryScheduler {
             fixedDelayString = "${saas.billing.order-expiry-scheduler.fixed-delay-ms:1800000}"
     )
     public void closeExpiredPendingOrders() {
-        queryService.closeExpiredPendingBillingOrders();
+        tenantBillingService.closeExpiredPendingBillingOrders();
     }
 }
