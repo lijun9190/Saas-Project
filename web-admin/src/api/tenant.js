@@ -732,6 +732,11 @@ export function fetchTenantMemberPerformanceDetail(ownerUserId, params = {}) {
   return request.get(`/api/tenant/crm/reports/members/${ownerUserId}`, { params })
 }
 
+// 导出当前租户报表 CSV，服务端会附带筛选条件、生成时间、操作者和指标口径。
+export function exportTenantReport(reportType, data = {}) {
+  return request.post(`/api/tenant/crm/reports/${reportType}/export`, data)
+}
+
 // 查询当前租户跟进任务列表，支持 today/overdue/completed 等范围筛选。
 export function fetchTenantFollowTasks(params = {}) {
   return request.get('/api/tenant/crm/follow-tasks', { params })

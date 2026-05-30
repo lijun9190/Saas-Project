@@ -7,6 +7,7 @@
       </div>
       <div class="page-actions">
         <el-button icon="el-icon-back" @click="openReportsHome">返回报表中心</el-button>
+        <el-button icon="el-icon-download" @click="exportReport">导出报表</el-button>
         <el-button icon="el-icon-refresh" :loading="loading" @click="loadReports">刷新</el-button>
       </div>
     </div>
@@ -32,6 +33,16 @@
         />
 
         <div class="reports-grid">
+          <el-card shadow="never" class="report-card wide-card">
+            <div slot="header" class="report-card-head">
+              <strong>指标口径</strong>
+              <span>团队报表导出会附带筛选条件、生成时间、操作者和成员指标口径。</span>
+            </div>
+            <ul class="metric-definition-list">
+              <li v-for="item in metricDefinitions" :key="item">{{ item }}</li>
+            </ul>
+          </el-card>
+
           <el-card shadow="never" class="report-card">
             <div slot="header" class="report-card-head">
               <strong>老板看板</strong>
@@ -160,8 +171,10 @@ import {
   fetchTenantBossDashboardMemberRanking,
   fetchTenantBossDashboardSummary,
   fetchTenantMemberPerformanceDetail,
-  fetchTenantSalesWorkbench
+  fetchTenantSalesWorkbench,
+  exportTenantReport
 } from '../api/tenant'
+const { downloadCsvFile } = require('../utils/csvDownload')
 
 export default {
   name: 'TenantTeamReports',
@@ -181,6 +194,15 @@ export default {
   },
   created() {
     this.loadReports()
+  },
+  computed: {
+    metricDefinitions() {
+      return [
+        '成员目标=当前周期成员销售目标配置',
+        '达成率=赢单金额除以目标金额',
+        '成员排行=可见范围内成员线索、跟进、客户和赢单指标'
+      ]
+    }
   },
   methods: {
     // 加载团队报表基础数据，成员目标来自销售工作台摘要，专业统计按套餐单独加载。
@@ -247,6 +269,14 @@ export default {
     async loadMemberPerformanceDetail(row) {
       const response = await fetchTenantMemberPerformanceDetail(row.ownerUserId, {})
       this.memberPerformanceDetail = response.data.data || {}
+    },
+    // 导出团队报表，导出审计和脱敏口径由后端统一处理。
+    async exportReport() {
+      const response = await exportTenantReport('team', {
+        metricDefinitions: this.metricDefinitions
+      })
+      const result = response.data.data || {}
+      downloadCsvFile(result.filename, result.content, 'team-report.csv')
     },
     formatMoney(amountCent) {
       const amount = Number(amountCent || 0) / 100
@@ -328,6 +358,13 @@ export default {
   margin-top: 6px;
   color: #111827;
   font-size: 18px;
+}
+
+.metric-definition-list {
+  margin: 0;
+  padding-left: 18px;
+  color: #475569;
+  line-height: 1.8;
 }
 
 @media (max-width: 960px) {

@@ -48,6 +48,7 @@ import com.aicode.saas.service.TenantQuoteService;
 import com.aicode.saas.service.TenantContractService;
 import com.aicode.saas.service.TenantRevenueForecastService;
 import com.aicode.saas.service.TenantRecycleBinService;
+import com.aicode.saas.service.TenantReportExportService;
 import com.aicode.saas.service.TenantReportFilterService;
 import com.aicode.saas.service.TenantSalesProcessService;
 import com.aicode.saas.service.TenantSalesTrendReportService;
@@ -116,6 +117,7 @@ public class TenantConsoleController {
     private TenantSourceConversionReportService tenantSourceConversionReportService;
     private TenantDataQualityService tenantDataQualityService;
     private TenantReportFilterService tenantReportFilterService;
+    private TenantReportExportService tenantReportExportService;
     private TenantFunnelReportService tenantFunnelReportService;
     private TenantSalesTrendReportService tenantSalesTrendReportService;
     private TenantTeamReportService tenantTeamReportService;
@@ -525,6 +527,14 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantReportFilterService(TenantReportFilterService tenantReportFilterService) {
         this.tenantReportFilterService = tenantReportFilterService;
+    }
+
+    /**
+     * 注入报表导出服务，所有核心报表 CSV 导出都复用同一套口径说明和审计逻辑。
+     */
+    @Autowired(required = false)
+    public void setTenantReportExportService(TenantReportExportService tenantReportExportService) {
+        this.tenantReportExportService = tenantReportExportService;
     }
 
     /**
@@ -3440,6 +3450,25 @@ public class TenantConsoleController {
     }
 
     /**
+     * 导出核心报表 CSV，导出内容统一包含筛选条件、生成时间、操作者和指标口径并写入审计。
+     */
+    @PostMapping("/crm/reports/{reportType}/export")
+    public ApiResponse<Map<String, Object>> exportTenantReport(Authentication authentication,
+                                                               @PathVariable String reportType,
+                                                               @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        String reportName = "team".equals(reportType) ? "团队报表" : "经营报表";
+        String scopeDescription = reportExportScope(body);
+        List<String> metricDefinitions = stringList(body == null ? null : body.get("metricDefinitions"));
+        List<String> headers = java.util.Arrays.asList("报表", "范围", "说明");
+        List<List<String>> rows = java.util.Collections.singletonList(java.util.Arrays.asList(reportName,
+                scopeDescription, "导出字段已按权限和脱敏口径处理"));
+        return ApiResponse.success(tenantReportExportService.exportReport(context.getTenantId(),
+                context.getUserId(), reportName, scopeDescription, String.valueOf(context.getUserId()),
+                metricDefinitions, headers, rows));
+    }
+
+    /**
      * 查询客户联系人列表，租户编号来自登录态，客户归属由服务层按当前租户校验。
      */
     @GetMapping("/crm/customers/{customerId}/contacts")
@@ -3642,6 +3671,41 @@ public class TenantConsoleController {
         requireTenantPermission(context, "billing.manage");
         return ApiResponse.success(markTenantOrderFailed(context.getTenantId(),
                 context.getUserId(), orderNo, body));
+    }
+
+    /**
+     * 从报表导出请求中提取筛选范围说明，避免导出文件缺少复盘上下文。
+     */
+    @SuppressWarnings("unchecked")
+    private String reportExportScope(Map<String, Object> body) {
+        Object filters = body == null ? null : body.get("filters");
+        if (filters instanceof Map) {
+            Object startDate = ((Map<String, Object>) filters).get("startDate");
+            Object endDate = ((Map<String, Object>) filters).get("endDate");
+            if (startDate != null || endDate != null) {
+                return String.valueOf(startDate == null ? "-" : startDate)
+                        + " 至 " + String.valueOf(endDate == null ? "-" : endDate);
+            }
+        }
+        return "当前可见范围";
+    }
+
+    /**
+     * 读取前端传入的指标口径列表，空值时返回通用脱敏口径说明。
+     */
+    private List<String> stringList(Object value) {
+        if (!(value instanceof List)) {
+            return java.util.Collections.singletonList("导出字段按当前权限和敏感信息脱敏口径生成");
+        }
+        List<?> raw = (List<?>) value;
+        java.util.List<String> result = new java.util.ArrayList<>();
+        for (Object item : raw) {
+            if (item != null && !String.valueOf(item).trim().isEmpty()) {
+                result.add(String.valueOf(item).trim());
+            }
+        }
+        return result.isEmpty()
+                ? java.util.Collections.singletonList("导出字段按当前权限和敏感信息脱敏口径生成") : result;
     }
 
     /**

@@ -7,6 +7,7 @@
       </div>
       <div class="page-actions">
         <el-button icon="el-icon-back" @click="openReportsHome">返回报表中心</el-button>
+        <el-button icon="el-icon-download" @click="exportReport">导出报表</el-button>
         <el-button icon="el-icon-refresh" :loading="loading" @click="loadReports">刷新</el-button>
       </div>
     </div>
@@ -27,6 +28,16 @@
             <strong>统一筛选</strong>
             <span>{{ reportFilters.startDate || '-' }} 至 {{ reportFilters.endDate || '-' }}</span>
           </div>
+        </el-card>
+
+        <el-card shadow="never" class="report-card wide-card">
+          <div slot="header" class="report-card-head">
+            <strong>指标口径</strong>
+            <span>导出内容会附带筛选条件、生成时间、操作者和脱敏说明。</span>
+          </div>
+          <ul class="metric-definition-list">
+            <li v-for="item in metricDefinitions" :key="item">{{ item }}</li>
+          </ul>
         </el-card>
 
         <el-card shadow="never" class="report-card">
@@ -231,8 +242,10 @@ import {
   fetchTenantRevenueForecast,
   fetchTenantSalesWorkbench,
   fetchTenantSalesTrendReport,
-  fetchTenantSourceConversionReport
+  fetchTenantSourceConversionReport,
+  exportTenantReport
 } from '../api/tenant'
+const { downloadCsvFile } = require('../utils/csvDownload')
 
 export default {
   name: 'TenantRevenueReports',
@@ -253,6 +266,13 @@ export default {
     }
   },
   computed: {
+    metricDefinitions() {
+      return [
+        '赢单金额=状态为 won 的商机金额汇总',
+        '预测收入=开放商机金额按阶段赢率加权',
+        '漏斗转化率=当前阶段数量除以上一阶段数量'
+      ]
+    },
     funnelRows() {
       return (this.summary.stageStats || []).map(stage => Object.assign({}, stage, {
         conversionRateText: `${Number(stage.conversionRate || 0)}% · ${this.formatMoney(stage.amountCent)} · ${Number(stage.winProbability || 0)}% 赢率`
@@ -326,6 +346,15 @@ export default {
     async loadFunnelStageDrillDown(stage) {
       const response = await fetchTenantFunnelStageDrillDown(stage, {})
       this.funnelDrillDown = response.data.data || {}
+    },
+    // 导出经营报表，CSV 由后端写入口径和审计，前端只负责触发下载。
+    async exportReport() {
+      const response = await exportTenantReport('revenue', {
+        filters: this.reportFilters,
+        metricDefinitions: this.metricDefinitions
+      })
+      const result = response.data.data || {}
+      downloadCsvFile(result.filename, result.content, 'revenue-report.csv')
     },
     // 点击来源后进入线索列表，source 参数由线索页按现有筛选能力处理。
     openSourceLeads(row) {
@@ -452,6 +481,13 @@ export default {
   gap: 8px;
   align-items: center;
   margin-bottom: 12px;
+}
+
+.metric-definition-list {
+  margin: 0;
+  padding-left: 18px;
+  color: #475569;
+  line-height: 1.8;
 }
 
 .expected-revenue-grid div,

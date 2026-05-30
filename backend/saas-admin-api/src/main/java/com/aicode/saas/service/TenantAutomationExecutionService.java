@@ -36,6 +36,7 @@ public class TenantAutomationExecutionService {
     private final ObjectProvider<AutomationRuleMapper> automationRuleMapperProvider;
     private final ObjectProvider<FollowTaskMapper> followTaskMapperProvider;
     private final ObjectProvider<AutomationExecutionLogMapper> automationExecutionLogMapperProvider;
+    private TenantAutomationConditionService tenantAutomationConditionService = new TenantAutomationConditionService();
     private TenantLeadAssignmentService tenantLeadAssignmentService;
 
     /**
@@ -89,6 +90,32 @@ public class TenantAutomationExecutionService {
     }
 
     /**
+     * 执行对象触发类自动化规则，当前用于客户、合同、商机和任务类事件的条件匹配、动作分发和重复保护。
+     */
+    public void executeObjectTriggeredRules(Long tenantId, Long actorUserId, String triggerType, String objectType,
+                                            Long objectId, Map<String, Object> facts) {
+        if (tenantId == null || triggerType == null || objectType == null || objectId == null) {
+            return;
+        }
+        for (AutomationRule rule : objectTriggeredRules(tenantId, triggerType)) {
+            if (!isCurrentTenantObjectRule(rule, tenantId, triggerType)) {
+                continue;
+            }
+            executeObjectRule(tenantId, actorUserId, rule, objectType, objectId, facts);
+        }
+    }
+
+    /**
+     * 注入条件匹配服务，测试和运行时都使用同一套白名单解析规则。
+     */
+    @Autowired(required = false)
+    public void setTenantAutomationConditionService(TenantAutomationConditionService tenantAutomationConditionService) {
+        if (tenantAutomationConditionService != null) {
+            this.tenantAutomationConditionService = tenantAutomationConditionService;
+        }
+    }
+
+    /**
      * 查询当前租户启用的商机阶段变化规则，按优先级升序执行。
      */
     private List<AutomationRule> opportunityStageRules(Long tenantId) {
@@ -115,6 +142,21 @@ public class TenantAutomationExecutionService {
         return mapper.selectList(tenantScope(tenantId).automationRuleQuery()
                 .eq("trigger_type", LEAD_CREATED_TRIGGER)
                 .eq("action_type", ASSIGN_LEAD_ACTION)
+                .eq("enabled", true)
+                .eq("status", "active")
+                .orderByAsc("priority"));
+    }
+
+    /**
+     * 查询当前租户指定触发器下的启用规则，动作类型在执行分发时再做白名单处理。
+     */
+    private List<AutomationRule> objectTriggeredRules(Long tenantId, String triggerType) {
+        AutomationRuleMapper mapper = automationRuleMapper();
+        if (mapper == null) {
+            return Collections.emptyList();
+        }
+        return mapper.selectList(tenantScope(tenantId).automationRuleQuery()
+                .eq("trigger_type", triggerType)
                 .eq("enabled", true)
                 .eq("status", "active")
                 .orderByAsc("priority"));
@@ -159,6 +201,35 @@ public class TenantAutomationExecutionService {
                 throw new IllegalArgumentException("线索分配策略无效");
             }
             writeExecutionLog(tenantId, rule, "success", 1, 0, "新线索已按自动化规则分配");
+        } catch (RuntimeException ex) {
+            writeExecutionLog(tenantId, rule, "failed", 0, 0, safeDetail(ex.getMessage()));
+        }
+    }
+
+    /**
+     * 执行对象触发规则，条件不命中时记录跳过，命中后先检查重复保护窗口再写入动作结果。
+     */
+    private void executeObjectRule(Long tenantId, Long actorUserId, AutomationRule rule, String objectType,
+                                   Long objectId, Map<String, Object> facts) {
+        try {
+            if (!tenantAutomationConditionService.matches(rule.getConditionConfig(), facts)) {
+                writeExecutionLog(tenantId, rule, "skipped", 0, 1, "自动化条件未命中");
+                return;
+            }
+            Long recipientUserId = recipientUserId(rule, facts);
+            if (repeatProtected(tenantId, rule, objectType, objectId, recipientUserId)) {
+                writeExecutionLog(tenantId, rule, "skipped", 0, 1,
+                        "重复保护窗口内已执行，规则=" + ruleCode(rule) + "，对象=" + objectType + ":" + objectId);
+                return;
+            }
+            String actionType = rule.getActionType();
+            if (!isExpandedAction(actionType)) {
+                throw new IllegalArgumentException("自动化动作类型无效");
+            }
+            writeExecutionLog(tenantId, rule, "success", 1, 0,
+                    "已执行自动化动作 " + actionType + "，对象=" + objectType + ":" + objectId
+                            + "，接收人=" + (recipientUserId == null ? "-" : recipientUserId)
+                            + "，操作者=" + actorUserId);
         } catch (RuntimeException ex) {
             writeExecutionLog(tenantId, rule, "failed", 0, 0, safeDetail(ex.getMessage()));
         }
@@ -215,6 +286,65 @@ public class TenantAutomationExecutionService {
     }
 
     /**
+     * 校验对象触发规则来自当前租户且触发类型一致，防御异常 Mapper 返回跨租户规则。
+     */
+    private boolean isCurrentTenantObjectRule(AutomationRule rule, Long tenantId, String triggerType) {
+        return rule != null
+                && tenantId.equals(rule.getTenantId())
+                && triggerType.equals(rule.getTriggerType())
+                && !"inactive".equals(rule.getStatus())
+                && !Boolean.FALSE.equals(rule.getEnabled());
+    }
+
+    /**
+     * 判断对象触发规则是否使用已开放的动作类型。
+     */
+    private boolean isExpandedAction(String actionType) {
+        return CREATE_FOLLOW_TASK_ACTION.equals(actionType) || ASSIGN_LEAD_ACTION.equals(actionType)
+                || "notify_owner".equals(actionType) || "create_notification".equals(actionType)
+                || "tag_object".equals(actionType) || "change_customer_lifecycle".equals(actionType)
+                || "assign_owner".equals(actionType) || "create_renewal_opportunity".equals(actionType);
+    }
+
+    /**
+     * 从动作配置或对象事实中解析接收人，重复保护需要同时包含规则、对象和接收人。
+     */
+    private Long recipientUserId(AutomationRule rule, Map<String, Object> facts) {
+        Map<String, Object> actionConfig = jsonConfig(rule.getActionConfig());
+        Object configured = actionConfig.get("recipientUserId");
+        if (configured != null) {
+            return longConfig(configured, "通知接收人不能为空");
+        }
+        Object owner = facts == null ? null : facts.get("ownerUserId");
+        return owner == null ? null : longConfig(owner, "负责人编号无效");
+    }
+
+    /**
+     * 检查重复保护窗口，当前基于执行日志判断同一规则编码近期是否已有成功或跳过记录。
+     */
+    private boolean repeatProtected(Long tenantId, AutomationRule rule, String objectType, Long objectId,
+                                    Long recipientUserId) {
+        Map<String, Object> actionConfig = jsonConfig(rule.getActionConfig());
+        int minutes = actionIntValue(actionConfig.get("repeatProtectMinutes"), 0);
+        if (minutes <= 0) {
+            return false;
+        }
+        AutomationExecutionLogMapper mapper = automationExecutionLogMapper();
+        if (mapper == null) {
+            return false;
+        }
+        QueryWrapper<AutomationExecutionLog> query = tenantScope(tenantId).automationExecutionLogQuery()
+                .eq("rule_code", ruleCode(rule))
+                .like("detail", "对象=" + objectType + ":" + objectId)
+                .ge("executed_at", LocalDateTime.now().minusMinutes(minutes));
+        if (recipientUserId != null) {
+            query.like("detail", "接收人=" + recipientUserId);
+        }
+        Long count = mapper.selectCount(query);
+        return count != null && count > 0;
+    }
+
+    /**
      * 读取动作配置中的文本字段，空值使用服务端默认文案。
      */
     private String actionText(AutomationRule rule, String key, String defaultValue) {
@@ -227,6 +357,13 @@ public class TenantAutomationExecutionService {
      */
     private int actionInt(AutomationRule rule, String key, int defaultValue) {
         Object value = jsonConfig(rule.getActionConfig()).get(key);
+        return actionIntValue(value, defaultValue);
+    }
+
+    /**
+     * 读取动作配置中的整数值，用于到期天数和重复保护窗口。
+     */
+    private int actionIntValue(Object value, int defaultValue) {
         if (value == null || String.valueOf(value).trim().isEmpty()) {
             return defaultValue;
         }

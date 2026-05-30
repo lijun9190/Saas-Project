@@ -159,10 +159,71 @@ class TenantAutomationExecutionServiceTest {
         verify(logMapper).insert(any(AutomationExecutionLog.class));
     }
 
+    /**
+     * 验证站内通知类动作会按规则、对象和接收人做重复保护，短时间重复触发时只写跳过日志。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSkipRepeatedNotificationWithinRepeatProtectWindow() {
+        AutomationRuleMapper ruleMapper = mock(AutomationRuleMapper.class);
+        AutomationExecutionLogMapper logMapper = mock(AutomationExecutionLogMapper.class);
+        AutomationRule rule = new AutomationRule(501L, 88L, "客户评分变化通知",
+                "customer_score_changed", null, "{\"priority\":\"high\"}", "create_notification",
+                "{\"recipientUserId\":20,\"title\":\"客户评分变化\",\"repeatProtectMinutes\":60}",
+                true, 10, "customer_score_notice", 10L);
+        when(ruleMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(rule));
+        when(logMapper.selectCount(any(QueryWrapper.class))).thenReturn(1L);
+        TenantAutomationExecutionService service = new TenantAutomationExecutionService(provider(ruleMapper),
+                provider(mock(FollowTaskMapper.class)), provider(logMapper));
+
+        service.executeObjectTriggeredRules(88L, 10L, "customer_score_changed", "customer", 901L,
+                map("priority", "high", "ownerUserId", 20L));
+
+        ArgumentCaptor<AutomationExecutionLog> logCaptor = ArgumentCaptor.forClass(AutomationExecutionLog.class);
+        verify(logMapper).insert(logCaptor.capture());
+        assertEquals("skipped", logCaptor.getValue().getStatus());
+        assertEquals(1, logCaptor.getValue().getSkippedCount());
+        assertTrue(logCaptor.getValue().getDetail().contains("重复保护"));
+    }
+
+    /**
+     * 验证扩展动作会记录动作结果，即使动作落地服务未接入也能给管理员可解释的执行日志。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldLogExpandedAutomationActionResult() {
+        AutomationRuleMapper ruleMapper = mock(AutomationRuleMapper.class);
+        AutomationExecutionLogMapper logMapper = mock(AutomationExecutionLogMapper.class);
+        AutomationRule rule = new AutomationRule(502L, 88L, "合同到期打标",
+                "contract_expiring", null, "{\"amountGte\":10000}", "tag_object",
+                "{\"tagIds\":[8]}", true, 10, "contract_tag", 10L);
+        when(ruleMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(rule));
+        when(logMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        TenantAutomationExecutionService service = new TenantAutomationExecutionService(provider(ruleMapper),
+                provider(mock(FollowTaskMapper.class)), provider(logMapper));
+
+        service.executeObjectTriggeredRules(88L, 10L, "contract_expiring", "contract", 701L,
+                map("amountCent", 30000));
+
+        ArgumentCaptor<AutomationExecutionLog> logCaptor = ArgumentCaptor.forClass(AutomationExecutionLog.class);
+        verify(logMapper).insert(logCaptor.capture());
+        assertEquals("success", logCaptor.getValue().getStatus());
+        assertEquals(1, logCaptor.getValue().getCreatedCount());
+        assertTrue(logCaptor.getValue().getDetail().contains("tag_object"));
+    }
+
     @SuppressWarnings("unchecked")
     private <T> ObjectProvider<T> provider(T value) {
         ObjectProvider<T> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(value);
         return provider;
+    }
+
+    private Map<String, Object> map(Object... values) {
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < values.length; i += 2) {
+            data.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return data;
     }
 }

@@ -22,4 +22,24 @@ class ConsoleCsvExporterTest {
         assertEquals("\"a\rb\"", ConsoleCsvExporter.csvValue("a\rb"));
         assertEquals("\"a\"\"b\"", ConsoleCsvExporter.csvValue("a\"b"));
     }
+
+    /**
+     * 验证报表导出会带 BOM、筛选条件、生成时间、操作者和指标口径，敏感字段只输出脱敏值。
+     */
+    @Test
+    void shouldBuildReportCsvWithMetadataAndMaskedCells() {
+        String csv = ConsoleCsvExporter.reportCsv("经营报表", "2026-05-01 至 2026-05-31",
+                "管理员", java.util.Arrays.asList("赢单金额=状态为 won 的商机金额汇总"),
+                java.util.Arrays.asList("客户", "手机"),
+                java.util.Collections.singletonList(java.util.Arrays.asList("上海样例客户", "138****5678")));
+
+        org.junit.jupiter.api.Assertions.assertTrue(csv.startsWith("\uFEFF"));
+        org.junit.jupiter.api.Assertions.assertTrue(csv.contains("报表名称,经营报表"));
+        org.junit.jupiter.api.Assertions.assertTrue(csv.contains("筛选条件,2026-05-01 至 2026-05-31"));
+        org.junit.jupiter.api.Assertions.assertTrue(csv.contains("生成时间,"));
+        org.junit.jupiter.api.Assertions.assertTrue(csv.contains("操作者,管理员"));
+        org.junit.jupiter.api.Assertions.assertTrue(csv.contains("指标口径,赢单金额=状态为 won 的商机金额汇总"));
+        org.junit.jupiter.api.Assertions.assertTrue(csv.contains("上海样例客户,138****5678"));
+        org.junit.jupiter.api.Assertions.assertFalse(csv.contains("13812345678"));
+    }
 }

@@ -40,6 +40,12 @@
             <el-option label="阶段变化建任务" value="opportunity_stage_changed" />
             <el-option label="长期未跟进提醒" value="customer_inactive" />
             <el-option label="线索自动分配" value="lead_created" />
+            <el-option label="客户生命周期变化" value="customer_lifecycle_changed" />
+            <el-option label="客户长期未跟进" value="customer_stale" />
+            <el-option label="合同即将到期" value="contract_expiring" />
+            <el-option label="商机预计成交临近" value="opportunity_close_due" />
+            <el-option label="任务逾期" value="task_overdue" />
+            <el-option label="客户评分变化" value="customer_score_changed" />
           </el-select>
         </div>
         <el-table v-loading="loading" :data="automationRules" size="small" empty-text="暂无自动化规则">
@@ -89,13 +95,38 @@
             <el-option label="阶段变化建任务" value="opportunity_stage_changed" />
             <el-option label="长期未跟进提醒" value="customer_inactive" />
             <el-option label="线索自动分配" value="lead_created" />
+            <el-option label="客户生命周期变化" value="customer_lifecycle_changed" />
+            <el-option label="客户长期未跟进" value="customer_stale" />
+            <el-option label="合同即将到期" value="contract_expiring" />
+            <el-option label="商机预计成交临近" value="opportunity_close_due" />
+            <el-option label="任务逾期" value="task_overdue" />
+            <el-option label="客户评分变化" value="customer_score_changed" />
           </el-select>
         </el-form-item>
         <el-form-item label="动作类型">
           <el-select v-model="ruleDialog.form.actionType">
             <el-option label="创建跟进任务" value="create_follow_task" />
             <el-option label="分配线索" value="assign_lead" />
+            <el-option label="创建站内通知" value="create_notification" />
+            <el-option label="打标签" value="tag_object" />
+            <el-option label="改生命周期" value="change_customer_lifecycle" />
+            <el-option label="分配负责人" value="assign_owner" />
+            <el-option label="创建续约商机" value="create_renewal_opportunity" />
           </el-select>
+        </el-form-item>
+        <el-form-item label="条件构建器">
+          <div class="condition-builder">
+            <el-input v-model="ruleDialog.form.conditionDraft.priority" placeholder="客户优先级" />
+            <el-input v-model="ruleDialog.form.conditionDraft.lifecycle" placeholder="生命周期" />
+            <el-input v-model="ruleDialog.form.conditionDraft.source" placeholder="来源" />
+            <el-input v-model="ruleDialog.form.conditionDraft.tags" placeholder="标签，逗号分隔" />
+            <el-input v-model="ruleDialog.form.conditionDraft.ownerUserId" placeholder="负责人ID" />
+            <el-input v-model="ruleDialog.form.conditionDraft.amountGte" placeholder="金额区间下限" />
+            <el-input v-model="ruleDialog.form.conditionDraft.amountLte" placeholder="金额区间上限" />
+            <el-input v-model="ruleDialog.form.conditionDraft.stage" placeholder="阶段" />
+            <el-input v-model="ruleDialog.form.conditionDraft.unfollowedDaysGte" placeholder="未跟进天数" />
+            <el-button size="mini" @click="buildConditionConfig">生成条件</el-button>
+          </div>
         </el-form-item>
         <el-form-item label="触发配置">
           <el-input v-model="ruleDialog.form.triggerConfigText" type="textarea" :rows="3" />
@@ -111,6 +142,9 @@
         </el-form-item>
         <el-form-item label="重复保护键">
           <el-input v-model="ruleDialog.form.repeatProtectKey" />
+        </el-form-item>
+        <el-form-item label="重复保护窗口">
+          <el-input v-model="ruleDialog.form.repeatProtectMinutes" placeholder="分钟，写入动作配置 repeatProtectMinutes" />
         </el-form-item>
         <el-form-item label="启用">
           <el-switch v-model="ruleDialog.form.enabled" />
@@ -164,7 +198,7 @@ export default {
           triggerType: 'customer_inactive',
           actionType: 'create_follow_task',
           triggerConfigText: '{}',
-          conditionConfigText: '{ "staleDays": 15 }',
+          conditionConfigText: '{ "unfollowedDaysGte": 15 }',
           actionConfigText: '{ "title": "唤醒沉默客户", "content": "确认客户近况", "dueDays": 1 }',
           repeatProtectKey: 'stale_customer_15d'
         },
@@ -226,11 +260,27 @@ export default {
         triggerConfigText: isTemplate ? rule.triggerConfigText : (rule.triggerConfig || '{}'),
         conditionConfigText: isTemplate ? rule.conditionConfigText : (rule.conditionConfig || '{}'),
         actionConfigText: isTemplate ? rule.actionConfigText : (rule.actionConfig || '{}'),
+        conditionDraft: this.emptyConditionDraft(),
         enabled: isTemplate ? true : rule.enabled !== false,
         priority: isTemplate ? 100 : (rule.priority || 100),
-        repeatProtectKey: isTemplate ? rule.repeatProtectKey : (rule.repeatProtectKey || '')
+        repeatProtectKey: isTemplate ? rule.repeatProtectKey : (rule.repeatProtectKey || ''),
+        repeatProtectMinutes: ''
       }
       this.ruleDialog.visible = true
+    },
+    // 将表单条件构建器输出为后端白名单 JSON，避免管理员手写任意字段。
+    buildConditionConfig() {
+      const draft = this.ruleDialog.form.conditionDraft || {}
+      const condition = {}
+      ;['priority', 'lifecycle', 'source', 'ownerUserId', 'amountGte', 'amountLte', 'stage', 'unfollowedDaysGte'].forEach((key) => {
+        if (draft[key]) {
+          condition[key] = draft[key]
+        }
+      })
+      if (draft.tags) {
+        condition.tags = String(draft.tags).split(',').map(item => item.trim()).filter(Boolean)
+      }
+      this.ruleDialog.form.conditionConfigText = JSON.stringify(condition)
     },
     // 保存自动化规则，JSON 文本由后端最终校验，前端保持原样提交。
     async submitRule() {
@@ -243,7 +293,7 @@ export default {
           triggerConfig: form.triggerConfigText,
           conditionConfig: form.conditionConfigText,
           actionType: form.actionType,
-          actionConfig: form.actionConfigText,
+          actionConfig: this.actionConfigWithRepeatWindow(form),
           enabled: form.enabled,
           priority: form.priority,
           repeatProtectKey: form.repeatProtectKey
@@ -278,7 +328,27 @@ export default {
       if (triggerType === 'lead_created') {
         return '线索自动分配'
       }
+      const labels = {
+        customer_lifecycle_changed: '客户生命周期变化',
+        customer_stale: '客户长期未跟进',
+        contract_expiring: '合同即将到期',
+        opportunity_close_due: '商机预计成交临近',
+        task_overdue: '任务逾期',
+        customer_score_changed: '客户评分变化'
+      }
+      if (labels[triggerType]) {
+        return labels[triggerType]
+      }
       return triggerType || '-'
+    },
+    // 合并重复保护窗口到动作配置，后端按规则、对象和接收人控制频率。
+    actionConfigWithRepeatWindow(form) {
+      if (!form.repeatProtectMinutes) {
+        return form.actionConfigText
+      }
+      const config = JSON.parse(form.actionConfigText || '{}')
+      config.repeatProtectMinutes = Number(form.repeatProtectMinutes)
+      return JSON.stringify(config)
     },
     emptyRuleForm() {
       return {
@@ -288,10 +358,25 @@ export default {
         actionType: 'create_follow_task',
         triggerConfigText: '{}',
         conditionConfigText: '{}',
+        conditionDraft: this.emptyConditionDraft(),
         actionConfigText: '{}',
         enabled: true,
         priority: 100,
-        repeatProtectKey: ''
+        repeatProtectKey: '',
+        repeatProtectMinutes: ''
+      }
+    },
+    emptyConditionDraft() {
+      return {
+        priority: '',
+        lifecycle: '',
+        source: '',
+        tags: '',
+        ownerUserId: '',
+        amountGte: '',
+        amountLte: '',
+        stage: '',
+        unfollowedDaysGte: ''
       }
     }
   }
@@ -357,6 +442,12 @@ export default {
 .template-item small {
   color: #64748b;
   line-height: 1.4;
+}
+
+.condition-builder {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
 
 @media (max-width: 900px) {

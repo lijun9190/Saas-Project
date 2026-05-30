@@ -110,6 +110,33 @@ class TenantAutomationServiceTest {
     }
 
     /**
+     * 验证自动化规则开放客户、合同、商机、任务和评分类触发器，以及站内通知、打标、改生命周期等动作。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldAllowExpandedAutomationTriggersAndActions() {
+        AutomationRuleMapper automationRuleMapper = mock(AutomationRuleMapper.class);
+        when(automationRuleMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        TenantAutomationService service = new TenantAutomationService(provider(automationRuleMapper),
+                missingProvider(), missingProvider(), missingProvider());
+
+        service.createTenantAutomationRule(88L, 10L, map("name", "客户生命周期通知",
+                "triggerType", "customer_lifecycle_changed", "actionType", "create_notification"));
+        service.createTenantAutomationRule(88L, 10L, map("name", "合同到期打标",
+                "triggerType", "contract_expiring", "actionType", "tag_object"));
+        service.createTenantAutomationRule(88L, 10L, map("name", "预计成交分配",
+                "triggerType", "opportunity_close_due", "actionType", "assign_owner"));
+        service.createTenantAutomationRule(88L, 10L, map("name", "任务逾期改生命周期",
+                "triggerType", "task_overdue", "actionType", "change_customer_lifecycle"));
+        service.createTenantAutomationRule(88L, 10L, map("name", "评分变化续约商机",
+                "triggerType", "customer_score_changed", "actionType", "create_renewal_opportunity"));
+        service.createTenantAutomationRule(88L, 10L, map("name", "长期未跟进",
+                "triggerType", "customer_stale", "actionType", "create_follow_task"));
+
+        verify(automationRuleMapper, org.mockito.Mockito.times(6)).insert(any(AutomationRule.class));
+    }
+
+    /**
      * 验证自动化规则达到套餐上限时拒绝继续创建，避免租户绕过商业权益限制。
      */
     @Test

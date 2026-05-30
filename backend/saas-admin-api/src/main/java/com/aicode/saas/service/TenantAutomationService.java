@@ -12,15 +12,27 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 租户自动化服务，负责自定义自动化规则创建、套餐容量校验和自动化执行日志查询。
  */
 @Service
 public class TenantAutomationService {
+    private static final Set<String> SUPPORTED_TRIGGER_TYPES = new HashSet<>(Arrays.asList(
+            "lead_overdue", "customer_inactive", "opportunity_stage_changed", "lead_created",
+            "customer_lifecycle_changed", "customer_stale", "contract_expiring",
+            "opportunity_close_due", "task_overdue", "customer_score_changed"
+    ));
+    private static final Set<String> SUPPORTED_ACTION_TYPES = new HashSet<>(Arrays.asList(
+            "create_follow_task", "notify_owner", "assign_lead", "create_notification",
+            "tag_object", "change_customer_lifecycle", "assign_owner", "create_renewal_opportunity"
+    ));
     private final ObjectProvider<AutomationRuleMapper> automationRuleMapperProvider;
     private final ObjectProvider<AutomationExecutionLogMapper> automationExecutionLogMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
@@ -216,8 +228,7 @@ public class TenantAutomationService {
      */
     private String normalizeAutomationTriggerType(Object value) {
         String triggerType = stringValue(value, "自动化触发类型不能为空");
-        if ("lead_overdue".equals(triggerType) || "customer_inactive".equals(triggerType)
-                || "opportunity_stage_changed".equals(triggerType)) {
+        if (SUPPORTED_TRIGGER_TYPES.contains(triggerType)) {
             return triggerType;
         }
         throw new IllegalArgumentException("自动化触发类型无效");
@@ -228,8 +239,7 @@ public class TenantAutomationService {
      */
     private String normalizeAutomationActionType(Object value) {
         String actionType = stringValue(value, "自动化动作类型不能为空");
-        if ("create_follow_task".equals(actionType) || "notify_owner".equals(actionType)
-                || "assign_lead".equals(actionType)) {
+        if (SUPPORTED_ACTION_TYPES.contains(actionType)) {
             return actionType;
         }
         throw new IllegalArgumentException("自动化动作类型无效");

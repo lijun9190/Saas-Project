@@ -68,3 +68,17 @@ test('CSV 下载工具统一添加 BOM、默认文件名并释放临时地址', 
     assert.deepStrictEqual(revokedUrls, ['blob:csv-download'])
   })
 })
+
+test('经营和团队报表页面提供导出入口与指标口径说明', () => {
+  const revenueSource = require('fs').readFileSync(require('path').join(__dirname, '../src/views/TenantRevenueReports.vue'), 'utf8')
+  const teamSource = require('fs').readFileSync(require('path').join(__dirname, '../src/views/TenantTeamReports.vue'), 'utf8')
+  const apiSource = require('fs').readFileSync(require('path').join(__dirname, '../src/api/tenant.js'), 'utf8')
+
+  assert(revenueSource.includes('指标口径'))
+  assert(revenueSource.includes('导出报表'))
+  assert(revenueSource.includes('exportTenantReport'))
+  assert(teamSource.includes('指标口径'))
+  assert(teamSource.includes('导出报表'))
+  assert(teamSource.includes('exportTenantReport'))
+  assert(apiSource.includes('exportTenantReport'))
+})

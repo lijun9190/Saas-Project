@@ -20,24 +20,23 @@
 
 ## 建议当前领取步骤
 
-### 4.5 `[ ]` 报表导出与口径说明
+### 6.5 `[ ]` 自动化试运行和影响预估
 
 **目标**
-- 报表导出增加脱敏口径、筛选条件、生成时间和操作人。
-- 每个核心报表展示“指标口径”说明，避免经营复盘时口径不清。
-- 导出写入租户审计。
+- 每条规则保存前支持试运行，返回预计命中对象数、预计动作数和跳过原因。
+- 试运行不写业务数据，只写必要的脱敏操作审计。
+- 前端规则编辑页展示试运行结果。
 
 **建议改动**
-- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantReportExportService.java`
-- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/ConsoleCsvExporter.java`
-- `web-admin/src/views/TenantRevenueReports.vue`
-- `web-admin/src/views/TenantTeamReports.vue`
+- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantAutomationService.java`
+- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantAutomationExecutionService.java`
+- `web-admin/src/views/TenantAutomationRules.vue`
 
 **建议验证**
 
 ```powershell
-mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=ConsoleCsvExporterTest,TenantReportExportServiceTest" test
-node web-admin/tests/csvDownload.test.js
+mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantAutomationServiceTest,TenantAutomationExecutionServiceTest" test
+node web-admin/tests/tenantAutomationRules.test.js
 cd web-admin && npm run build
 ```
 
