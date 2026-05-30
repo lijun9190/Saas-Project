@@ -1,0 +1,148 @@
+package com.aicode.saas;
+
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.crm.mapper.ContractMapper;
+import com.aicode.saas.module.crm.mapper.CustomerMapper;
+import com.aicode.saas.module.crm.mapper.OpportunityMapper;
+import com.aicode.saas.module.crm.mapper.QuoteMapper;
+import com.aicode.saas.module.crm.model.Contract;
+import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.Opportunity;
+import com.aicode.saas.module.crm.model.Quote;
+import com.aicode.saas.service.TenantContractService;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
+
+import java.time.LocalDate;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * 租户合同服务测试，验证合同记录最小闭环和客户 360 反向归集。
+ */
+class TenantContractServiceTest {
+
+    /**
+     * 验证从赢单商机生成合同，并可关联已确认报价。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCreateContractFromWonOpportunityAndQuote() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        QuoteMapper quoteMapper = mock(QuoteMapper.class);
+        ContractMapper contractMapper = mock(ContractMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        when(opportunityMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Opportunity(901L, 88L, 501L, "年度采购", 10L, 500000, "won", LocalDate.of(2026, 7, 1), null));
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Customer(501L, 88L, "合同客户", 10L, null, "陈总"));
+        when(quoteMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Quote(701L, 88L, 901L, "Q-001", "年度报价", "confirmed", 500000L, 10L));
+        TenantContractService service = new TenantContractService(provider(customerMapper), provider(opportunityMapper),
+                provider(quoteMapper), provider(contractMapper), provider(auditLogMapper));
+
+        Map<String, Object> row = service.createContractFromOpportunity(88L, 10L, "tenant_admin", 901L,
+                map("quoteId", 701L, "contractNo", "HT-2026-001", "contractName", "年度服务合同",
+                        "signedDate", "2026-06-01", "effectiveDate", "2026-06-01", "expireDate", "2027-05-31"));
+
+        assertEquals("HT-2026-001", row.get("contractNo"));
+        assertEquals(500000L, row.get("amountCent"));
+        verify(contractMapper).insert(any(Contract.class));
+        verify(auditLogMapper).insert(any(AuditLog.class));
+    }
+
+    /**
+     * 验证合同列表按客户归属当前租户收敛。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldListCustomerContractsWithinTenant() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ContractMapper contractMapper = mock(ContractMapper.class);
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Customer(501L, 88L, "合同客户", 10L, null, "陈总"));
+        when(contractMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Contract(801L, 88L, 501L, 901L, null, "HT-1", "合同一", 1000L,
+                        LocalDate.now(), LocalDate.now(), LocalDate.now().plusYears(1), "active", 10L),
+                new Contract(802L, 99L, 501L, 901L, null, "HT-2", "外部合同", 1000L,
+                        LocalDate.now(), LocalDate.now(), LocalDate.now().plusYears(1), "active", 10L)
+        ));
+        TenantContractService service = new TenantContractService(provider(customerMapper), missingProvider(),
+                missingProvider(), provider(contractMapper), missingProvider());
+
+        List<Map<String, Object>> rows = service.customerContracts(88L, 10L, "member", 501L);
+
+        assertEquals(1, rows.size());
+        assertEquals("HT-1", rows.get(0).get("contractNo"));
+    }
+
+    /**
+     * 验证作废合同只更新当前租户合同并写审计。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldVoidContractWithinTenant() {
+        ContractMapper contractMapper = mock(ContractMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        when(contractMapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
+        TenantContractService service = new TenantContractService(missingProvider(), missingProvider(),
+                missingProvider(), provider(contractMapper), provider(auditLogMapper));
+
+        Map<String, Object> row = service.updateContractStatus(88L, 10L, 801L, "voided");
+
+        assertEquals("voided", row.get("contractStatus"));
+        verify(contractMapper).update(isNull(), any(UpdateWrapper.class));
+        verify(auditLogMapper).insert(any(AuditLog.class));
+    }
+
+    /**
+     * 验证只有赢单商机能生成合同。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectContractFromOpenOpportunity() {
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        when(opportunityMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Opportunity(901L, 88L, 501L, "推进中商机", 10L, 500000, "proposal", null, null));
+        TenantContractService service = new TenantContractService(missingProvider(), provider(opportunityMapper),
+                missingProvider(), missingProvider(), missingProvider());
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> service.createContractFromOpportunity(88L, 10L, "tenant_admin", 901L, map("contractNo", "HT")));
+
+        assertEquals("只有赢单商机才能生成合同", ex.getMessage());
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> ObjectProvider<T> provider(T value) {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(value);
+        return provider;
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> ObjectProvider<T> missingProvider() {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(null);
+        return provider;
+    }
+
+    private Map<String, Object> map(Object... values) {
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < values.length; i += 2) {
+            data.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return data;
+    }
+}

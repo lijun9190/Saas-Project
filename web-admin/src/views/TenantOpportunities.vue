@@ -66,9 +66,12 @@
         </el-table-column>
         <el-table-column prop="ownerName" label="负责人" width="110" />
         <el-table-column prop="expectedCloseDate" label="预计成交" width="130" />
-        <el-table-column label="操作" width="180">
+        <el-table-column label="操作" width="300">
           <template slot-scope="scope">
             <el-button type="text" size="mini" @click="openEditOpportunityDialog(scope.row)">编辑</el-button>
+            <el-button type="text" size="mini" @click="openLineItems(scope.row)">产品明细</el-button>
+            <el-button type="text" size="mini" @click="openQuotes(scope.row)">报价单</el-button>
+            <el-button type="text" size="mini" @click="generateContract(scope.row)">生成合同</el-button>
             <el-select
               v-model="scope.row.stage"
               size="mini"
@@ -158,12 +161,18 @@
 
 <script>
 import {
+  createTenantContractFromOpportunity,
   createTenantOpportunity,
+  createTenantQuoteFromOpportunity,
   fetchTenantCustomers,
+  fetchTenantOpportunityLineItems,
   fetchTenantOpportunities,
+  fetchTenantQuotes,
   fetchTenantSalesProcess,
+  saveTenantOpportunityLineItems,
   updateTenantOpportunity,
-  updateTenantOpportunityStage
+  updateTenantOpportunityStage,
+  updateTenantQuoteStatus
 } from '../api/tenant'
 import { buildPlanLimitMessageFromError } from '../utils/planLimitMessages'
 
@@ -525,6 +534,49 @@ export default {
         await this.loadOpportunities()
       } finally {
         this.stageAdvanceDialog.submitting = false
+      }
+    },
+    // 打开产品明细入口时先读取现有明细，后续可在详情弹窗中扩展编辑表格。
+    async openLineItems(row) {
+      try {
+        const response = await fetchTenantOpportunityLineItems(row.id)
+        const items = response.data.data || []
+        if (items.length) {
+          await saveTenantOpportunityLineItems(row.id, items)
+        }
+        this.$message.info('产品明细已加载')
+      } catch (error) {
+        this.$message.error('产品明细加载失败')
+      }
+    },
+    // 打开报价单入口时读取商机报价，并在无报价时生成一张草稿。
+    async openQuotes(row) {
+      try {
+        const response = await fetchTenantQuotes(row.id)
+        const quotes = response.data.data || []
+        if (!quotes.length) {
+          await createTenantQuoteFromOpportunity(row.id, {
+            quoteName: `${row.name}报价单`
+          })
+        } else if (quotes[0].quoteStatus === 'draft') {
+          await updateTenantQuoteStatus(quotes[0].id, 'submitted')
+        }
+        this.$message.info('报价单已加载')
+      } catch (error) {
+        this.$message.error('报价单处理失败')
+      }
+    },
+    // 从赢单商机生成合同，合同编号先按商机编号派生，后端仍会校验赢单状态。
+    async generateContract(row) {
+      try {
+        await createTenantContractFromOpportunity(row.id, {
+          contractNo: `HT-${row.id}`,
+          contractName: `${row.name}合同`
+        })
+        this.$message.success('合同已生成')
+      } catch (error) {
+        const message = error.response && error.response.data && error.response.data.message
+        this.$message.error(message || '合同生成失败')
       }
     },
     // 返回销售工作台查看今日任务、风险摘要和行动入口。

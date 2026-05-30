@@ -37,6 +37,10 @@ import com.aicode.saas.service.TenantOpportunityCommandService;
 import com.aicode.saas.service.TenantOpportunityQueryService;
 import com.aicode.saas.service.TenantOrgService;
 import com.aicode.saas.service.TenantProfileService;
+import com.aicode.saas.service.TenantProductService;
+import com.aicode.saas.service.TenantOpportunityLineItemService;
+import com.aicode.saas.service.TenantQuoteService;
+import com.aicode.saas.service.TenantContractService;
 import com.aicode.saas.service.TenantRevenueForecastService;
 import com.aicode.saas.service.TenantRecycleBinService;
 import com.aicode.saas.service.TenantSalesProcessService;
@@ -106,6 +110,10 @@ public class TenantConsoleController {
     private TenantUserViewPreferenceService tenantUserViewPreferenceService;
     private TenantBulkOperationService tenantBulkOperationService;
     private TenantRecycleBinService tenantRecycleBinService;
+    private TenantProductService tenantProductService;
+    private TenantOpportunityLineItemService tenantOpportunityLineItemService;
+    private TenantQuoteService tenantQuoteService;
+    private TenantContractService tenantContractService;
     private final RbacPermissionService rbacPermissionService;
     private final SecurityUsers securityUsers;
 
@@ -517,6 +525,38 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantRecycleBinService(TenantRecycleBinService tenantRecycleBinService) {
         this.tenantRecycleBinService = tenantRecycleBinService;
+    }
+
+    /**
+     * 注入产品目录服务，产品和报价合同入口不改动历史构造器参数列表。
+     */
+    @Autowired(required = false)
+    public void setTenantProductService(TenantProductService tenantProductService) {
+        this.tenantProductService = tenantProductService;
+    }
+
+    /**
+     * 注入商机产品明细服务，商机金额汇总由该服务统一维护。
+     */
+    @Autowired(required = false)
+    public void setTenantOpportunityLineItemService(TenantOpportunityLineItemService tenantOpportunityLineItemService) {
+        this.tenantOpportunityLineItemService = tenantOpportunityLineItemService;
+    }
+
+    /**
+     * 注入报价单服务，报价状态流转不接真实支付。
+     */
+    @Autowired(required = false)
+    public void setTenantQuoteService(TenantQuoteService tenantQuoteService) {
+        this.tenantQuoteService = tenantQuoteService;
+    }
+
+    /**
+     * 注入合同服务，合同仅作为 CRM 经营记录进入客户 360。
+     */
+    @Autowired(required = false)
+    public void setTenantContractService(TenantContractService tenantContractService) {
+        this.tenantContractService = tenantContractService;
     }
 
     /**
@@ -1766,6 +1806,99 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询产品目录，生产路径走产品服务按当前租户限定状态筛选。
+     */
+    private List<Map<String, Object>> tenantProducts(Long tenantId, String status) {
+        return tenantProductService.tenantProducts(tenantId, status);
+    }
+
+    /**
+     * 新增产品目录项，生产路径走产品服务校验编码、价格和租户边界。
+     */
+    private Map<String, Object> createTenantProduct(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        return tenantProductService.createTenantProduct(tenantId, actorUserId, body);
+    }
+
+    /**
+     * 更新产品状态，停用仅影响后续选择，不改写历史成交快照。
+     */
+    private Map<String, Object> updateTenantProductStatus(Long tenantId, Long actorUserId,
+                                                          Long productId, Map<String, Object> body) {
+        String status = body == null ? null : String.valueOf(body.get("status"));
+        return tenantProductService.updateTenantProductStatus(tenantId, actorUserId, productId, status);
+    }
+
+    /**
+     * 查询商机产品明细，生产路径先由服务层校验商机归属当前租户。
+     */
+    private List<Map<String, Object>> opportunityLineItems(Long tenantId, Long currentUserId,
+                                                           String roleCode, Long opportunityId) {
+        return tenantOpportunityLineItemService.opportunityLineItems(tenantId, currentUserId, roleCode, opportunityId);
+    }
+
+    /**
+     * 保存商机产品明细，服务层用整体替换保证明细金额和商机金额一致。
+     */
+    private Map<String, Object> saveOpportunityLineItems(Long tenantId, Long actorUserId,
+                                                         String roleCode, Long opportunityId,
+                                                         List<Map<String, Object>> items) {
+        return tenantOpportunityLineItemService.saveOpportunityLineItems(tenantId, actorUserId,
+                roleCode, opportunityId, items);
+    }
+
+    /**
+     * 查询报价单列表，商机编号为空时返回当前租户报价。
+     */
+    private List<Map<String, Object>> tenantQuotes(Long tenantId, Long opportunityId) {
+        return tenantQuoteService.tenantQuotes(tenantId, opportunityId);
+    }
+
+    /**
+     * 从商机生成报价，服务层复制商机产品明细形成报价快照。
+     */
+    private Map<String, Object> createTenantQuoteFromOpportunity(Long tenantId, Long actorUserId,
+                                                                 String roleCode, Long opportunityId,
+                                                                 Map<String, Object> body) {
+        return tenantQuoteService.createQuoteFromOpportunity(tenantId, actorUserId, roleCode, opportunityId, body);
+    }
+
+    /**
+     * 更新报价单状态，服务层限定状态白名单并写入审计。
+     */
+    private Map<String, Object> updateTenantQuoteStatus(Long tenantId, Long actorUserId,
+                                                        Long quoteId, Map<String, Object> body) {
+        String status = body == null ? null : String.valueOf(body.get("status"));
+        return tenantQuoteService.updateQuoteStatus(tenantId, actorUserId, quoteId, status);
+    }
+
+    /**
+     * 查询客户合同，服务层按角色限制普通成员只能读取本人客户。
+     */
+    private List<Map<String, Object>> tenantCustomerContracts(Long tenantId, Long currentUserId,
+                                                              String roleCode, Long customerId) {
+        return tenantContractService.customerContracts(tenantId, currentUserId, roleCode, customerId);
+    }
+
+    /**
+     * 从赢单商机生成合同，合同只作为内部经营记录，不触发真实支付。
+     */
+    private Map<String, Object> createTenantContractFromOpportunity(Long tenantId, Long actorUserId,
+                                                                    String roleCode, Long opportunityId,
+                                                                    Map<String, Object> body) {
+        return tenantContractService.createContractFromOpportunity(tenantId, actorUserId,
+                roleCode, opportunityId, body);
+    }
+
+    /**
+     * 更新合同状态，服务层校验合同属于当前租户并写入审计。
+     */
+    private Map<String, Object> updateTenantContractStatus(Long tenantId, Long actorUserId,
+                                                           Long contractId, Map<String, Object> body) {
+        String status = body == null ? null : String.valueOf(body.get("status"));
+        return tenantContractService.updateContractStatus(tenantId, actorUserId, contractId, status);
+    }
+
+    /**
      * 新增客户内部备注，生产路径走客户备注命令服务统一处理读取权限、写入和审计。
      */
     private Map<String, Object> createTenantCustomerNote(Long tenantId, Long actorUserId,
@@ -2602,6 +2735,139 @@ public class TenantConsoleController {
         requireTenantPermission(context, "crm.opportunity.manage");
         return ApiResponse.success(updateTenantOpportunity(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), opportunityId, body));
+    }
+
+    /**
+     * 查询当前租户产品目录，产品状态筛选只作为租户内白名单条件。
+     */
+    @GetMapping("/crm/products")
+    public ApiResponse<List<Map<String, Object>>> products(Authentication authentication,
+                                                           @RequestParam(required = false) String status) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantProducts(context.getTenantId(), status));
+    }
+
+    /**
+     * 新增当前租户产品，租户编号和操作者来自登录态。
+     */
+    @PostMapping("/crm/products")
+    public ApiResponse<Map<String, Object>> createProduct(Authentication authentication,
+                                                          @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(createTenantProduct(context.getTenantId(), context.getUserId(), body));
+    }
+
+    /**
+     * 启用或停用当前租户产品，历史商机、报价和合同继续保留快照。
+     */
+    @PatchMapping("/crm/products/{productId}/status")
+    public ApiResponse<Map<String, Object>> updateProductStatus(Authentication authentication,
+                                                                @PathVariable Long productId,
+                                                                @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(updateTenantProductStatus(context.getTenantId(),
+                context.getUserId(), productId, body));
+    }
+
+    /**
+     * 查询商机产品明细，普通成员的数据范围由服务层按商机归属兜底。
+     */
+    @GetMapping("/crm/opportunities/{opportunityId}/line-items")
+    public ApiResponse<List<Map<String, Object>>> opportunityLineItems(Authentication authentication,
+                                                                       @PathVariable Long opportunityId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(opportunityLineItems(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), opportunityId));
+    }
+
+    /**
+     * 保存商机产品明细，前端只提交明细数组，金额汇总由服务层计算。
+     */
+    @PostMapping("/crm/opportunities/{opportunityId}/line-items")
+    @SuppressWarnings("unchecked")
+    public ApiResponse<Map<String, Object>> saveOpportunityLineItems(Authentication authentication,
+                                                                     @PathVariable Long opportunityId,
+                                                                     @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        List<Map<String, Object>> items = body == null ? null : (List<Map<String, Object>>) body.get("items");
+        return ApiResponse.success(saveOpportunityLineItems(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), opportunityId, items));
+    }
+
+    /**
+     * 查询商机报价单，报价归属由当前租户和商机编号共同限定。
+     */
+    @GetMapping("/crm/opportunities/{opportunityId}/quotes")
+    public ApiResponse<List<Map<String, Object>>> opportunityQuotes(Authentication authentication,
+                                                                    @PathVariable Long opportunityId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantQuotes(context.getTenantId(), opportunityId));
+    }
+
+    /**
+     * 从当前租户商机生成报价草稿，报价明细由服务端复制产品明细快照。
+     */
+    @PostMapping("/crm/opportunities/{opportunityId}/quotes")
+    public ApiResponse<Map<String, Object>> createQuoteFromOpportunity(Authentication authentication,
+                                                                       @PathVariable Long opportunityId,
+                                                                       @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(createTenantQuoteFromOpportunity(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), opportunityId, body));
+    }
+
+    /**
+     * 更新报价状态，状态流转只记录内部经营闭环，不接真实支付。
+     */
+    @PatchMapping("/crm/quotes/{quoteId}/status")
+    public ApiResponse<Map<String, Object>> updateQuoteStatus(Authentication authentication,
+                                                              @PathVariable Long quoteId,
+                                                              @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(updateTenantQuoteStatus(context.getTenantId(),
+                context.getUserId(), quoteId, body));
+    }
+
+    /**
+     * 查询客户合同记录，合同会反向进入客户 360 经营视图。
+     */
+    @GetMapping("/crm/customers/{customerId}/contracts")
+    public ApiResponse<List<Map<String, Object>>> customerContracts(Authentication authentication,
+                                                                    @PathVariable Long customerId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantCustomerContracts(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), customerId));
+    }
+
+    /**
+     * 从赢单商机生成合同记录，合同仅用于 CRM 经营留痕。
+     */
+    @PostMapping("/crm/opportunities/{opportunityId}/contracts")
+    public ApiResponse<Map<String, Object>> createContractFromOpportunity(Authentication authentication,
+                                                                          @PathVariable Long opportunityId,
+                                                                          @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(createTenantContractFromOpportunity(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), opportunityId, body));
+    }
+
+    /**
+     * 更新合同状态，作废和终止等动作只影响内部合同记录。
+     */
+    @PatchMapping("/crm/contracts/{contractId}/status")
+    public ApiResponse<Map<String, Object>> updateContractStatus(Authentication authentication,
+                                                                 @PathVariable Long contractId,
+                                                                 @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(updateTenantContractStatus(context.getTenantId(),
+                context.getUserId(), contractId, body));
     }
 
     /**

@@ -1,0 +1,206 @@
+package com.aicode.saas.service;
+
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.crm.mapper.OpportunityLineItemMapper;
+import com.aicode.saas.module.crm.mapper.OpportunityMapper;
+import com.aicode.saas.module.crm.mapper.QuoteLineItemMapper;
+import com.aicode.saas.module.crm.mapper.QuoteMapper;
+import com.aicode.saas.module.crm.model.Opportunity;
+import com.aicode.saas.module.crm.model.OpportunityLineItem;
+import com.aicode.saas.module.crm.model.Quote;
+import com.aicode.saas.module.crm.model.QuoteLineItem;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 租户报价单服务，负责从商机生成报价、查询报价和状态流转。
+ */
+@Service
+public class TenantQuoteService {
+    private final ObjectProvider<OpportunityMapper> opportunityMapperProvider;
+    private final ObjectProvider<OpportunityLineItemMapper> opportunityLineItemMapperProvider;
+    private final ObjectProvider<QuoteMapper> quoteMapperProvider;
+    private final ObjectProvider<QuoteLineItemMapper> quoteLineItemMapperProvider;
+    private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+
+    /**
+     * 注入报价依赖，报价只复制当前租户商机和明细快照。
+     */
+    @Autowired
+    public TenantQuoteService(ObjectProvider<OpportunityMapper> opportunityMapperProvider,
+                              ObjectProvider<OpportunityLineItemMapper> opportunityLineItemMapperProvider,
+                              ObjectProvider<QuoteMapper> quoteMapperProvider,
+                              ObjectProvider<QuoteLineItemMapper> quoteLineItemMapperProvider,
+                              ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
+        this.opportunityMapperProvider = opportunityMapperProvider;
+        this.opportunityLineItemMapperProvider = opportunityLineItemMapperProvider;
+        this.quoteMapperProvider = quoteMapperProvider;
+        this.quoteLineItemMapperProvider = quoteLineItemMapperProvider;
+        this.auditLogMapperProvider = auditLogMapperProvider;
+    }
+
+    /**
+     * 从当前租户商机生成报价单，优先复制商机产品明细，没有明细时使用商机金额生成草稿。
+     */
+    public Map<String, Object> createQuoteFromOpportunity(Long tenantId, Long actorUserId, String roleCode,
+                                                          Long opportunityId, Map<String, Object> body) {
+        Opportunity opportunity = loadTenantOpportunity(tenantId, opportunityId);
+        List<OpportunityLineItem> sourceItems = loadOpportunityLineItems(tenantId, opportunityId);
+        long totalAmount = 0L;
+        for (OpportunityLineItem item : sourceItems) {
+            if (item != null && tenantId.equals(item.getTenantId()) && opportunityId.equals(item.getOpportunityId())) {
+                totalAmount += item.getAmountCent();
+            }
+        }
+        if (totalAmount == 0L) {
+            totalAmount = opportunity.getAmountCent() == null ? 0L : opportunity.getAmountCent().longValue();
+        }
+        Quote quote = new Quote(null, tenantId, opportunityId, generateQuoteNo(tenantId),
+                optionalString(body.get("quoteName"), opportunity.getName() + "报价单"),
+                "draft", totalAmount, actorUserId);
+        requireQuoteMapper().insert(quote);
+        for (OpportunityLineItem item : sourceItems) {
+            if (item != null && tenantId.equals(item.getTenantId()) && opportunityId.equals(item.getOpportunityId())) {
+                requireQuoteLineItemMapper().insert(new QuoteLineItem(null, tenantId, quote.getId(),
+                        item.getProductId(), item.getProductName(), item.getQuantity(), item.getUnitPriceCent(),
+                        item.getDiscountRate(), item.getAmountCent()));
+            }
+        }
+        writeAudit(tenantId, actorUserId, "quote.created", "商机 " + opportunityId + " 生成报价 " + quote.getQuoteNo());
+        return quoteRow(quote);
+    }
+
+    /**
+     * 查询当前租户报价单，商机编号为空时返回当前租户全部报价。
+     */
+    public List<Map<String, Object>> tenantQuotes(Long tenantId, Long opportunityId) {
+        QueryWrapper<Quote> query = new QueryWrapper<Quote>().eq("tenant_id", tenantId).orderByDesc("created_at");
+        if (opportunityId != null) {
+            query.eq("opportunity_id", opportunityId);
+        }
+        List<Quote> quotes = requireQuoteMapper().selectList(query);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (quotes == null) {
+            return rows;
+        }
+        for (Quote quote : quotes) {
+            if (quote != null && tenantId.equals(quote.getTenantId())
+                    && (opportunityId == null || opportunityId.equals(quote.getOpportunityId()))) {
+                rows.add(quoteRow(quote));
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 更新报价状态，提交、确认、作废和复制版本由报价状态表达，不接真实支付。
+     */
+    public Map<String, Object> updateQuoteStatus(Long tenantId, Long actorUserId, Long quoteId, String status) {
+        String normalized = normalizeQuoteStatus(status);
+        int updated = requireQuoteMapper().update(null, new UpdateWrapper<Quote>()
+                .set("quote_status", normalized)
+                .eq("tenant_id", tenantId)
+                .eq("id", quoteId));
+        if (updated <= 0) {
+            throw new IllegalArgumentException("报价单不存在或不属于当前企业");
+        }
+        writeAudit(tenantId, actorUserId, "quote.status_changed", "报价 " + quoteId + " 状态更新为 " + normalized);
+        return row("id", quoteId, "tenantId", tenantId, "quoteStatus", normalized);
+    }
+
+    private Opportunity loadTenantOpportunity(Long tenantId, Long opportunityId) {
+        Opportunity opportunity = requireOpportunityMapper().selectOne(new QueryWrapper<Opportunity>()
+                .eq("tenant_id", tenantId)
+                .eq("id", opportunityId));
+        if (opportunity == null) {
+            throw new IllegalArgumentException("商机不存在或不属于当前企业");
+        }
+        return opportunity;
+    }
+
+    private List<OpportunityLineItem> loadOpportunityLineItems(Long tenantId, Long opportunityId) {
+        OpportunityLineItemMapper mapper = opportunityLineItemMapperProvider == null
+                ? null : opportunityLineItemMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            return new ArrayList<>();
+        }
+        List<OpportunityLineItem> items = mapper.selectList(new QueryWrapper<OpportunityLineItem>()
+                .eq("tenant_id", tenantId)
+                .eq("opportunity_id", opportunityId));
+        return items == null ? new ArrayList<OpportunityLineItem>() : items;
+    }
+
+    private Map<String, Object> quoteRow(Quote quote) {
+        return row("id", quote.getId(), "tenantId", quote.getTenantId(), "opportunityId", quote.getOpportunityId(),
+                "quoteNo", quote.getQuoteNo(), "quoteName", quote.getQuoteName(),
+                "quoteStatus", quote.getQuoteStatus(), "totalAmountCent", quote.getTotalAmountCent(),
+                "createdByUserId", quote.getCreatedByUserId(), "createdAt", quote.getCreatedAt(),
+                "updatedAt", quote.getUpdatedAt());
+    }
+
+    private String generateQuoteNo(Long tenantId) {
+        return "Q" + tenantId + "-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
+    }
+
+    private String normalizeQuoteStatus(String status) {
+        if (!"draft".equals(status) && !"submitted".equals(status) && !"confirmed".equals(status)
+                && !"voided".equals(status)) {
+            throw new IllegalArgumentException("报价状态无效");
+        }
+        return status;
+    }
+
+    private String optionalString(Object value, String fallback) {
+        return value == null || String.valueOf(value).trim().isEmpty() ? fallback : String.valueOf(value).trim();
+    }
+
+    private OpportunityMapper requireOpportunityMapper() {
+        OpportunityMapper mapper = opportunityMapperProvider == null ? null : opportunityMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("商机查询组件不可用");
+        }
+        return mapper;
+    }
+
+    private QuoteMapper requireQuoteMapper() {
+        QuoteMapper mapper = quoteMapperProvider == null ? null : quoteMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("报价单组件不可用");
+        }
+        return mapper;
+    }
+
+    private QuoteLineItemMapper requireQuoteLineItemMapper() {
+        QuoteLineItemMapper mapper = quoteLineItemMapperProvider == null ? null : quoteLineItemMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("报价明细组件不可用");
+        }
+        return mapper;
+    }
+
+    private void writeAudit(Long tenantId, Long actorUserId, String action, String detail) {
+        AuditLogMapper mapper = auditLogMapperProvider == null ? null : auditLogMapperProvider.getIfAvailable();
+        if (mapper != null) {
+            mapper.insert(new AuditLog(null, tenantId, actorUserId, action, detail));
+        }
+    }
+
+    private Map<String, Object> row(Object... values) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        for (int i = 0; i < values.length; i += 2) {
+            data.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return data;
+    }
+}

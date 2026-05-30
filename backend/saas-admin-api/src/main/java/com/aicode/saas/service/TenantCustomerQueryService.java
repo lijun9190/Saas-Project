@@ -3,6 +3,8 @@ package com.aicode.saas.service;
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
+import com.aicode.saas.module.crm.mapper.ContractMapper;
+import com.aicode.saas.module.crm.mapper.CustomerAttachmentMapper;
 import com.aicode.saas.module.crm.mapper.CustomerCommunicationMapper;
 import com.aicode.saas.module.crm.mapper.CustomerBusinessRecordMapper;
 import com.aicode.saas.module.crm.mapper.CustomerLifecycleHistoryMapper;
@@ -14,8 +16,12 @@ import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityStageHistoryMapper;
+import com.aicode.saas.module.crm.mapper.ObjectTagMapper;
+import com.aicode.saas.module.crm.mapper.TagMapper;
 import com.aicode.saas.module.crm.model.Contact;
+import com.aicode.saas.module.crm.model.Contract;
 import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.CustomerAttachment;
 import com.aicode.saas.module.crm.model.CustomerCommunication;
 import com.aicode.saas.module.crm.model.CustomerBusinessRecord;
 import com.aicode.saas.module.crm.model.CustomerLifecycleHistory;
@@ -26,6 +32,8 @@ import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.OpportunityStageHistory;
+import com.aicode.saas.module.crm.model.ObjectTag;
+import com.aicode.saas.module.crm.model.Tag;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantDepartmentMapper;
@@ -71,6 +79,10 @@ public class TenantCustomerQueryService {
     private ObjectProvider<CustomerCommunicationMapper> customerCommunicationMapperProvider;
     private ObjectProvider<CustomerBusinessRecordMapper> customerBusinessRecordMapperProvider;
     private ObjectProvider<CustomerLifecycleHistoryMapper> customerLifecycleHistoryMapperProvider;
+    private ObjectProvider<CustomerAttachmentMapper> customerAttachmentMapperProvider;
+    private ObjectProvider<ObjectTagMapper> objectTagMapperProvider;
+    private ObjectProvider<TagMapper> tagMapperProvider;
+    private ObjectProvider<ContractMapper> contractMapperProvider;
     private ObjectProvider<RbacPermissionService> rbacPermissionServiceProvider;
     private ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
     private ObjectProvider<TenantDepartmentMapper> tenantDepartmentMapperProvider;
@@ -177,6 +189,9 @@ public class TenantCustomerQueryService {
         List<Map<String, Object>> opportunities = customer360Opportunities(tenantId, customerId);
         List<Map<String, Object>> ownerHistories = customer360OwnerHistories(tenantId, customerId);
         List<Map<String, Object>> businessRecords = customer360BusinessRecords(tenantId, customerId);
+        List<Map<String, Object>> attachments = customer360Attachments(tenantId, customerId);
+        List<Map<String, Object>> tags = customer360Tags(tenantId, customerId);
+        List<Map<String, Object>> contracts = customer360Contracts(tenantId, customerId);
         detail.put("contacts", contacts);
         detail.put("notes", notes);
         detail.put("followTasks", followTasks);
@@ -184,8 +199,11 @@ public class TenantCustomerQueryService {
         detail.put("sourceLead", customer360SourceLead(tenantId, customer));
         detail.put("ownerHistories", ownerHistories);
         detail.put("businessRecords", businessRecords);
+        detail.put("attachments", attachments);
+        detail.put("tags", tags);
+        detail.put("contracts", contracts);
         detail.put("customer360Summary", customer360Summary(contacts, notes, followTasks, opportunities,
-                ownerHistories));
+                ownerHistories, attachments, tags, contracts));
         return detail;
     }
 
@@ -215,6 +233,20 @@ public class TenantCustomerQueryService {
     @Autowired(required = false)
     public void setCustomerLifecycleHistoryMapperProvider(ObjectProvider<CustomerLifecycleHistoryMapper> customerLifecycleHistoryMapperProvider) {
         this.customerLifecycleHistoryMapperProvider = customerLifecycleHistoryMapperProvider;
+    }
+
+    /**
+     * 注入客户 360 扩展 Mapper，用于详情聚合附件、标签和合同。
+     */
+    @Autowired(required = false)
+    public void setCustomer360ExtensionProviders(ObjectProvider<CustomerAttachmentMapper> customerAttachmentMapperProvider,
+                                                 ObjectProvider<ObjectTagMapper> objectTagMapperProvider,
+                                                 ObjectProvider<TagMapper> tagMapperProvider,
+                                                 ObjectProvider<ContractMapper> contractMapperProvider) {
+        this.customerAttachmentMapperProvider = customerAttachmentMapperProvider;
+        this.objectTagMapperProvider = objectTagMapperProvider;
+        this.tagMapperProvider = tagMapperProvider;
+        this.contractMapperProvider = contractMapperProvider;
     }
 
     /**
@@ -391,13 +423,101 @@ public class TenantCustomerQueryService {
     }
 
     /**
+     * 聚合客户附件元数据，客户 360 只展示文件元信息和存储键，不读取真实文件内容。
+     */
+    private List<Map<String, Object>> customer360Attachments(Long tenantId, Long customerId) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        CustomerAttachmentMapper mapper = optionalMapper(customerAttachmentMapperProvider);
+        if (mapper == null) {
+            return rows;
+        }
+        List<CustomerAttachment> attachments = mapper.selectList(tenantScope(tenantId)
+                .customerAttachmentQuery(customerId)
+                .orderByDesc("created_at"));
+        if (attachments == null) {
+            return rows;
+        }
+        for (CustomerAttachment attachment : attachments) {
+            if (attachment != null && tenantId.equals(attachment.getTenantId()) && customerId.equals(attachment.getCustomerId())) {
+                rows.add(row("id", attachment.getId(), "fileName", attachment.getFileName(),
+                        "contentType", attachment.getContentType(), "fileSize", attachment.getFileSize(),
+                        "storageKey", attachment.getStorageKey(), "uploadedByUserId", attachment.getUploadedByUserId(),
+                        "createdAt", attachment.getCreatedAt()));
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 聚合客户标签，先读取对象标签关系，再按当前租户过滤标签定义。
+     */
+    private List<Map<String, Object>> customer360Tags(Long tenantId, Long customerId) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        ObjectTagMapper objectTagMapper = optionalMapper(objectTagMapperProvider);
+        TagMapper tagMapper = optionalMapper(tagMapperProvider);
+        if (objectTagMapper == null || tagMapper == null) {
+            return rows;
+        }
+        List<ObjectTag> objectTags = objectTagMapper.selectList(new QueryWrapper<ObjectTag>()
+                .eq("tenant_id", tenantId)
+                .eq("object_type", "customer")
+                .eq("object_id", customerId));
+        if (objectTags == null) {
+            return rows;
+        }
+        for (ObjectTag objectTag : objectTags) {
+            if (objectTag == null || !tenantId.equals(objectTag.getTenantId()) || !customerId.equals(objectTag.getObjectId())) {
+                continue;
+            }
+            Tag tag = tagMapper.selectOne(new QueryWrapper<Tag>()
+                    .eq("tenant_id", tenantId)
+                    .eq("id", objectTag.getTagId())
+                    .eq("status", "active"));
+            if (tag != null && tenantId.equals(tag.getTenantId())) {
+                rows.add(row("id", tag.getId(), "tagName", tag.getTagName(), "color", tag.getColor()));
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 聚合客户合同记录，让合同能反向进入客户 360 详情。
+     */
+    private List<Map<String, Object>> customer360Contracts(Long tenantId, Long customerId) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        ContractMapper mapper = optionalMapper(contractMapperProvider);
+        if (mapper == null) {
+            return rows;
+        }
+        List<Contract> contracts = mapper.selectList(new QueryWrapper<Contract>()
+                .eq("tenant_id", tenantId)
+                .eq("customer_id", customerId)
+                .orderByDesc("created_at"));
+        if (contracts == null) {
+            return rows;
+        }
+        for (Contract contract : contracts) {
+            if (contract != null && tenantId.equals(contract.getTenantId()) && customerId.equals(contract.getCustomerId())) {
+                rows.add(row("id", contract.getId(), "contractNo", contract.getContractNo(),
+                        "contractName", contract.getContractName(), "amountCent", contract.getAmountCent(),
+                        "contractStatus", contract.getContractStatus(), "signedDate", contract.getSignedDate(),
+                        "effectiveDate", contract.getEffectiveDate(), "expireDate", contract.getExpireDate()));
+            }
+        }
+        return rows;
+    }
+
+    /**
      * 汇总客户 360 顶部指标，帮助前端快速展示当前客户关系完整度和推进规模。
      */
     private Map<String, Object> customer360Summary(List<Map<String, Object>> contacts,
                                                    List<Map<String, Object>> notes,
                                                    List<Map<String, Object>> followTasks,
                                                    List<Map<String, Object>> opportunities,
-                                                   List<Map<String, Object>> ownerHistories) {
+                                                   List<Map<String, Object>> ownerHistories,
+                                                   List<Map<String, Object>> attachments,
+                                                   List<Map<String, Object>> tags,
+                                                   List<Map<String, Object>> contracts) {
         int openOpportunityCount = 0;
         long openOpportunityAmountCent = 0L;
         for (Map<String, Object> opportunity : opportunities) {
@@ -410,7 +530,9 @@ public class TenantCustomerQueryService {
                 "followTaskCount", followTasks.size(), "opportunityCount", opportunities.size(),
                 "openOpportunityCount", openOpportunityCount,
                 "openOpportunityAmountCent", openOpportunityAmountCent,
-                "ownerHistoryCount", ownerHistories.size());
+                "ownerHistoryCount", ownerHistories.size(),
+                "attachmentCount", attachments.size(), "tagCount", tags.size(),
+                "contractCount", contracts.size());
     }
 
     /**

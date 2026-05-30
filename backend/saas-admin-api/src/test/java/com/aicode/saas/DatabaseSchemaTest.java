@@ -666,6 +666,37 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证产品、商机明细、报价和合同闭环所需表结构存在。
+     */
+    @Test
+    void shouldPersistProductQuoteAndContractTables() throws IOException {
+        String product = tableDefinition("crm_product", "CRM产品服务目录表");
+        String lineItem = tableDefinition("crm_opportunity_line_item", "商机产品明细表");
+        String quote = tableDefinition("crm_quote", "CRM报价单表");
+        String quoteLine = tableDefinition("crm_quote_line_item", "报价单明细表");
+        String contract = tableDefinition("crm_contract", "CRM合同记录表");
+
+        assertTrue(Pattern.compile("product_code\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'产品编码'", Pattern.CASE_INSENSITIVE)
+                .matcher(product).find());
+        assertTrue(Pattern.compile("standard_price_cent\\s+BIGINT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'标准价分'", Pattern.CASE_INSENSITIVE)
+                .matcher(product).find());
+        assertTrue(Pattern.compile("opportunity_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'商机ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(lineItem).find());
+        assertTrue(Pattern.compile("amount_cent\\s+BIGINT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'明细金额分'", Pattern.CASE_INSENSITIVE)
+                .matcher(lineItem).find());
+        assertTrue(Pattern.compile("quote_no\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'报价单编号'", Pattern.CASE_INSENSITIVE)
+                .matcher(quote).find());
+        assertTrue(Pattern.compile("quote_status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'报价状态'", Pattern.CASE_INSENSITIVE)
+                .matcher(quote).find());
+        assertTrue(Pattern.compile("quote_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'报价单ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(quoteLine).find());
+        assertTrue(Pattern.compile("contract_no\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'合同编号'", Pattern.CASE_INSENSITIVE)
+                .matcher(contract).find());
+        assertTrue(Pattern.compile("expire_date\\s+DATE\\s+NULL\\s+COMMENT\\s+'到期日期'", Pattern.CASE_INSENSITIVE)
+                .matcher(contract).find());
+    }
+
+    /**
      * 验证租户部门和成员部门归属字段存在，后续数据权限可基于组织结构计算。
      */
     @Test

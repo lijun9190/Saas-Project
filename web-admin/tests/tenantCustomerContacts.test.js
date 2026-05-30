@@ -243,7 +243,14 @@ test('客户详情弹窗展示客户 360 聚合视图', () => {
   assert(source.includes('customerDetail.followTasks'))
   assert(source.includes('customerDetail.opportunities'))
   assert(source.includes('customerDetail.ownerHistories'))
+  assert(source.includes('customerDetail.attachments'))
+  assert(source.includes('customerDetail.tags'))
+  assert(source.includes('customerDetail.contracts'))
   assert(source.includes('openOpportunityAmountCent'))
+  assert(source.includes('quickFollowDialogVisible'))
+  assert(source.includes('quickOpportunityDialogVisible'))
+  assert(source.includes('openQuickFollowDialog'))
+  assert(source.includes('openQuickOpportunityDialog'))
 })
 
 test('客户详情弹窗支持新增客户沟通记录', () => {

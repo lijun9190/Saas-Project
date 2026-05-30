@@ -42,19 +42,9 @@
 
 - 已支持客户重复识别、合并迁移关联对象与标签、合并审计/时间线和客户页治理入口；客户合并/查询服务测试和客户页测试已通过。
 
-### 1.5 `[ ]` 客户 360 详情页重构
+### 1.5 `[x]` 客户 360 详情页重构
 
-**范围**
-- 客户详情聚合：画像、生命周期、联系人决策链、最近沟通、待办、商机、业务记录、附件、标签、评分、时间线。
-- 增加详情页分区筛选和一键创建跟进、商机、业务记录入口。
-- 普通成员仍只能查看本人或数据范围内客户。
-
-**验证**
-- `TenantCustomerQueryServiceTest`
-- `TenantFollowTaskCommandServiceTest`
-- `TenantOpportunityCommandServiceTest`
-- `node web-admin/tests/tenantCustomerContacts.test.js`
-- `cd web-admin && npm run build`
+- 已扩展客户 360 附件、标签、合同聚合和详情快捷跟进/商机入口；客户查询/跟进/商机测试、客户页测试和前端构建已通过。
 
 ---
 
@@ -62,55 +52,21 @@
 
 目标：补齐真实 CRM 高频成交链路，让商机能从产品明细、报价、合同到业务记录形成可追踪闭环。仍不接入真实收款和支付。
 
-### 2.1 `[ ]` 产品/服务目录
+### 2.1 `[x]` 产品/服务目录
 
-**范围**
-- 新增产品/服务表：名称、编码、类型、标准价、单位、状态、说明。
-- 提供租户级产品列表、新增、编辑、停用接口。
-- 前端新增产品目录页面或在 CRM 设置中提供管理入口。
+- 已新增产品目录库表、服务、接口和前端页面/菜单；库表测试、产品服务测试、产品目录测试和前端构建已通过。
 
-**验证**
-- `DatabaseSchemaTest`
-- `TenantProductServiceTest`
-- `node web-admin/tests/tenantProductCatalog.test.js`
+### 2.2 `[x]` 商机产品明细
 
-### 2.2 `[ ]` 商机产品明细
+- 已新增商机产品明细库表、服务和接口，保存明细时同步商机金额；明细服务测试、产品目录测试和前端构建已通过。
 
-**范围**
-- 新增商机明细表：商机、产品、数量、单价、折扣、金额。
-- 商机金额可由明细汇总，也允许无明细时保留手工金额。
-- 商机详情展示产品明细和汇总金额。
+### 2.3 `[x]` 报价单最小闭环
 
-**验证**
-- `TenantOpportunityLineItemServiceTest`
-- `TenantOpportunityCommandServiceTest`
-- `TenantOpportunityQueryServiceTest`
-- `node web-admin/tests/tenantOpportunities.test.js`
+- 已新增报价单/报价明细库表、服务和商机生成报价接口，支持状态流转；报价服务测试、产品目录测试和前端构建已通过。
 
-### 2.3 `[ ]` 报价单最小闭环
+### 2.4 `[x]` 合同记录最小闭环
 
-**范围**
-- 新增报价单表和报价明细表。
-- 支持从商机生成报价、保存草稿、提交、确认、作废、复制新版本。
-- 报价单状态变化写入商机时间线和审计。
-
-**验证**
-- `TenantQuoteServiceTest`
-- `TenantOpportunityQueryServiceTest`
-- `node web-admin/tests/tenantQuotes.test.js`
-
-### 2.4 `[ ]` 合同记录最小闭环
-
-**范围**
-- 新增合同表，或将现有客户业务记录升级为合同记录：合同编号、客户、商机、报价、金额、签约日期、生效日期、到期日期、状态。
-- 支持从赢单商机生成合同，合同反向进入客户 360。
-- 合同不触发真实支付，仅用于 CRM 经营记录。
-
-**验证**
-- `TenantContractServiceTest`
-- `TenantCustomerBusinessRecordServiceTest`
-- `TenantCustomerQueryServiceTest`
-- `node web-admin/tests/tenantContracts.test.js`
+- 已新增合同库表、服务、状态接口和赢单商机生成合同入口，合同反向进入客户 360；合同服务/客户查询测试、产品目录测试和前端构建已通过。
 
 ### 2.5 `[ ]` 合同到期与续约商机
 

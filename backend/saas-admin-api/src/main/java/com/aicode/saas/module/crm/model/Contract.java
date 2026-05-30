@@ -1,0 +1,75 @@
+package com.aicode.saas.module.crm.model;
+
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+
+/**
+ * CRM 合同记录模型，保存赢单后的合同编号、金额、周期和状态。
+ */
+@TableName("crm_contract")
+public class Contract {
+    @TableId
+    private Long id;
+    private Long tenantId;
+    private Long customerId;
+    private Long opportunityId;
+    private Long quoteId;
+    private String contractNo;
+    private String contractName;
+    private Long amountCent;
+    private LocalDate signedDate;
+    private LocalDate effectiveDate;
+    private LocalDate expireDate;
+    private String contractStatus;
+    private Long createdByUserId;
+    private LocalDateTime createdAt;
+    private LocalDateTime updatedAt;
+
+    /**
+     * 提供 MyBatis-Plus 反射实例化入口。
+     */
+    public Contract() {
+    }
+
+    /**
+     * 创建合同记录，合同不触发真实收款，仅作为 CRM 经营对象保存。
+     */
+    public Contract(Long id, Long tenantId, Long customerId, Long opportunityId, Long quoteId,
+                    String contractNo, String contractName, Long amountCent, LocalDate signedDate,
+                    LocalDate effectiveDate, LocalDate expireDate, String contractStatus, Long createdByUserId) {
+        this.id = id;
+        this.tenantId = tenantId;
+        this.customerId = customerId;
+        this.opportunityId = opportunityId;
+        this.quoteId = quoteId;
+        this.contractNo = contractNo;
+        this.contractName = contractName;
+        this.amountCent = amountCent == null ? 0L : amountCent;
+        this.signedDate = signedDate;
+        this.effectiveDate = effectiveDate;
+        this.expireDate = expireDate;
+        this.contractStatus = contractStatus;
+        this.createdByUserId = createdByUserId;
+        this.createdAt = LocalDateTime.now();
+        this.updatedAt = this.createdAt;
+    }
+
+    public Long getId() { return id; }
+    public Long getTenantId() { return tenantId; }
+    public Long getCustomerId() { return customerId; }
+    public Long getOpportunityId() { return opportunityId; }
+    public Long getQuoteId() { return quoteId; }
+    public String getContractNo() { return contractNo; }
+    public String getContractName() { return contractName; }
+    public Long getAmountCent() { return amountCent; }
+    public LocalDate getSignedDate() { return signedDate; }
+    public LocalDate getEffectiveDate() { return effectiveDate; }
+    public LocalDate getExpireDate() { return expireDate; }
+    public String getContractStatus() { return contractStatus; }
+    public Long getCreatedByUserId() { return createdByUserId; }
+    public LocalDateTime getCreatedAt() { return createdAt; }
+    public LocalDateTime getUpdatedAt() { return updatedAt; }
+}

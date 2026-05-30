@@ -20,24 +20,23 @@
 
 ## 建议当前领取步骤
 
-### 1.5 `[ ]` 客户 360 详情页重构
+### 2.5 `[ ]` 合同到期与续约商机
 
 **目标**
-- 客户详情聚合：画像、生命周期、联系人决策链、最近沟通、待办、商机、业务记录、附件、标签、评分、时间线。
-- 增加详情页分区筛选和一键创建跟进、商机、业务记录入口。
-- 普通成员仍只能查看本人或数据范围内客户。
+- 合同到期前生成续约提醒和可选续约商机。
+- 销售工作台展示即将到期合同和续约机会。
+- 支持按租户配置到期提醒天数。
 
 **建议改动**
-- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantCustomerQueryService.java`
+- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantContractService.java`
 - `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantFollowTaskCommandService.java`
 - `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantOpportunityCommandService.java`
-- `web-admin/src/views/TenantCustomers.vue`
+- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantSalesWorkbenchQueryService.java`
 
 **建议验证**
 
 ```powershell
-mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantCustomerQueryServiceTest,TenantFollowTaskCommandServiceTest,TenantOpportunityCommandServiceTest" test
-node web-admin/tests/tenantCustomerContacts.test.js
+mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantContractRenewalServiceTest,TenantSalesWorkbenchQueryServiceTest,TenantNotificationDigestServiceTest" test
 cd web-admin && npm run build
 ```
 

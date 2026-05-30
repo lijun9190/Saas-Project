@@ -439,6 +439,76 @@ export function updateTenantOpportunityStage(opportunityId, data) {
   return request.patch(`/api/tenant/crm/opportunities/${opportunityId}/stage`, data)
 }
 
+// 查询当前租户产品目录，支持按 active/inactive 状态筛选。
+export function fetchTenantProducts(params = {}) {
+  return request.get('/api/tenant/crm/products', { params })
+}
+
+// 新增当前租户产品或服务，租户和操作者由后端登录态决定。
+export function createTenantProduct(data) {
+  return request.post('/api/tenant/crm/products', {
+    name: data.name,
+    productCode: data.productCode,
+    productType: data.productType || 'service',
+    standardPriceCent: data.standardPriceCent || 0,
+    unit: data.unit || null,
+    description: data.description || null
+  })
+}
+
+// 启用或停用当前租户产品，历史商机和报价继续保留快照。
+export function updateTenantProductStatus(productId, data) {
+  return request.patch(`/api/tenant/crm/products/${productId}/status`, {
+    status: typeof data === 'string' ? data : data.status
+  })
+}
+
+// 查询当前租户商机产品明细，服务端按商机归属限制租户边界。
+export function fetchTenantOpportunityLineItems(opportunityId) {
+  return request.get(`/api/tenant/crm/opportunities/${opportunityId}/line-items`)
+}
+
+// 保存当前租户商机产品明细，金额汇总由服务端重新计算。
+export function saveTenantOpportunityLineItems(opportunityId, items) {
+  return request.post(`/api/tenant/crm/opportunities/${opportunityId}/line-items`, {
+    items
+  })
+}
+
+// 查询当前租户商机报价单列表。
+export function fetchTenantQuotes(opportunityId) {
+  return request.get(`/api/tenant/crm/opportunities/${opportunityId}/quotes`)
+}
+
+// 从当前租户商机生成报价草稿。
+export function createTenantQuoteFromOpportunity(opportunityId, data = {}) {
+  return request.post(`/api/tenant/crm/opportunities/${opportunityId}/quotes`, data)
+}
+
+// 更新当前租户报价单状态。
+export function updateTenantQuoteStatus(quoteId, data) {
+  return request.patch(`/api/tenant/crm/quotes/${quoteId}/status`, {
+    status: typeof data === 'string' ? data : data.status
+  })
+}
+
+// 查询当前租户客户合同记录。
+export function fetchTenantContracts(customerId) {
+  return request.get(`/api/tenant/crm/customers/${customerId}/contracts`)
+}
+
+// 从当前租户赢单商机生成合同记录。
+export function createTenantContractFromOpportunity(opportunityId, data = {}) {
+  return request.post(`/api/tenant/crm/opportunities/${opportunityId}/contracts`, data)
+}
+
+// 更新当前租户合同状态。
+export function updateTenantContractStatus(contractId, data) {
+  return request.patch(`/api/tenant/crm/contracts/${contractId}/status`, {
+    status: typeof data === 'string' ? data : data.status
+  })
+}
+
 // 查询当前租户销售流程配置，商机阶段和输单原因由后端租户配置决定。
 export function fetchTenantSalesProcess() {
   return request.get('/api/tenant/crm/sales-process')

@@ -298,6 +298,10 @@
       <div v-if="customerDetail" class="customer-360-panel">
         <div class="panel-title">
           <span>客户 360</span>
+          <div class="panel-actions">
+            <el-button size="mini" icon="el-icon-edit-outline" @click="openQuickFollowDialog">一键跟进</el-button>
+            <el-button size="mini" icon="el-icon-s-opportunity" @click="openQuickOpportunityDialog">一键商机</el-button>
+          </div>
         </div>
         <div class="customer-360-grid">
           <div>
@@ -315,6 +319,18 @@
           <div>
             <span>跟进任务</span>
             <strong>{{ (customerDetail.customer360Summary || {}).followTaskCount || 0 }}</strong>
+          </div>
+          <div>
+            <span>附件</span>
+            <strong>{{ (customerDetail.customer360Summary || {}).attachmentCount || 0 }}</strong>
+          </div>
+          <div>
+            <span>标签</span>
+            <strong>{{ (customerDetail.customer360Summary || {}).tagCount || 0 }}</strong>
+          </div>
+          <div>
+            <span>合同</span>
+            <strong>{{ (customerDetail.customer360Summary || {}).contractCount || 0 }}</strong>
           </div>
         </div>
         <div class="customer-360-sections">
@@ -358,6 +374,33 @@
               </template>
             </span>
             <span v-else>暂无交接记录</span>
+          </div>
+          <div class="customer-360-section">
+            <strong>附件</strong>
+            <span v-if="(customerDetail.attachments || []).length">
+              {{ customerDetail.attachments[0].fileName || customerDetail.attachments[0].name || '-' }}
+            </span>
+            <span v-else>暂无附件</span>
+          </div>
+          <div class="customer-360-section">
+            <strong>标签</strong>
+            <span v-if="(customerDetail.tags || []).length">
+              <el-tag
+                v-for="tag in customerDetail.tags"
+                :key="tag.id || tag.tagName"
+                size="mini"
+                class="customer-tag"
+              >{{ tag.tagName || tag.name }}</el-tag>
+            </span>
+            <span v-else>暂无标签</span>
+          </div>
+          <div class="customer-360-section">
+            <strong>合同</strong>
+            <span v-if="(customerDetail.contracts || []).length">
+              {{ customerDetail.contracts[0].contractName || customerDetail.contracts[0].contractNo || '-' }} ·
+              {{ formatMoney(customerDetail.contracts[0].amountCent) }}
+            </span>
+            <span v-else>暂无合同</span>
           </div>
         </div>
       </div>
@@ -690,6 +733,8 @@ export default {
       loading: false,
       exporting: false,
       duplicateCustomerDialogVisible: false,
+      quickFollowDialogVisible: false,
+      quickOpportunityDialogVisible: false,
       duplicateCustomerLoading: false,
       duplicateCustomerRule: 'name',
       duplicateCustomerGroups: [],
@@ -1095,6 +1140,35 @@ export default {
         return
       }
       await this.showCustomerDetail({ id: customerId })
+    },
+    // 一键跟进沿用客户沟通表单，避免在客户 360 中重复维护另一套跟进输入。
+    openQuickFollowDialog() {
+      this.quickFollowDialogVisible = true
+      this.communicationForm = {
+        communicationType: 'phone',
+        content: '',
+        communicatedAt: this.defaultCommunicationTime()
+      }
+      this.$nextTick(() => {
+        if (this.$refs.communicationFormRef) {
+          this.$refs.communicationFormRef.clearValidate()
+        }
+      })
+    },
+    // 一键商机跳转到商机页并携带客户编号，商机页负责后续创建表单。
+    openQuickOpportunityDialog() {
+      if (!this.customerDetail || !this.customerDetail.id) {
+        return
+      }
+      this.quickOpportunityDialogVisible = true
+      this.$router.push({
+        path: '/tenant/crm/opportunities',
+        query: {
+          createOpportunity: '1',
+          customerId: this.customerDetail.id,
+          customerName: this.customerDetail.name || ''
+        }
+      })
     },
     // 加载当前客户联系人列表，客户归属和租户隔离由后端按登录态校验。
     async loadCustomerContacts() {
@@ -1718,6 +1792,10 @@ export default {
 }
 
 .duplicate-customer-tag {
+  margin: 0 6px 6px 0;
+}
+
+.customer-tag {
   margin: 0 6px 6px 0;
 }
 
