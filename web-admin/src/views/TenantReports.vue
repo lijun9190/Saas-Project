@@ -22,6 +22,13 @@
       />
 
       <template v-else>
+        <el-card shadow="never" class="filter-card">
+          <div class="filter-head">
+            <strong>统一筛选</strong>
+            <span>{{ normalizedReportFilterText }}</span>
+          </div>
+        </el-card>
+
         <div class="report-metrics">
           <div>
             <span>本月目标</span>
@@ -40,6 +47,27 @@
             <strong>{{ formatMoney((summary.expectedRevenue || {}).monthExpectedAmountCent) }}</strong>
           </div>
         </div>
+
+        <el-card shadow="never" class="data-quality-card">
+          <div slot="header" class="entry-content">
+            <div>
+              <strong>数据质量仪表盘</strong>
+              <span>重复线索、重复客户、缺联系人、长期未跟进、无负责人和无下次跟进商机。</span>
+            </div>
+            <el-button type="primary" icon="el-icon-s-claim" @click="createDataQualityTasks">生成治理任务</el-button>
+          </div>
+          <div class="quality-grid">
+            <button
+              v-for="metric in dataQuality.metrics || []"
+              :key="metric.code"
+              type="button"
+              @click="openQualityMetric(metric)"
+            >
+              <span>{{ metric.name }}</span>
+              <strong>{{ metric.count || 0 }}</strong>
+            </button>
+          </div>
+        </el-card>
 
         <div class="report-entry-grid">
           <el-card shadow="never" class="report-entry-card">
@@ -68,7 +96,12 @@
 </template>
 
 <script>
-import { fetchTenantSalesWorkbench } from '../api/tenant'
+import {
+  createTenantDataQualityTasks,
+  fetchTenantDataQualityDashboard,
+  fetchTenantReportFilters,
+  fetchTenantSalesWorkbench
+} from '../api/tenant'
 
 export default {
   name: 'TenantReports',
@@ -76,7 +109,9 @@ export default {
     return {
       loading: false,
       featureLocked: false,
-      summary: {}
+      summary: {},
+      reportFilters: {},
+      dataQuality: {}
     }
   },
   created() {
@@ -90,12 +125,36 @@ export default {
       try {
         const response = await fetchTenantSalesWorkbench()
         this.summary = response.data.data || {}
+        await Promise.all([
+          this.loadReportFilters(),
+          this.loadDataQualityDashboard()
+        ])
       } catch (error) {
         this.featureLocked = true
         this.summary = {}
       } finally {
         this.loading = false
       }
+    },
+    // 加载服务端统一筛选模型，报表中心入口页和明细报表共用同一筛选口径。
+    async loadReportFilters() {
+      const response = await fetchTenantReportFilters({})
+      this.reportFilters = response.data.data || {}
+    },
+    // 加载数据质量仪表盘，点击指标后跳转到对应治理筛选结果。
+    async loadDataQualityDashboard() {
+      const response = await fetchTenantDataQualityDashboard()
+      this.dataQuality = response.data.data || {}
+    },
+    // 生成治理任务后刷新数据质量指标，让管理员看到本次任务覆盖范围。
+    async createDataQualityTasks() {
+      await createTenantDataQualityTasks()
+      await this.loadDataQualityDashboard()
+      this.$message.success('数据质量治理任务已生成')
+    },
+    // 从数据质量指标跳转到对应业务列表，实际数据仍由后端权限控制。
+    openQualityMetric(metric) {
+      this.$router.push(metric.route || '/tenant/crm/customers')
     },
     // 返回销售工作台，减少报表页深层浏览后的迷路成本。
     openSalesWorkbench() {
@@ -119,6 +178,11 @@ export default {
       const amount = Number(amountCent || 0) / 100
       return `${amount.toLocaleString('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} 元`
     }
+  },
+  computed: {
+    normalizedReportFilterText() {
+      return `${this.reportFilters.startDate || '-'} 至 ${this.reportFilters.endDate || '-'} · ${this.reportFilters.allOwners ? '全员' : '当前成员'}`
+    }
   }
 }
 </script>
@@ -134,8 +198,26 @@ export default {
   margin-bottom: 2px;
 }
 
+.filter-card,
+.data-quality-card {
+  border: 1px solid #e5e7eb;
+}
+
+.filter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.filter-head span {
+  color: #64748b;
+  font-size: 13px;
+}
+
 .report-metrics,
-.report-entry-grid {
+.report-entry-grid,
+.quality-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
@@ -152,7 +234,22 @@ export default {
   border-radius: 8px;
 }
 
+.quality-grid button {
+  padding: 14px;
+  text-align: left;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
 .report-metrics span {
+  display: block;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.quality-grid span {
   display: block;
   color: #64748b;
   font-size: 12px;
@@ -163,6 +260,13 @@ export default {
   margin-top: 8px;
   color: #111827;
   font-size: 24px;
+}
+
+.quality-grid strong {
+  display: block;
+  margin-top: 6px;
+  color: #111827;
+  font-size: 22px;
 }
 
 .report-entry-card {
@@ -195,7 +299,8 @@ export default {
 
 @media (max-width: 960px) {
   .report-metrics,
-  .report-entry-grid {
+  .report-entry-grid,
+  .quality-grid {
     grid-template-columns: 1fr;
   }
 

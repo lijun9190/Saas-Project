@@ -702,6 +702,36 @@ export function fetchTenantSourceConversionReport() {
   return request.get('/api/tenant/crm/source-conversions')
 }
 
+// 查询数据质量仪表盘，服务端按当前租户和角色范围返回治理指标。
+export function fetchTenantDataQualityDashboard() {
+  return request.get('/api/tenant/crm/data-quality/dashboard')
+}
+
+// 生成数据质量治理任务，前端不提交对象编号以避免绕过服务端范围。
+export function createTenantDataQualityTasks() {
+  return request.post('/api/tenant/crm/data-quality/tasks', {})
+}
+
+// 查询服务端规范化后的报表筛选模型，统一报表中心筛选栏口径。
+export function fetchTenantReportFilters(params = {}) {
+  return request.get('/api/tenant/crm/reports/filters', { params })
+}
+
+// 钻取销售漏斗阶段商机明细，阶段和筛选范围都由服务端统一处理。
+export function fetchTenantFunnelStageDrillDown(stage, params = {}) {
+  return request.get(`/api/tenant/crm/reports/funnel/stages/${stage}/opportunities`, { params })
+}
+
+// 查询销售趋势图表，支持 day/week/month 粒度。
+export function fetchTenantSalesTrendReport(params = {}) {
+  return request.get('/api/tenant/crm/reports/sales-trend', { params })
+}
+
+// 查询成员业绩钻取详情，普通成员在后端会被限制为本人。
+export function fetchTenantMemberPerformanceDetail(ownerUserId, params = {}) {
+  return request.get(`/api/tenant/crm/reports/members/${ownerUserId}`, { params })
+}
+
 // 查询当前租户跟进任务列表，支持 today/overdue/completed 等范围筛选。
 export function fetchTenantFollowTasks(params = {}) {
   return request.get('/api/tenant/crm/follow-tasks', { params })

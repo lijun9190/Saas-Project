@@ -81,7 +81,7 @@
 
           <el-card shadow="never" class="report-card wide-card">
             <div slot="header" class="report-card-head">
-              <strong>成员排行</strong>
+              <strong>成员排行 · 成员业绩钻取</strong>
               <span>专业版统计团队成员线索、跟进、客户、商机和目标完成情况。</span>
             </div>
             <el-table :data="bossDashboard.memberRanking" size="small" empty-text="暂无成员排行">
@@ -104,9 +104,35 @@
                   <el-button type="text" size="mini" @click="openOwnerDetail(row, 'leads')">线索</el-button>
                   <el-button type="text" size="mini" @click="openOwnerDetail(row, 'opportunities')">商机</el-button>
                   <el-button type="text" size="mini" @click="openOwnerDetail(row, 'tasks')">任务</el-button>
+                  <el-button type="text" size="mini" @click="loadMemberPerformanceDetail(row)">钻取</el-button>
                 </template>
               </el-table-column>
             </el-table>
+          </el-card>
+
+          <el-card shadow="never" class="report-card wide-card">
+            <div slot="header" class="report-card-head">
+              <strong>成员业绩钻取</strong>
+              <span>查看成员线索、客户、商机、跟进和赢单明细，普通成员只能查看本人。</span>
+            </div>
+            <div class="summary-grid">
+              <div>
+                <span>线索</span>
+                <strong>{{ memberPerformanceDetail.leadCount || 0 }}</strong>
+              </div>
+              <div>
+                <span>客户</span>
+                <strong>{{ memberPerformanceDetail.customerCount || 0 }}</strong>
+              </div>
+              <div>
+                <span>赢单</span>
+                <strong>{{ memberPerformanceDetail.wonOpportunityCount || 0 }}</strong>
+              </div>
+              <div>
+                <span>目标达成</span>
+                <strong>{{ formatRate(memberPerformanceDetail.targetCompletionRate) }}</strong>
+              </div>
+            </div>
           </el-card>
 
           <el-card shadow="never" class="report-card wide-card">
@@ -133,6 +159,7 @@ import {
   fetchTenantBossDashboardLossReasonStats,
   fetchTenantBossDashboardMemberRanking,
   fetchTenantBossDashboardSummary,
+  fetchTenantMemberPerformanceDetail,
   fetchTenantSalesWorkbench
 } from '../api/tenant'
 
@@ -148,7 +175,8 @@ export default {
         summary: {},
         memberRanking: [],
         lossReasonStats: []
-      }
+      },
+      memberPerformanceDetail: {}
     }
   },
   created() {
@@ -214,6 +242,11 @@ export default {
         path: paths[target] || '/tenant/crm/reports/team',
         query
       })
+    },
+    // 加载成员业绩钻取详情，避免前端用排行数据自行推导目标完成率。
+    async loadMemberPerformanceDetail(row) {
+      const response = await fetchTenantMemberPerformanceDetail(row.ownerUserId, {})
+      this.memberPerformanceDetail = response.data.data || {}
     },
     formatMoney(amountCent) {
       const amount = Number(amountCent || 0) / 100

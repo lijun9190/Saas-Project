@@ -22,10 +22,17 @@
       />
 
       <div v-else class="reports-grid">
+        <el-card shadow="never" class="report-card wide-card">
+          <div class="report-card-head">
+            <strong>统一筛选</strong>
+            <span>{{ reportFilters.startDate || '-' }} 至 {{ reportFilters.endDate || '-' }}</span>
+          </div>
+        </el-card>
+
         <el-card shadow="never" class="report-card">
           <div slot="header" class="report-card-head">
             <strong>销售漏斗</strong>
-            <span>按商机阶段统计数量和金额，工作台只保留行动入口。</span>
+            <span>按商机阶段统计数量和金额，点击阶段进入漏斗钻取。</span>
           </div>
           <ReportChart
             type="funnel"
@@ -139,18 +146,19 @@
         <el-card shadow="never" class="report-card">
           <div slot="header" class="report-card-head">
             <strong>最近 7 天销售趋势</strong>
-            <span>按新增线索、完成跟进和新增客户观察过程动作。</span>
+            <span>销售趋势图表按新增线索、完成跟进和新增客户观察过程动作。</span>
           </div>
-          <el-table :data="summary.salesTrend || []" size="small" empty-text="暂无趋势数据">
+          <el-table :data="salesTrendReport.trendRows || summary.salesTrend || []" size="small" empty-text="暂无趋势数据">
             <el-table-column prop="date" label="日期" min-width="110" />
+            <el-table-column prop="bucket" label="周期" min-width="110" />
             <el-table-column prop="newLeadCount" label="线索" width="90" />
             <el-table-column prop="completedFollowCount" label="跟进" width="90" />
             <el-table-column prop="newCustomerCount" label="客户" width="90" />
           </el-table>
           <ReportChart
             type="bar"
-            :rows="summary.salesTrend || []"
-            label-key="date"
+            :rows="salesTrendReport.trendRows || summary.salesTrend || []"
+            label-key="bucket"
             value-key="newLeadCount"
           />
         </el-card>
@@ -196,6 +204,20 @@
             </el-table-column>
           </el-table>
         </el-card>
+
+        <el-card shadow="never" class="report-card wide-card">
+          <div slot="header" class="report-card-head">
+            <strong>漏斗钻取</strong>
+            <span>展示最近一次点击漏斗阶段后的商机明细和导出内容。</span>
+          </div>
+          <el-table :data="funnelDrillDown.opportunities || []" size="small" empty-text="请选择漏斗阶段">
+            <el-table-column prop="name" label="商机" min-width="160" />
+            <el-table-column prop="stage" label="阶段" width="120" />
+            <el-table-column label="金额" min-width="120">
+              <template slot-scope="{ row }">{{ formatMoney(row.amountCent) }}</template>
+            </el-table-column>
+          </el-table>
+        </el-card>
       </div>
     </div>
   </section>
@@ -204,8 +226,11 @@
 <script>
 import ReportChart from '../components/ReportChart.vue'
 import {
+  fetchTenantFunnelStageDrillDown,
+  fetchTenantReportFilters,
   fetchTenantRevenueForecast,
   fetchTenantSalesWorkbench,
+  fetchTenantSalesTrendReport,
   fetchTenantSourceConversionReport
 } from '../api/tenant'
 
@@ -221,7 +246,10 @@ export default {
       summary: {},
       forecastRange: 'month',
       revenueForecast: {},
-      sourceConversionRows: []
+      sourceConversionRows: [],
+      reportFilters: {},
+      salesTrendReport: {},
+      funnelDrillDown: {}
     }
   },
   computed: {
@@ -243,8 +271,10 @@ export default {
         const response = await fetchTenantSalesWorkbench()
         this.summary = response.data.data || {}
         await Promise.all([
+          this.loadReportFilters(),
           this.loadRevenueForecast(),
-          this.loadSourceConversions()
+          this.loadSourceConversions(),
+          this.loadSalesTrendReport()
         ])
       } catch (error) {
         this.featureLocked = true
@@ -252,6 +282,11 @@ export default {
       } finally {
         this.loading = false
       }
+    },
+    // 加载统一筛选模型，经营报表所有图表和钻取共用该筛选口径。
+    async loadReportFilters() {
+      const response = await fetchTenantReportFilters({})
+      this.reportFilters = response.data.data || {}
     },
     // 加载预计收入预测，赢单金额和开放商机预测在后端分开统计。
     async loadRevenueForecast() {
@@ -265,6 +300,11 @@ export default {
       const response = await fetchTenantSourceConversionReport()
       this.sourceConversionRows = response.data.data || []
     },
+    // 加载销售趋势图表，支持后续切换日、周、月粒度。
+    async loadSalesTrendReport() {
+      const response = await fetchTenantSalesTrendReport({ granularity: 'day' })
+      this.salesTrendReport = response.data.data || {}
+    },
     // 返回报表中心入口页，避免经营报表继续承担导航职责。
     openReportsHome() {
       this.$router.push({
@@ -273,6 +313,7 @@ export default {
     },
     // 点击漏斗阶段后进入商机列表，阶段筛选仍由商机页和后端数据权限共同兜底。
     openStageOpportunities(stage) {
+      this.loadFunnelStageDrillDown(stage.stage)
       this.$router.push({
         path: '/tenant/crm/opportunities',
         query: {
@@ -280,6 +321,11 @@ export default {
           status: 'open'
         }
       })
+    },
+    // 点击漏斗阶段后读取阶段商机明细，导出 CSV 内容由后端一并返回。
+    async loadFunnelStageDrillDown(stage) {
+      const response = await fetchTenantFunnelStageDrillDown(stage, {})
+      this.funnelDrillDown = response.data.data || {}
     },
     // 点击来源后进入线索列表，source 参数由线索页按现有筛选能力处理。
     openSourceLeads(row) {

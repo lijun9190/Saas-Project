@@ -10,6 +10,7 @@ import com.aicode.saas.service.TenantBillingService;
 import com.aicode.saas.service.TenantAutomationService;
 import com.aicode.saas.service.TenantBulkOperationService;
 import com.aicode.saas.service.TenantCrmSettingsService;
+import com.aicode.saas.service.TenantDataQualityService;
 import com.aicode.saas.service.TenantCustomerContactCommandService;
 import com.aicode.saas.service.TenantCustomerContactQueryService;
 import com.aicode.saas.service.TenantCustomerCommandService;
@@ -23,6 +24,7 @@ import com.aicode.saas.service.TenantCustomerQueryService;
 import com.aicode.saas.service.TenantFollowTaskCommandService;
 import com.aicode.saas.service.TenantFollowTaskGenerationService;
 import com.aicode.saas.service.TenantFollowTaskQueryService;
+import com.aicode.saas.service.TenantFunnelReportService;
 import com.aicode.saas.service.TenantLeadAssignmentService;
 import com.aicode.saas.service.TenantLeadCommandService;
 import com.aicode.saas.service.TenantLeadConvertService;
@@ -46,10 +48,13 @@ import com.aicode.saas.service.TenantQuoteService;
 import com.aicode.saas.service.TenantContractService;
 import com.aicode.saas.service.TenantRevenueForecastService;
 import com.aicode.saas.service.TenantRecycleBinService;
+import com.aicode.saas.service.TenantReportFilterService;
 import com.aicode.saas.service.TenantSalesProcessService;
+import com.aicode.saas.service.TenantSalesTrendReportService;
 import com.aicode.saas.service.TenantSalesWorkbenchQueryService;
 import com.aicode.saas.service.TenantSourceConversionReportService;
 import com.aicode.saas.service.TenantTagService;
+import com.aicode.saas.service.TenantTeamReportService;
 import com.aicode.saas.service.TenantUserViewPreferenceService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -109,6 +114,11 @@ public class TenantConsoleController {
     private TenantNotificationService tenantNotificationService;
     private TenantRevenueForecastService tenantRevenueForecastService;
     private TenantSourceConversionReportService tenantSourceConversionReportService;
+    private TenantDataQualityService tenantDataQualityService;
+    private TenantReportFilterService tenantReportFilterService;
+    private TenantFunnelReportService tenantFunnelReportService;
+    private TenantSalesTrendReportService tenantSalesTrendReportService;
+    private TenantTeamReportService tenantTeamReportService;
     private TenantTagService tenantTagService;
     private TenantUserViewPreferenceService tenantUserViewPreferenceService;
     private TenantBulkOperationService tenantBulkOperationService;
@@ -499,6 +509,46 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantSourceConversionReportService(TenantSourceConversionReportService tenantSourceConversionReportService) {
         this.tenantSourceConversionReportService = tenantSourceConversionReportService;
+    }
+
+    /**
+     * 注入数据质量服务，数据质量仪表盘按当前租户和角色范围聚合。
+     */
+    @Autowired(required = false)
+    public void setTenantDataQualityService(TenantDataQualityService tenantDataQualityService) {
+        this.tenantDataQualityService = tenantDataQualityService;
+    }
+
+    /**
+     * 注入报表统一筛选服务，前端筛选栏和后端钻取接口使用同一口径。
+     */
+    @Autowired(required = false)
+    public void setTenantReportFilterService(TenantReportFilterService tenantReportFilterService) {
+        this.tenantReportFilterService = tenantReportFilterService;
+    }
+
+    /**
+     * 注入销售漏斗报表服务，用于阶段钻取和明细导出。
+     */
+    @Autowired(required = false)
+    public void setTenantFunnelReportService(TenantFunnelReportService tenantFunnelReportService) {
+        this.tenantFunnelReportService = tenantFunnelReportService;
+    }
+
+    /**
+     * 注入销售趋势报表服务，用于报表中心图表化趋势。
+     */
+    @Autowired(required = false)
+    public void setTenantSalesTrendReportService(TenantSalesTrendReportService tenantSalesTrendReportService) {
+        this.tenantSalesTrendReportService = tenantSalesTrendReportService;
+    }
+
+    /**
+     * 注入团队报表服务，用于成员业绩钻取。
+     */
+    @Autowired(required = false)
+    public void setTenantTeamReportService(TenantTeamReportService tenantTeamReportService) {
+        this.tenantTeamReportService = tenantTeamReportService;
     }
 
     /**
@@ -3320,6 +3370,73 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(tenantSourceConversionReport(context.getTenantId(),
                 context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
+     * 查询数据质量仪表盘，质量指标按租户和当前用户可见范围收敛。
+     */
+    @GetMapping("/crm/data-quality/dashboard")
+    public ApiResponse<Map<String, Object>> dataQualityDashboard(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantDataQualityService.tenantDataQualityDashboard(context.getTenantId(),
+                context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
+     * 生成数据质量治理任务，当前只在站内创建治理摘要，不接外部系统。
+     */
+    @PostMapping("/crm/data-quality/tasks")
+    public ApiResponse<Map<String, Object>> createDataQualityTasks(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(tenantDataQualityService.createDataQualityTasks(context.getTenantId(),
+                context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
+     * 预览报表统一筛选模型，前端筛选栏可直接复用服务端规范化结果。
+     */
+    @GetMapping("/crm/reports/filters")
+    public ApiResponse<Map<String, Object>> reportFilters(Authentication authentication,
+                                                         @RequestParam Map<String, Object> params) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantReportFilterService.normalizeFilters(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), params));
+    }
+
+    /**
+     * 钻取销售漏斗阶段商机明细，阶段和筛选条件由服务端统一校验。
+     */
+    @GetMapping("/crm/reports/funnel/stages/{stage}/opportunities")
+    public ApiResponse<Map<String, Object>> funnelStageDrillDown(Authentication authentication,
+                                                                @PathVariable String stage,
+                                                                @RequestParam Map<String, Object> params) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantFunnelReportService.stageDrillDown(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), stage, params));
+    }
+
+    /**
+     * 查询销售趋势图表，支持日、周、月粒度和明细钻取入口。
+     */
+    @GetMapping("/crm/reports/sales-trend")
+    public ApiResponse<Map<String, Object>> salesTrendReport(Authentication authentication,
+                                                            @RequestParam Map<String, Object> params) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantSalesTrendReportService.salesTrend(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), params));
+    }
+
+    /**
+     * 钻取成员业绩明细，普通成员只能读取本人，管理员可读取团队成员。
+     */
+    @GetMapping("/crm/reports/members/{ownerUserId}")
+    public ApiResponse<Map<String, Object>> memberPerformanceDetail(Authentication authentication,
+                                                                   @PathVariable Long ownerUserId,
+                                                                   @RequestParam Map<String, Object> params) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantTeamReportService.memberPerformanceDetail(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), ownerUserId, params));
     }
 
     /**

@@ -20,23 +20,24 @@
 
 ## 建议当前领取步骤
 
-### 5.5 `[ ]` 数据质量仪表盘
+### 4.5 `[ ]` 报表导出与口径说明
 
 **目标**
-- 展示重复线索、重复客户、缺联系人客户、长期未跟进客户、无负责人对象、无下次跟进商机等质量指标。
-- 每个指标可跳转到对应筛选结果。
-- 支持管理员一键生成治理任务。
+- 报表导出增加脱敏口径、筛选条件、生成时间和操作人。
+- 每个核心报表展示“指标口径”说明，避免经营复盘时口径不清。
+- 导出写入租户审计。
 
 **建议改动**
-- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantDataQualityService.java`
-- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantSalesWorkbenchQueryService.java`
-- `web-admin/src/views/TenantCustomers.vue`
+- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantReportExportService.java`
+- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/ConsoleCsvExporter.java`
+- `web-admin/src/views/TenantRevenueReports.vue`
+- `web-admin/src/views/TenantTeamReports.vue`
 
 **建议验证**
 
 ```powershell
-mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantDataQualityServiceTest,TenantSalesWorkbenchQueryServiceTest" test
-node web-admin/tests/tenantDataQuality.test.js
+mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=ConsoleCsvExporterTest,TenantReportExportServiceTest" test
+node web-admin/tests/csvDownload.test.js
 cd web-admin && npm run build
 ```
 
