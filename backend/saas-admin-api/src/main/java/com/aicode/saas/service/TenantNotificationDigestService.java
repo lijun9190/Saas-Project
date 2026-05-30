@@ -27,6 +27,7 @@ public class TenantNotificationDigestService {
     private final ObjectProvider<FollowTaskMapper> followTaskMapperProvider;
     private final ObjectProvider<CustomerMapper> customerMapperProvider;
     private final ObjectProvider<OpportunityMapper> opportunityMapperProvider;
+    private ObjectProvider<TenantContractRenewalService> contractRenewalServiceProvider;
 
     /**
      * 注入摘要所需 Mapper，所有聚合查询都以当前租户和当前用户作为服务端边界。
@@ -60,8 +61,26 @@ public class TenantNotificationDigestService {
                 "overdueTaskCount", overdueTaskCount(tasks, tenantId, currentUserId),
                 "priorityCustomerCount", priorityCustomerCount(customers, tenantId, currentUserId),
                 "staleOpportunityCount", staleOpportunityCount(opportunities, tenantId, currentUserId),
+                "expiringContractCount", expiringContractCount(tenantId, currentUserId),
                 "generatedAt", LocalDateTime.now()
         );
+    }
+
+    /**
+     * 注入合同续约服务，用于每日摘要展示即将到期合同数量。
+     */
+    @Autowired(required = false)
+    public void setContractRenewalServiceProvider(ObjectProvider<TenantContractRenewalService> contractRenewalServiceProvider) {
+        this.contractRenewalServiceProvider = contractRenewalServiceProvider;
+    }
+
+    /**
+     * 统计即将到期合同数量，组件缺失时返回 0 兼容旧测试。
+     */
+    private int expiringContractCount(Long tenantId, Long currentUserId) {
+        TenantContractRenewalService service = contractRenewalServiceProvider == null
+                ? null : contractRenewalServiceProvider.getIfAvailable();
+        return service == null ? 0 : service.expiringContracts(tenantId, currentUserId, "member").size();
     }
 
     /**

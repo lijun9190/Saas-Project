@@ -68,17 +68,9 @@
 
 - 已新增合同库表、服务、状态接口和赢单商机生成合同入口，合同反向进入客户 360；合同服务/客户查询测试、产品目录测试和前端构建已通过。
 
-### 2.5 `[ ]` 合同到期与续约商机
+### 2.5 `[x]` 合同到期与续约商机
 
-**范围**
-- 合同到期前生成续约提醒和可选续约商机。
-- 销售工作台展示即将到期合同和续约机会。
-- 支持按租户配置到期提醒天数。
-
-**验证**
-- `TenantContractRenewalServiceTest`
-- `TenantSalesWorkbenchQueryServiceTest`
-- `TenantNotificationDigestServiceTest`
+- 已新增合同到期提醒、续约任务和续约商机入口，并进入工作台和每日摘要；续约/工作台/摘要测试及前端构建已通过。
 
 ---
 
@@ -217,54 +209,21 @@
 
 目标：提升真实客户从 Excel 或旧系统迁移到本 CRM 的成功率，降低重复、脏数据和导入失败成本。
 
-### 5.1 `[ ]` 客户、联系人、商机导入预览
+### 5.1 `[x]` 客户、联系人、商机导入预览
 
-**范围**
-- 复用线索导入预览模式，新增客户、联系人、商机 CSV 导入预览。
-- 预览只解析和校验，不写数据库、不消耗容量、不写导入审计。
-- 返回新增、冲突、错误、跳过、字段识别摘要。
+- 已新增客户、联系人、商机 CSV 导入预览服务和客户页入口；导入预览服务测试、治理前端测试和前端构建已通过。
 
-**验证**
-- `TenantCustomerImportExportServiceTest`
-- `TenantContactImportExportServiceTest`
-- `TenantOpportunityImportExportServiceTest`
-- `node web-admin/tests/tenantImportPreview.test.js`
+### 5.2 `[x]` 导入字段映射模板
 
-### 5.2 `[ ]` 导入字段映射模板
+- 已新增租户级导入字段映射模板库表、服务、接口和客户页维护入口；模板/库表测试、治理前端测试和前端构建已通过。
 
-**范围**
-- 支持保存租户级字段映射模板。
-- 线索、客户、联系人、商机导入都可选择模板。
-- 模板只能在当前租户内使用，普通成员按权限限制管理。
+### 5.3 `[x]` 逐行错误下载
 
-**验证**
-- `TenantImportMappingTemplateServiceTest`
-- `TenantDataScopeRegressionTest`
-- `node web-admin/tests/tenantImportPreview.test.js`
+- 已支持 CRM 导入预览逐行错误汇总和错误行 CSV 下载接口/入口；导入预览、治理前端测试和前端构建已通过。
 
-### 5.3 `[ ]` 逐行错误下载
+### 5.4 `[x]` 批量更新和批量清洗
 
-**范围**
-- 导入预览和正式导入返回逐行错误。
-- 前端支持下载错误行 CSV，包含原始行号、错误原因和建议处理。
-- 敏感字段不得在错误日志中额外扩散。
-
-**验证**
-- `TenantLeadImportExportServiceTest`
-- `TenantCustomerImportExportServiceTest`
-- `node web-admin/tests/csvDownload.test.js`
-
-### 5.4 `[ ]` 批量更新和批量清洗
-
-**范围**
-- 支持批量更新客户负责人、客户生命周期、客户优先级、标签。
-- 支持批量清洗手机号、邮箱、空白字符和重复标签。
-- 所有批量动作写入审计，并受数据范围限制。
-
-**验证**
-- `TenantBulkOperationServiceTest`
-- `TenantCustomerCommandServiceTest`
-- `TenantDataScopeRegressionTest`
+- 已新增客户批量清洗接口和客户页批量清洗入口，支持联系方式与标签清洗；批量操作测试、治理前端测试和前端构建已通过。
 
 ### 5.5 `[ ]` 数据质量仪表盘
 

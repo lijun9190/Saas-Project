@@ -16,6 +16,8 @@ import com.aicode.saas.service.TenantCustomerCommandService;
 import com.aicode.saas.service.TenantCustomerBusinessRecordService;
 import com.aicode.saas.service.TenantCustomerCommunicationService;
 import com.aicode.saas.service.TenantCustomerMergeService;
+import com.aicode.saas.service.TenantCrmImportPreviewService;
+import com.aicode.saas.service.TenantContractRenewalService;
 import com.aicode.saas.service.TenantCustomerNoteCommandService;
 import com.aicode.saas.service.TenantCustomerQueryService;
 import com.aicode.saas.service.TenantFollowTaskCommandService;
@@ -28,6 +30,7 @@ import com.aicode.saas.service.TenantLeadFollowService;
 import com.aicode.saas.service.TenantLeadImportExportService;
 import com.aicode.saas.service.TenantLeadMergeService;
 import com.aicode.saas.service.TenantLeadOwnerLoadService;
+import com.aicode.saas.service.TenantImportMappingTemplateService;
 import com.aicode.saas.service.TenantLeadService;
 import com.aicode.saas.service.TenantMemberService;
 import com.aicode.saas.service.TenantMemberSalesTargetService;
@@ -114,6 +117,9 @@ public class TenantConsoleController {
     private TenantOpportunityLineItemService tenantOpportunityLineItemService;
     private TenantQuoteService tenantQuoteService;
     private TenantContractService tenantContractService;
+    private TenantContractRenewalService tenantContractRenewalService;
+    private TenantCrmImportPreviewService tenantCrmImportPreviewService;
+    private TenantImportMappingTemplateService tenantImportMappingTemplateService;
     private final RbacPermissionService rbacPermissionService;
     private final SecurityUsers securityUsers;
 
@@ -557,6 +563,30 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantContractService(TenantContractService tenantContractService) {
         this.tenantContractService = tenantContractService;
+    }
+
+    /**
+     * 注入合同续约服务，缺失时相关续约接口会返回组件不可用。
+     */
+    @Autowired(required = false)
+    public void setTenantContractRenewalService(TenantContractRenewalService tenantContractRenewalService) {
+        this.tenantContractRenewalService = tenantContractRenewalService;
+    }
+
+    /**
+     * 注入 CRM 导入预览服务，用于客户、联系人和商机 CSV 预检。
+     */
+    @Autowired(required = false)
+    public void setTenantCrmImportPreviewService(TenantCrmImportPreviewService tenantCrmImportPreviewService) {
+        this.tenantCrmImportPreviewService = tenantCrmImportPreviewService;
+    }
+
+    /**
+     * 注入导入字段映射模板服务，用于租户保存和复用导入模板。
+     */
+    @Autowired(required = false)
+    public void setTenantImportMappingTemplateService(TenantImportMappingTemplateService tenantImportMappingTemplateService) {
+        this.tenantImportMappingTemplateService = tenantImportMappingTemplateService;
     }
 
     /**
@@ -1899,6 +1929,56 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询即将到期合同，服务层按租户提醒窗口聚合。
+     */
+    private List<Map<String, Object>> expiringContracts(Long tenantId, Long currentUserId, String roleCode) {
+        return tenantContractRenewalService.expiringContracts(tenantId, currentUserId, roleCode);
+    }
+
+    /**
+     * 为即将到期合同生成续约提醒任务。
+     */
+    private Map<String, Object> createTenantContractRenewalTasks(Long tenantId, Long actorUserId) {
+        return tenantContractRenewalService.createRenewalFollowTasks(tenantId, actorUserId);
+    }
+
+    /**
+     * 从合同生成续约商机。
+     */
+    private Map<String, Object> createTenantRenewalOpportunity(Long tenantId, Long actorUserId, Long contractId) {
+        return tenantContractRenewalService.createRenewalOpportunity(tenantId, actorUserId, contractId);
+    }
+
+    /**
+     * 预览 CRM CSV 导入结果，预览不写入业务数据。
+     */
+    private Map<String, Object> previewTenantCrmImport(Long tenantId, String objectType, Map<String, Object> body) {
+        return tenantCrmImportPreviewService.previewImport(tenantId, objectType, body);
+    }
+
+    /**
+     * 导出导入预览错误行，便于运营修正原始文件。
+     */
+    private Map<String, Object> tenantImportErrorsCsv(Long tenantId, Map<String, Object> body) {
+        return tenantCrmImportPreviewService.importErrorsCsv(tenantId, body);
+    }
+
+    /**
+     * 查询导入字段映射模板。
+     */
+    private List<Map<String, Object>> tenantImportMappingTemplates(Long tenantId, String objectType) {
+        return tenantImportMappingTemplateService.templates(tenantId, objectType);
+    }
+
+    /**
+     * 保存导入字段映射模板。
+     */
+    private Map<String, Object> saveTenantImportMappingTemplate(Long tenantId, Long actorUserId,
+                                                                Map<String, Object> body) {
+        return tenantImportMappingTemplateService.saveTemplate(tenantId, actorUserId, body);
+    }
+
+    /**
      * 新增客户内部备注，生产路径走客户备注命令服务统一处理读取权限、写入和审计。
      */
     private Map<String, Object> createTenantCustomerNote(Long tenantId, Long actorUserId,
@@ -2252,6 +2332,64 @@ public class TenantConsoleController {
         requireTenantPermission(context, "crm.lead.manage");
         return ApiResponse.success(tenantBulkOperationService.batchUpdateLeadStatus(context.getTenantId(),
                 (List<Long>) body.get("leadIds"), String.valueOf(body.get("status"))));
+    }
+
+    /**
+     * 批量清洗客户基础字段，按当前租户逐条处理并返回结果。
+     */
+    @PostMapping("/crm/customers/batch-clean")
+    @SuppressWarnings("unchecked")
+    public ApiResponse<Map<String, Object>> batchCleanCustomers(Authentication authentication,
+                                                                @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(tenantBulkOperationService.batchCleanCustomers(context.getTenantId(),
+                (List<Long>) body.get("customerIds")));
+    }
+
+    /**
+     * 预览客户、联系人或商机导入结果，预览不落库。
+     */
+    @PostMapping("/crm/import/preview")
+    public ApiResponse<Map<String, Object>> previewCrmImport(Authentication authentication,
+                                                             @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(previewTenantCrmImport(context.getTenantId(),
+                String.valueOf(body.get("objectType")), body));
+    }
+
+    /**
+     * 下载导入预览错误行 CSV，便于修正源文件。
+     */
+    @PostMapping("/crm/import/errors/download")
+    public ApiResponse<Map<String, Object>> downloadImportErrors(Authentication authentication,
+                                                                 @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(tenantImportErrorsCsv(context.getTenantId(), body));
+    }
+
+    /**
+     * 查询导入字段映射模板，模板只在当前租户内可见。
+     */
+    @GetMapping("/crm/import-mapping-templates")
+    public ApiResponse<List<Map<String, Object>>> importMappingTemplates(Authentication authentication,
+                                                                         @RequestParam String objectType) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantImportMappingTemplates(context.getTenantId(), objectType));
+    }
+
+    /**
+     * 保存导入字段映射模板，租户和创建人来自登录态。
+     */
+    @PostMapping("/crm/import-mapping-templates")
+    public ApiResponse<Map<String, Object>> saveImportMappingTemplate(Authentication authentication,
+                                                                      @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(saveTenantImportMappingTemplate(context.getTenantId(),
+                context.getUserId(), body));
     }
 
     /**
@@ -2868,6 +3006,38 @@ public class TenantConsoleController {
         requireTenantPermission(context, "crm.opportunity.manage");
         return ApiResponse.success(updateTenantContractStatus(context.getTenantId(),
                 context.getUserId(), contractId, body));
+    }
+
+    /**
+     * 查询即将到期合同，供销售工作台展示续约风险。
+     */
+    @GetMapping("/crm/contracts/expiring")
+    public ApiResponse<List<Map<String, Object>>> expiringContracts(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(expiringContracts(context.getTenantId(), context.getUserId(),
+                context.getRoleCode()));
+    }
+
+    /**
+     * 为即将到期合同批量创建续约提醒任务。
+     */
+    @PostMapping("/crm/contracts/renewal-tasks")
+    public ApiResponse<Map<String, Object>> createContractRenewalTasks(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        return ApiResponse.success(createTenantContractRenewalTasks(context.getTenantId(), context.getUserId()));
+    }
+
+    /**
+     * 从合同生成续约商机，续约商机继续走当前租户商机闭环。
+     */
+    @PostMapping("/crm/contracts/{contractId}/renewal-opportunity")
+    public ApiResponse<Map<String, Object>> createRenewalOpportunity(Authentication authentication,
+                                                                     @PathVariable Long contractId) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(createTenantRenewalOpportunity(context.getTenantId(),
+                context.getUserId(), contractId));
     }
 
     /**

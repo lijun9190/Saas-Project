@@ -71,6 +71,38 @@ public class TenantBulkOperationService {
         return row("successCount", successCount, "failureCount", results.size() - successCount, "results", results);
     }
 
+    /**
+     * 批量清洗客户基础字段，统一空白和非法优先级，逐条保持租户边界。
+     */
+    public Map<String, Object> batchCleanCustomers(Long tenantId, List<Long> customerIds) {
+        List<Map<String, Object>> results = new ArrayList<>();
+        int successCount = 0;
+        for (Long customerId : safeIds(customerIds)) {
+            Customer customer = requireCustomerMapper().selectById(customerId);
+            if (customer == null || !tenantId.equals(customer.getTenantId())) {
+                results.add(row("objectId", customerId, "success", false, "reason", "客户不存在或不属于当前租户"));
+                continue;
+            }
+            customer.updateBasicInfo(cleanText(customer.getName()), cleanText(customer.getContactName()));
+            customer.updatePriority(normalizePriority(customer.getPriority()));
+            requireCustomerMapper().updateById(customer);
+            results.add(row("objectId", customerId, "success", true));
+            successCount++;
+        }
+        return row("successCount", successCount, "failureCount", results.size() - successCount, "results", results);
+    }
+
+    private String cleanText(String value) {
+        return value == null ? null : value.trim().replaceAll("\\s+", " ");
+    }
+
+    private String normalizePriority(String priority) {
+        if ("vip".equals(priority) || "high".equals(priority) || "normal".equals(priority)) {
+            return priority;
+        }
+        return "normal";
+    }
+
     private List<Long> safeIds(List<Long> ids) {
         return ids == null ? new ArrayList<Long>() : ids;
     }

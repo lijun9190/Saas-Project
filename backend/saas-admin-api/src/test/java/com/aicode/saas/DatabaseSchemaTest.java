@@ -697,6 +697,27 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证导入字段映射模板独立成表，并按租户和对象类型建立查询索引。
+     */
+    @Test
+    void shouldPersistImportMappingTemplateTable() throws IOException {
+        String definition = tableDefinition("crm_import_mapping_template", "CRM导入字段映射模板表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("object_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL", Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("field_mapping_json\\s+TEXT\\s+NOT\\s+NULL", Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_import_template_tenant_object\\s+\\(tenant_id,\\s*object_type\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+    }
+
+    /**
      * 验证租户部门和成员部门归属字段存在，后续数据权限可基于组织结构计算。
      */
     @Test

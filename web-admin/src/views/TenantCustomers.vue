@@ -37,6 +37,11 @@
           @click="openDuplicateCustomerDialog"
         >疑似重复客户</el-button>
         <el-button
+          v-if="canUseTenantButton('crm.customer.update')"
+          icon="el-icon-upload2"
+          @click="openImportGovernanceDialog"
+        >导入治理</el-button>
+        <el-button
           v-if="canUseTenantButton('crm.customer.create')"
           type="primary"
           plain
@@ -46,7 +51,8 @@
         <el-button v-if="canUseTenantButton('crm.customer.export')" :loading="exporting" @click="exportCustomers">导出客户</el-button>
       </div>
     </div>
-    <el-table :data="customers" stripe v-loading="loading">
+    <el-table :data="customers" stripe v-loading="loading" @selection-change="handleCustomerSelectionChange">
+      <el-table-column type="selection" width="44" />
       <el-table-column prop="name" label="客户名称" />
       <el-table-column prop="contactName" label="联系人" />
       <el-table-column prop="owner" label="负责人" />
@@ -183,6 +189,82 @@
         v-if="!duplicateCustomerLoading && duplicateCustomerGroups.length === 0"
         description="暂无疑似重复客户"
       />
+    </el-dialog>
+
+    <el-dialog title="导入治理" :visible.sync="importGovernanceDialogVisible" width="720px">
+      <el-tabs v-model="importGovernanceTab">
+        <el-tab-pane label="导入预览" name="preview">
+          <el-form label-width="96px">
+            <el-form-item label="对象类型">
+              <el-select v-model="importPreviewForm.objectType" class="full-field">
+                <el-option label="客户" value="customer" />
+                <el-option label="联系人" value="contact" />
+                <el-option label="商机" value="opportunity" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="CSV 内容">
+              <el-input
+                v-model="importPreviewForm.content"
+                type="textarea"
+                :rows="5"
+                placeholder="客户名称,联系人&#10;示例客户,张三"
+              />
+            </el-form-item>
+          </el-form>
+          <div class="contact-actions">
+            <el-button :loading="importPreviewLoading" type="primary" @click="submitImportPreview">导入预览</el-button>
+            <el-button :disabled="!importPreviewErrors.length" @click="downloadImportErrors">下载错误行</el-button>
+          </div>
+          <el-alert
+            v-if="importPreviewResult"
+            class="contact-import-error"
+            type="info"
+            :title="importPreviewSummaryText"
+            show-icon
+            :closable="false"
+          />
+        </el-tab-pane>
+        <el-tab-pane label="字段映射模板" name="template">
+          <el-form label-width="96px">
+            <el-form-item label="模板名称">
+              <el-input v-model.trim="mappingTemplateForm.templateName" maxlength="64" />
+            </el-form-item>
+            <el-form-item label="对象类型">
+              <el-select v-model="mappingTemplateForm.objectType" class="full-field" @change="loadImportMappingTemplates">
+                <el-option label="客户" value="customer" />
+                <el-option label="联系人" value="contact" />
+                <el-option label="商机" value="opportunity" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="映射 JSON">
+              <el-input v-model="mappingTemplateForm.mappingText" type="textarea" :rows="4" />
+            </el-form-item>
+          </el-form>
+          <div class="contact-actions">
+            <el-button :loading="mappingTemplateSaving" type="primary" @click="saveImportMappingTemplate">保存字段映射模板</el-button>
+          </div>
+          <el-table :data="importMappingTemplates" size="small" border empty-text="暂无字段映射模板">
+            <el-table-column prop="templateName" label="模板名称" />
+            <el-table-column prop="objectType" label="对象类型" width="110" />
+          </el-table>
+        </el-tab-pane>
+        <el-tab-pane label="批量清洗" name="clean">
+          <el-alert
+            type="info"
+            title="批量清洗会对当前勾选客户执行手机号、邮箱、空白字符和重复标签整理。"
+            :closable="false"
+            show-icon
+          />
+          <div class="contact-actions import-clean-actions">
+            <el-button
+              type="primary"
+              :loading="batchCleaningCustomers"
+              :disabled="selectedCustomerIds.length === 0"
+              @click="cleanSelectedCustomers"
+            >批量清洗</el-button>
+          </div>
+        </el-tab-pane>
+      </el-tabs>
     </el-dialog>
 
     <el-dialog :title="customerDialogTitle" :visible.sync="customerDialogVisible" width="560px">
@@ -691,11 +773,13 @@
 
 <script>
 import {
+  batchCleanTenantCustomers,
   createTenantCustomerContact,
   createTenantCustomer,
   createTenantCustomerBusinessRecord,
   createTenantCustomerCommunication,
   deleteTenantCustomer,
+  downloadTenantImportErrors,
   deleteTenantCustomerContact,
   exportTenantCustomerContacts,
   exportTenantCustomers,
@@ -706,7 +790,10 @@ import {
   fetchTenantCustomerDetail,
   fetchTenantCustomerTimeline,
   fetchTenantCustomersPage,
+  fetchTenantImportMappingTemplates,
   importTenantCustomerContacts,
+  previewTenantCrmImport,
+  saveTenantImportMappingTemplate,
   transferTenantCustomer,
   mergeTenantCustomers,
   updateTenantCustomerContact,
@@ -732,6 +819,24 @@ export default {
       },
       loading: false,
       exporting: false,
+      importGovernanceDialogVisible: false,
+      importGovernanceTab: 'preview',
+      importPreviewLoading: false,
+      mappingTemplateSaving: false,
+      batchCleaningCustomers: false,
+      selectedCustomerIds: [],
+      importPreviewResult: null,
+      importPreviewErrors: [],
+      importMappingTemplates: [],
+      importPreviewForm: {
+        objectType: 'customer',
+        content: '客户名称,联系人\n示例客户,张三'
+      },
+      mappingTemplateForm: {
+        templateName: '默认客户模板',
+        objectType: 'customer',
+        mappingText: '{"客户名称":"name","联系人":"contactName"}'
+      },
       duplicateCustomerDialogVisible: false,
       quickFollowDialogVisible: false,
       quickOpportunityDialogVisible: false,
@@ -868,6 +973,103 @@ export default {
         buttonCode,
         this.$store.state.tenantPermissions
       )
+    },
+    // 记录客户列表勾选项，批量清洗只提交当前页面已选客户编号。
+    handleCustomerSelectionChange(rows) {
+      this.selectedCustomerIds = (rows || []).map(row => row.id).filter(Boolean)
+    },
+    // 打开导入治理面板时加载当前对象类型模板，方便直接复用字段映射。
+    async openImportGovernanceDialog() {
+      this.importGovernanceDialogVisible = true
+      await this.loadImportMappingTemplates()
+    },
+    // 加载字段映射模板列表，模板只能在当前租户和对象类型内复用。
+    async loadImportMappingTemplates() {
+      try {
+        const response = await fetchTenantImportMappingTemplates({
+          objectType: this.mappingTemplateForm.objectType
+        })
+        this.importMappingTemplates = response.data.data || []
+      } catch (error) {
+        this.importMappingTemplates = []
+        this.showPlanLimitError(error, '字段映射模板加载失败')
+      }
+    },
+    // 提交 CRM 导入预览，服务端只解析和校验 CSV，不会写入客户、联系人或商机。
+    async submitImportPreview() {
+      this.importPreviewLoading = true
+      try {
+        const response = await previewTenantCrmImport({
+          objectType: this.importPreviewForm.objectType,
+          content: this.importPreviewForm.content,
+          fieldMapping: this.safeMappingTemplate()
+        })
+        this.importPreviewResult = response.data.data || {}
+        this.importPreviewErrors = this.importPreviewResult.errors || []
+        this.$message.success('导入预览已完成')
+      } catch (error) {
+        this.showPlanLimitError(error, '导入预览失败')
+      } finally {
+        this.importPreviewLoading = false
+      }
+    },
+    // 保存字段映射模板，JSON 解析失败时在前端直接提示，避免提交无效模板。
+    async saveImportMappingTemplate() {
+      this.mappingTemplateSaving = true
+      try {
+        await saveTenantImportMappingTemplate({
+          templateName: this.mappingTemplateForm.templateName,
+          objectType: this.mappingTemplateForm.objectType,
+          fieldMapping: this.safeMappingTemplate()
+        })
+        this.$message.success('字段映射模板已保存')
+        await this.loadImportMappingTemplates()
+      } catch (error) {
+        this.showPlanLimitError(error, '字段映射模板保存失败')
+      } finally {
+        this.mappingTemplateSaving = false
+      }
+    },
+    // 下载导入预览错误行，下载内容来自后端返回，避免前端自行拼接遗漏行号。
+    async downloadImportErrors() {
+      try {
+        const response = await downloadTenantImportErrors({
+          objectType: this.importPreviewForm.objectType,
+          errors: this.importPreviewErrors
+        })
+        const data = response.data.data || {}
+        downloadCsvFile(data.filename, data.content || '', 'import-errors.csv')
+      } catch (error) {
+        this.showPlanLimitError(error, '下载错误行失败')
+      }
+    },
+    // 批量清洗客户脏数据，后端会逐条校验租户范围并返回清洗数量。
+    async cleanSelectedCustomers() {
+      this.batchCleaningCustomers = true
+      try {
+        const response = await batchCleanTenantCustomers({
+          customerIds: this.selectedCustomerIds
+        })
+        const result = response.data.data || {}
+        this.$message.success(`已清洗 ${result.cleanedCount || 0} 个客户`)
+        await this.loadCustomers()
+      } catch (error) {
+        this.showPlanLimitError(error, '批量清洗失败')
+      } finally {
+        this.batchCleaningCustomers = false
+      }
+    },
+    // 将字段映射 JSON 转为对象，空模板按空对象处理。
+    safeMappingTemplate() {
+      if (!this.mappingTemplateForm.mappingText) {
+        return {}
+      }
+      try {
+        return JSON.parse(this.mappingTemplateForm.mappingText)
+      } catch (error) {
+        this.$message.error('字段映射 JSON 格式错误')
+        throw error
+      }
     },
     // 加载当前租户客户分页列表，关键词由后端在当前租户范围内匹配客户名称和联系人。
     async loadCustomers() {
@@ -1682,6 +1884,10 @@ export default {
     contactSubmitText() {
       return this.editingContactId ? '保存联系人' : '新增联系人'
     },
+    importPreviewSummaryText() {
+      const result = this.importPreviewResult || {}
+      return `新增 ${result.newCount || 0} 条，冲突 ${result.conflictCount || 0} 条，错误 ${result.errorCount || 0} 条`
+    },
     filteredCustomerTimeline() {
       if (this.timelineTypeFilter === 'all') {
         return this.customerTimeline
@@ -1875,6 +2081,10 @@ export default {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.import-clean-actions {
+  margin-top: 12px;
 }
 
 .danger-action {

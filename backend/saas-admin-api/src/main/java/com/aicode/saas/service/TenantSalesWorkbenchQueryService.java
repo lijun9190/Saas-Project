@@ -59,6 +59,7 @@ public class TenantSalesWorkbenchQueryService {
     private final ObjectProvider<TenantSalesProcessService> salesProcessServiceProvider;
     private final ObjectProvider<OpportunityStageHistoryMapper> opportunityStageHistoryMapperProvider;
     private final ConsoleDisplayNameResolver displayNameResolver;
+    private ObjectProvider<TenantContractRenewalService> contractRenewalServiceProvider;
 
     /**
      * 注入销售工作台所需读模型依赖，所有查询都在本服务内按租户和负责人范围收敛。
@@ -159,6 +160,7 @@ public class TenantSalesWorkbenchQueryService {
                 "expectedRevenue", expectedRevenue,
                 "openAmountCent", sumOpenOpportunityAmount(opportunities),
                 "openCount", countOpenOpportunities(opportunities),
+                "expiringContracts", expiringContracts(tenantId, currentUserId, roleCode),
                 "stagnantOpportunityCount", stagnantOpportunities.size(),
                 "stagnantOpportunities", stagnantOpportunities,
                 "crmRiskSummary", crmRiskSummary(expectedRevenue, stagnantOpportunities)
@@ -169,6 +171,23 @@ public class TenantSalesWorkbenchQueryService {
             data.put("wonAmountCent", sumWonOpportunityAmount(opportunities));
         }
         return data;
+    }
+
+    /**
+     * 注入合同续约服务，用于工作台展示即将到期合同和续约机会入口。
+     */
+    @Autowired(required = false)
+    public void setContractRenewalServiceProvider(ObjectProvider<TenantContractRenewalService> contractRenewalServiceProvider) {
+        this.contractRenewalServiceProvider = contractRenewalServiceProvider;
+    }
+
+    /**
+     * 查询即将到期合同，组件缺失时返回空列表以兼容旧测试构造器。
+     */
+    private List<Map<String, Object>> expiringContracts(Long tenantId, Long currentUserId, String roleCode) {
+        TenantContractRenewalService service = contractRenewalServiceProvider == null
+                ? null : contractRenewalServiceProvider.getIfAvailable();
+        return service == null ? new ArrayList<Map<String, Object>>() : service.expiringContracts(tenantId, currentUserId, roleCode);
     }
 
     /**

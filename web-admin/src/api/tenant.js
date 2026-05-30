@@ -509,6 +509,46 @@ export function updateTenantContractStatus(contractId, data) {
   })
 }
 
+// 查询当前租户即将到期合同，销售工作台用来生成续约提醒和续约商机。
+export function fetchTenantExpiringContracts() {
+  return request.get('/api/tenant/crm/contracts/expiring')
+}
+
+// 为当前可见范围内即将到期合同生成续约跟进任务，合同范围由后端登录态控制。
+export function createTenantContractRenewalTasks() {
+  return request.post('/api/tenant/crm/contracts/renewal-tasks', {})
+}
+
+// 从当前租户合同生成续约商机，合同归属和可见范围由服务端校验。
+export function createTenantRenewalOpportunity(contractId) {
+  return request.post(`/api/tenant/crm/contracts/${contractId}/renewal-opportunity`, {})
+}
+
+// 预览客户、联系人或商机 CSV 导入，预检只返回摘要和逐行错误，不写入业务数据。
+export function previewTenantCrmImport(data) {
+  return request.post('/api/tenant/crm/import/preview', data)
+}
+
+// 查询当前租户指定对象类型的导入字段映射模板。
+export function fetchTenantImportMappingTemplates(params = {}) {
+  return request.get('/api/tenant/crm/import-mapping-templates', { params })
+}
+
+// 保存当前租户导入字段映射模板，模板内容由后端按对象类型白名单使用。
+export function saveTenantImportMappingTemplate(data) {
+  return request.post('/api/tenant/crm/import-mapping-templates', data)
+}
+
+// 下载导入预览产生的错误行 CSV，便于运营修正源文件后再次预览。
+export function downloadTenantImportErrors(data) {
+  return request.post('/api/tenant/crm/import/errors/download', data)
+}
+
+// 批量清洗当前租户客户联系方式、空白字符和重复标签，客户范围由后端逐条校验。
+export function batchCleanTenantCustomers(data) {
+  return request.post('/api/tenant/crm/customers/batch-clean', data)
+}
+
 // 查询当前租户销售流程配置，商机阶段和输单原因由后端租户配置决定。
 export function fetchTenantSalesProcess() {
   return request.get('/api/tenant/crm/sales-process')

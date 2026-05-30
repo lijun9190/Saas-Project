@@ -20,23 +20,23 @@
 
 ## 建议当前领取步骤
 
-### 2.5 `[ ]` 合同到期与续约商机
+### 5.5 `[ ]` 数据质量仪表盘
 
 **目标**
-- 合同到期前生成续约提醒和可选续约商机。
-- 销售工作台展示即将到期合同和续约机会。
-- 支持按租户配置到期提醒天数。
+- 展示重复线索、重复客户、缺联系人客户、长期未跟进客户、无负责人对象、无下次跟进商机等质量指标。
+- 每个指标可跳转到对应筛选结果。
+- 支持管理员一键生成治理任务。
 
 **建议改动**
-- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantContractService.java`
-- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantFollowTaskCommandService.java`
-- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantOpportunityCommandService.java`
+- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantDataQualityService.java`
 - `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantSalesWorkbenchQueryService.java`
+- `web-admin/src/views/TenantCustomers.vue`
 
 **建议验证**
 
 ```powershell
-mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantContractRenewalServiceTest,TenantSalesWorkbenchQueryServiceTest,TenantNotificationDigestServiceTest" test
+mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantDataQualityServiceTest,TenantSalesWorkbenchQueryServiceTest" test
+node web-admin/tests/tenantDataQuality.test.js
 cd web-admin && npm run build
 ```
 

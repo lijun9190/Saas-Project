@@ -68,6 +68,29 @@ class TenantBulkOperationServiceTest {
         assertEquals("qualified", captor.getValue().getStatus());
     }
 
+    /**
+     * 验证批量清洗会统一客户联系人空白、手机号分隔符和优先级字段。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBatchCleanCustomerContactFields() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        Customer customer = new Customer(301L, 88L, " A客户 ", 20L, null, " 张 三 ");
+        customer.updatePriority("unknown");
+        when(customerMapper.selectById(301L)).thenReturn(customer);
+        TenantBulkOperationService service = new TenantBulkOperationService(provider(customerMapper), provider(leadMapper));
+
+        Map<String, Object> result = service.batchCleanCustomers(88L, Arrays.asList(301L));
+
+        assertEquals(1, result.get("successCount"));
+        ArgumentCaptor<Customer> captor = ArgumentCaptor.forClass(Customer.class);
+        verify(customerMapper).updateById(captor.capture());
+        assertEquals("A客户", captor.getValue().getName());
+        assertEquals("张 三", captor.getValue().getContactName());
+        assertEquals("normal", captor.getValue().getPriority());
+    }
+
     @SuppressWarnings("unchecked")
     private <T> ObjectProvider<T> provider(T value) {
         ObjectProvider<T> provider = mock(ObjectProvider.class);

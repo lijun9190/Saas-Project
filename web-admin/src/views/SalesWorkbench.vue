@@ -220,6 +220,33 @@
           </div>
         </el-card>
 
+        <el-card shadow="never" class="workbench-card renewal-action-card">
+          <div slot="header" class="card-head">
+            <strong>合同续约</strong>
+            <span>即将到期合同进入工作台提醒，可一键生成续约任务或续约商机。</span>
+            <el-button
+              size="mini"
+              type="primary"
+              :loading="renewalTaskCreating"
+              :disabled="!visibleExpiringContracts.length"
+              @click="createContractRenewalTasks"
+            >生成续约任务</el-button>
+          </div>
+          <div class="mini-list">
+            <button
+              v-for="row in visibleExpiringContracts"
+              :key="row.id"
+              type="button"
+              class="mini-list-item"
+              @click="createRenewalOpportunity(row)"
+            >
+              <span>{{ row.contractName || row.contractNo || '未命名合同' }}</span>
+              <em>{{ row.customerName || '-' }} · {{ row.endDate || '-' }} 到期 · 生成续约商机</em>
+            </button>
+            <span v-if="!visibleExpiringContracts.length" class="mini-empty">暂无即将到期合同</span>
+          </div>
+        </el-card>
+
         <el-card shadow="never" class="workbench-card opportunity-action-card">
           <div slot="header" class="card-head">
             <strong>商机推进</strong>
@@ -371,8 +398,10 @@
 import {
   closeTenantFollowTask,
   completeTenantFollowTask,
+  createTenantContractRenewalTasks,
   createStaleCustomerFollowTasks,
   createTenantFollowTask,
+  createTenantRenewalOpportunity,
   fetchTenantFollowTasks,
   fetchTenantMemberSalesTargets,
   fetchTenantMembers,
@@ -403,7 +432,8 @@ export default {
         memberGoalBreakdown: [],
         priorityCustomerSummary: {},
         crmRiskSummary: {},
-        stagnantOpportunities: []
+        stagnantOpportunities: [],
+        expiringContracts: []
       },
       notificationDigest: {},
       crmSettingsSaving: false,
@@ -422,6 +452,8 @@ export default {
         amounts: {}
       },
       staleCustomerTaskCreating: false,
+      renewalTaskCreating: false,
+      renewalOpportunityCreatingId: null,
       followTaskScope: 'today',
       followTaskScopes: [
         { label: '今日', value: 'today' },
@@ -474,6 +506,9 @@ export default {
     },
     visibleStagnantOpportunities() {
       return (this.summary.stagnantOpportunities || []).slice(0, 3)
+    },
+    visibleExpiringContracts() {
+      return (this.summary.expiringContracts || []).slice(0, 3)
     }
   },
   async created() {
@@ -735,6 +770,37 @@ export default {
         this.showPlanLimitError(error, '长期未跟进客户任务生成失败')
       } finally {
         this.staleCustomerTaskCreating = false
+      }
+    },
+    // 为即将到期合同批量生成续约任务，合同范围完全由服务端工作台口径决定。
+    async createContractRenewalTasks() {
+      this.renewalTaskCreating = true
+      try {
+        const response = await createTenantContractRenewalTasks()
+        const result = response.data.data || {}
+        this.$message.success(`已生成 ${result.createdCount || 0} 条续约任务`)
+        this.followTaskScope = 'pending'
+        await this.loadWorkbench()
+      } catch (error) {
+        this.showPlanLimitError(error, '合同续约任务生成失败')
+      } finally {
+        this.renewalTaskCreating = false
+      }
+    },
+    // 从单个到期合同生成续约商机，客户、金额和负责人由后端从合同快照继承。
+    async createRenewalOpportunity(row) {
+      if (!row || !row.id || this.renewalOpportunityCreatingId) {
+        return
+      }
+      this.renewalOpportunityCreatingId = row.id
+      try {
+        await createTenantRenewalOpportunity(row.id)
+        this.$message.success('续约商机已生成')
+        await this.loadWorkbench()
+      } catch (error) {
+        this.showPlanLimitError(error, '生成续约商机失败')
+      } finally {
+        this.renewalOpportunityCreatingId = null
       }
     },
     // 从工作台摘要进入重点客户独立页，完整列表和自动化记录不再挤在行动首页。
