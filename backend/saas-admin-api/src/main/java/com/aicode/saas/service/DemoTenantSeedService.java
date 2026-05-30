@@ -90,7 +90,7 @@ public class DemoTenantSeedService implements ApplicationRunner {
                                  OpportunityMapper opportunityMapper,
                                  FollowTaskMapper followTaskMapper,
                                  @Value("${saas.demo.seed.enabled:false}") boolean seedEnabled,
-                                 @Value("${saas.demo.seed.default-password:Demo@123456}") String defaultPassword) {
+                                 @Value("${saas.demo.seed.default-password:}") String defaultPassword) {
         this.passwordEncoder = passwordEncoder;
         this.userAccountMapper = userAccountMapper;
         this.tenantMapper = tenantMapper;

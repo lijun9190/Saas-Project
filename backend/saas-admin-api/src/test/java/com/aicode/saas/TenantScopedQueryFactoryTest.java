@@ -12,6 +12,8 @@ import com.aicode.saas.service.TenantScopedQueryFactory;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -167,5 +169,23 @@ class TenantScopedQueryFactoryTest {
                 .filter(value -> Long.valueOf(88L).equals(value))
                 .count());
         assertFalse(query.getParamNameValuePairs().containsValue(889L));
+    }
+
+    /**
+     * 验证统一工厂可把服务端解析出的负责人集合追加为数据范围条件。
+     */
+    @Test
+    void shouldApplyOwnerDataScopeWithMultipleOwners() {
+        QueryWrapper<Customer> query = TenantScopedQueryFactory.forTenant(88L)
+                .customerQueryWithOwners(Arrays.asList(10L, 11L, 12L));
+
+        String sqlSegment = query.getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("owner_user_id"));
+        assertTrue(sqlSegment.contains("IN"));
+        assertTrue(query.getParamNameValuePairs().containsValue(88L));
+        assertTrue(query.getParamNameValuePairs().containsValue(10L));
+        assertTrue(query.getParamNameValuePairs().containsValue(11L));
+        assertTrue(query.getParamNameValuePairs().containsValue(12L));
     }
 }

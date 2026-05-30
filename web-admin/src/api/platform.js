@@ -30,6 +30,26 @@ export function exportPlatformUsageTrendSummary() {
   return request.get('/api/platform/usage-trend/export')
 }
 
+// 查询平台租户健康度明细，只返回租户编号、登录次数、CRM 用量和风险等级。
+export function fetchPlatformTenantHealthRows() {
+  return request.get('/api/platform/tenant-health/rows')
+}
+
+// 查询平台功能使用统计，支持按租户、功能和日期范围聚合。
+export function fetchPlatformFeatureUsageSummary(params = {}) {
+  return request.get('/api/platform/feature-usage/summary', { params })
+}
+
+// 导出平台功能使用统计，后端只返回脱敏 CSV 聚合字段。
+export function exportPlatformFeatureUsageSummary(params = {}) {
+  return request.get('/api/platform/feature-usage/export', { params })
+}
+
+// 查询客户成功跟进列表，只返回租户编号、使用量和跟进优先级。
+export function fetchPlatformCustomerSuccessFollowUps() {
+  return request.get('/api/platform/customer-success/follow-ups')
+}
+
 // 查询平台留存摘要，后端只返回日期区间、聚合数量、租户编号和枚举原因。
 export function fetchPlatformRetentionSummary() {
   return request.get('/api/platform/retention/summary')

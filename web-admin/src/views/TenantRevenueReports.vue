@@ -27,21 +27,27 @@
             <strong>销售漏斗</strong>
             <span>按商机阶段统计数量和金额，工作台只保留行动入口。</span>
           </div>
-          <div class="funnel-list">
-            <div v-for="stage in summary.stageStats || []" :key="stage.stage" class="funnel-row">
-              <div>
-                <strong>{{ stage.stageName }}</strong>
-                <span>{{ stage.count }} 个商机</span>
-              </div>
-              <em>{{ formatMoney(stage.amountCent) }}</em>
-            </div>
-          </div>
+          <ReportChart
+            type="funnel"
+            :rows="funnelRows"
+            label-key="stageName"
+            value-key="count"
+            meta-key="conversionRateText"
+            @select="openStageOpportunities"
+          />
         </el-card>
 
         <el-card shadow="never" class="report-card">
           <div slot="header" class="report-card-head">
             <strong>预计收入摘要</strong>
             <span>按本月预计成交、阶段加权和逾期预计成交评估收入质量。</span>
+          </div>
+          <div class="forecast-filter">
+            <el-radio-group v-model="forecastRange" size="mini" @change="loadRevenueForecast">
+              <el-radio-button label="month">本月</el-radio-button>
+              <el-radio-button label="quarter">本季度</el-radio-button>
+            </el-radio-group>
+            <el-button size="mini" icon="el-icon-refresh" @click="loadRevenueForecast">刷新预测</el-button>
           </div>
           <div class="expected-revenue-grid">
             <div>
@@ -53,6 +59,16 @@
               <span>阶段加权</span>
               <strong>{{ formatMoney((summary.expectedRevenue || {}).weightedExpectedAmountCent) }}</strong>
               <em>按阶段概率粗算</em>
+            </div>
+            <div>
+              <span>预测收入</span>
+              <strong>{{ formatMoney(revenueForecast.forecastAmountCent) }}</strong>
+              <em>{{ revenueForecast.openOpportunityCount || 0 }} 个开放商机</em>
+            </div>
+            <div>
+              <span>已赢单</span>
+              <strong>{{ formatMoney(revenueForecast.wonAmountCent) }}</strong>
+              <em>{{ revenueForecast.wonOpportunityCount || 0 }} 个赢单</em>
             </div>
             <div>
               <span>逾期预计</span>
@@ -131,6 +147,12 @@
             <el-table-column prop="completedFollowCount" label="跟进" width="90" />
             <el-table-column prop="newCustomerCount" label="客户" width="90" />
           </el-table>
+          <ReportChart
+            type="bar"
+            :rows="summary.salesTrend || []"
+            label-key="date"
+            value-key="newLeadCount"
+          />
         </el-card>
 
         <el-card shadow="never" class="report-card">
@@ -145,6 +167,34 @@
             </el-table-column>
             <el-table-column prop="count" label="商机数" width="90" />
           </el-table>
+          <ReportChart
+            type="line"
+            :rows="summary.expectedRevenueTrend || []"
+            label-key="date"
+            value-key="amountCent"
+          />
+        </el-card>
+
+        <el-card shadow="never" class="report-card wide-card">
+          <div slot="header" class="report-card-head">
+            <strong>来源转化报表</strong>
+            <span>按线索来源统计客户、商机、赢单和赢单金额。</span>
+          </div>
+          <el-table :data="sourceConversionRows" size="small" empty-text="暂无来源转化数据">
+            <el-table-column prop="source" label="来源" min-width="120" />
+            <el-table-column prop="leadCount" label="线索" width="90" />
+            <el-table-column prop="customerCount" label="客户" width="90" />
+            <el-table-column prop="opportunityCount" label="商机" width="90" />
+            <el-table-column prop="wonOpportunityCount" label="赢单" width="90" />
+            <el-table-column label="赢单金额" min-width="130">
+              <template slot-scope="{ row }">{{ formatMoney(row.wonAmountCent) }}</template>
+            </el-table-column>
+            <el-table-column label="钻取" width="90">
+              <template slot-scope="{ row }">
+                <el-button type="text" size="mini" @click="openSourceLeads(row)">线索</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
         </el-card>
       </div>
     </div>
@@ -152,15 +202,33 @@
 </template>
 
 <script>
-import { fetchTenantSalesWorkbench } from '../api/tenant'
+import ReportChart from '../components/ReportChart.vue'
+import {
+  fetchTenantRevenueForecast,
+  fetchTenantSalesWorkbench,
+  fetchTenantSourceConversionReport
+} from '../api/tenant'
 
 export default {
   name: 'TenantRevenueReports',
+  components: {
+    ReportChart
+  },
   data() {
     return {
       loading: false,
       featureLocked: false,
-      summary: {}
+      summary: {},
+      forecastRange: 'month',
+      revenueForecast: {},
+      sourceConversionRows: []
+    }
+  },
+  computed: {
+    funnelRows() {
+      return (this.summary.stageStats || []).map(stage => Object.assign({}, stage, {
+        conversionRateText: `${Number(stage.conversionRate || 0)}% · ${this.formatMoney(stage.amountCent)} · ${Number(stage.winProbability || 0)}% 赢率`
+      }))
     }
   },
   created() {
@@ -174,6 +242,10 @@ export default {
       try {
         const response = await fetchTenantSalesWorkbench()
         this.summary = response.data.data || {}
+        await Promise.all([
+          this.loadRevenueForecast(),
+          this.loadSourceConversions()
+        ])
       } catch (error) {
         this.featureLocked = true
         this.summary = {}
@@ -181,10 +253,41 @@ export default {
         this.loading = false
       }
     },
+    // 加载预计收入预测，赢单金额和开放商机预测在后端分开统计。
+    async loadRevenueForecast() {
+      const response = await fetchTenantRevenueForecast({
+        rangeType: this.forecastRange
+      })
+      this.revenueForecast = response.data.data || {}
+    },
+    // 加载来源转化报表，来源钻取仍交给线索列表页承接。
+    async loadSourceConversions() {
+      const response = await fetchTenantSourceConversionReport()
+      this.sourceConversionRows = response.data.data || []
+    },
     // 返回报表中心入口页，避免经营报表继续承担导航职责。
     openReportsHome() {
       this.$router.push({
         path: '/tenant/crm/reports'
+      })
+    },
+    // 点击漏斗阶段后进入商机列表，阶段筛选仍由商机页和后端数据权限共同兜底。
+    openStageOpportunities(stage) {
+      this.$router.push({
+        path: '/tenant/crm/opportunities',
+        query: {
+          stage: stage.stage,
+          status: 'open'
+        }
+      })
+    },
+    // 点击来源后进入线索列表，source 参数由线索页按现有筛选能力处理。
+    openSourceLeads(row) {
+      this.$router.push({
+        path: '/tenant/crm/leads',
+        query: {
+          source: row.source
+        }
       })
     },
     formatMoney(amountCent) {
@@ -234,6 +337,10 @@ export default {
 
 .report-card {
   border: 1px solid #e5e7eb;
+}
+
+.wide-card {
+  grid-column: 1 / -1;
 }
 
 .report-card-head {
@@ -291,6 +398,14 @@ export default {
 
 .expected-revenue-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.forecast-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
 }
 
 .expected-revenue-grid div,

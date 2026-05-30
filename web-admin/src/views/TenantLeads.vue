@@ -245,6 +245,21 @@
         @input="markImportPreviewDirty"
         placeholder="name,source,phone,email&#10;上海样例客户,官网表单,13800000000,lead@example.com"
       />
+      <div class="import-field-mapping">
+        <div class="import-summary__title">字段映射</div>
+        <div class="import-field-mapping__grid">
+          <el-input
+            v-for="field in importFieldMappings"
+            :key="field.key"
+            v-model.trim="importDialog.fieldMapping[field.key]"
+            size="small"
+            :placeholder="field.placeholder"
+            @input="markImportPreviewDirty"
+          >
+            <template slot="prepend">{{ field.label }}</template>
+          </el-input>
+        </div>
+      </div>
       <div v-if="importDialog.summary" class="import-summary">
         <div class="import-summary__title">导入清洗摘要</div>
         <div class="import-summary__stats">
@@ -254,6 +269,24 @@
           <div><span>冲突跳过</span><strong>{{ importDialog.summary.skippedConflictCount }}</strong></div>
           <div><span>跳过</span><strong>{{ importDialog.summary.skippedCount }}</strong></div>
           <div><span>错误</span><strong>{{ importDialog.summary.errorCount }}</strong></div>
+        </div>
+        <div v-if="importDialog.summary.recognizedFields.length" class="import-field-tags">
+          <span>识别字段</span>
+          <el-tag
+            v-for="field in importDialog.summary.recognizedFields"
+            :key="`recognized-${field}`"
+            size="mini"
+            type="success"
+          >{{ importFieldLabel(field) }}</el-tag>
+        </div>
+        <div v-if="importDialog.summary.conflictFields.length" class="import-field-tags">
+          <span>冲突字段</span>
+          <el-tag
+            v-for="field in importDialog.summary.conflictFields"
+            :key="`conflict-${field}`"
+            size="mini"
+            type="danger"
+          >{{ importFieldLabel(field) }}</el-tag>
         </div>
         <el-checkbox
           v-if="importDialog.summary.conflictCount"
@@ -301,6 +334,22 @@
         show-icon
         title="系统会按线索名称、手机号和邮箱识别疑似重复；租户和负责人范围由后端登录态决定。"
       />
+      <div class="duplicate-rule-bar">
+        <span>识别规则</span>
+        <el-select
+          v-model="duplicateDialog.selectedRule"
+          size="small"
+          class="duplicate-rule-select"
+          @change="loadLeadDuplicates"
+        >
+          <el-option
+            v-for="option in duplicateRuleOptions"
+            :key="option.value"
+            :label="option.label"
+            :value="option.value"
+          />
+        </el-select>
+      </div>
       <div v-loading="duplicateDialog.loading">
         <el-alert
           v-if="duplicateDialog.error"
@@ -561,6 +610,19 @@ export default {
         previewed: false,
         skipConflictRows: false,
         content: '',
+        fieldMapping: {
+          name: '',
+          source: '',
+          phone: '',
+          email: '',
+          channel: '',
+          campaign: '',
+          utmSource: '',
+          utmMedium: '',
+          utmCampaign: '',
+          utmContent: '',
+          utmTerm: ''
+        },
         summary: null
       },
       duplicateDialog: {
@@ -569,6 +631,7 @@ export default {
         merging: false,
         mergingKey: '',
         error: '',
+        selectedRule: 'all',
         supportedTypes: [],
         groups: []
       },
@@ -628,6 +691,34 @@ export default {
   },
   async created() {
     await Promise.all([this.loadOwners(), this.loadLeads(), this.loadLeadQualitySummary(), this.loadOwnerLoads()])
+  },
+  computed: {
+    importFieldMappings() {
+      return [
+        { key: 'name', label: '线索名称', placeholder: '例如：公司' },
+        { key: 'source', label: '来源', placeholder: '例如：渠道' },
+        { key: 'phone', label: '手机号', placeholder: '例如：电话' },
+        { key: 'email', label: '邮箱', placeholder: '例如：邮箱地址' },
+        { key: 'channel', label: '渠道', placeholder: '例如：渠道类型' },
+        { key: 'campaign', label: '活动', placeholder: '例如：市场活动' },
+        { key: 'utmSource', label: 'UTM Source', placeholder: '例如：广告来源' },
+        { key: 'utmMedium', label: 'UTM Medium', placeholder: '例如：媒介' },
+        { key: 'utmCampaign', label: 'UTM Campaign', placeholder: '例如：活动参数' },
+        { key: 'utmContent', label: 'UTM Content', placeholder: '例如：创意内容' },
+        { key: 'utmTerm', label: 'UTM Term', placeholder: '例如：关键词' }
+      ]
+    },
+    duplicateRuleOptions() {
+      return [
+        { value: 'all', label: '全部基础规则' },
+        { value: 'name', label: '名称重复' },
+        { value: 'phone', label: '手机号重复' },
+        { value: 'email', label: '邮箱重复' },
+        { value: 'name_phone', label: '名称 + 手机号组合重复' },
+        { value: 'name_email', label: '名称 + 邮箱组合重复' },
+        { value: 'name_phone_email', label: '名称 + 手机号 + 邮箱组合重复' }
+      ]
+    }
   },
   methods: {
     // 按服务端按钮权限摘要控制线索页操作入口，摘要未加载时保留入口以避免首屏闪烁。
@@ -761,7 +852,9 @@ export default {
       }
       this.importDialog.previewing = true
       try {
-        const response = await previewTenantLeadImport(content)
+        const response = await previewTenantLeadImport(content, {
+          fieldMapping: this.buildImportFieldMapping()
+        })
         const data = response.data.data || {}
         this.importDialog.summary = this.normalizeImportSummary(data.summary)
         this.importDialog.previewed = true
@@ -791,7 +884,8 @@ export default {
       this.importDialog.importing = true
       try {
         const response = await importTenantLeads(content, {
-          skipConflictRows: this.importDialog.skipConflictRows
+          skipConflictRows: this.importDialog.skipConflictRows,
+          fieldMapping: this.buildImportFieldMapping()
         })
         const data = response.data.data || {}
         this.importDialog.summary = this.normalizeImportSummary(data.summary)
@@ -818,8 +912,26 @@ export default {
         skippedCount: summary.skippedCount || 0,
         skippedConflictCount: summary.skippedConflictCount || 0,
         errorCount: summary.errorCount || 0,
+        recognizedFields: summary.recognizedFields || [],
+        conflictFields: summary.conflictFields || [],
         duplicateGroups: summary.duplicateGroups || []
       }
+    },
+    // 汇总导入字段映射，只提交用户填写的列名，空映射时继续兼容旧表头自动识别。
+    buildImportFieldMapping() {
+      const mapping = {}
+      Object.keys(this.importDialog.fieldMapping).forEach(key => {
+        const header = this.importDialog.fieldMapping[key]
+        if (header && header.trim()) {
+          mapping[key] = header.trim()
+        }
+      })
+      return Object.keys(mapping).length ? mapping : undefined
+    },
+    // 将导入字段编码转换为页面可读名称，避免把 UTM 内部字段直接暴露给销售。
+    importFieldLabel(field) {
+      const found = this.importFieldMappings.find(item => item.key === field)
+      return found ? found.label : field
     },
     // 打开重复线索弹窗时立即读取后端检测结果，前端不拼装租户或负责人条件。
     async openDuplicateDialog() {
@@ -831,9 +943,12 @@ export default {
       this.duplicateDialog.loading = true
       try {
         this.duplicateDialog.error = ''
-        const response = await fetchTenantLeadDuplicates()
+        const response = await fetchTenantLeadDuplicates({
+          duplicateRule: this.duplicateDialog.selectedRule
+        })
         const data = response.data.data || {}
         this.duplicateDialog.supportedTypes = data.supportedTypes || []
+        this.duplicateDialog.selectedRule = data.selectedRule || this.duplicateDialog.selectedRule
         this.duplicateDialog.groups = this.normalizeDuplicateGroups(data.duplicateGroups || [])
       } catch (error) {
         this.duplicateDialog.supportedTypes = []
@@ -861,6 +976,15 @@ export default {
       }
       if (type === 'email') {
         return '邮箱重复'
+      }
+      if (type === 'name_phone') {
+        return '名称 + 手机号组合重复'
+      }
+      if (type === 'name_email') {
+        return '名称 + 邮箱组合重复'
+      }
+      if (type === 'name_phone_email') {
+        return '名称 + 手机号 + 邮箱组合重复'
       }
       return '名称重复'
     },
@@ -1380,6 +1504,18 @@ export default {
   margin-bottom: 12px;
 }
 
+.import-field-mapping {
+  border: 1px solid #ebeef5;
+  margin-bottom: 12px;
+  padding: 12px;
+}
+
+.import-field-mapping__grid {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .import-summary {
   border: 1px solid #ebeef5;
   padding: 12px;
@@ -1417,6 +1553,19 @@ export default {
   margin-top: 4px;
 }
 
+.import-field-tags {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.import-field-tags span {
+  color: #606266;
+  font-size: 12px;
+}
+
 .import-duplicates,
 .import-conflicts {
   display: grid;
@@ -1435,6 +1584,22 @@ export default {
 .duplicate-groups {
   display: grid;
   gap: 16px;
+}
+
+.duplicate-rule-bar {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.duplicate-rule-bar span {
+  color: #606266;
+  font-size: 13px;
+}
+
+.duplicate-rule-select {
+  width: 220px;
 }
 
 .duplicate-group {
@@ -1564,6 +1729,7 @@ export default {
   .source-select,
   .owner-select,
   .follow-scope-select,
+  .duplicate-rule-select,
   .created-range-picker {
     width: 100%;
   }
@@ -1574,6 +1740,10 @@ export default {
 
   .import-summary__stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .import-field-mapping__grid {
+    grid-template-columns: 1fr;
   }
 
   .duplicate-group__header,

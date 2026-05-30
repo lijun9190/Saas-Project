@@ -32,5 +32,4 @@ public class SecurityUserRecord {
     public String getName() { return name; }
     public String getUserType() { return userType; }
     public String getRoleCode() { return roleCode; }
-    public String getPasswordHash() { return passwordHash; }
 }

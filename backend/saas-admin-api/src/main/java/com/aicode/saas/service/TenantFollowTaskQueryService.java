@@ -6,6 +6,8 @@ import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.TenantCrmSetting;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
+import com.aicode.saas.module.tenant.mapper.TenantDepartmentMapper;
+import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,6 +30,9 @@ public class TenantFollowTaskQueryService {
     private final ObjectProvider<FollowTaskMapper> followTaskMapperProvider;
     private final ObjectProvider<UserAccountMapper> userAccountMapperProvider;
     private TenantCrmSettingMapper tenantCrmSettingMapper;
+    private ObjectProvider<RbacPermissionService> rbacPermissionServiceProvider;
+    private ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
+    private ObjectProvider<TenantDepartmentMapper> tenantDepartmentMapperProvider;
 
     /**
      * 注入跟进任务查询依赖，任务列表必须始终从服务端租户和当前角色范围构造查询条件。
@@ -48,12 +53,24 @@ public class TenantFollowTaskQueryService {
     }
 
     /**
+     * 注入 CRM 数据范围依赖，跟进任务列表必须按角色数据范围收敛负责人集合。
+     */
+    @Autowired(required = false)
+    public void setDataScopeDependencies(ObjectProvider<RbacPermissionService> rbacPermissionServiceProvider,
+                                         ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                                         ObjectProvider<TenantDepartmentMapper> tenantDepartmentMapperProvider) {
+        this.rbacPermissionServiceProvider = rbacPermissionServiceProvider;
+        this.tenantMemberMapperProvider = tenantMemberMapperProvider;
+        this.tenantDepartmentMapperProvider = tenantDepartmentMapperProvider;
+    }
+
+    /**
      * 查询当前租户跟进任务，普通销售只能读取本人任务，owner/admin 可按负责人筛选团队任务。
      */
     public List<Map<String, Object>> tenantFollowTasks(Long tenantId, Long currentUserId, String roleCode,
                                                        String scope, Long ownerUserId) {
         QueryWrapper<FollowTask> query = tenantFollowTaskQuery(tenantId, scope,
-                effectiveCrmOwnerScope(currentUserId, roleCode, ownerUserId));
+                effectiveCrmOwnerScope(tenantId, currentUserId, roleCode, ownerUserId));
         List<FollowTask> tasks = requireFollowTaskMapper().selectList(query);
         List<Map<String, Object>> rows = new ArrayList<>();
         for (FollowTask task : tasks) {
@@ -66,8 +83,8 @@ public class TenantFollowTaskQueryService {
     /**
      * 构造跟进任务查询条件，任务列表必须始终绑定租户、状态范围和最小负责人数据权限。
      */
-    private QueryWrapper<FollowTask> tenantFollowTaskQuery(Long tenantId, String scope, Long ownerUserId) {
-        QueryWrapper<FollowTask> query = tenantScope(tenantId).followTaskQuery();
+    private QueryWrapper<FollowTask> tenantFollowTaskQuery(Long tenantId, String scope, List<Long> ownerUserIds) {
+        QueryWrapper<FollowTask> query = tenantScope(tenantId).followTaskQueryWithOwners(ownerUserIds);
         String normalizedScope = normalizeFollowTaskScope(scope);
         LocalDate today = LocalDate.now();
         if ("completed".equals(normalizedScope)) {
@@ -83,27 +100,17 @@ public class TenantFollowTaskQueryService {
                 query.lt("due_at", today.atStartOfDay());
             }
         }
-        if (ownerUserId != null) {
-            query.eq("owner_user_id", ownerUserId);
-        }
         return query.orderByAsc("due_at");
     }
 
     /**
      * 计算 CRM 读取负责人范围：owner/admin 可使用请求筛选，其他租户角色只能使用当前登录用户编号。
      */
-    private Long effectiveCrmOwnerScope(Long currentUserId, String roleCode, Long requestedOwnerUserId) {
-        if (canReadAllCrm(roleCode)) {
-            return requestedOwnerUserId;
-        }
-        return currentUserId;
-    }
-
-    /**
-     * 判断当前租户角色是否拥有 CRM 全量读取范围，现阶段仅开放给 owner 和 admin。
-     */
-    private boolean canReadAllCrm(String roleCode) {
-        return roleCode == null || "owner".equals(roleCode) || "admin".equals(roleCode);
+    private List<Long> effectiveCrmOwnerScope(Long tenantId, Long currentUserId, String roleCode,
+                                              Long requestedOwnerUserId) {
+        return new CrmDataScopeResolver(rbacPermissionServiceProvider, tenantMemberMapperProvider,
+                tenantDepartmentMapperProvider)
+                .readableOwnerUserIds(tenantId, currentUserId, roleCode, requestedOwnerUserId);
     }
 
     /**

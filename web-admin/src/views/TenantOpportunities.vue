@@ -18,9 +18,14 @@
         <span>商机用于承载金额、阶段、预计成交和下次跟进。</span>
       </div>
       <el-form :inline="true" :model="opportunityFilters" size="small" class="opportunity-filters">
+        <el-form-item label="管道">
+          <el-select v-model="opportunityFilters.pipelineCode" clearable placeholder="全部管道" @change="onFilterPipelineChange">
+            <el-option v-for="pipeline in pipelines" :key="pipeline.pipelineCode" :label="pipeline.pipelineName" :value="pipeline.pipelineCode" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="阶段">
           <el-select v-model="opportunityFilters.stage" clearable placeholder="全部阶段">
-            <el-option v-for="stage in stages" :key="stage.value" :label="stage.label" :value="stage.value" />
+            <el-option v-for="stage in filterStages" :key="stage.value" :label="stage.label" :value="stage.value" />
           </el-select>
         </el-form-item>
         <el-form-item label="状态">
@@ -52,6 +57,9 @@
       </el-form>
       <el-table v-loading="loading" :data="opportunities" stripe empty-text="暂无商机">
         <el-table-column prop="name" label="商机名称" min-width="160" />
+        <el-table-column label="管道" width="120">
+          <template slot-scope="scope">{{ pipelineName(scope.row.pipelineCode) }}</template>
+        </el-table-column>
         <el-table-column prop="stageName" label="阶段" width="110" />
         <el-table-column label="金额" width="120">
           <template slot-scope="scope">{{ formatMoney(scope.row.amountCent) }}</template>
@@ -64,9 +72,9 @@
             <el-select
               v-model="scope.row.stage"
               size="mini"
-              @change="stage => changeStage(scope.row, stage)"
+              @change="stage => openStageAdvanceDialog(scope.row, stage)"
             >
-              <el-option v-for="stage in stages" :key="stage.value" :label="stage.label" :value="stage.value" />
+              <el-option v-for="stage in pipelineStages(scope.row.pipelineCode)" :key="stage.value" :label="stage.label" :value="stage.value" />
             </el-select>
           </template>
         </el-table-column>
@@ -92,9 +100,14 @@
         <el-form-item label="预计金额" prop="amountYuan">
           <el-input-number v-model="opportunityDialog.form.amountYuan" :min="0" :step="1000" class="full-field" />
         </el-form-item>
+        <el-form-item label="销售管道" prop="pipelineCode">
+          <el-select v-model="opportunityDialog.form.pipelineCode" class="full-field" @change="onDialogPipelineChange">
+            <el-option v-for="pipeline in pipelines" :key="pipeline.pipelineCode" :label="pipeline.pipelineName" :value="pipeline.pipelineCode" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="阶段" prop="stage">
           <el-select v-model="opportunityDialog.form.stage" class="full-field">
-            <el-option v-for="stage in openStages" :key="stage.value" :label="stage.label" :value="stage.value" />
+            <el-option v-for="stage in dialogOpenStages" :key="stage.value" :label="stage.label" :value="stage.value" />
           </el-select>
         </el-form-item>
         <el-form-item label="预计成交日">
@@ -114,6 +127,32 @@
         <el-button type="primary" :loading="opportunityDialog.submitting" @click="saveOpportunity">保存</el-button>
       </span>
     </el-dialog>
+
+    <el-dialog title="推进阶段" :visible.sync="stageAdvanceDialog.visible" width="420px">
+      <el-form label-width="100px">
+        <el-form-item label="目标阶段">
+          <el-input :value="stageAdvanceDialog.stageName" disabled />
+        </el-form-item>
+        <el-form-item v-if="requiredStageFields.includes('lossReason')" label="输单原因">
+          <el-input v-model.trim="stageAdvanceDialog.form.lossReason" maxlength="255" />
+        </el-form-item>
+        <el-form-item v-if="requiredStageFields.includes('expectedCloseDate')" label="预计成交日">
+          <el-date-picker v-model="stageAdvanceDialog.form.expectedCloseDate" value-format="yyyy-MM-dd" class="full-field" />
+        </el-form-item>
+        <el-form-item v-if="requiredStageFields.includes('nextFollowAt')" label="下次跟进">
+          <el-date-picker
+            v-model="stageAdvanceDialog.form.nextFollowAt"
+            type="datetime"
+            value-format="yyyy-MM-ddTHH:mm:ss"
+            class="full-field"
+          />
+        </el-form-item>
+      </el-form>
+      <span slot="footer">
+        <el-button @click="cancelStageAdvance">取消</el-button>
+        <el-button type="primary" :loading="stageAdvanceDialog.submitting" @click="submitStageAdvance">确认</el-button>
+      </span>
+    </el-dialog>
   </section>
 </template>
 
@@ -122,6 +161,7 @@ import {
   createTenantOpportunity,
   fetchTenantCustomers,
   fetchTenantOpportunities,
+  fetchTenantSalesProcess,
   updateTenantOpportunity,
   updateTenantOpportunityStage
 } from '../api/tenant'
@@ -135,19 +175,46 @@ export default {
       opportunityFilters: {
         stage: '',
         status: '',
+        pipelineCode: '',
         minAmountYuan: null,
         maxAmountYuan: null,
         expectedCloseRange: []
       },
       opportunities: [],
       customers: [],
-      stages: [
-        { label: '需求确认', value: 'qualified' },
-        { label: '报价方案', value: 'proposal' },
-        { label: '谈判推进', value: 'negotiation' },
-        { label: '赢单', value: 'won' },
-        { label: '输单', value: 'lost' }
+      defaultPipelineCode: 'default',
+      pipelines: [
+        {
+          pipelineCode: 'default',
+          pipelineName: '默认销售流程',
+          stages: [
+            { label: '需求确认', value: 'qualified', stageType: 'open' },
+            { label: '报价方案', value: 'proposal', stageType: 'open' },
+            { label: '谈判推进', value: 'negotiation', stageType: 'open' },
+            { label: '赢单', value: 'won', stageType: 'won' },
+            { label: '输单', value: 'lost', stageType: 'lost', requiredFields: ['lossReason'] }
+          ]
+        }
       ],
+      stages: [
+        { label: '需求确认', value: 'qualified', stageType: 'open' },
+        { label: '报价方案', value: 'proposal', stageType: 'open' },
+        { label: '谈判推进', value: 'negotiation', stageType: 'open' },
+        { label: '赢单', value: 'won', stageType: 'won' },
+        { label: '输单', value: 'lost', stageType: 'lost', requiredFields: ['lossReason'] }
+      ],
+      stageAdvanceDialog: {
+        visible: false,
+        submitting: false,
+        row: null,
+        stage: '',
+        stageName: '',
+        form: {
+          lossReason: '',
+          expectedCloseDate: '',
+          nextFollowAt: ''
+        }
+      },
       opportunityDialog: {
         visible: false,
         submitting: false,
@@ -157,6 +224,7 @@ export default {
           customerId: null,
           name: '',
           amountYuan: 0,
+          pipelineCode: 'default',
           stage: 'qualified',
           expectedCloseDate: '',
           nextFollowAt: ''
@@ -172,14 +240,61 @@ export default {
   },
   computed: {
     openStages() {
-      return this.stages.filter(stage => stage.value !== 'won' && stage.value !== 'lost')
+      return this.stages.filter(stage => stage.stageType === 'open')
+    },
+    filterStages() {
+      return this.opportunityFilters.pipelineCode
+        ? this.pipelineStages(this.opportunityFilters.pipelineCode)
+        : this.stages
+    },
+    dialogOpenStages() {
+      return this.pipelineStages(this.opportunityDialog.form.pipelineCode)
+        .filter(stage => stage.stageType === 'open')
+    },
+    requiredStageFields() {
+      const stage = this.stageDefinition(this.stageAdvanceDialog.row && this.stageAdvanceDialog.row.pipelineCode,
+        this.stageAdvanceDialog.stage)
+      return stage && Array.isArray(stage.requiredFields) ? stage.requiredFields : []
     }
   },
   async created() {
+    await this.loadSalesProcess()
     await this.loadOpportunities()
     await this.openOpportunityDialogFromRoute()
   },
   methods: {
+    // 加载租户销售流程配置，商机筛选、新建和阶段推进都使用同一阶段来源。
+    async loadSalesProcess() {
+      try {
+        const response = await fetchTenantSalesProcess()
+        const process = response.data.data || {}
+        this.defaultPipelineCode = process.defaultPipelineCode || 'default'
+        const pipelines = Array.isArray(process.pipelines) ? process.pipelines : []
+        if (pipelines.length) {
+          this.pipelines = pipelines.map(pipeline => ({
+            pipelineCode: pipeline.pipelineCode,
+            pipelineName: pipeline.pipelineName,
+            stages: (pipeline.stages || []).map(stage => ({
+              label: stage.stageName,
+              value: stage.stageCode,
+              stageType: stage.stageType || 'open',
+              requiredFields: Array.isArray(stage.requiredFields) ? stage.requiredFields : []
+            }))
+          }))
+        }
+        const stages = Array.isArray(process.stages) ? process.stages : []
+        if (stages.length) {
+          this.stages = stages.map(stage => ({
+            label: stage.stageName,
+            value: stage.stageCode,
+            stageType: stage.stageType || 'open',
+            requiredFields: Array.isArray(stage.requiredFields) ? stage.requiredFields : []
+          }))
+        }
+      } catch (error) {
+        this.$message.error('销售流程配置加载失败')
+      }
+    },
     // 按筛选条件加载商机列表，普通销售伪造负责人等范围扩展参数仍由后端忽略。
     async loadOpportunities() {
       this.loading = true
@@ -198,6 +313,9 @@ export default {
     buildOpportunityParams() {
       const filters = this.opportunityFilters
       const params = {}
+      if (filters.pipelineCode) {
+        params.pipelineCode = filters.pipelineCode
+      }
       if (filters.stage) {
         params.stage = filters.stage
       }
@@ -223,11 +341,16 @@ export default {
       this.opportunityFilters = {
         stage: '',
         status: '',
+        pipelineCode: '',
         minAmountYuan: null,
         maxAmountYuan: null,
         expectedCloseRange: []
       }
       await this.loadOpportunities()
+    },
+    // 切换管道筛选时清空阶段筛选，避免保留另一个管道下的阶段编码。
+    onFilterPipelineChange() {
+      this.opportunityFilters.stage = ''
     },
     // 打开新增商机弹窗前加载客户列表，客户范围仍由后端登录态限制。
     async openOpportunityDialog(preset = {}) {
@@ -242,7 +365,8 @@ export default {
         customerId: preset.customerId || null,
         name: preset.name || '',
         amountYuan: 0,
-        stage: 'qualified',
+        pipelineCode: preset.pipelineCode || this.defaultPipelineCode,
+        stage: this.defaultOpenStage(preset.pipelineCode || this.defaultPipelineCode),
         expectedCloseDate: '',
         nextFollowAt: ''
       }
@@ -283,6 +407,7 @@ export default {
         customerId: row.customerId,
         name: row.name,
         amountYuan: Number(row.amountCent || 0) / 100,
+        pipelineCode: row.pipelineCode || this.defaultPipelineCode,
         stage: row.stage,
         expectedCloseDate: row.expectedCloseDate || '',
         nextFollowAt: row.nextFollowAt || ''
@@ -311,6 +436,7 @@ export default {
           customerId: form.customerId,
           name: form.name,
           amountCent: Math.round(Number(form.amountYuan || 0) * 100),
+          pipelineCode: form.pipelineCode,
           stage: form.stage,
           expectedCloseDate: form.expectedCloseDate || null,
           nextFollowAt: form.nextFollowAt || null
@@ -333,6 +459,7 @@ export default {
         await updateTenantOpportunity(this.opportunityDialog.editingId, {
           name: form.name,
           amountCent: Math.round(Number(form.amountYuan || 0) * 100),
+          pipelineCode: form.pipelineCode,
           stage: form.stage,
           expectedCloseDate: form.expectedCloseDate || null,
           nextFollowAt: form.nextFollowAt || null
@@ -345,14 +472,59 @@ export default {
       }
     },
     // 阶段推进会同步影响漏斗、赢单和输单统计，报表中心后续刷新可看到新结果。
-    async changeStage(row, stage) {
+    openStageAdvanceDialog(row, stage) {
+      const definition = this.stageDefinition(row.pipelineCode, stage)
+      this.stageAdvanceDialog = {
+        visible: true,
+        submitting: false,
+        row,
+        stage,
+        stageName: definition ? definition.label : stage,
+        form: {
+          lossReason: row.lossReason || '',
+          expectedCloseDate: row.expectedCloseDate || '',
+          nextFollowAt: row.nextFollowAt || ''
+        }
+      }
+    },
+    cancelStageAdvance() {
+      this.stageAdvanceDialog.visible = false
+      this.loadOpportunities()
+    },
+    async submitStageAdvance() {
+      const fields = this.requiredStageFields
+      const form = this.stageAdvanceDialog.form
+      if (fields.includes('lossReason') && !form.lossReason) {
+        this.$message.error('请填写输单原因')
+        return
+      }
+      if (fields.includes('expectedCloseDate') && !form.expectedCloseDate) {
+        this.$message.error('请选择预计成交日')
+        return
+      }
+      if (fields.includes('nextFollowAt') && !form.nextFollowAt) {
+        this.$message.error('请选择下次跟进时间')
+        return
+      }
+      await this.changeStage(this.stageAdvanceDialog.row, this.stageAdvanceDialog.stage, form)
+    },
+    async changeStage(row, stage, form = {}) {
+      this.stageAdvanceDialog.submitting = true
       try {
-        await updateTenantOpportunityStage(row.id, { stage })
+        await updateTenantOpportunityStage(row.id, {
+          stage,
+          lossReason: form.lossReason || null,
+          expectedCloseDate: form.expectedCloseDate || null,
+          nextFollowAt: form.nextFollowAt || null
+        })
         this.$message.success('商机阶段已更新')
+        this.stageAdvanceDialog.visible = false
         await this.loadOpportunities()
       } catch (error) {
         this.$message.error('商机阶段更新失败')
         await this.loadOpportunities()
+      } finally {
+        this.stageAdvanceDialog.submitting = false
       }
     },
     // 返回销售工作台查看今日任务、风险摘要和行动入口。
@@ -364,6 +536,32 @@ export default {
     formatMoney(amountCent) {
       const amount = Number(amountCent || 0) / 100
       return `${amount.toLocaleString('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} 元`
+    },
+    // 选择第一个推进中阶段作为新建商机默认阶段，避免租户改名或改编码后仍写入旧硬编码阶段。
+    defaultOpenStage(pipelineCode = this.defaultPipelineCode) {
+      const stages = this.pipelineStages(pipelineCode)
+      const stage = stages.find(item => item.stageType === 'open') || stages[0]
+      return stage ? stage.value : 'qualified'
+    },
+    // 根据管道编码返回阶段列表，旧数据管道为空时使用默认管道。
+    pipelineStages(pipelineCode) {
+      const effectiveCode = pipelineCode || this.defaultPipelineCode
+      const pipeline = this.pipelines.find(item => item.pipelineCode === effectiveCode)
+      return pipeline && pipeline.stages && pipeline.stages.length ? pipeline.stages : this.stages
+    },
+    // 查找管道内阶段定义，阶段推进弹窗按配置决定需要补充哪些字段。
+    stageDefinition(pipelineCode, stageCode) {
+      return this.pipelineStages(pipelineCode).find(stage => stage.value === stageCode)
+    },
+    // 根据管道编码返回展示名称，旧数据管道为空时使用默认管道名称。
+    pipelineName(pipelineCode) {
+      const effectiveCode = pipelineCode || this.defaultPipelineCode
+      const pipeline = this.pipelines.find(item => item.pipelineCode === effectiveCode)
+      return pipeline ? pipeline.pipelineName : '默认销售流程'
+    },
+    // 切换商机管道时重置阶段，避免把旧管道阶段提交到新管道。
+    onDialogPipelineChange(pipelineCode) {
+      this.opportunityDialog.form.stage = this.defaultOpenStage(pipelineCode)
     },
     // 展示套餐限制或普通业务错误，新增和编辑失败都用统一提示。
     showPlanLimitError(error, fallback) {

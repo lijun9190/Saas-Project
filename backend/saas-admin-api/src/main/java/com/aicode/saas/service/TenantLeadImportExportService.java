@@ -69,7 +69,7 @@ public class TenantLeadImportExportService {
     public Map<String, Object> importTenantLeads(Long tenantId, Long actorUserId, Map<String, Object> body) {
         String content = stringValue(body.get("content"), "导入 CSV 内容不能为空");
         LeadMapper leadMapper = requireLeadMapper();
-        LeadImportParseResult parseResult = parseLeadImportCsv(tenantId, actorUserId, content);
+        LeadImportParseResult parseResult = parseLeadImportCsv(tenantId, actorUserId, content, body.get("fieldMapping"));
         List<Lead> leads = parseResult.getLeads();
         if (leads.isEmpty()) {
             throw new IllegalArgumentException("导入 CSV 至少需要一条线索数据");
@@ -110,13 +110,15 @@ public class TenantLeadImportExportService {
     public Map<String, Object> previewTenantLeadImport(Long tenantId, Long actorUserId, Map<String, Object> body) {
         String content = stringValue(body.get("content"), "导入 CSV 内容不能为空");
         LeadMapper leadMapper = requireLeadMapper();
-        LeadImportParseResult parseResult = parseLeadImportCsv(tenantId, actorUserId, content);
+        LeadImportParseResult parseResult = parseLeadImportCsv(tenantId, actorUserId, content, body.get("fieldMapping"));
         List<Lead> leads = parseResult.getLeads();
         if (leads.isEmpty()) {
             throw new IllegalArgumentException("导入 CSV 至少需要一条线索数据");
         }
         List<Lead> existingLeads = safeLeadList(leadMapper.selectList(tenantLeadQuery(tenantId, null)));
         Map<String, Object> summary = leadImportSummary(leads, existingLeads, parseResult.getSkippedCount());
+        summary.put("recognizedFields", parseResult.getRecognizedFields());
+        summary.put("conflictFields", importConflictFields(summary));
         return row(
                 "tenantId", tenantId,
                 "previewCount", leads.size(),
@@ -131,13 +133,15 @@ public class TenantLeadImportExportService {
     private static class LeadImportParseResult {
         private final List<Lead> leads;
         private final int skippedCount;
+        private final List<String> recognizedFields;
 
         /**
          * 保存解析后的有效线索和跳过空白行数量，供导入摘要与正式写入复用。
          */
-        private LeadImportParseResult(List<Lead> leads, int skippedCount) {
+        private LeadImportParseResult(List<Lead> leads, int skippedCount, List<String> recognizedFields) {
             this.leads = leads;
             this.skippedCount = skippedCount;
+            this.recognizedFields = recognizedFields;
         }
 
         /**
@@ -153,17 +157,24 @@ public class TenantLeadImportExportService {
         private int getSkippedCount() {
             return skippedCount;
         }
+
+        /**
+         * 返回本次导入实际识别出的业务字段。
+         */
+        private List<String> getRecognizedFields() {
+            return recognizedFields;
+        }
     }
 
     /**
      * 解析线索导入 CSV，支持英文或中文表头，并把租户和负责人强制绑定为服务端登录态。
      */
-    private LeadImportParseResult parseLeadImportCsv(Long tenantId, Long actorUserId, String content) {
+    private LeadImportParseResult parseLeadImportCsv(Long tenantId, Long actorUserId, String content, Object fieldMappingValue) {
         List<String> lines = csvLines(content);
         if (lines.isEmpty()) {
             throw new IllegalArgumentException("导入 CSV 至少需要表头");
         }
-        Map<String, Integer> headerIndexes = leadImportHeaderIndexes(csvColumns(lines.get(0), 1));
+        Map<String, Integer> headerIndexes = leadImportHeaderIndexes(csvColumns(lines.get(0), 1), fieldMappingValue);
         List<Lead> leads = new ArrayList<>();
         int skippedCount = 0;
         for (int i = 1; i < lines.size(); i++) {
@@ -179,9 +190,16 @@ public class TenantLeadImportExportService {
             String email = normalizeLeadEmail(optionalCsvColumn(columns, headerIndexes.get("email")));
             Lead lead = new Lead(null, tenantId, name, source, actorUserId);
             lead.updateContactInfo(phone, email);
+            lead.updateAttribution(optionalCsvColumn(columns, headerIndexes.get("channel")),
+                    optionalCsvColumn(columns, headerIndexes.get("campaign")),
+                    optionalCsvColumn(columns, headerIndexes.get("utmSource")),
+                    optionalCsvColumn(columns, headerIndexes.get("utmMedium")),
+                    optionalCsvColumn(columns, headerIndexes.get("utmCampaign")),
+                    optionalCsvColumn(columns, headerIndexes.get("utmContent")),
+                    optionalCsvColumn(columns, headerIndexes.get("utmTerm")));
             leads.add(lead);
         }
-        return new LeadImportParseResult(leads, skippedCount);
+        return new LeadImportParseResult(leads, skippedCount, new ArrayList<>(headerIndexes.keySet()));
     }
 
     /**
@@ -347,10 +365,16 @@ public class TenantLeadImportExportService {
     /**
      * 读取线索导入表头位置，缺少必填列时提前返回清晰错误。
      */
-    private Map<String, Integer> leadImportHeaderIndexes(List<String> headers) {
+    private Map<String, Integer> leadImportHeaderIndexes(List<String> headers, Object fieldMappingValue) {
         Map<String, Integer> indexes = new LinkedHashMap<>();
+        Map<String, String> fieldMapping = fieldMapping(fieldMappingValue);
         for (int i = 0; i < headers.size(); i++) {
             String header = optionalString(headers.get(i));
+            String mappedField = mappedFieldForHeader(fieldMapping, header);
+            if (mappedField != null) {
+                indexes.put(mappedField, i);
+                continue;
+            }
             if ("name".equalsIgnoreCase(header) || "线索名称".equals(header)) {
                 indexes.put("name", i);
             }
@@ -371,6 +395,71 @@ public class TenantLeadImportExportService {
             throw new IllegalArgumentException("导入 CSV 缺少线索来源列");
         }
         return indexes;
+    }
+
+    /**
+     * 读取导入字段映射，键为目标字段，值为 CSV 原始列名。
+     */
+    private Map<String, String> fieldMapping(Object fieldMappingValue) {
+        Map<String, String> mapping = new LinkedHashMap<>();
+        if (!(fieldMappingValue instanceof Map)) {
+            return mapping;
+        }
+        Map<?, ?> rawMapping = (Map<?, ?>) fieldMappingValue;
+        for (Map.Entry<?, ?> entry : rawMapping.entrySet()) {
+            String targetField = optionalString(entry.getKey());
+            String sourceHeader = optionalString(entry.getValue());
+            if (targetField != null && sourceHeader != null && supportedImportField(targetField)) {
+                mapping.put(targetField, sourceHeader);
+            }
+        }
+        return mapping;
+    }
+
+    /**
+     * 根据 CSV 表头查找目标字段映射。
+     */
+    private String mappedFieldForHeader(Map<String, String> fieldMapping, String header) {
+        if (header == null) {
+            return null;
+        }
+        for (Map.Entry<String, String> entry : fieldMapping.entrySet()) {
+            if (header.equals(entry.getValue())) {
+                return entry.getKey();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 判断导入映射是否为支持的线索字段。
+     */
+    private boolean supportedImportField(String field) {
+        return "name".equals(field) || "source".equals(field) || "phone".equals(field) || "email".equals(field)
+                || "channel".equals(field) || "campaign".equals(field)
+                || "utmSource".equals(field) || "utmMedium".equals(field) || "utmCampaign".equals(field)
+                || "utmContent".equals(field) || "utmTerm".equals(field);
+    }
+
+    /**
+     * 根据导入冲突分组返回涉及的冲突字段列表。
+     */
+    private List<String> importConflictFields(Map<String, Object> summary) {
+        List<String> fields = new ArrayList<>();
+        Object groups = summary.get("conflictGroups");
+        if (!(groups instanceof List)) {
+            return fields;
+        }
+        for (Object item : (List<?>) groups) {
+            if (!(item instanceof Map)) {
+                continue;
+            }
+            String field = optionalString(((Map<?, ?>) item).get("conflictType"));
+            if (field != null && !fields.contains(field)) {
+                fields.add(field);
+            }
+        }
+        return fields;
     }
 
     /**

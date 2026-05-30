@@ -9,20 +9,26 @@ import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.MemberSalesTargetMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
+import com.aicode.saas.module.crm.mapper.OpportunityStageHistoryMapper;
+import com.aicode.saas.module.crm.mapper.SalesStageMapper;
 import com.aicode.saas.module.crm.mapper.TenantCrmSettingMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.MemberSalesTarget;
 import com.aicode.saas.module.crm.model.Opportunity;
+import com.aicode.saas.module.crm.model.OpportunityStageHistory;
+import com.aicode.saas.module.crm.model.SalesStage;
 import com.aicode.saas.module.crm.model.TenantCrmSetting;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.service.TenantSalesWorkbenchQueryService;
+import com.aicode.saas.service.TenantSalesProcessService;
 import com.aicode.saas.service.support.ConsoleDisplayNameResolver;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -116,7 +122,7 @@ class TenantSalesWorkbenchQueryServiceTest {
                 vipCustomer, highCustomer, otherCustomer
         ));
         FollowTask todayTask = new FollowTask(801L, 88L, 10L, "opportunity", 901L,
-                "今日推进", "处理重点客户报价", LocalDateTime.now().plusHours(1));
+                "今日推进", "处理重点客户报价", LocalDate.now().atTime(23, 59));
         FollowTask completedTask = new FollowTask(802L, 88L, 10L, "customer", 401L,
                 "已完成跟进", "完成客户回访", LocalDateTime.now().minusHours(2));
         completedTask.complete(LocalDateTime.now());
@@ -150,7 +156,8 @@ class TenantSalesWorkbenchQueryServiceTest {
         List<Map<String, Object>> stageStats = (List<Map<String, Object>>) result.get("stageStats");
         assertTrue(stageStats.stream().anyMatch(row -> "proposal".equals(row.get("stage"))
                 && Integer.valueOf(1).equals(row.get("count"))
-                && Long.valueOf(1200000L).equals(row.get("amountCent"))));
+                && Long.valueOf(1200000L).equals(row.get("amountCent"))
+                && row.containsKey("conversionRate")));
         List<Map<String, Object>> todayFollows = (List<Map<String, Object>>) result.get("todayFollows");
         assertEquals(1, todayFollows.size());
         assertEquals(801L, todayFollows.get(0).get("id"));
@@ -171,12 +178,139 @@ class TenantSalesWorkbenchQueryServiceTest {
     }
 
     /**
+     * 验证销售工作台漏斗使用租户销售流程配置的阶段顺序、展示名称和赢率权重。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildStageFunnelFromTenantSalesProcessConfiguration() {
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        TenantCrmSettingMapper tenantCrmSettingMapper = mock(TenantCrmSettingMapper.class);
+        SalesStageMapper salesStageMapper = mock(SalesStageMapper.class);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "professional", "payment"));
+        when(planMapper.selectById("professional"))
+                .thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        when(tenantCrmSettingMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new TenantCrmSetting(701L, 88L, 30, 0L, 12,
+                        5, 65, 20, 35, 10L));
+        Opportunity contract = new Opportunity(901L, 88L, 501L, "合同确认商机", 10L,
+                1000000, "contract", LocalDate.now().plusDays(3), null);
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(contract));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(salesStageMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new SalesStage(null, 88L, "default", "discovery", "需求调研", "open", 20, 14, "", 10, "active"),
+                new SalesStage(null, 88L, "default", "contract", "合同确认", "open", 80, 21, "expectedCloseDate", 20, "active"),
+                new SalesStage(null, 88L, "default", "won", "赢单", "won", 100, 0, "", 30, "active"),
+                new SalesStage(null, 88L, "default", "lost", "输单", "lost", 0, 0, "lossReason", 40, "active")
+        ));
+        TenantSalesProcessService salesProcessService = new TenantSalesProcessService(missingProvider(),
+                provider(salesStageMapper), missingProvider(), missingProvider());
+        TenantSalesWorkbenchQueryService service = new TenantSalesWorkbenchQueryService(
+                provider(planMapper), provider(subscriptionMapper), missingProvider(), provider(customerMapper),
+                missingProvider(), provider(followTaskMapper), provider(opportunityMapper),
+                missingProvider(), provider(tenantCrmSettingMapper), null, provider(salesProcessService));
+
+        Map<String, Object> result = service.tenantSalesWorkbench(88L, 10L, "owner");
+
+        List<Map<String, Object>> stageStats = (List<Map<String, Object>>) result.get("stageStats");
+        assertEquals("discovery", stageStats.get(0).get("stage"));
+        assertEquals("需求调研", stageStats.get(0).get("stageName"));
+        assertEquals("contract", stageStats.get(1).get("stage"));
+        assertEquals("合同确认", stageStats.get(1).get("stageName"));
+        assertEquals(80, stageStats.get(1).get("winProbability"));
+        assertEquals(1, stageStats.get(1).get("count"));
+        assertEquals(1000000L, stageStats.get(1).get("amountCent"));
+        Map<String, Object> expectedRevenue = (Map<String, Object>) result.get("expectedRevenue");
+        assertEquals(800000L, expectedRevenue.get("weightedExpectedAmountCent"));
+    }
+
+    /**
+     * 验证工作台基于阶段进入时间和阶段建议停留天数识别停滞商机，且只纳入开放商机。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldExposeStagnantOpenOpportunitiesByStageStayLimit() {
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        OpportunityStageHistoryMapper stageHistoryMapper = mock(OpportunityStageHistoryMapper.class);
+        TenantCrmSettingMapper tenantCrmSettingMapper = mock(TenantCrmSettingMapper.class);
+        SalesStageMapper salesStageMapper = mock(SalesStageMapper.class);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "professional", "payment"));
+        when(planMapper.selectById("professional"))
+                .thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        when(tenantCrmSettingMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new TenantCrmSetting(701L, 88L, 30, 0L, 12,
+                        5, 65, 20, 35, 10L));
+        Opportunity stagnant = new Opportunity(901L, 88L, 501L, "合同停滞", 10L,
+                1000000, "contract", LocalDate.now().plusDays(7), null);
+        Opportunity healthy = new Opportunity(902L, 88L, 502L, "正常推进", 10L,
+                800000, "contract", LocalDate.now().plusDays(10), null);
+        Opportunity won = new Opportunity(903L, 88L, 503L, "已赢单不提醒", 10L,
+                600000, "contract", LocalDate.now().plusDays(10), null);
+        won.changeStage("contract", "won");
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(stagnant, healthy, won));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(salesStageMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new SalesStage(null, 88L, "default", "contract", "合同确认", "open", 80, 2, "", 10, "active"),
+                new SalesStage(null, 88L, "default", "won", "赢单", "won", 100, 0, "", 20, "active"),
+                new SalesStage(null, 88L, "default", "lost", "输单", "lost", 0, 0, "", 30, "active")
+        ));
+        OpportunityStageHistory stagnantHistory = new OpportunityStageHistory(1L, 88L, 501L, 901L,
+                "proposal", "contract", 10L);
+        OpportunityStageHistory healthyHistory = new OpportunityStageHistory(2L, 88L, 502L, 902L,
+                "proposal", "contract", 10L);
+        OpportunityStageHistory wonHistory = new OpportunityStageHistory(3L, 88L, 503L, 903L,
+                "proposal", "contract", 10L);
+        ReflectionTestUtils.setField(stagnantHistory, "changedAt", LocalDateTime.now().minusDays(5));
+        ReflectionTestUtils.setField(healthyHistory, "changedAt", LocalDateTime.now().minusDays(1));
+        ReflectionTestUtils.setField(wonHistory, "changedAt", LocalDateTime.now().minusDays(6));
+        when(stageHistoryMapper.selectList(any(QueryWrapper.class)))
+                .thenReturn(Arrays.asList(stagnantHistory, healthyHistory, wonHistory));
+        TenantSalesProcessService salesProcessService = new TenantSalesProcessService(missingProvider(),
+                provider(salesStageMapper), missingProvider(), missingProvider());
+        TenantSalesWorkbenchQueryService service = new TenantSalesWorkbenchQueryService(
+                provider(planMapper), provider(subscriptionMapper), missingProvider(), provider(customerMapper),
+                missingProvider(), provider(followTaskMapper), provider(opportunityMapper),
+                missingProvider(), provider(tenantCrmSettingMapper), null, provider(salesProcessService),
+                provider(stageHistoryMapper));
+
+        Map<String, Object> result = service.tenantSalesWorkbench(88L, 10L, "owner");
+
+        assertEquals(1, result.get("stagnantOpportunityCount"));
+        List<Map<String, Object>> stagnantOpportunities = (List<Map<String, Object>>) result.get("stagnantOpportunities");
+        assertEquals(1, stagnantOpportunities.size());
+        assertEquals(901L, stagnantOpportunities.get(0).get("id"));
+        assertEquals("合同停滞", stagnantOpportunities.get(0).get("name"));
+        assertEquals("contract", stagnantOpportunities.get(0).get("stage"));
+        assertEquals("合同确认", stagnantOpportunities.get(0).get("stageName"));
+        assertEquals(5L, stagnantOpportunities.get(0).get("stayDays"));
+        assertEquals(2, stagnantOpportunities.get(0).get("stayLimitDays"));
+    }
+
+    /**
      * 创建可返回固定 Mapper 的 ObjectProvider，测试只覆盖 getIfAvailable 读取路径。
      */
     @SuppressWarnings("unchecked")
     private <T> ObjectProvider<T> provider(T value) {
         ObjectProvider<T> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(value);
+        return provider;
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> ObjectProvider<T> missingProvider() {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(null);
         return provider;
     }
 }

@@ -50,14 +50,27 @@ test('租户客户联系人 API 调用后端客户联系人接口', () => {
 
   assert.strictEqual(typeof api.fetchTenantCustomerContacts, 'function')
   assert.strictEqual(typeof api.fetchTenantCustomerTimeline, 'function')
+  assert.strictEqual(typeof api.fetchTenantCustomerCommunications, 'function')
+  assert.strictEqual(typeof api.createTenantCustomerCommunication, 'function')
   assert.strictEqual(typeof api.createTenantCustomerContact, 'function')
   assert.strictEqual(typeof api.updateTenantCustomerContact, 'function')
+  assert.strictEqual(typeof api.transferTenantCustomer, 'function')
+  assert.strictEqual(typeof api.fetchTenantCustomerBusinessRecords, 'function')
+  assert.strictEqual(typeof api.createTenantCustomerBusinessRecord, 'function')
   assert.strictEqual(typeof api.deleteTenantCustomerContact, 'function')
   assert.strictEqual(typeof api.exportTenantCustomerContacts, 'function')
   assert.strictEqual(typeof api.importTenantCustomerContacts, 'function')
+  assert.strictEqual(typeof api.fetchTenantCustomerDuplicates, 'function')
+  assert.strictEqual(typeof api.mergeTenantCustomers, 'function')
 
   api.fetchTenantCustomerContacts(42)
   api.fetchTenantCustomerTimeline(42)
+  api.fetchTenantCustomerCommunications(42)
+  api.createTenantCustomerCommunication(42, {
+    communicationType: 'phone',
+    content: '电话确认预算',
+    communicatedAt: '2026-05-30T10:30:00'
+  })
   api.exportTenantCustomerContacts(42)
   api.importTenantCustomerContacts(42, 'name,title,phone,email,primary\n张三,采购经理,13800000000,zhangsan@example.com,true')
   api.createTenantCustomerContact(42, {
@@ -75,6 +88,12 @@ test('租户客户联系人 API 调用后端客户联系人接口', () => {
     primaryContact: false
   })
   api.deleteTenantCustomerContact(42, 99)
+  api.fetchTenantCustomerDuplicates({ duplicateRule: 'phone' })
+  api.mergeTenantCustomers({
+    masterCustomerId: 42,
+    mergedCustomerIds: [43],
+    duplicateType: 'phone'
+  })
 
   assert.deepStrictEqual(calls, [
     {
@@ -84,6 +103,19 @@ test('租户客户联系人 API 调用后端客户联系人接口', () => {
     {
       method: 'get',
       url: '/api/tenant/crm/customers/42/timeline'
+    },
+    {
+      method: 'get',
+      url: '/api/tenant/crm/customers/42/communications'
+    },
+    {
+      method: 'post',
+      url: '/api/tenant/crm/customers/42/communications',
+      data: {
+        communicationType: 'phone',
+        content: '电话确认预算',
+        communicatedAt: '2026-05-30T10:30:00'
+      }
     },
     {
       method: 'get',
@@ -121,6 +153,19 @@ test('租户客户联系人 API 调用后端客户联系人接口', () => {
     {
       method: 'delete',
       url: '/api/tenant/crm/customers/42/contacts/99'
+    },
+    {
+      method: 'get',
+      url: '/api/tenant/crm/customers/duplicates'
+    },
+    {
+      method: 'post',
+      url: '/api/tenant/crm/customers/merge',
+      data: {
+        masterCustomerId: 42,
+        mergedCustomerIds: [43],
+        duplicateType: 'phone'
+      }
     }
   ])
 })
@@ -131,6 +176,16 @@ test('客户详情弹窗提供联系人列表加载、新增、编辑和删除�
   assert(source.includes('fetchTenantCustomerContacts'))
   assert(source.includes('createTenantCustomerContact'))
   assert(source.includes('updateTenantCustomerContact'))
+  assert(source.includes('transferTenantCustomer'))
+  assert(source.includes('transferDialogVisible'))
+  assert(source.includes('openTransferDialog'))
+  assert(source.includes('submitTransferCustomer'))
+  assert(source.includes('客户转移'))
+  assert(source.includes('fetchTenantCustomerBusinessRecords'))
+  assert(source.includes('createTenantCustomerBusinessRecord'))
+  assert(source.includes('businessRecordForm'))
+  assert(source.includes('客户业务记录'))
+  assert(source.includes('saveBusinessRecord'))
   assert(source.includes('deleteTenantCustomerContact'))
   assert(source.includes('exportTenantCustomerContacts'))
   assert(source.includes('importTenantCustomerContacts'))
@@ -141,6 +196,12 @@ test('客户详情弹窗提供联系人列表加载、新增、编辑和删除�
   assert(source.includes('contactCsvFileInput'))
   assert(source.includes('contactForm.name'))
   assert(source.includes('primaryContact'))
+  assert(source.includes('decisionRole'))
+  assert(source.includes('decisionRelation'))
+  assert(source.includes('influenceLevel'))
+  assert(source.includes('keyContact'))
+  assert(source.includes('决策链'))
+  assert(source.includes('关键联系人'))
   assert(source.includes(':loading="savingContact"'))
   assert(source.includes(':loading="deletingContactId === scope.row.id"'))
   assert(source.includes('loadCustomerContacts'))
@@ -171,6 +232,34 @@ test('客户详情弹窗展示客户时间线并处理加载和空状态', () =>
   assert(source.includes('时间线加载失败'))
 })
 
+test('客户详情弹窗展示客户 360 聚合视图', () => {
+  const source = readProjectFile('src/views/TenantCustomers.vue')
+
+  assert(source.includes('客户 360'))
+  assert(source.includes('customer360Summary'))
+  assert(source.includes('sourceLead'))
+  assert(source.includes('customerDetail.contacts'))
+  assert(source.includes('customerDetail.notes'))
+  assert(source.includes('customerDetail.followTasks'))
+  assert(source.includes('customerDetail.opportunities'))
+  assert(source.includes('customerDetail.ownerHistories'))
+  assert(source.includes('openOpportunityAmountCent'))
+})
+
+test('客户详情弹窗支持新增客户沟通记录', () => {
+  const source = readProjectFile('src/views/TenantCustomers.vue')
+
+  assert(source.includes('客户沟通'))
+  assert(source.includes('customerCommunications'))
+  assert(source.includes('communicationForm'))
+  assert(source.includes('communicationTypeOptions'))
+  assert(source.includes('fetchTenantCustomerCommunications'))
+  assert(source.includes('createTenantCustomerCommunication'))
+  assert(source.includes('loadCustomerCommunications'))
+  assert(source.includes('saveCommunication'))
+  assert(source.includes('customer_communication'))
+})
+
 test('客户详情时间线支持事件类型筛选并覆盖新增事件类型', () => {
   const source = readProjectFile('src/views/TenantCustomers.vue')
 
@@ -185,10 +274,13 @@ test('客户详情时间线支持事件类型筛选并覆盖新增事件类型',
   assert(source.includes('商机'))
   assert(source.includes('评分'))
   assert(source.includes('负责人'))
+  assert(source.includes('合并'))
   assert(source.includes('备注'))
   assert(source.includes('customer_follow'))
   assert(source.includes('customer_score_changed'))
   assert(source.includes('customer_owner_changed'))
+  assert(source.includes('customer_lifecycle_changed'))
+  assert(source.includes('customer_merged'))
   assert(source.includes('customer_note'))
   assert(source.includes('opportunity_stage_changed'))
 })
@@ -245,4 +337,37 @@ test('客户列表支持按客户优先级筛选', () => {
   assert(source.includes('placeholder="客户优先级"'))
   assert(source.includes('@change="searchCustomers"'))
   assert(source.includes('priority: this.filters.priority || undefined'))
+})
+
+test('客户列表、详情和表单支持维护客户画像字段', () => {
+  const source = readProjectFile('src/views/TenantCustomers.vue')
+
+  assert(source.includes('label="行业"'))
+  assert(source.includes('label="地区"'))
+  assert(source.includes('label="规模"'))
+  assert(source.includes('label="客户类型"'))
+  assert(source.includes('label="生命周期"'))
+  assert(source.includes('label="客户来源"'))
+  assert(source.includes('label="最近成交"'))
+  assert(source.includes('label="健康状态"'))
+  assert(source.includes('customerForm.industry'))
+  assert(source.includes('customerForm.lifecycleStage'))
+  assert(source.includes('customerForm.lastDealAt'))
+  assert(source.includes('industry: this.customerForm.industry'))
+  assert(source.includes('customerProfileSummary'))
+})
+
+test('客户列表支持重复客户识别和合并入口', () => {
+  const source = readProjectFile('src/views/TenantCustomers.vue')
+
+  assert(source.includes('fetchTenantCustomerDuplicates'))
+  assert(source.includes('mergeTenantCustomers'))
+  assert(source.includes('duplicateCustomerDialogVisible'))
+  assert(source.includes('loadDuplicateCustomers'))
+  assert(source.includes('submitMergeCustomerGroup'))
+  assert(source.includes('疑似重复客户'))
+  assert(source.includes('合并重复客户'))
+  assert(source.includes('duplicateCustomerRule'))
+  assert(source.includes('name_phone'))
+  assert(source.includes('name_email'))
 })

@@ -145,11 +145,13 @@ public class TenantMemberService {
     private Map<String, Object> tenantMemberRow(TenantMember member, UserAccount account) {
         return row(
                 "memberId", member.getId(),
+                "id", member.getId(),
                 "tenantId", member.getTenantId(),
                 "userId", member.getUserId(),
                 "name", account == null ? "用户-" + member.getUserId() : account.getName(),
                 "email", account == null ? "" : account.getEmail(),
                 "roleCode", member.getRoleCode(),
+                "departmentId", member.getDepartmentId(),
                 "status", member.getStatus()
         );
     }

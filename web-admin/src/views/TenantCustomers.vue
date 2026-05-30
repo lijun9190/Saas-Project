@@ -31,6 +31,12 @@
         </el-select>
         <el-button type="primary" icon="el-icon-search" @click="searchCustomers">搜索</el-button>
         <el-button
+          v-if="canUseTenantButton('crm.customer.update')"
+          icon="el-icon-copy-document"
+          :loading="duplicateCustomerLoading"
+          @click="openDuplicateCustomerDialog"
+        >疑似重复客户</el-button>
+        <el-button
           v-if="canUseTenantButton('crm.customer.create')"
           type="primary"
           plain
@@ -44,6 +50,20 @@
       <el-table-column prop="name" label="客户名称" />
       <el-table-column prop="contactName" label="联系人" />
       <el-table-column prop="owner" label="负责人" />
+      <el-table-column prop="industry" label="行业" min-width="110" />
+      <el-table-column prop="region" label="地区" min-width="100" />
+      <el-table-column label="生命周期" min-width="120">
+        <template slot-scope="{ row }">
+          <el-tag size="mini" type="info">{{ customerLifecycleLabel(row.lifecycleStage) }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="健康状态" min-width="110">
+        <template slot-scope="{ row }">
+          <el-tag size="mini" :type="customerHealthTagType(row.healthStatus)">
+            {{ customerHealthLabel(row.healthStatus) }}
+          </el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="优先级" width="110">
         <template slot-scope="{ row }">
           <el-tag size="mini" :type="customerPriorityTagType(row.priority)">
@@ -97,6 +117,12 @@
             @click="openEditDialog(scope.row)"
           >编辑</el-button>
           <el-button
+            v-if="canUseTenantButton('crm.customer.update')"
+            type="text"
+            size="small"
+            @click="openTransferDialog(scope.row)"
+          >转移</el-button>
+          <el-button
             v-if="canUseTenantButton('crm.customer.delete')"
             type="text"
             size="small"
@@ -119,13 +145,100 @@
       @size-change="handlePageSizeChange"
     />
 
-    <el-dialog :title="customerDialogTitle" :visible.sync="customerDialogVisible" width="420px">
+    <el-dialog title="疑似重复客户" :visible.sync="duplicateCustomerDialogVisible" width="760px">
+      <div class="duplicate-toolbar">
+        <el-select v-model="duplicateCustomerRule" class="duplicate-rule-select" @change="loadDuplicateCustomers">
+          <el-option label="客户名称" value="name" />
+          <el-option label="主联系人电话" value="phone" />
+          <el-option label="主联系人邮箱" value="email" />
+          <el-option label="名称+电话" value="name_phone" />
+          <el-option label="名称+邮箱" value="name_email" />
+        </el-select>
+        <el-button icon="el-icon-refresh" :loading="duplicateCustomerLoading" @click="loadDuplicateCustomers">刷新</el-button>
+      </div>
+      <el-table :data="duplicateCustomerGroups" stripe v-loading="duplicateCustomerLoading">
+        <el-table-column prop="duplicateValue" label="重复值" min-width="180" />
+        <el-table-column label="候选客户" min-width="260">
+          <template slot-scope="{ row }">
+            <el-tag
+              v-for="customer in row.customers"
+              :key="customer.id"
+              size="mini"
+              class="duplicate-customer-tag"
+            >{{ customer.name }} #{{ customer.id }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="140">
+          <template slot-scope="{ row }">
+            <el-button
+              type="text"
+              size="small"
+              :loading="mergingDuplicateCustomerValue === row.duplicateValue"
+              @click="submitMergeCustomerGroup(row)"
+            >合并重复客户</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-empty
+        v-if="!duplicateCustomerLoading && duplicateCustomerGroups.length === 0"
+        description="暂无疑似重复客户"
+      />
+    </el-dialog>
+
+    <el-dialog :title="customerDialogTitle" :visible.sync="customerDialogVisible" width="560px">
       <el-form ref="customerForm" :model="customerForm" :rules="customerRules" label-width="88px">
         <el-form-item label="客户名称" prop="name">
           <el-input v-model.trim="customerForm.name" maxlength="64" placeholder="请输入客户名称" />
         </el-form-item>
         <el-form-item label="联系人" prop="contactName">
           <el-input v-model.trim="customerForm.contactName" maxlength="64" placeholder="请输入联系人姓名" />
+        </el-form-item>
+        <el-form-item label="行业" prop="industry">
+          <el-input v-model.trim="customerForm.industry" maxlength="64" placeholder="如 软件服务、智能制造" />
+        </el-form-item>
+        <el-form-item label="地区" prop="region">
+          <el-input v-model.trim="customerForm.region" maxlength="64" placeholder="如 华东、华南" />
+        </el-form-item>
+        <el-form-item label="规模" prop="companySize">
+          <el-input v-model.trim="customerForm.companySize" maxlength="64" placeholder="如 100-499人" />
+        </el-form-item>
+        <el-form-item label="客户类型" prop="customerType">
+          <el-select v-model="customerForm.customerType" clearable class="full-field">
+            <el-option label="企业客户" value="enterprise" />
+            <el-option label="战略客户" value="strategic" />
+            <el-option label="渠道客户" value="channel" />
+            <el-option label="个人客户" value="individual" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="生命周期" prop="lifecycleStage">
+          <el-select v-model="customerForm.lifecycleStage" clearable class="full-field">
+            <el-option label="潜在客户" value="prospect" />
+            <el-option label="活跃客户" value="active" />
+            <el-option label="沉默客户" value="dormant" />
+            <el-option label="流失风险" value="risk" />
+            <el-option label="已流失" value="lost" />
+            <el-option label="已成交客户" value="won" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="客户来源" prop="source">
+          <el-input v-model.trim="customerForm.source" maxlength="64" placeholder="如 referral、event" />
+        </el-form-item>
+        <el-form-item label="最近成交" prop="lastDealAt">
+          <el-date-picker
+            v-model="customerForm.lastDealAt"
+            class="full-field"
+            type="datetime"
+            value-format="yyyy-MM-ddTHH:mm:ss"
+            placeholder="选择最近成交时间"
+          />
+        </el-form-item>
+        <el-form-item label="健康状态" prop="healthStatus">
+          <el-select v-model="customerForm.healthStatus" clearable class="full-field">
+            <el-option label="健康" value="healthy" />
+            <el-option label="关注" value="watch" />
+            <el-option label="风险" value="risk" />
+            <el-option label="未知" value="unknown" />
+          </el-select>
         </el-form-item>
         <el-form-item label="优先级" prop="priority">
           <el-select v-model="customerForm.priority" class="full-field">
@@ -147,14 +260,210 @@
       </span>
     </el-dialog>
 
+    <el-dialog title="客户转移" :visible.sync="transferDialogVisible" width="420px">
+      <el-form ref="transferFormRef" :model="transferForm" :rules="transferRules" label-width="96px">
+        <el-form-item label="客户">
+          <span>{{ transferCustomerName || '-' }}</span>
+        </el-form-item>
+        <el-form-item label="接收人ID" prop="toOwnerUserId">
+          <el-input-number v-model="transferForm.toOwnerUserId" :min="1" controls-position="right" />
+        </el-form-item>
+        <el-form-item label="转移原因" prop="reason">
+          <el-input v-model.trim="transferForm.reason" type="textarea" :rows="3" maxlength="255" />
+        </el-form-item>
+      </el-form>
+      <span slot="footer" class="dialog-footer">
+        <el-button @click="transferDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="transferringCustomer" @click="submitTransferCustomer">确认转移</el-button>
+      </span>
+    </el-dialog>
+
     <el-dialog title="客户详情" :visible.sync="detailDialogVisible" width="720px">
       <el-descriptions v-if="customerDetail" :column="1" border>
         <el-descriptions-item label="客户名称">{{ customerDetail.name || '-' }}</el-descriptions-item>
         <el-descriptions-item label="联系人">{{ customerDetail.contactName || '-' }}</el-descriptions-item>
         <el-descriptions-item label="优先级">{{ customerDetail.priorityName || customerPriorityLabel(customerDetail.priority) }}</el-descriptions-item>
+        <el-descriptions-item label="客户画像">{{ customerProfileSummary(customerDetail) }}</el-descriptions-item>
+        <el-descriptions-item label="行业">{{ customerDetail.industry || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="地区">{{ customerDetail.region || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="规模">{{ customerDetail.companySize || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="客户类型">{{ customerTypeLabel(customerDetail.customerType) }}</el-descriptions-item>
+        <el-descriptions-item label="生命周期">{{ customerLifecycleLabel(customerDetail.lifecycleStage) }}</el-descriptions-item>
+        <el-descriptions-item label="客户来源">{{ customerDetail.source || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="最近成交">{{ customerDetail.lastDealAt || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="健康状态">{{ customerHealthLabel(customerDetail.healthStatus) }}</el-descriptions-item>
         <el-descriptions-item label="负责人ID">{{ customerDetail.ownerUserId || '-' }}</el-descriptions-item>
         <el-descriptions-item label="来源线索ID">{{ customerDetail.sourceLeadId || '-' }}</el-descriptions-item>
       </el-descriptions>
+      <div v-if="customerDetail" class="customer-360-panel">
+        <div class="panel-title">
+          <span>客户 360</span>
+        </div>
+        <div class="customer-360-grid">
+          <div>
+            <span>联系人</span>
+            <strong>{{ (customerDetail.customer360Summary || {}).contactCount || 0 }}</strong>
+          </div>
+          <div>
+            <span>推进中商机</span>
+            <strong>{{ (customerDetail.customer360Summary || {}).openOpportunityCount || 0 }}</strong>
+          </div>
+          <div>
+            <span>推进中金额</span>
+            <strong>{{ formatMoney((customerDetail.customer360Summary || {}).openOpportunityAmountCent) }}</strong>
+          </div>
+          <div>
+            <span>跟进任务</span>
+            <strong>{{ (customerDetail.customer360Summary || {}).followTaskCount || 0 }}</strong>
+          </div>
+        </div>
+        <div class="customer-360-sections">
+          <div class="customer-360-section">
+            <strong>来源线索</strong>
+            <span v-if="customerDetail.sourceLead">{{ customerDetail.sourceLead.name || '-' }} · {{ customerDetail.sourceLead.source || '-' }}</span>
+            <span v-else>暂无来源线索</span>
+          </div>
+          <div class="customer-360-section">
+            <strong>联系人摘要</strong>
+            <span v-if="(customerDetail.contacts || []).length">
+              {{ customerDetail.contacts[0].name || '-' }} · {{ customerDetail.contacts[0].title || '-' }}
+            </span>
+            <span v-else>暂无联系人</span>
+          </div>
+          <div class="customer-360-section">
+            <strong>最近备注</strong>
+            <span v-if="(customerDetail.notes || []).length">{{ customerDetail.notes[0].content || '-' }}</span>
+            <span v-else>暂无备注</span>
+          </div>
+          <div class="customer-360-section">
+            <strong>最近任务</strong>
+            <span v-if="(customerDetail.followTasks || []).length">
+              {{ customerDetail.followTasks[0].title || '-' }} · {{ customerDetail.followTasks[0].status || '-' }}
+            </span>
+            <span v-else>暂无跟进任务</span>
+          </div>
+          <div class="customer-360-section">
+            <strong>最近商机</strong>
+            <span v-if="(customerDetail.opportunities || []).length">
+              {{ customerDetail.opportunities[0].name || '-' }} · {{ customerDetail.opportunities[0].stageName || customerDetail.opportunities[0].stage || '-' }}
+            </span>
+            <span v-else>暂无商机</span>
+          </div>
+          <div class="customer-360-section">
+            <strong>负责人历史</strong>
+            <span v-if="(customerDetail.ownerHistories || []).length">
+              {{ customerDetail.ownerHistories[0].fromOwnerUserId || '-' }} → {{ customerDetail.ownerHistories[0].toOwnerUserId || '-' }}
+              <template v-if="customerDetail.ownerHistories[0].transferReason">
+                · {{ customerDetail.ownerHistories[0].transferReason }}
+              </template>
+            </span>
+            <span v-else>暂无交接记录</span>
+          </div>
+        </div>
+      </div>
+      <div class="communication-panel">
+        <div class="panel-title">
+          <span>客户沟通</span>
+        </div>
+        <el-table :data="customerCommunications" size="small" border empty-text="暂无沟通记录">
+          <el-table-column prop="communicationType" label="类型" width="90">
+            <template slot-scope="scope">{{ communicationTypeLabel(scope.row.communicationType) }}</template>
+          </el-table-column>
+          <el-table-column prop="content" label="内容" min-width="180" />
+          <el-table-column prop="communicatedAt" label="沟通时间" min-width="150" />
+        </el-table>
+        <el-form ref="communicationFormRef" class="communication-form" :model="communicationForm" :rules="communicationRules" label-width="88px">
+          <el-row :gutter="12">
+            <el-col :xs="24" :sm="8">
+              <el-form-item label="沟通类型" prop="communicationType">
+                <el-select v-model="communicationForm.communicationType" class="full-field">
+                  <el-option
+                    v-for="option in communicationTypeOptions"
+                    :key="option.value"
+                    :label="option.label"
+                    :value="option.value"
+                  />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :xs="24" :sm="16">
+              <el-form-item label="沟通时间" prop="communicatedAt">
+                <el-date-picker
+                  v-model="communicationForm.communicatedAt"
+                  type="datetime"
+                  value-format="yyyy-MM-ddTHH:mm:ss"
+                  class="full-field"
+                />
+              </el-form-item>
+            </el-col>
+            <el-col :span="24">
+              <el-form-item label="沟通内容" prop="content">
+                <el-input v-model.trim="communicationForm.content" type="textarea" :rows="2" maxlength="500" />
+              </el-form-item>
+            </el-col>
+          </el-row>
+          <div class="contact-actions">
+            <el-button type="primary" :loading="savingCommunication" @click="saveCommunication">新增沟通记录</el-button>
+          </div>
+        </el-form>
+      </div>
+      <div class="business-record-panel">
+        <div class="panel-title">
+          <span>客户业务记录</span>
+        </div>
+        <el-table :data="customerBusinessRecords" size="small" border empty-text="暂无业务记录">
+          <el-table-column prop="recordName" label="名称" min-width="150" />
+          <el-table-column label="金额" width="110">
+            <template slot-scope="scope">{{ formatMoney(scope.row.amountCent) }}</template>
+          </el-table-column>
+          <el-table-column prop="recordStatus" label="状态" width="90" />
+          <el-table-column label="周期" min-width="160">
+            <template slot-scope="scope">{{ scope.row.startDate || '-' }} 至 {{ scope.row.endDate || '-' }}</template>
+          </el-table-column>
+        </el-table>
+        <el-form ref="businessRecordFormRef" class="communication-form" :model="businessRecordForm" :rules="businessRecordRules" label-width="88px">
+          <el-row :gutter="12">
+            <el-col :xs="24" :sm="12">
+              <el-form-item label="记录名称" prop="recordName">
+                <el-input v-model.trim="businessRecordForm.recordName" maxlength="128" />
+              </el-form-item>
+            </el-col>
+            <el-col :xs="24" :sm="12">
+              <el-form-item label="状态" prop="recordStatus">
+                <el-select v-model="businessRecordForm.recordStatus" class="full-field">
+                  <el-option label="草稿" value="draft" />
+                  <el-option label="生效" value="active" />
+                  <el-option label="到期" value="expired" />
+                  <el-option label="终止" value="terminated" />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :xs="24" :sm="12">
+              <el-form-item label="金额分" prop="amountCent">
+                <el-input-number v-model="businessRecordForm.amountCent" :min="0" controls-position="right" />
+              </el-form-item>
+            </el-col>
+            <el-col :xs="24" :sm="12">
+              <el-form-item label="商机ID">
+                <el-input-number v-model="businessRecordForm.opportunityId" :min="1" controls-position="right" />
+              </el-form-item>
+            </el-col>
+            <el-col :xs="24" :sm="12">
+              <el-form-item label="开始日期">
+                <el-date-picker v-model="businessRecordForm.startDate" type="date" value-format="yyyy-MM-dd" class="full-field" />
+              </el-form-item>
+            </el-col>
+            <el-col :xs="24" :sm="12">
+              <el-form-item label="结束日期">
+                <el-date-picker v-model="businessRecordForm.endDate" type="date" value-format="yyyy-MM-dd" class="full-field" />
+              </el-form-item>
+            </el-col>
+          </el-row>
+          <div class="contact-actions">
+            <el-button type="primary" :loading="savingBusinessRecord" @click="saveBusinessRecord">新增业务记录</el-button>
+          </div>
+        </el-form>
+      </div>
       <div class="timeline-panel" v-loading="timelineLoading">
         <div class="panel-title">
           <span>客户时间线</span>
@@ -219,8 +528,19 @@
           :closable="false"
         />
         <el-table :data="customerContacts" size="small" border v-loading="contactsLoading" empty-text="暂无联系人">
+          <el-table-column label="决策链" min-width="120">
+            <template slot-scope="scope">
+              <el-tag v-if="scope.row.keyContact" size="mini" type="danger">关键联系人</el-tag>
+              <span v-else>{{ contactDecisionRoleLabel(scope.row.decisionRole) }}</span>
+            </template>
+          </el-table-column>
           <el-table-column prop="name" label="姓名" min-width="110" />
           <el-table-column prop="title" label="职务" min-width="120" />
+          <el-table-column prop="department" label="部门" min-width="100" />
+          <el-table-column prop="decisionRelation" label="决策关系" min-width="120" />
+          <el-table-column label="影响力" min-width="90">
+            <template slot-scope="scope">{{ contactInfluenceLabel(scope.row.influenceLevel) }}</template>
+          </el-table-column>
           <el-table-column prop="phone" label="电话" min-width="130" />
           <el-table-column prop="email" label="邮箱" min-width="160" />
           <el-table-column label="主要联系人" width="110">
@@ -272,8 +592,47 @@
               </el-form-item>
             </el-col>
             <el-col :xs="24" :sm="12">
+              <el-form-item label="决策角色" prop="decisionRole">
+                <el-select v-model="contactForm.decisionRole" clearable class="full-field">
+                  <el-option label="决策人" value="decision_maker" />
+                  <el-option label="影响人" value="influencer" />
+                  <el-option label="使用人" value="user" />
+                  <el-option label="把关人" value="gatekeeper" />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :xs="24" :sm="12">
+              <el-form-item label="决策关系" prop="decisionRelation">
+                <el-input v-model.trim="contactForm.decisionRelation" maxlength="64" placeholder="如 直接决策" />
+              </el-form-item>
+            </el-col>
+            <el-col :xs="24" :sm="12">
+              <el-form-item label="影响力" prop="influenceLevel">
+                <el-select v-model="contactForm.influenceLevel" clearable class="full-field">
+                  <el-option label="高" value="high" />
+                  <el-option label="中" value="medium" />
+                  <el-option label="低" value="low" />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :xs="24" :sm="12">
+              <el-form-item label="部门" prop="department">
+                <el-input v-model.trim="contactForm.department" maxlength="64" placeholder="请输入部门" />
+              </el-form-item>
+            </el-col>
+            <el-col :xs="24" :sm="12">
+              <el-form-item label="备注" prop="remark">
+                <el-input v-model.trim="contactForm.remark" maxlength="255" placeholder="请输入备注" />
+              </el-form-item>
+            </el-col>
+            <el-col :xs="24" :sm="12">
               <el-form-item label="主要联系人" prop="primaryContact">
                 <el-checkbox v-model="contactForm.primaryContact">设为主要联系人</el-checkbox>
+              </el-form-item>
+            </el-col>
+            <el-col :xs="24" :sm="12">
+              <el-form-item label="关键联系人" prop="keyContact">
+                <el-checkbox v-model="contactForm.keyContact">标记为关键联系人</el-checkbox>
               </el-form-item>
             </el-col>
           </el-row>
@@ -291,15 +650,22 @@
 import {
   createTenantCustomerContact,
   createTenantCustomer,
+  createTenantCustomerBusinessRecord,
+  createTenantCustomerCommunication,
   deleteTenantCustomer,
   deleteTenantCustomerContact,
   exportTenantCustomerContacts,
   exportTenantCustomers,
+  fetchTenantCustomerDuplicates,
   fetchTenantCustomerContacts,
+  fetchTenantCustomerBusinessRecords,
+  fetchTenantCustomerCommunications,
   fetchTenantCustomerDetail,
   fetchTenantCustomerTimeline,
   fetchTenantCustomersPage,
   importTenantCustomerContacts,
+  transferTenantCustomer,
+  mergeTenantCustomers,
   updateTenantCustomerContact,
   updateTenantCustomer
 } from '../api/tenant'
@@ -323,20 +689,33 @@ export default {
       },
       loading: false,
       exporting: false,
+      duplicateCustomerDialogVisible: false,
+      duplicateCustomerLoading: false,
+      duplicateCustomerRule: 'name',
+      duplicateCustomerGroups: [],
+      mergingDuplicateCustomerValue: '',
       customerDialogVisible: false,
+      transferDialogVisible: false,
       detailDialogVisible: false,
       savingCustomer: false,
+      transferringCustomer: false,
       contactsLoading: false,
       timelineLoading: false,
       savingContact: false,
+      savingCommunication: false,
+      savingBusinessRecord: false,
       importingContacts: false,
       exportingContacts: false,
       deletingCustomerId: null,
       deletingContactId: null,
       editingCustomerId: null,
+      transferCustomerId: null,
+      transferCustomerName: '',
       editingContactId: null,
       customerDetail: null,
       customerContacts: [],
+      customerBusinessRecords: [],
+      customerCommunications: [],
       customerTimeline: [],
       timelineTypeFilter: 'all',
       timelineTypeOptions: [
@@ -347,7 +726,17 @@ export default {
         { label: '商机', value: 'opportunity' },
         { label: '评分', value: 'score' },
         { label: '负责人', value: 'owner' },
-        { label: '备注', value: 'note' }
+        { label: '生命周期', value: 'lifecycle' },
+        { label: '合并', value: 'merge' },
+        { label: '备注', value: 'note' },
+        { label: '沟通', value: 'communication' }
+      ],
+      communicationTypeOptions: [
+        { label: '电话', value: 'phone' },
+        { label: '邮件', value: 'email' },
+        { label: '会议', value: 'meeting' },
+        { label: 'IM', value: 'im' },
+        { label: '其他', value: 'other' }
       ],
       customerPriorityOptions: [
         { label: '普通客户', value: 'normal' },
@@ -359,6 +748,14 @@ export default {
         name: '',
         contactName: '',
         priority: 'normal',
+        industry: '',
+        region: '',
+        companySize: '',
+        customerType: '',
+        lifecycleStage: '',
+        source: '',
+        lastDealAt: '',
+        healthStatus: '',
         ownerUserId: null
       },
       contactForm: {
@@ -366,7 +763,30 @@ export default {
         title: '',
         phone: '',
         email: '',
+        decisionRole: '',
+        decisionRelation: '',
+        influenceLevel: '',
+        keyContact: false,
+        department: '',
+        remark: '',
         primaryContact: false
+      },
+      communicationForm: {
+        communicationType: 'phone',
+        content: '',
+        communicatedAt: ''
+      },
+      businessRecordForm: {
+        recordName: '',
+        amountCent: 0,
+        recordStatus: 'active',
+        startDate: '',
+        endDate: '',
+        opportunityId: null
+      },
+      transferForm: {
+        toOwnerUserId: null,
+        reason: ''
       },
       customerRules: {
         name: [{ required: true, message: '请输入客户名称', trigger: 'blur' }],
@@ -375,6 +795,19 @@ export default {
       contactRules: {
         name: [{ required: true, message: '请输入联系人姓名', trigger: 'blur' }],
         email: [{ type: 'email', message: '请输入正确的邮箱', trigger: 'blur' }]
+      },
+      communicationRules: {
+        communicationType: [{ required: true, message: '请选择沟通类型', trigger: 'change' }],
+        content: [{ required: true, message: '请输入沟通内容', trigger: 'blur' }],
+        communicatedAt: [{ required: true, message: '请选择沟通时间', trigger: 'change' }]
+      },
+      businessRecordRules: {
+        recordName: [{ required: true, message: '请输入记录名称', trigger: 'blur' }],
+        recordStatus: [{ required: true, message: '请选择状态', trigger: 'change' }]
+      },
+      transferRules: {
+        toOwnerUserId: [{ required: true, message: '请输入接收人ID', trigger: 'change' }],
+        reason: [{ required: true, message: '请输入转移原因', trigger: 'blur' }]
       }
     }
   },
@@ -430,6 +863,61 @@ export default {
         this.exporting = false
       }
     },
+    // 打开重复客户治理弹窗，识别范围由后端按当前租户收敛。
+    async openDuplicateCustomerDialog() {
+      this.duplicateCustomerDialogVisible = true
+      await this.loadDuplicateCustomers()
+    },
+    // 加载疑似重复客户候选组，规则值由后端白名单再次校验。
+    async loadDuplicateCustomers() {
+      this.duplicateCustomerLoading = true
+      try {
+        const response = await fetchTenantCustomerDuplicates({
+          duplicateRule: this.duplicateCustomerRule
+        })
+        const data = response.data.data || {}
+        this.duplicateCustomerGroups = data.groups || []
+      } catch (error) {
+        this.duplicateCustomerGroups = []
+        this.$message.error('重复客户识别失败')
+      } finally {
+        this.duplicateCustomerLoading = false
+      }
+    },
+    // 以候选组第一条作为主客户执行合并，具体迁移和审计由后端服务完成。
+    async submitMergeCustomerGroup(group) {
+      const customers = group.customers || []
+      if (customers.length < 2) {
+        this.$message.warning('至少需要两个重复客户')
+        return
+      }
+      const masterCustomer = customers[0]
+      const mergedCustomerIds = customers.slice(1).map(customer => customer.id)
+      try {
+        await this.$confirm(`确认将 ${mergedCustomerIds.length} 个重复客户合并到 ${masterCustomer.name}？`, '合并重复客户', {
+          type: 'warning'
+        })
+      } catch (error) {
+        return
+      }
+      this.mergingDuplicateCustomerValue = group.duplicateValue
+      try {
+        await mergeTenantCustomers({
+          masterCustomerId: masterCustomer.id,
+          mergedCustomerIds,
+          duplicateType: group.duplicateType || this.duplicateCustomerRule
+        })
+        this.$message.success('重复客户已合并')
+        await Promise.all([
+          this.loadCustomers(),
+          this.loadDuplicateCustomers()
+        ])
+      } catch (error) {
+        this.$message.error('重复客户合并失败')
+      } finally {
+        this.mergingDuplicateCustomerValue = ''
+      }
+    },
     // 打开新增弹窗，联系人字段会随客户一起提交到后端 contactName。
     openCreateDialog() {
       this.editingCustomerId = null
@@ -437,6 +925,14 @@ export default {
         name: '',
         contactName: '',
         priority: 'normal',
+        industry: '',
+        region: '',
+        companySize: '',
+        customerType: '',
+        lifecycleStage: '',
+        source: '',
+        lastDealAt: '',
+        healthStatus: '',
         ownerUserId: null
       }
       this.customerDialogVisible = true
@@ -453,6 +949,14 @@ export default {
         name: customer.name || '',
         contactName: customer.contactName || '',
         priority: customer.priority || 'normal',
+        industry: customer.industry || '',
+        region: customer.region || '',
+        companySize: customer.companySize || '',
+        customerType: customer.customerType || '',
+        lifecycleStage: customer.lifecycleStage || '',
+        source: customer.source || '',
+        lastDealAt: customer.lastDealAt || '',
+        healthStatus: customer.healthStatus || '',
         ownerUserId: customer.ownerUserId || null
       }
       this.customerDialogVisible = true
@@ -471,6 +975,14 @@ export default {
           name: this.customerForm.name,
           contactName: this.customerForm.contactName || null,
           priority: this.customerForm.priority || 'normal',
+          industry: this.customerForm.industry || null,
+          region: this.customerForm.region || null,
+          companySize: this.customerForm.companySize || null,
+          customerType: this.customerForm.customerType || null,
+          lifecycleStage: this.customerForm.lifecycleStage || null,
+          source: this.customerForm.source || null,
+          lastDealAt: this.customerForm.lastDealAt || null,
+          healthStatus: this.customerForm.healthStatus || null,
           ownerUserId: this.customerForm.ownerUserId
         }
         if (this.editingCustomerId) {
@@ -486,6 +998,43 @@ export default {
         this.showPlanLimitError(error, this.editingCustomerId ? '客户更新失败' : '客户新增失败')
       } finally {
         this.savingCustomer = false
+      }
+    },
+    // 打开客户转移弹窗，交接原因和接收人由独立接口提交，避免混入普通客户编辑。
+    openTransferDialog(customer) {
+      this.transferCustomerId = customer.id
+      this.transferCustomerName = customer.name || ''
+      this.transferForm = {
+        toOwnerUserId: null,
+        reason: ''
+      }
+      this.transferDialogVisible = true
+      this.$nextTick(() => {
+        if (this.$refs.transferFormRef) {
+          this.$refs.transferFormRef.clearValidate()
+        }
+      })
+    },
+    // 提交客户转移后刷新列表和已打开的客户详情，让负责人历史及时进入客户 360 和时间线。
+    async submitTransferCustomer() {
+      await this.$refs.transferFormRef.validate()
+      if (!this.transferCustomerId) {
+        this.$message.error('请先选择客户')
+        return
+      }
+      this.transferringCustomer = true
+      try {
+        await transferTenantCustomer(this.transferCustomerId, this.transferForm)
+        this.$message.success('客户已转移')
+        this.transferDialogVisible = false
+        await this.loadCustomers()
+        if (this.customerDetail && this.customerDetail.id === this.transferCustomerId) {
+          await this.showCustomerDetail({ id: this.transferCustomerId })
+        }
+      } catch (error) {
+        this.showPlanLimitError(error, '客户转移失败')
+      } finally {
+        this.transferringCustomer = false
       }
     },
     // 删除客户前二次确认，实际删除范围由后端按登录态租户和客户编号强制限定。
@@ -505,6 +1054,8 @@ export default {
           this.detailDialogVisible = false
           this.customerDetail = null
           this.customerContacts = []
+          this.customerBusinessRecords = []
+          this.customerCommunications = []
           this.customerTimeline = []
           this.resetContactForm()
         }
@@ -521,12 +1072,16 @@ export default {
         const response = await fetchTenantCustomerDetail(customer.id)
         this.customerDetail = response.data.data
         this.customerContacts = []
+        this.customerBusinessRecords = []
+        this.customerCommunications = []
         this.customerTimeline = []
         this.timelineTypeFilter = 'all'
         this.resetContactForm()
         this.detailDialogVisible = true
         await Promise.all([
           this.loadCustomerContacts(),
+          this.loadCustomerBusinessRecords(),
+          this.loadCustomerCommunications(),
           this.loadCustomerTimeline()
         ])
       } catch (error) {
@@ -647,11 +1202,39 @@ export default {
         title: '',
         phone: '',
         email: '',
+        decisionRole: '',
+        decisionRelation: '',
+        influenceLevel: '',
+        keyContact: false,
+        department: '',
+        remark: '',
         primaryContact: false
       }
+      this.communicationForm = {
+        communicationType: 'phone',
+        content: '',
+        communicatedAt: this.defaultCommunicationTime()
+      }
+      this.resetBusinessRecordForm()
       this.$nextTick(() => {
         if (this.$refs.contactForm) {
           this.$refs.contactForm.clearValidate()
+        }
+      })
+    },
+    // 重置业务记录表单，避免切换客户后沿用上一位客户的合同输入。
+    resetBusinessRecordForm() {
+      this.businessRecordForm = {
+        recordName: '',
+        amountCent: 0,
+        recordStatus: 'active',
+        startDate: '',
+        endDate: '',
+        opportunityId: null
+      }
+      this.$nextTick(() => {
+        if (this.$refs.businessRecordFormRef) {
+          this.$refs.businessRecordFormRef.clearValidate()
         }
       })
     },
@@ -663,6 +1246,12 @@ export default {
         title: contact.title || '',
         phone: contact.phone || '',
         email: contact.email || '',
+        decisionRole: contact.decisionRole || '',
+        decisionRelation: contact.decisionRelation || '',
+        influenceLevel: contact.influenceLevel || '',
+        keyContact: Boolean(contact.keyContact),
+        department: contact.department || '',
+        remark: contact.remark || '',
         primaryContact: Boolean(contact.primary)
       }
       this.$nextTick(() => {
@@ -755,7 +1344,10 @@ export default {
         opportunity_stage_changed: 'opportunity',
         customer_score_changed: 'score',
         customer_owner_changed: 'owner',
-        customer_note: 'note'
+        customer_lifecycle_changed: 'lifecycle',
+        customer_merged: 'merge',
+        customer_note: 'note',
+        customer_communication: 'communication'
       }
       return groups[type] || 'other'
     },
@@ -770,7 +1362,10 @@ export default {
         opportunity_stage_changed: 'success',
         customer_score_changed: 'danger',
         customer_owner_changed: 'info',
-        customer_note: 'warning'
+        customer_lifecycle_changed: 'warning',
+        customer_merged: 'danger',
+        customer_note: 'warning',
+        customer_communication: 'primary'
       }
       return types[type] || 'info'
     },
@@ -818,6 +1413,78 @@ export default {
       }
       return 'info'
     },
+    // 汇总客户画像关键字段，详情页和后续客户 360 分区可复用同一展示口径。
+    customerProfileSummary(customer) {
+      if (!customer) {
+        return '-'
+      }
+      return [
+        customer.industry,
+        customer.region,
+        customer.companySize,
+        this.customerTypeLabel(customer.customerType),
+        this.customerLifecycleLabel(customer.lifecycleStage),
+        this.customerHealthLabel(customer.healthStatus)
+      ].filter(item => item && item !== '-').join(' · ') || '-'
+    },
+    customerTypeLabel(type) {
+      const labels = {
+        enterprise: '企业客户',
+        strategic: '战略客户',
+        channel: '渠道客户',
+        individual: '个人客户'
+      }
+      return labels[type] || '-'
+    },
+    customerLifecycleLabel(stage) {
+      const labels = {
+        prospect: '潜在客户',
+        active: '活跃客户',
+        dormant: '沉默客户',
+        risk: '流失风险',
+        lost: '已流失',
+        won: '已成交客户'
+      }
+      return labels[stage] || '-'
+    },
+    customerHealthLabel(status) {
+      const labels = {
+        healthy: '健康',
+        watch: '关注',
+        risk: '风险',
+        unknown: '未知'
+      }
+      return labels[status] || '-'
+    },
+    customerHealthTagType(status) {
+      if (status === 'healthy') {
+        return 'success'
+      }
+      if (status === 'watch') {
+        return 'warning'
+      }
+      if (status === 'risk') {
+        return 'danger'
+      }
+      return 'info'
+    },
+    contactDecisionRoleLabel(role) {
+      const labels = {
+        decision_maker: '决策人',
+        influencer: '影响人',
+        user: '使用人',
+        gatekeeper: '把关人'
+      }
+      return labels[role] || '-'
+    },
+    contactInfluenceLabel(level) {
+      const labels = {
+        high: '高',
+        medium: '中',
+        low: '低'
+      }
+      return labels[level] || '-'
+    },
     // 客户评分由后端按优先级、未跟进天数和推进中商机金额计算，前端只映射展示强弱。
     customerScoreTagType(score) {
       const value = Number(score || 0)
@@ -832,6 +1499,76 @@ export default {
       }
       return 'info'
     },
+    // 加载客户沟通记录，沟通记录同时由后端聚合进客户时间线。
+    async loadCustomerCommunications() {
+      if (!this.customerDetail || !this.customerDetail.id) {
+        return
+      }
+      try {
+        const response = await fetchTenantCustomerCommunications(this.customerDetail.id)
+        this.customerCommunications = response.data.data || []
+      } catch (error) {
+        this.customerCommunications = []
+        this.$message.error('沟通记录加载失败')
+      }
+    },
+    // 加载当前客户业务记录，合同或服务记录只能来自当前租户当前客户。
+    async loadCustomerBusinessRecords() {
+      if (!this.customerDetail || !this.customerDetail.id) {
+        return
+      }
+      try {
+        const response = await fetchTenantCustomerBusinessRecords(this.customerDetail.id)
+        this.customerBusinessRecords = response.data.data || []
+      } catch (error) {
+        this.customerBusinessRecords = []
+        this.$message.error('业务记录加载失败')
+      }
+    },
+    // 新增客户业务记录后刷新客户详情业务记录列表。
+    async saveBusinessRecord() {
+      if (!this.customerDetail || !this.customerDetail.id) {
+        this.$message.error('请先选择客户')
+        return
+      }
+      await this.$refs.businessRecordFormRef.validate()
+      this.savingBusinessRecord = true
+      try {
+        await createTenantCustomerBusinessRecord(this.customerDetail.id, this.businessRecordForm)
+        this.$message.success('业务记录已新增')
+        this.resetBusinessRecordForm()
+        await this.loadCustomerBusinessRecords()
+      } catch (error) {
+        this.showPlanLimitError(error, '业务记录新增失败')
+      } finally {
+        this.savingBusinessRecord = false
+      }
+    },
+    // 新增客户沟通记录，客户、租户和记录人均由服务端登录态校验。
+    async saveCommunication() {
+      if (!this.customerDetail || !this.customerDetail.id) {
+        return
+      }
+      await this.$refs.communicationFormRef.validate()
+      this.savingCommunication = true
+      try {
+        await createTenantCustomerCommunication(this.customerDetail.id, this.communicationForm)
+        this.$message.success('沟通记录已新增')
+        this.communicationForm = {
+          communicationType: 'phone',
+          content: '',
+          communicatedAt: this.defaultCommunicationTime()
+        }
+        await Promise.all([
+          this.loadCustomerCommunications(),
+          this.loadCustomerTimeline()
+        ])
+      } catch (error) {
+        this.$message.error('沟通记录新增失败')
+      } finally {
+        this.savingCommunication = false
+      }
+    },
     // 评分构成由后端返回，前端仅把服务端因素转换为可读文案。
     customerScoreFactorText(factor) {
       if (!factor) {
@@ -841,6 +1578,27 @@ export default {
         return `${factor.label || '推进中商机金额'}`
       }
       return factor.detail || factor.label || factor.code || '-'
+    },
+    formatMoney(amountCent) {
+      const amount = Number(amountCent || 0) / 100
+      return `${amount.toLocaleString('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} 元`
+    },
+    communicationTypeLabel(type) {
+      const labels = {
+        phone: '电话',
+        email: '邮件',
+        meeting: '会议',
+        im: 'IM',
+        other: '其他'
+      }
+      return labels[type] || '其他'
+    },
+    defaultCommunicationTime() {
+      return this.formatDateTimeValue(new Date())
+    },
+    formatDateTimeValue(date) {
+      const pad = value => String(value).padStart(2, '0')
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
     }
   },
   computed: {
@@ -885,6 +1643,60 @@ export default {
   font-size: 13px;
 }
 
+.customer-360-panel {
+  margin-top: 16px;
+}
+
+.customer-360-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.customer-360-grid div,
+.customer-360-section {
+  padding: 10px 12px;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.customer-360-grid span,
+.customer-360-section span {
+  display: block;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.customer-360-grid strong {
+  display: block;
+  margin-top: 5px;
+  color: #111827;
+  font-size: 18px;
+}
+
+.customer-360-sections {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.customer-360-section strong {
+  display: block;
+  margin-bottom: 5px;
+  color: #111827;
+  font-size: 13px;
+}
+
+.communication-panel {
+  margin-top: 16px;
+}
+
+.communication-form {
+  margin-top: 12px;
+}
+
 .search-input {
   width: 240px;
 }
@@ -892,6 +1704,21 @@ export default {
 .pagination {
   margin-top: 16px;
   text-align: right;
+}
+
+.duplicate-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.duplicate-rule-select {
+  width: 180px;
+}
+
+.duplicate-customer-tag {
+  margin: 0 6px 6px 0;
 }
 
 .el-input-number {

@@ -2,6 +2,7 @@ package com.aicode.saas.service;
 
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.crm.mapper.CustomerLifecycleHistoryMapper;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.CustomerOwnerHistoryMapper;
 import com.aicode.saas.module.crm.mapper.CustomerScoreHistoryMapper;
@@ -9,6 +10,7 @@ import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.mapper.TenantCrmSettingMapper;
 import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.CustomerLifecycleHistory;
 import com.aicode.saas.module.crm.model.CustomerOwnerHistory;
 import com.aicode.saas.module.crm.model.CustomerScoreHistory;
 import com.aicode.saas.module.crm.model.FollowTask;
@@ -52,10 +54,12 @@ public class TenantCustomerCommandService {
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final ObjectProvider<PlanEntitlementService> planEntitlementServiceProvider;
     private CustomerOwnerHistoryMapper customerOwnerHistoryMapper;
+    private CustomerLifecycleHistoryMapper customerLifecycleHistoryMapper;
     private CustomerScoreHistoryMapper customerScoreHistoryMapper;
     private OpportunityMapper opportunityMapper;
     private FollowTaskMapper followTaskMapper;
     private TenantCrmSettingMapper tenantCrmSettingMapper;
+    private TenantNotificationService tenantNotificationService;
 
     /**
      * 注入客户命令所需 Mapper 和套餐权益服务，所有客户写操作都在服务端租户边界内完成。
@@ -78,6 +82,14 @@ public class TenantCustomerCommandService {
     @Autowired(required = false)
     public void setCustomerOwnerHistoryMapper(CustomerOwnerHistoryMapper customerOwnerHistoryMapper) {
         this.customerOwnerHistoryMapper = customerOwnerHistoryMapper;
+    }
+
+    /**
+     * 注入客户生命周期历史 Mapper，用于手动调整生命周期时进入客户时间线。
+     */
+    @Autowired(required = false)
+    public void setCustomerLifecycleHistoryMapper(CustomerLifecycleHistoryMapper customerLifecycleHistoryMapper) {
+        this.customerLifecycleHistoryMapper = customerLifecycleHistoryMapper;
     }
 
     /**
@@ -113,17 +125,28 @@ public class TenantCustomerCommandService {
     }
 
     /**
+     * 注入站内通知服务，用于客户转移后通知接收负责人。
+     */
+    @Autowired(required = false)
+    public void setTenantNotificationService(TenantNotificationService tenantNotificationService) {
+        this.tenantNotificationService = tenantNotificationService;
+    }
+
+    /**
      * 直接新增当前租户客户，写入前校验套餐客户容量和负责人归属，避免前端伪造租户或负责人。
      */
     public Map<String, Object> createTenantCustomer(Long tenantId, Long actorUserId, Map<String, Object> body) {
         String name = stringValue(body.get("name"), "客户名称不能为空");
         String contactName = optionalString(body.get("contactName"));
         String priority = normalizeCustomerPriority(body.get("priority"));
+        CustomerProfileInput profile = customerProfileInput(body);
         Long ownerUserId = optionalLongValue(body.get("ownerUserId"), actorUserId);
         ensureCustomerCapacity(tenantId);
         ensureAssignableTenantMember(tenantId, ownerUserId);
         Customer customer = new Customer(null, tenantId, name, ownerUserId, null, contactName);
         customer.updatePriority(priority);
+        customer.updateProfile(profile.industry, profile.region, profile.companySize, profile.customerType,
+                profile.lifecycleStage, profile.source, profile.lastDealAt, profile.healthStatus);
         requireCustomerMapper().insert(customer);
         writeTenantAuditLog(tenantId, actorUserId, "customer.created",
                 "新增客户 " + customer.getId() + "，名称=" + name + "，联系人=" + contactName
@@ -139,6 +162,7 @@ public class TenantCustomerCommandService {
         String name = stringValue(body.get("name"), "客户名称不能为空");
         String contactName = optionalString(body.get("contactName"));
         String priority = normalizeCustomerPriority(body.get("priority"));
+        CustomerProfileInput profile = customerProfileInput(body);
         Long ownerUserId = longValue(body.get("ownerUserId"), "负责人不能为空");
         CustomerMapper customerMapper = requireCustomerMapper();
         Customer customer = loadTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
@@ -147,16 +171,85 @@ public class TenantCustomerCommandService {
         int oldScore = currentCustomerScore(customer);
         String oldLevel = customerScoreLevel(oldScore);
         String previousPriority = customerPriority(customer);
+        String previousLifecycleStage = customer.getLifecycleStage();
         customer.updateBasicInfo(name, contactName);
         customer.updatePriority(priority);
+        customer.updateProfile(profile.industry, profile.region, profile.companySize, profile.customerType,
+                profile.lifecycleStage, profile.source, profile.lastDealAt, profile.healthStatus);
         customer.assignOwner(ownerUserId);
         updateTenantCustomerWithinTenant(customerMapper, tenantId, customer);
         recordCustomerOwnerHistoryIfChanged(tenantId, actorUserId, customerId, previousOwnerUserId, ownerUserId);
+        recordCustomerLifecycleHistoryIfChanged(tenantId, actorUserId, customerId,
+                previousLifecycleStage, customer.getLifecycleStage());
         recordCustomerScoreHistoryIfChanged(tenantId, actorUserId, customer, oldScore, oldLevel,
                 customerScoreChangeReason(previousPriority, customerPriority(customer)));
         writeTenantAuditLog(tenantId, actorUserId, "customer.updated",
                 "客户 " + customerId + " 更新为名称=" + name + "，联系人=" + contactName
                         + "，负责人=" + ownerUserId + "，优先级=" + priority);
+        return customerRow(customer);
+    }
+
+    /**
+     * 转移当前租户客户负责人，独立记录交接原因，普通成员不得把客户转给其他人。
+     */
+    public Map<String, Object> transferTenantCustomer(Long tenantId, Long actorUserId, String roleCode,
+                                                      Long customerId, Map<String, Object> body) {
+        CustomerMapper customerMapper = requireCustomerMapper();
+        Customer customer = loadTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
+        Long toOwnerUserId = longValue(body.get("toOwnerUserId"), "接收负责人不能为空");
+        String reason = stringValue(body.get("reason"), "转移原因不能为空");
+        if (isTenantMemberRole(roleCode) && !actorUserId.equals(toOwnerUserId)) {
+            throw new IllegalStateException("普通成员不能转移客户");
+        }
+        ensureAssignableTenantMember(tenantId, toOwnerUserId);
+        Long fromOwnerUserId = customer.getOwnerUserId();
+        if (fromOwnerUserId != null && fromOwnerUserId.equals(toOwnerUserId)) {
+            throw new IllegalStateException("接收负责人不能与当前负责人相同");
+        }
+        customer.assignOwner(toOwnerUserId);
+        updateTenantCustomerWithinTenant(customerMapper, tenantId, customer);
+        requireCustomerOwnerHistoryMapper().insert(new CustomerOwnerHistory(null, tenantId, customerId,
+                fromOwnerUserId, toOwnerUserId, actorUserId, reason));
+        writeTenantAuditLog(tenantId, actorUserId, "customer.transferred",
+                "客户 " + customerId + " 从负责人=" + fromOwnerUserId + " 转移给负责人=" + toOwnerUserId
+                        + "，原因=" + reason);
+        notifyCustomerTransferred(tenantId, actorUserId, customer, toOwnerUserId, reason);
+        return row("tenantId", tenantId, "customerId", customerId,
+                "fromOwnerUserId", fromOwnerUserId, "toOwnerUserId", toOwnerUserId,
+                "actorUserId", actorUserId, "reason", reason);
+    }
+
+    /**
+     * 客户转移后通知接收负责人，操作者本人接收时跳过，避免自操作通知。
+     */
+    private void notifyCustomerTransferred(Long tenantId, Long actorUserId, Customer customer,
+                                           Long toOwnerUserId, String reason) {
+        if (tenantNotificationService == null || toOwnerUserId == null || toOwnerUserId.equals(actorUserId)) {
+            return;
+        }
+        tenantNotificationService.createTenantNotification(tenantId, toOwnerUserId, row(
+                "notificationType", "customer_transferred",
+                "title", "客户已转移给你",
+                "content", "客户已转移给你：" + customer.getName() + "，原因=" + reason,
+                "sourceType", "customer",
+                "sourceId", customer.getId()
+        ));
+    }
+
+    /**
+     * 领取未分配客户，只有客户池中的客户才能被当前成员接手并写入负责人历史。
+     */
+    public Map<String, Object> claimUnassignedTenantCustomer(Long tenantId, Long actorUserId, Long customerId) {
+        CustomerMapper customerMapper = requireCustomerMapper();
+        Customer customer = loadUnassignedTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
+        ensureAssignableTenantMember(tenantId, actorUserId);
+        Long fromOwnerUserId = customer.getOwnerUserId();
+        customer.assignOwner(actorUserId);
+        updateTenantCustomerWithinTenant(customerMapper, tenantId, customer);
+        requireCustomerOwnerHistoryMapper().insert(new CustomerOwnerHistory(null, tenantId, customerId,
+                fromOwnerUserId, actorUserId, actorUserId, "客户池领取"));
+        writeTenantAuditLog(tenantId, actorUserId, "customer.claimed",
+                "客户 " + customerId + " 从客户池领取，负责人=" + actorUserId);
         return customerRow(customer);
     }
 
@@ -182,6 +275,20 @@ public class TenantCustomerCommandService {
                 .eq("id", customerId));
         if (customer == null) {
             throw new IllegalArgumentException("客户不存在或不属于当前企业");
+        }
+        return customer;
+    }
+
+    /**
+     * 按客户池语义读取未分配客户，已分配客户不能通过领取入口重复抢占。
+     */
+    private Customer loadUnassignedTenantCustomerWithinTenant(CustomerMapper customerMapper, Long tenantId,
+                                                             Long customerId) {
+        Customer customer = customerMapper.selectOne(tenantScope(tenantId).customerQuery()
+                .eq("id", customerId)
+                .isNull("owner_user_id"));
+        if (customer == null) {
+            throw new IllegalArgumentException("客户不存在、已分配或不属于当前企业");
         }
         return customer;
     }
@@ -241,6 +348,29 @@ public class TenantCustomerCommandService {
     }
 
     /**
+     * 记录客户生命周期手动变化历史，只有阶段实际变化时才进入时间线和审计。
+     */
+    private void recordCustomerLifecycleHistoryIfChanged(Long tenantId, Long actorUserId, Long customerId,
+                                                         String fromStage, String toStage) {
+        if (fromStage == null ? toStage == null : fromStage.equals(toStage)) {
+            return;
+        }
+        if (customerLifecycleHistoryMapper == null) {
+            return;
+        }
+        customerLifecycleHistoryMapper.insert(new CustomerLifecycleHistory(null, tenantId, customerId,
+                normalizeLifecycleStageForHistory(fromStage), normalizeLifecycleStageForHistory(toStage),
+                actorUserId, "手动调整客户生命周期"));
+    }
+
+    /**
+     * 判断当前角色是否为普通成员，只有管理员、主管或企业所有者可做跨负责人交接。
+     */
+    private boolean isTenantMemberRole(String roleCode) {
+        return roleCode == null || "member".equals(roleCode);
+    }
+
+    /**
      * 记录客户评分变化历史，只有服务端重新计算后分数发生变化才写入，避免无效编辑污染时间线。
      */
     private void recordCustomerScoreHistoryIfChanged(Long tenantId, Long actorUserId, Customer customer,
@@ -284,6 +414,14 @@ public class TenantCustomerCommandService {
                 "contactName", customer.getContactName(),
                 "priority", customerPriority(customer),
                 "priorityName", customerPriorityName(customerPriority(customer)),
+                "industry", customer.getIndustry(),
+                "region", customer.getRegion(),
+                "companySize", customer.getCompanySize(),
+                "customerType", customer.getCustomerType(),
+                "lifecycleStage", customer.getLifecycleStage(),
+                "source", customer.getSource(),
+                "lastDealAt", customer.getLastDealAt(),
+                "healthStatus", customer.getHealthStatus(),
                 "createdAt", customer.getCreatedAt(),
                 "lastFollowAt", activity.get("lastFollowAt"),
                 "unfollowedDays", activity.get("unfollowedDays"),
@@ -581,6 +719,44 @@ public class TenantCustomerCommandService {
     }
 
     /**
+     * 生命周期历史允许旧值为空，统一标记为未设置便于时间线展示。
+     */
+    private String normalizeLifecycleStageForHistory(String stage) {
+        return stage == null ? "unset" : stage;
+    }
+
+    /**
+     * 从请求体读取客户画像字段，空白值统一按未填写处理，时间字段只接受 ISO 本地时间格式。
+     */
+    private CustomerProfileInput customerProfileInput(Map<String, Object> body) {
+        return new CustomerProfileInput(
+                optionalString(body.get("industry")),
+                optionalString(body.get("region")),
+                optionalString(body.get("companySize")),
+                optionalString(body.get("customerType")),
+                optionalString(body.get("lifecycleStage")),
+                optionalString(body.get("source")),
+                optionalDateTime(body.get("lastDealAt"), "最近成交时间格式无效"),
+                optionalString(body.get("healthStatus"))
+        );
+    }
+
+    /**
+     * 读取可选时间参数，前端日期时间选择器提交空值时落库为 null。
+     */
+    private LocalDateTime optionalDateTime(Object value, String message) {
+        String text = optionalString(value);
+        if (text == null) {
+            return null;
+        }
+        try {
+            return LocalDateTime.parse(text);
+        } catch (RuntimeException ex) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+
+    /**
      * 获取客户 Mapper，客户命令必须真实读写客户表。
      */
     private CustomerMapper requireCustomerMapper() {
@@ -718,5 +894,32 @@ public class TenantCustomerCommandService {
             data.put(String.valueOf(values[i]), values[i + 1]);
         }
         return data;
+    }
+
+    /**
+     * 客户画像输入值对象，避免创建和编辑路径重复解析同一组字段。
+     */
+    private static class CustomerProfileInput {
+        private final String industry;
+        private final String region;
+        private final String companySize;
+        private final String customerType;
+        private final String lifecycleStage;
+        private final String source;
+        private final LocalDateTime lastDealAt;
+        private final String healthStatus;
+
+        private CustomerProfileInput(String industry, String region, String companySize, String customerType,
+                                     String lifecycleStage, String source, LocalDateTime lastDealAt,
+                                     String healthStatus) {
+            this.industry = industry;
+            this.region = region;
+            this.companySize = companySize;
+            this.customerType = customerType;
+            this.lifecycleStage = lifecycleStage;
+            this.source = source;
+            this.lastDealAt = lastDealAt;
+            this.healthStatus = healthStatus;
+        }
     }
 }

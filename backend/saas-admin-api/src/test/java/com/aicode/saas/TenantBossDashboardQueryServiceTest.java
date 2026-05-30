@@ -9,16 +9,22 @@ import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
+import com.aicode.saas.module.crm.mapper.SalesStageMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.MemberSalesTarget;
 import com.aicode.saas.module.crm.model.Opportunity;
+import com.aicode.saas.module.crm.model.SalesStage;
 import com.aicode.saas.module.crm.mapper.TenantCrmSettingMapper;
 import com.aicode.saas.module.crm.model.TenantCrmSetting;
+import com.aicode.saas.module.tenant.mapper.TenantDepartmentMapper;
+import com.aicode.saas.module.tenant.model.TenantDepartment;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
+import com.aicode.saas.service.RbacPermissionService;
 import com.aicode.saas.service.TenantBossDashboardQueryService;
+import com.aicode.saas.service.TenantSalesProcessService;
 import com.aicode.saas.service.support.ConsoleDisplayNameResolver;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -123,6 +129,62 @@ class TenantBossDashboardQueryServiceTest {
         assertEquals(100000L, summary.get("monthWonAmountCent"));
         assertEquals(200000L, summary.get("monthExpectedAmountCent"));
         assertEquals(1, summary.get("highRiskOpportunityCount"));
+    }
+
+    /**
+     * 验证部门主管看板按本部门及下级成员范围查询，不能退化为只看本人或全租户。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildSummaryWithinDepartmentManagerDataScope() {
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        TenantDepartmentMapper tenantDepartmentMapper = mock(TenantDepartmentMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "professional", "payment"));
+        when(planMapper.selectById("professional"))
+                .thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(member(1L, 88L, 20L, "department_manager", 100L));
+        when(tenantDepartmentMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new TenantDepartment(100L, 88L, null, "销售部"),
+                new TenantDepartment(101L, 88L, 100L, "华东组")
+        ));
+        when(tenantMemberMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                member(1L, 88L, 20L, "department_manager", 100L),
+                member(2L, 88L, 21L, "member", 101L)
+        ));
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Lead(301L, 88L, "主管线索", "官网", 20L),
+                new Lead(302L, 88L, "下级线索", "展会", 21L),
+                new Lead(303L, 88L, "部门外线索", "官网", 22L)
+        ));
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new FollowTask(701L, 88L, 20L, "lead", 301L, "主管任务", "", LocalDateTime.now()),
+                new FollowTask(702L, 88L, 21L, "lead", 302L, "下级任务", "", LocalDateTime.now()),
+                new FollowTask(703L, 88L, 22L, "lead", 303L, "部门外任务", "", LocalDateTime.now())
+        ));
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Opportunity(901L, 88L, 501L, "主管商机", 20L, 100000, "proposal", LocalDate.now(), null),
+                new Opportunity(902L, 88L, 502L, "下级商机", 21L, 200000, "proposal", LocalDate.now(), null),
+                new Opportunity(903L, 88L, 503L, "部门外商机", 22L, 300000, "proposal", LocalDate.now(), null)
+        ));
+        TenantBossDashboardQueryService service = new TenantBossDashboardQueryService(
+                provider(planMapper), provider(subscriptionMapper), provider(tenantMemberMapper),
+                missingProvider(), provider(leadMapper), provider(followTaskMapper), provider(opportunityMapper),
+                missingProvider(), missingProvider(), null);
+        service.setDataScopeDependencies(provider(new RbacPermissionService(missingProvider(), missingProvider(),
+                        missingProvider(), missingProvider())),
+                provider(tenantDepartmentMapper));
+
+        Map<String, Object> summary = service.tenantBossDashboardSummary(88L, 20L, "department_manager");
+
+        assertEquals(2, summary.get("todayNewLeadCount"));
+        assertEquals(300000L, summary.get("monthExpectedAmountCent"));
     }
 
     /**
@@ -316,6 +378,55 @@ class TenantBossDashboardQueryServiceTest {
     }
 
     /**
+     * 验证团队报表转化漏斗使用租户销售流程配置展示自定义阶段名称。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildConversionStageStatsFromTenantSalesProcessConfiguration() {
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        SalesStageMapper salesStageMapper = mock(SalesStageMapper.class);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "professional", "payment"));
+        when(planMapper.selectById("professional"))
+                .thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Lead(301L, 88L, "官网线索", "官网", 20L)
+        ));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Customer(501L, 88L, "官网客户", 20L, 301L, "陈总")
+        ));
+        Opportunity contract = new Opportunity(901L, 88L, 501L, "合同确认商机", 20L,
+                1000000, "contract", LocalDate.now().plusDays(5), null);
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(contract));
+        when(salesStageMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new SalesStage(null, 88L, "default", "discovery", "需求调研", "open", 20, 14, "", 10, "active"),
+                new SalesStage(null, 88L, "default", "contract", "合同确认", "open", 80, 21, "expectedCloseDate", 20, "active"),
+                new SalesStage(null, 88L, "default", "won", "赢单", "won", 100, 0, "", 30, "active")
+        ));
+        TenantSalesProcessService salesProcessService = new TenantSalesProcessService(missingProvider(),
+                provider(salesStageMapper), missingProvider(), missingProvider());
+        TenantBossDashboardQueryService service = new TenantBossDashboardQueryService(
+                provider(planMapper), provider(subscriptionMapper), missingProvider(), provider(customerMapper),
+                provider(leadMapper), missingProvider(), provider(opportunityMapper), missingProvider(),
+                missingProvider(), null, provider(salesProcessService));
+
+        Map<String, Object> stats = service.tenantBossDashboardConversionStats(88L, 10L, "owner");
+
+        List<Map<String, Object>> stageStats = (List<Map<String, Object>>) stats.get("stageStats");
+        assertEquals("discovery", stageStats.get(0).get("stage"));
+        assertEquals("需求调研", stageStats.get(0).get("stageName"));
+        assertEquals("contract", stageStats.get(1).get("stage"));
+        assertEquals("合同确认", stageStats.get(1).get("stageName"));
+        assertEquals(80, stageStats.get(1).get("winProbability"));
+        assertEquals(1, stageStats.get(1).get("count"));
+        assertEquals(1000000L, stageStats.get(1).get("amountCent"));
+    }
+
+    /**
      * 验证输单原因统计直接使用老板看板查询服务聚合商机，不再委托旧控制台巨型门面。
      */
     @Test
@@ -361,5 +472,25 @@ class TenantBossDashboardQueryServiceTest {
         assertEquals("选择竞品", stats.get(1).get("reason"));
         assertEquals(1, stats.get(1).get("lostCount"));
         assertEquals(200000L, stats.get(1).get("amountCent"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> ObjectProvider<T> provider(T value) {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(value);
+        return provider;
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> ObjectProvider<T> missingProvider() {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(null);
+        return provider;
+    }
+
+    private TenantMember member(Long id, Long tenantId, Long userId, String roleCode, Long departmentId) {
+        TenantMember member = new TenantMember(id, tenantId, userId, roleCode);
+        member.assignDepartment(departmentId);
+        return member;
     }
 }

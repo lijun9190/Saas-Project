@@ -42,14 +42,24 @@ class TenantCustomerContactQueryServiceTest {
         when(contactMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(
                 new Contact(601L, 88L, 501L, "王经理", "采购总监", "13800000001",
                         "wang@example.com", true)));
+        Contact decisionContact = new Contact(602L, 88L, 501L, "李总", "CFO", "13800000002",
+                "li@example.com", false);
+        decisionContact.updateDecisionInfo("decision_maker", "财务决策", "high", true,
+                "财务部", "预算负责人");
+        when(contactMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(decisionContact));
         TenantCustomerContactQueryService service = new TenantCustomerContactQueryService(
                 provider(customerMapper), provider(contactMapper), missingProvider(), missingProvider());
 
         List<Map<String, Object>> rows = service.tenantCustomerContacts(88L, 501L, 20L, "member");
 
         assertEquals(1, rows.size());
-        assertEquals(601L, rows.get(0).get("id"));
-        assertEquals(true, rows.get(0).get("primary"));
+        assertEquals(602L, rows.get(0).get("id"));
+        assertEquals(true, rows.get(0).get("keyContact"));
+        assertEquals("decision_maker", rows.get(0).get("decisionRole"));
+        assertEquals("财务决策", rows.get(0).get("decisionRelation"));
+        assertEquals("high", rows.get(0).get("influenceLevel"));
+        assertEquals("财务部", rows.get(0).get("department"));
+        assertEquals("预算负责人", rows.get(0).get("remark"));
         ArgumentCaptor<QueryWrapper> customerCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
         verify(customerMapper).selectOne(customerCaptor.capture());
         String customerSqlSegment = customerCaptor.getValue().getSqlSegment();
@@ -89,6 +99,7 @@ class TenantCustomerContactQueryServiceTest {
         assertEquals("customer-501-contacts.csv", result.get("filename"));
         assertEquals(1, result.get("count"));
         assertTrue(String.valueOf(result.get("content")).contains("王经理"));
+        assertTrue(String.valueOf(result.get("content")).contains("决策角色,决策关系,影响力,关键联系人,部门,备注"));
         verify(entitlementService).ensureFeatureEnabled(88L, "export");
         verify(entitlementService).consumeMonthlyExportQuota(88L);
         verify(auditLogMapper).insert(any(AuditLog.class));
@@ -108,7 +119,8 @@ class TenantCustomerContactQueryServiceTest {
         TenantCustomerContactQueryService service = new TenantCustomerContactQueryService(
                 provider(customerMapper), provider(contactMapper), provider(auditLogMapper), missingProvider());
         Map<String, Object> body = map("content",
-                "name,title,phone,email,primary\n王经理,采购总监,13800000001,wang@example.com,true");
+                "name,title,phone,email,primary,decisionRole,decisionRelation,influenceLevel,keyContact,department,remark\n"
+                        + "王经理,采购总监,13800000001,wang@example.com,true,decision_maker,直接决策,high,true,采购部,预算拍板人");
 
         Map<String, Object> result = service.importTenantCustomerContacts(88L, 10L, 501L, body);
 
@@ -120,6 +132,12 @@ class TenantCustomerContactQueryServiceTest {
         assertEquals(88L, contactCaptor.getValue().getTenantId());
         assertEquals(501L, contactCaptor.getValue().getCustomerId());
         assertEquals("王经理", contactCaptor.getValue().getName());
+        assertEquals("decision_maker", contactCaptor.getValue().getDecisionRole());
+        assertEquals("直接决策", contactCaptor.getValue().getDecisionRelation());
+        assertEquals("high", contactCaptor.getValue().getInfluenceLevel());
+        assertEquals(true, contactCaptor.getValue().getKeyContact());
+        assertEquals("采购部", contactCaptor.getValue().getDepartment());
+        assertEquals("预算拍板人", contactCaptor.getValue().getRemark());
         verify(auditLogMapper).insert(any(AuditLog.class));
     }
 

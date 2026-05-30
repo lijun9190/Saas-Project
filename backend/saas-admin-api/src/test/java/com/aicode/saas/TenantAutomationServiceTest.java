@@ -72,6 +72,44 @@ class TenantAutomationServiceTest {
     }
 
     /**
+     * 验证自动化规则保存结构化触发、条件、动作和重复保护配置，后续执行器可直接按配置驱动业务动作。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCreateStructuredTenantAutomationRuleWithDefaults() {
+        AutomationRuleMapper automationRuleMapper = mock(AutomationRuleMapper.class);
+        when(automationRuleMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        TenantAutomationService service = new TenantAutomationService(provider(automationRuleMapper),
+                missingProvider(), missingProvider(), missingProvider());
+
+        Map<String, Object> row = service.createTenantAutomationRule(88L, 10L, map(
+                "name", "阶段进入后建任务",
+                "triggerType", "opportunity_stage_changed",
+                "triggerConfig", "{\"stageCode\":\"proposal\"}",
+                "conditionConfig", "{\"amountGte\":100000}",
+                "actionType", "create_follow_task",
+                "actionConfig", "{\"title\":\"提交方案后回访\",\"dueDays\":2}",
+                "priority", 30,
+                "repeatProtectKey", "opportunity_stage_task"
+        ));
+
+        assertEquals("{\"stageCode\":\"proposal\"}", row.get("triggerConfig"));
+        assertEquals("{\"amountGte\":100000}", row.get("conditionConfig"));
+        assertEquals("{\"title\":\"提交方案后回访\",\"dueDays\":2}", row.get("actionConfig"));
+        assertEquals(Boolean.TRUE, row.get("enabled"));
+        assertEquals(30, row.get("priority"));
+        assertEquals("opportunity_stage_task", row.get("repeatProtectKey"));
+        ArgumentCaptor<AutomationRule> ruleCaptor = ArgumentCaptor.forClass(AutomationRule.class);
+        verify(automationRuleMapper).insert(ruleCaptor.capture());
+        assertEquals("{\"stageCode\":\"proposal\"}", ruleCaptor.getValue().getTriggerConfig());
+        assertEquals("{\"amountGte\":100000}", ruleCaptor.getValue().getConditionConfig());
+        assertEquals("{\"title\":\"提交方案后回访\",\"dueDays\":2}", ruleCaptor.getValue().getActionConfig());
+        assertEquals(Boolean.TRUE, ruleCaptor.getValue().getEnabled());
+        assertEquals(30, ruleCaptor.getValue().getPriority());
+        assertEquals("opportunity_stage_task", ruleCaptor.getValue().getRepeatProtectKey());
+    }
+
+    /**
      * 验证自动化规则达到套餐上限时拒绝继续创建，避免租户绕过商业权益限制。
      */
     @Test

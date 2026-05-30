@@ -20,6 +20,26 @@ export function fetchTenantMembers() {
   return request.get('/api/tenant/members')
 }
 
+// 查询当前租户部门列表，用于成员管理页展示团队结构。
+export function fetchTenantDepartments() {
+  return request.get('/api/tenant/departments')
+}
+
+// 新增当前租户部门，父部门和租户边界由后端校验。
+export function createTenantDepartment(data) {
+  return request.post('/api/tenant/departments', {
+    departmentName: data.departmentName,
+    parentId: data.parentId || null
+  })
+}
+
+// 调整当前租户成员所属部门，成员和部门归属由后端校验。
+export function assignTenantMemberDepartment(memberId, data) {
+  return request.patch(`/api/tenant/members/${memberId}/department`, {
+    departmentId: data.departmentId || null
+  })
+}
+
 // 查询当前租户用户的 RBAC 权限摘要。
 export function fetchTenantPermissions() {
   return request.get('/api/tenant/permissions/me')
@@ -40,9 +60,13 @@ export function fetchTenantLeadQualitySummary() {
   return request.get('/api/tenant/crm/leads/quality-summary', { params: {} })
 }
 
-// 查询当前租户可见范围内的疑似重复线索，重复范围只由后端登录态和角色权限决定。
-export function fetchTenantLeadDuplicates() {
-  return request.get('/api/tenant/crm/leads/duplicates', { params: {} })
+// 查询当前租户可见范围内的疑似重复线索，识别规则可选但租户和负责人范围只由后端决定。
+export function fetchTenantLeadDuplicates(params = {}) {
+  return request.get('/api/tenant/crm/leads/duplicates', {
+    params: {
+      duplicateRule: params.duplicateRule || undefined
+    }
+  })
 }
 
 // 合并当前租户可见范围内的重复线索，前端只提交线索编号，租户范围由后端登录态决定。
@@ -61,12 +85,18 @@ export function fetchTenantLeadOwnerLoads() {
 
 // 新增当前租户线索，租户和负责人由后端登录态决定，前端只提交线索业务字段。
 export function createTenantLead(data) {
-  return request.post('/api/tenant/crm/leads', {
+  const payload = {
     name: data.name,
     source: data.source,
     phone: data.phone || null,
     email: data.email || null
+  }
+  ;['channel', 'campaign', 'utmSource', 'utmMedium', 'utmCampaign', 'utmContent', 'utmTerm'].forEach((key) => {
+    if (data[key]) {
+      payload[key] = data[key]
+    }
   })
+  return request.post('/api/tenant/crm/leads', payload)
 }
 
 // 更新当前租户线索基础信息和未转化状态，租户归属与可见范围由后端校验。
@@ -119,18 +149,45 @@ export function exportTenantLeads() {
   return request.get('/api/tenant/crm/leads/export')
 }
 
-// 导入当前租户线索 CSV，前端只提交文件内容，租户、负责人和清洗摘要由后端生成。
-export function previewTenantLeadImport(content) {
-  return request.post('/api/tenant/crm/leads/import/preview', {
-    content
+// 导入当前租户线索 CSV，字段映射只描述 CSV 列名到业务字段的对应关系，租户和负责人由后端生成。
+export function previewTenantLeadImport(content, options = {}) {
+  const payload = { content }
+  if (options.fieldMapping) {
+    payload.fieldMapping = options.fieldMapping
+  }
+  return request.post('/api/tenant/crm/leads/import/preview', payload)
+}
+
+// 确认导入当前租户线索 CSV，前端只提交内容、冲突处理和字段映射，不允许指定租户或负责人。
+export function importTenantLeads(content, options = {}) {
+  const payload = {
+    content,
+    skipConflictRows: Boolean(options.skipConflictRows)
+  }
+  if (options.fieldMapping) {
+    payload.fieldMapping = options.fieldMapping
+  }
+  return request.post('/api/tenant/crm/leads/import', payload)
+}
+
+// 查询当前租户公开线索表单配置。
+export function fetchTenantLeadForms() {
+  return request.get('/api/tenant/crm/lead-forms')
+}
+
+// 创建当前租户公开线索表单，form key 由后端生成。
+export function createTenantLeadForm(data) {
+  return request.post('/api/tenant/crm/lead-forms', {
+    defaultSource: data.defaultSource,
+    ownerStrategy: data.ownerStrategy,
+    defaultOwnerUserId: data.defaultOwnerUserId || null
   })
 }
 
-// 确认导入当前租户线索 CSV，前端只提交文件内容，租户、负责人和清洗摘要由后端生成。
-export function importTenantLeads(content, options = {}) {
-  return request.post('/api/tenant/crm/leads/import', {
-    content,
-    skipConflictRows: Boolean(options.skipConflictRows)
+// 启用或停用当前租户公开线索表单。
+export function updateTenantLeadFormStatus(formId, data) {
+  return request.patch(`/api/tenant/crm/lead-forms/${formId}/status`, {
+    status: data.status
   })
 }
 
@@ -149,6 +206,96 @@ export function fetchTenantCustomers(params = {}) {
   return request.get('/api/tenant/crm/customers', { params })
 }
 
+// 新增当前租户标签，标签名称唯一性由后端按租户校验。
+export function createTenantTag(data) {
+  return request.post('/api/tenant/crm/tags', {
+    tagName: data.tagName,
+    color: data.color || null
+  })
+}
+
+// 为客户、线索或商机绑定标签，租户和操作者由后端登录态确定。
+export function bindTenantObjectTags(data) {
+  return request.post('/api/tenant/crm/tags/bind', {
+    objectType: data.objectType,
+    objectId: data.objectId,
+    tagIds: data.tagIds || []
+  })
+}
+
+// 按标签查询当前租户内指定对象类型的业务对象编号。
+export function fetchTenantObjectIdsByTag(tagId, objectType) {
+  return request.get(`/api/tenant/crm/tags/${tagId}/objects`, { params: { objectType } })
+}
+
+// 软删除当前租户标签，不删除客户、线索或商机业务对象。
+export function deleteTenantTag(tagId) {
+  return request.delete(`/api/tenant/crm/tags/${tagId}`)
+}
+
+// 保存当前用户列表视图偏好，筛选条件和列配置只影响本人。
+export function saveTenantViewPreference(data) {
+  return request.post('/api/tenant/crm/view-preferences', {
+    objectType: data.objectType,
+    viewName: data.viewName,
+    filterConfig: data.filterConfig || null,
+    columnConfig: data.columnConfig || null
+  })
+}
+
+// 查询当前用户保存的视图偏好，后端按登录态用户隔离。
+export function fetchTenantViewPreferences(params = {}) {
+  return request.get('/api/tenant/crm/view-preferences', { params })
+}
+
+// 批量更新当前租户客户负责人，后端逐条返回成功和失败原因。
+export function batchAssignTenantCustomers(data) {
+  return request.post('/api/tenant/crm/customers/batch-assign', {
+    customerIds: data.customerIds || [],
+    ownerUserId: data.ownerUserId
+  })
+}
+
+// 查询当前租户疑似重复客户，重复规则只作为服务端白名单输入。
+export function fetchTenantCustomerDuplicates(params = {}) {
+  return request.get('/api/tenant/crm/customers/duplicates', {
+    params: {
+      duplicateRule: params.duplicateRule || undefined
+    }
+  })
+}
+
+// 合并当前租户重复客户，租户、操作者和权限由后端登录态决定。
+export function mergeTenantCustomers(data) {
+  return request.post('/api/tenant/crm/customers/merge', {
+    masterCustomerId: data.masterCustomerId,
+    mergedCustomerIds: data.mergedCustomerIds || [],
+    duplicateType: data.duplicateType || 'name'
+  })
+}
+
+// 批量更新当前租户线索状态，后端逐条校验租户归属。
+export function batchUpdateTenantLeadStatus(data) {
+  return request.post('/api/tenant/crm/leads/batch-status', {
+    leadIds: data.leadIds || [],
+    status: data.status
+  })
+}
+
+// 将对象放入当前租户回收站，业务对象本身不做物理删除。
+export function moveTenantObjectToRecycleBin(data) {
+  return request.post('/api/tenant/crm/recycle-bin', {
+    objectType: data.objectType,
+    objectId: data.objectId,
+    snapshotJson: data.snapshotJson || null
+  })
+}
+
+// 恢复当前租户回收站记录，恢复动作由后端记录操作者。
+export function restoreTenantRecycleBinRecord(recordId) {
+  return request.patch(`/api/tenant/crm/recycle-bin/${recordId}/restore`, {})
+}
+
 // 分页查询当前租户客户列表，后端会始终使用登录态租户范围。
 export function fetchTenantCustomersPage(params = {}) {
   return request.get('/api/tenant/crm/customers/page', { params })
@@ -162,6 +309,30 @@ export function fetchTenantCustomerDetail(customerId) {
 // 查询当前租户内客户时间线，客户可见范围和事件聚合由后端登录态控制。
 export function fetchTenantCustomerTimeline(customerId) {
   return request.get(`/api/tenant/crm/customers/${customerId}/timeline`)
+}
+
+// 查询当前租户内客户沟通记录，客户可见范围由后端登录态控制。
+export function fetchTenantCustomerCommunications(customerId) {
+  return request.get(`/api/tenant/crm/customers/${customerId}/communications`)
+}
+
+// 新增当前租户内客户沟通记录，租户和客户归属由后端登录态与路径共同限定。
+export function createTenantCustomerCommunication(customerId, data) {
+  return request.post(`/api/tenant/crm/customers/${customerId}/communications`, {
+    communicationType: data.communicationType,
+    content: data.content,
+    communicatedAt: data.communicatedAt || null
+  })
+}
+
+// 查询当前租户内客户业务记录，客户可见范围由后端登录态控制。
+export function fetchTenantCustomerBusinessRecords(customerId) {
+  return request.get(`/api/tenant/crm/customers/${customerId}/business-records`)
+}
+
+// 新增当前租户内客户业务记录，关联商机会由后端校验必须属于当前客户。
+export function createTenantCustomerBusinessRecord(customerId, data) {
+  return request.post(`/api/tenant/crm/customers/${customerId}/business-records`, data)
 }
 
 // 查询当前租户内客户联系人列表，后端会先校验客户归属当前租户。
@@ -183,24 +354,41 @@ export function importTenantCustomerContacts(customerId, content) {
 
 // 新增当前租户内客户联系人，客户归属与租户边界由后端登录态校验。
 export function createTenantCustomerContact(customerId, data) {
-  return request.post(`/api/tenant/crm/customers/${customerId}/contacts`, {
+  return request.post(`/api/tenant/crm/customers/${customerId}/contacts`, tenantCustomerContactPayload(data))
+}
+
+function tenantCustomerContactPayload(data) {
+  const payload = {
     name: data.name,
     title: data.title || null,
     phone: data.phone || null,
     email: data.email || null,
     primary: Boolean(data.primaryContact)
-  })
+  }
+  if (data.decisionRole) {
+    payload.decisionRole = data.decisionRole
+  }
+  if (data.decisionRelation) {
+    payload.decisionRelation = data.decisionRelation
+  }
+  if (data.influenceLevel) {
+    payload.influenceLevel = data.influenceLevel
+  }
+  if (data.keyContact !== undefined) {
+    payload.keyContact = Boolean(data.keyContact)
+  }
+  if (data.department) {
+    payload.department = data.department
+  }
+  if (data.remark) {
+    payload.remark = data.remark
+  }
+  return payload
 }
 
 // 编辑当前租户内客户联系人，后端会按登录态租户、客户和联系人编号联合限定更新范围。
 export function updateTenantCustomerContact(customerId, contactId, data) {
-  return request.patch(`/api/tenant/crm/customers/${customerId}/contacts/${contactId}`, {
-    name: data.name,
-    title: data.title || null,
-    phone: data.phone || null,
-    email: data.email || null,
-    primary: Boolean(data.primaryContact)
-  })
+  return request.patch(`/api/tenant/crm/customers/${customerId}/contacts/${contactId}`, tenantCustomerContactPayload(data))
 }
 
 // 删除当前租户内客户联系人，后端会按登录态租户、客户和联系人编号联合限定删除范围。
@@ -216,6 +404,14 @@ export function createTenantCustomer(data) {
 // 编辑当前租户客户，后端按登录态租户和客户编号限定更新范围。
 export function updateTenantCustomer(customerId, data) {
   return request.patch(`/api/tenant/crm/customers/${customerId}`, data)
+}
+
+// 转移当前租户客户负责人，后端会记录转出人、接收人、操作人和转移原因。
+export function transferTenantCustomer(customerId, data) {
+  return request.post(`/api/tenant/crm/customers/${customerId}/transfer`, {
+    toOwnerUserId: data.toOwnerUserId,
+    reason: data.reason
+  })
 }
 
 // 删除当前租户客户，后端按登录态租户和客户编号限定删除范围。
@@ -243,9 +439,40 @@ export function updateTenantOpportunityStage(opportunityId, data) {
   return request.patch(`/api/tenant/crm/opportunities/${opportunityId}/stage`, data)
 }
 
+// 查询当前租户销售流程配置，商机阶段和输单原因由后端租户配置决定。
+export function fetchTenantSalesProcess() {
+  return request.get('/api/tenant/crm/sales-process')
+}
+
+// 更新当前租户销售流程配置，前端不提交租户编号，避免跨企业改写。
+export function updateTenantSalesProcess(data) {
+  return request.patch('/api/tenant/crm/sales-process', {
+    defaultPipelineCode: data.defaultPipelineCode,
+    pipelines: data.pipelines,
+    pipelineName: data.pipelineName,
+    stages: data.stages,
+    lossReasons: data.lossReasons
+  })
+}
+
 // 查询销售工作台摘要，基础版返回漏斗和待办，专业版额外返回团队分析。
 export function fetchTenantSalesWorkbench() {
   return request.get('/api/tenant/crm/sales-workbench')
+}
+
+// 查询当前用户每日待办摘要，接口只返回站内展示计数，不触发外部通知。
+export function fetchTenantNotificationDigest() {
+  return request.get('/api/tenant/crm/notification-digest')
+}
+
+// 查询当前用户通知中心列表，可按 unread/read 筛选。
+export function fetchTenantNotifications(params = {}) {
+  return request.get('/api/tenant/notifications', { params })
+}
+
+// 将当前用户的一条通知标记为已读，租户和接收人范围由后端登录态限定。
+export function markTenantNotificationRead(notificationId) {
+  return request.patch(`/api/tenant/notifications/${notificationId}/read`, {})
 }
 
 // 查询当前租户重点客户视图，后端会按登录态租户和负责人范围过滤。
@@ -261,6 +488,38 @@ export function createPriorityCustomerFollowTasks() {
 // 查询当前租户自动化执行记录，可按规则编码做租户内筛选。
 export function fetchTenantAutomationExecutionLogs(params = {}) {
   return request.get('/api/tenant/crm/automation-execution-logs', { params })
+}
+
+// 查询当前租户自动化规则列表，规则配置和启停状态由后端租户上下文限定。
+export function fetchTenantAutomationRules(params = {}) {
+  return request.get('/api/tenant/crm/automation-rules', { params })
+}
+
+// 创建当前租户自动化规则，前端只提交规则配置，不提交租户编号。
+export function createTenantAutomationRule(data) {
+  return request.post('/api/tenant/crm/automation-rules', {
+    name: data.name,
+    triggerType: data.triggerType,
+    triggerConfig: data.triggerConfig || null,
+    conditionConfig: data.conditionConfig || null,
+    actionType: data.actionType,
+    actionConfig: data.actionConfig || null,
+    enabled: data.enabled !== false,
+    priority: data.priority,
+    repeatProtectKey: data.repeatProtectKey || null
+  })
+}
+
+// 启用或停用当前租户自动化规则，规则归属由后端按登录态租户校验。
+export function updateTenantAutomationRuleStatus(ruleId, data) {
+  return request.patch(`/api/tenant/crm/automation-rules/${ruleId}/status`, {
+    enabled: Boolean(data.enabled)
+  })
+}
+
+// 试运行当前租户自动化规则，后端只返回影响预估，不直接写入业务任务。
+export function previewTenantAutomationRule(ruleId) {
+  return request.post(`/api/tenant/crm/automation-rules/${ruleId}/preview`, {})
 }
 
 // 查询当前租户 CRM 工作台设置，提醒阈值和月度销售目标由后端租户上下文决定。
@@ -321,6 +580,16 @@ export function fetchTenantBossDashboardConversionStats() {
 // 查询专业版老板看板输单原因统计，非专业版会被服务端拒绝。
 export function fetchTenantBossDashboardLossReasonStats() {
   return request.get('/api/tenant/crm/boss-dashboard/loss-reasons')
+}
+
+// 查询当前可见范围内的预计收入预测，支持本月、本季度和自定义范围。
+export function fetchTenantRevenueForecast(params = {}) {
+  return request.get('/api/tenant/crm/revenue-forecast', { params })
+}
+
+// 查询来源转化报表，后端按登录态租户和负责人范围汇总。
+export function fetchTenantSourceConversionReport() {
+  return request.get('/api/tenant/crm/source-conversions')
 }
 
 // 查询当前租户跟进任务列表，支持 today/overdue/completed 等范围筛选。

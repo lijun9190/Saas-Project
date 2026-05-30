@@ -17,6 +17,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -31,6 +32,8 @@ import java.util.LinkedHashMap;
 @Service
 public class SecurityUsers {
     private static final Logger log = LoggerFactory.getLogger(SecurityUsers.class);
+    private static final int MAX_PASSWORD_LENGTH = 128;
+    private static final int MAX_BCRYPT_PASSWORD_BYTES = 72;
 
     private final PasswordEncoder passwordEncoder;
     private final ObjectProvider<UserAccountMapper> userAccountMapperProvider;
@@ -39,6 +42,7 @@ public class SecurityUsers {
     private final ObjectProvider<TenantMapper> tenantMapperProvider;
     private final ObjectProvider<LoginLogMapper> loginLogMapperProvider;
     private final LoginRateLimitService loginRateLimitService;
+    private final PasswordResetTokenService passwordResetTokenService;
 
     /**
      * 注入密码编码器和可选 Mapper，登录只允许读取真实用户表。
@@ -48,7 +52,7 @@ public class SecurityUsers {
                          ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
                          ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
         this(passwordEncoder, userAccountMapperProvider, tenantMemberMapperProvider, auditLogMapperProvider, null, null,
-                null);
+                null, null);
     }
 
     /**
@@ -60,7 +64,7 @@ public class SecurityUsers {
                          ObjectProvider<AuditLogMapper> auditLogMapperProvider,
                          ObjectProvider<TenantMapper> tenantMapperProvider) {
         this(passwordEncoder, userAccountMapperProvider, tenantMemberMapperProvider, auditLogMapperProvider,
-                tenantMapperProvider, null, null);
+                tenantMapperProvider, null, null, null);
     }
 
     /**
@@ -73,7 +77,21 @@ public class SecurityUsers {
                          ObjectProvider<TenantMapper> tenantMapperProvider,
                          ObjectProvider<LoginLogMapper> loginLogMapperProvider) {
         this(passwordEncoder, userAccountMapperProvider, tenantMemberMapperProvider, auditLogMapperProvider,
-                tenantMapperProvider, loginLogMapperProvider, null);
+                tenantMapperProvider, loginLogMapperProvider, null, null);
+    }
+
+    /**
+     * 兼容旧测试构造器，未显式传入重置令牌服务时仅登录限流可用。
+     */
+    public SecurityUsers(PasswordEncoder passwordEncoder,
+                         ObjectProvider<UserAccountMapper> userAccountMapperProvider,
+                         ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                         ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                         ObjectProvider<TenantMapper> tenantMapperProvider,
+                         ObjectProvider<LoginLogMapper> loginLogMapperProvider,
+                         LoginRateLimitService loginRateLimitService) {
+        this(passwordEncoder, userAccountMapperProvider, tenantMemberMapperProvider, auditLogMapperProvider,
+                tenantMapperProvider, loginLogMapperProvider, loginRateLimitService, null);
     }
 
     /**
@@ -86,7 +104,8 @@ public class SecurityUsers {
                          ObjectProvider<AuditLogMapper> auditLogMapperProvider,
                          ObjectProvider<TenantMapper> tenantMapperProvider,
                          ObjectProvider<LoginLogMapper> loginLogMapperProvider,
-                         LoginRateLimitService loginRateLimitService) {
+                         LoginRateLimitService loginRateLimitService,
+                         PasswordResetTokenService passwordResetTokenService) {
         this.passwordEncoder = passwordEncoder;
         this.userAccountMapperProvider = userAccountMapperProvider;
         this.tenantMemberMapperProvider = tenantMemberMapperProvider;
@@ -94,6 +113,7 @@ public class SecurityUsers {
         this.tenantMapperProvider = tenantMapperProvider;
         this.loginLogMapperProvider = loginLogMapperProvider;
         this.loginRateLimitService = loginRateLimitService;
+        this.passwordResetTokenService = passwordResetTokenService;
     }
 
     /**
@@ -107,6 +127,9 @@ public class SecurityUsers {
      * 校验登录账号和密码，并将请求 IP、UA 写入审计详情用于安全追踪。
      */
     public SecurityUserRecord login(String email, String password, String ip, String userAgent) {
+        if (password == null || password.getBytes(StandardCharsets.UTF_8).length > MAX_BCRYPT_PASSWORD_BYTES) {
+            throw new IllegalArgumentException("账号或密码错误");
+        }
         return loginWithPersistedUser(email, password, ip, userAgent);
     }
 
@@ -143,36 +166,51 @@ public class SecurityUsers {
     }
 
     /**
-     * 租户用户找回密码，按邮箱定位真实账号并校验租户成员、账号状态和企业状态后写入新密码摘要。
+     * 租户用户发起找回密码，只校验账号归属并生成一次性令牌，不在此步骤写入新密码摘要。
      */
-    public Map<String, Object> recoverTenantPassword(Object emailValue, Object newPasswordValue,
-                                                     String ip, String userAgent) {
+    public Map<String, Object> startTenantPasswordRecovery(Object emailValue, String ip, String userAgent) {
+        String email = normalizeEmail(emailValue);
+        PasswordRecoveryContext context = loadPasswordRecoveryContext(email, ip, userAgent);
+        if (passwordResetTokenService == null) {
+            throw new IllegalStateException("密码重置服务不可用");
+        }
+        String resetToken = passwordResetTokenService.createToken(email, context.account.getId(),
+                context.member.getTenantId());
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("requested", true);
+        data.put("email", maskEmail(email));
+        // 控制器默认会移除该字段；测试或后续邮件发送适配器可从服务结果中取得一次性令牌原文。
+        data.put("resetToken", resetToken);
+        return data;
+    }
+
+    /**
+     * 租户用户确认找回密码，只有一次性令牌匹配邮箱后才写入新的 BCrypt 摘要。
+     */
+    @Transactional
+    public Map<String, Object> resetTenantPassword(Object emailValue, Object resetTokenValue, Object newPasswordValue,
+                                                   String ip, String userAgent) {
         String email = normalizeEmail(emailValue);
         String newPassword = normalizePassword(newPasswordValue, "新密码不能为空");
         if (newPassword.length() < 6) {
             throw new IllegalArgumentException("密码长度不能少于 6 位");
         }
-        UserAccountMapper userAccountMapper = userAccountMapperProvider.getIfAvailable();
-        if (userAccountMapper == null) {
-            throw new IllegalArgumentException("用户账号不存在");
+        if (passwordResetTokenService == null) {
+            throw new IllegalStateException("密码重置服务不可用");
         }
-        UserAccount account = userAccountMapper.selectOne(new QueryWrapper<UserAccount>().eq("email", email));
-        if (account == null) {
-            throw new IllegalArgumentException("用户账号不存在");
+        PasswordResetTokenService.PasswordResetTokenRecord tokenRecord =
+                passwordResetTokenService.consume(email, resetTokenValue);
+        PasswordRecoveryContext context = loadPasswordRecoveryContext(email, ip, userAgent);
+        if (!context.account.getId().equals(tokenRecord.getUserId())
+                || !context.member.getTenantId().equals(tokenRecord.getTenantId())) {
+            throw new IllegalArgumentException("密码重置令牌无效或已过期");
         }
-        if ("platform".equals(account.getUserType())) {
-            throw new IllegalArgumentException("平台账号不允许通过租户找回密码重置");
-        }
-        if (!"active".equals(account.getStatus())) {
-            throw new IllegalArgumentException("账号已停用，请联系管理员");
-        }
-        TenantMember member = loadActiveTenantMember(account.getId());
-        if (member == null) {
-            throw new IllegalArgumentException("账号未加入任何可用企业");
-        }
-        ensureTenantActive(member.getTenantId(), email, ip, userAgent);
-        // 找回密码只写入 BCrypt 摘要，响应、审计和告警都不能包含明文密码或摘要。
+        // 确认重置只写入 BCrypt 摘要，响应、审计和告警都不能包含明文密码、摘要或重置令牌。
+        UserAccount account = context.account;
+        TenantMember member = context.member;
         account.resetPasswordHash(passwordEncoder.encode(newPassword));
+        UserAccountMapper userAccountMapper = userAccountMapperProvider.getIfAvailable();
         userAccountMapper.updateById(account);
         writeTenantPasswordRecoveredAudit(member.getTenantId(), account.getId(), email, ip, userAgent);
 
@@ -200,6 +238,7 @@ public class SecurityUsers {
      * 从 sys_user 和 tenant_member 表解析登录身份，数据库不可用或账号不存在时直接拒绝登录。
      */
     private SecurityUserRecord loginWithPersistedUser(String email, String password, String ip, String userAgent) {
+        email = normalizeEmail(email);
         if (isLoginRateLimited(email)) {
             writeLoginLimited(email, ip, userAgent);
             throw new IllegalStateException("登录失败次数过多，请稍后再试");
@@ -271,15 +310,42 @@ public class SecurityUsers {
         try {
             tenant = tenantMapper.selectById(tenantId);
         } catch (RuntimeException ex) {
-            // 租户状态表缺失或数据库未初始化时保持演示账号兜底，真实停用状态只在成功查到租户后拦截。
-            log.warn("租户登录状态校验失败，已跳过停用拦截: tenantId={}, errorType={}, message={}",
+            // 租户状态不可确认时按安全失败处理，避免数据库抖动期间放行已停用企业成员。
+            log.warn("租户登录状态校验失败，已拒绝登录: tenantId={}, errorType={}, message={}",
                     tenantId, ex.getClass().getSimpleName(), ex.getMessage());
-            return;
+            writeLoginFailed(email, ip, userAgent, "企业状态校验失败");
+            throw new IllegalStateException("企业状态校验失败，请稍后重试");
         }
         if (tenant != null && !"active".equals(tenant.getStatus())) {
             writeLoginFailed(email, ip, userAgent, "企业已停用");
             throw new IllegalStateException("企业已停用，请联系平台运营");
         }
+    }
+
+    /**
+     * 加载找回密码所需的账号和租户成员上下文，统一复用账号状态、平台账号和企业状态校验。
+     */
+    private PasswordRecoveryContext loadPasswordRecoveryContext(String email, String ip, String userAgent) {
+        UserAccountMapper userAccountMapper = userAccountMapperProvider.getIfAvailable();
+        if (userAccountMapper == null) {
+            throw new IllegalArgumentException("用户账号不存在");
+        }
+        UserAccount account = userAccountMapper.selectOne(new QueryWrapper<UserAccount>().eq("email", email));
+        if (account == null) {
+            throw new IllegalArgumentException("用户账号不存在");
+        }
+        if ("platform".equals(account.getUserType())) {
+            throw new IllegalArgumentException("平台账号不允许通过租户找回密码重置");
+        }
+        if (!"active".equals(account.getStatus())) {
+            throw new IllegalArgumentException("账号已停用，请联系管理员");
+        }
+        TenantMember member = loadActiveTenantMember(account.getId());
+        if (member == null) {
+            throw new IllegalArgumentException("账号未加入任何可用企业");
+        }
+        ensureTenantActive(member.getTenantId(), email, ip, userAgent);
+        return new PasswordRecoveryContext(account, member);
     }
 
     /**
@@ -604,7 +670,7 @@ public class SecurityUsers {
         if (!email.contains("@")) {
             throw new IllegalArgumentException("邮箱格式不正确");
         }
-        return email;
+        return email.toLowerCase();
     }
 
     /**
@@ -635,6 +701,12 @@ public class SecurityUsers {
         if (password.trim().isEmpty()) {
             throw new IllegalArgumentException(emptyMessage);
         }
+        if (password.length() > MAX_PASSWORD_LENGTH) {
+            throw new IllegalArgumentException("密码长度不能超过 128 位");
+        }
+        if (password.getBytes(StandardCharsets.UTF_8).length > MAX_BCRYPT_PASSWORD_BYTES) {
+            throw new IllegalArgumentException("密码长度不能超过 72 字节");
+        }
         return password;
     }
 
@@ -649,6 +721,20 @@ public class SecurityUsers {
         return tenantMemberMapper.selectOne(new QueryWrapper<TenantMember>()
                 .eq("user_id", userId)
                 .eq("status", "active")
+                .orderByAsc("id")
                 .last("limit 1"));
+    }
+
+    /**
+     * 找回密码账号上下文，集中携带真实账号和已启用租户成员关系。
+     */
+    private static class PasswordRecoveryContext {
+        private final UserAccount account;
+        private final TenantMember member;
+
+        private PasswordRecoveryContext(UserAccount account, TenantMember member) {
+            this.account = account;
+            this.member = member;
+        }
     }
 }

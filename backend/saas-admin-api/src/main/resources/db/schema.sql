@@ -17,6 +17,24 @@ CREATE TABLE sys_user (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间'
 ) COMMENT='系统用户表';
 
+CREATE TABLE auth_jwt_invalidated_token (
+  token_hash CHAR(64) PRIMARY KEY COMMENT 'JWT 不可逆摘要',
+  expires_at DATETIME NOT NULL COMMENT 'Token 自然过期时间',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '登记时间',
+  INDEX idx_jwt_invalidated_expires (expires_at)
+) COMMENT='JWT 失效令牌表';
+
+CREATE TABLE auth_password_reset_token (
+  token_hash CHAR(64) PRIMARY KEY COMMENT '重置令牌不可逆摘要',
+  email VARCHAR(128) NOT NULL COMMENT '绑定邮箱',
+  user_id BIGINT NOT NULL COMMENT '用户ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  expires_at DATETIME NOT NULL COMMENT '令牌过期时间',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_password_reset_email (email),
+  INDEX idx_password_reset_expires (expires_at)
+) COMMENT='密码重置令牌表';
+
 CREATE TABLE tenant (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '租户ID',
   name VARCHAR(128) NOT NULL COMMENT '企业名称',
@@ -36,10 +54,22 @@ CREATE TABLE tenant_member (
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
   user_id BIGINT NOT NULL COMMENT '用户ID',
   role_code VARCHAR(32) NOT NULL COMMENT '角色编码',
+  department_id BIGINT NULL COMMENT '所属部门ID',
   status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
   joined_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '加入时间',
-  UNIQUE KEY uk_tenant_user (tenant_id, user_id)
+  UNIQUE KEY uk_tenant_user (tenant_id, user_id),
+  INDEX idx_tenant_department (tenant_id, department_id)
 ) COMMENT='企业成员表';
+
+CREATE TABLE tenant_department (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '部门ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  parent_id BIGINT NULL COMMENT '上级部门ID',
+  department_name VARCHAR(128) NOT NULL COMMENT '部门名称',
+  status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_tenant_parent (tenant_id, parent_id)
+) COMMENT='租户部门表';
 
 CREATE TABLE sys_role (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '角色ID',
@@ -47,6 +77,7 @@ CREATE TABLE sys_role (
   role_name VARCHAR(64) NOT NULL COMMENT '角色名称',
   role_scope VARCHAR(32) NOT NULL COMMENT '角色范围：tenant租户，platform平台',
   built_in TINYINT NOT NULL DEFAULT 1 COMMENT '是否内置角色',
+  data_scope VARCHAR(32) NOT NULL DEFAULT 'self' COMMENT '数据范围：self本人，department本部门，department_and_children部门及下级，all全租户',
   status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
   UNIQUE KEY uk_role_scope_code (role_scope, role_code)
 ) COMMENT='角色表';
@@ -74,26 +105,56 @@ CREATE TABLE crm_lead (
   source VARCHAR(64) NOT NULL COMMENT '来源',
   phone VARCHAR(32) NULL COMMENT '联系电话',
   email VARCHAR(128) NULL COMMENT '联系邮箱',
-  owner_user_id BIGINT NOT NULL COMMENT '负责人用户ID',
+  channel VARCHAR(64) NULL COMMENT '获客渠道',
+  campaign VARCHAR(128) NULL COMMENT '营销活动',
+  utm_source VARCHAR(128) NULL COMMENT 'UTM来源',
+  utm_medium VARCHAR(128) NULL COMMENT 'UTM媒介',
+  utm_campaign VARCHAR(128) NULL COMMENT 'UTM活动',
+  utm_content VARCHAR(128) NULL COMMENT 'UTM内容',
+  utm_term VARCHAR(128) NULL COMMENT 'UTM关键词',
+  owner_user_id BIGINT NULL COMMENT '负责人用户ID',
   status VARCHAR(32) NOT NULL DEFAULT 'new' COMMENT '状态',
   converted_customer_id BIGINT NULL COMMENT '转化客户ID',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   INDEX idx_tenant_owner (tenant_id, owner_user_id),
+  INDEX idx_tenant_channel (tenant_id, channel),
   INDEX idx_tenant_phone (tenant_id, phone),
   INDEX idx_tenant_email (tenant_id, email)
 ) COMMENT='CRM线索表';
+
+CREATE TABLE crm_tenant_lead_form (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '表单ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  form_key VARCHAR(128) NOT NULL COMMENT '公开表单key',
+  default_source VARCHAR(64) NOT NULL COMMENT '默认线索来源',
+  owner_strategy VARCHAR(32) NOT NULL DEFAULT 'load' COMMENT '负责人策略：load按负载，pool线索池，specified指定成员',
+  default_owner_user_id BIGINT NULL COMMENT '默认负责人用户ID',
+  status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  UNIQUE KEY uk_form_key (form_key),
+  INDEX idx_tenant_status (tenant_id, status)
+) COMMENT='租户公开线索表单表';
 
 CREATE TABLE crm_customer (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '客户ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
   name VARCHAR(128) NOT NULL COMMENT '客户名称',
-  owner_user_id BIGINT NOT NULL COMMENT '负责人用户ID',
+  owner_user_id BIGINT NULL COMMENT '负责人用户ID',
   source_lead_id BIGINT NULL COMMENT '来源线索ID',
   contact_name VARCHAR(64) NULL COMMENT '联系人姓名',
   priority VARCHAR(32) NOT NULL DEFAULT 'normal' COMMENT '客户优先级：normal普通，high高，vip重点',
+  industry VARCHAR(64) NULL COMMENT '客户行业',
+  region VARCHAR(64) NULL COMMENT '客户地区',
+  company_size VARCHAR(64) NULL COMMENT '客户规模',
+  customer_type VARCHAR(32) NULL COMMENT '客户类型',
+  lifecycle_stage VARCHAR(32) NULL COMMENT '生命周期阶段',
+  source VARCHAR(64) NULL COMMENT '客户来源',
+  last_deal_at DATETIME NULL COMMENT '最近成交时间',
+  health_status VARCHAR(32) NULL COMMENT '客户健康状态',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   INDEX idx_tenant_owner (tenant_id, owner_user_id),
-  INDEX idx_tenant_priority (tenant_id, priority)
+  INDEX idx_tenant_priority (tenant_id, priority),
+  INDEX idx_tenant_lifecycle (tenant_id, lifecycle_stage)
 ) COMMENT='CRM客户表';
 
 CREATE TABLE crm_tenant_setting (
@@ -123,6 +184,49 @@ CREATE TABLE crm_member_sales_target (
   INDEX idx_tenant_month (tenant_id, target_month)
 ) COMMENT='成员销售目标表';
 
+CREATE TABLE crm_sales_pipeline (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '管道ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  pipeline_code VARCHAR(64) NOT NULL COMMENT '管道编码',
+  pipeline_name VARCHAR(128) NOT NULL COMMENT '管道名称',
+  status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_tenant_pipeline (tenant_id, pipeline_code),
+  INDEX idx_tenant_pipeline_status (tenant_id, status)
+) COMMENT='租户销售管道表';
+
+CREATE TABLE crm_sales_stage (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '阶段ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  pipeline_code VARCHAR(64) NOT NULL COMMENT '管道编码',
+  stage_code VARCHAR(64) NOT NULL COMMENT '阶段编码',
+  stage_name VARCHAR(64) NOT NULL COMMENT '阶段名称',
+  stage_type VARCHAR(32) NOT NULL DEFAULT 'open' COMMENT '阶段类型：open推进中，won赢单，lost输单',
+  win_probability INT NOT NULL DEFAULT 0 COMMENT '阶段赢率百分比',
+  stay_limit_days INT NOT NULL DEFAULT 14 COMMENT '建议停留天数',
+  required_fields VARCHAR(255) NOT NULL DEFAULT '' COMMENT '阶段推进必填字段',
+  sort_order INT NOT NULL DEFAULT 0 COMMENT '阶段排序',
+  status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_tenant_pipeline_stage (tenant_id, pipeline_code, stage_code),
+  INDEX idx_tenant_pipeline_sort (tenant_id, pipeline_code, sort_order)
+) COMMENT='租户销售阶段表';
+
+CREATE TABLE crm_loss_reason (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '原因ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  reason_code VARCHAR(64) NOT NULL COMMENT '输单原因编码',
+  reason_name VARCHAR(128) NOT NULL COMMENT '输单原因名称',
+  sort_order INT NOT NULL DEFAULT 0 COMMENT '原因排序',
+  status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_tenant_loss_reason (tenant_id, reason_code),
+  INDEX idx_tenant_loss_reason_sort (tenant_id, sort_order)
+) COMMENT='租户输单原因表';
+
 CREATE TABLE crm_customer_owner_history (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '历史ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
@@ -130,10 +234,23 @@ CREATE TABLE crm_customer_owner_history (
   from_owner_user_id BIGINT NULL COMMENT '原负责人用户ID',
   to_owner_user_id BIGINT NOT NULL COMMENT '新负责人用户ID',
   actor_user_id BIGINT NOT NULL COMMENT '操作人用户ID',
+  transfer_reason VARCHAR(255) NULL COMMENT '转移原因',
   changed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '变更时间',
   INDEX idx_tenant_customer_changed (tenant_id, customer_id, changed_at),
   INDEX idx_tenant_to_owner (tenant_id, to_owner_user_id)
 ) COMMENT='客户负责人变更历史表';
+
+CREATE TABLE crm_customer_lifecycle_history (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '生命周期历史ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  customer_id BIGINT NOT NULL COMMENT '客户ID',
+  from_stage VARCHAR(32) NULL COMMENT '原生命周期阶段',
+  to_stage VARCHAR(32) NOT NULL COMMENT '新生命周期阶段',
+  actor_user_id BIGINT NOT NULL COMMENT '操作人用户ID',
+  change_reason VARCHAR(255) NULL COMMENT '变更原因',
+  changed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '变更时间',
+  INDEX idx_tenant_customer_changed (tenant_id, customer_id, changed_at)
+) COMMENT='客户生命周期变更历史表';
 
 CREATE TABLE crm_customer_note (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '备注ID',
@@ -144,6 +261,49 @@ CREATE TABLE crm_customer_note (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   INDEX idx_tenant_customer_created (tenant_id, customer_id, created_at)
 ) COMMENT='客户内部备注表';
+
+CREATE TABLE crm_customer_attachment (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '附件ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  customer_id BIGINT NOT NULL COMMENT '客户ID',
+  file_name VARCHAR(255) NOT NULL COMMENT '文件名',
+  content_type VARCHAR(128) NULL COMMENT '文件类型',
+  file_size BIGINT NOT NULL DEFAULT 0 COMMENT '文件大小字节',
+  storage_key VARCHAR(255) NOT NULL COMMENT '外部存储键',
+  uploaded_by_user_id BIGINT NOT NULL COMMENT '上传人用户ID',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_tenant_customer_created (tenant_id, customer_id, created_at),
+  INDEX idx_tenant_uploader_created (tenant_id, uploaded_by_user_id, created_at)
+) COMMENT='客户附件元数据表';
+
+CREATE TABLE crm_customer_communication (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '沟通ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  customer_id BIGINT NOT NULL COMMENT '客户ID',
+  communication_type VARCHAR(32) NOT NULL COMMENT '沟通类型：phone电话，email邮件，meeting会议，im即时消息，other其他',
+  content VARCHAR(1000) NOT NULL COMMENT '沟通内容',
+  actor_user_id BIGINT NOT NULL COMMENT '记录人用户ID',
+  communicated_at DATETIME NOT NULL COMMENT '沟通时间',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_tenant_customer_communicated (tenant_id, customer_id, communicated_at),
+  INDEX idx_tenant_actor_created (tenant_id, actor_user_id, created_at)
+) COMMENT='客户沟通记录表';
+
+CREATE TABLE crm_customer_business_record (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '业务记录ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  customer_id BIGINT NOT NULL COMMENT '客户ID',
+  opportunity_id BIGINT NULL COMMENT '关联商机ID',
+  record_name VARCHAR(128) NOT NULL COMMENT '业务记录名称',
+  amount_cent BIGINT NOT NULL DEFAULT 0 COMMENT '金额分',
+  record_status VARCHAR(32) NOT NULL COMMENT '业务状态',
+  start_date DATE NULL COMMENT '开始日期',
+  end_date DATE NULL COMMENT '结束日期',
+  created_by_user_id BIGINT NOT NULL COMMENT '创建人用户ID',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_tenant_customer_business (tenant_id, customer_id, created_at),
+  INDEX idx_tenant_opportunity_business (tenant_id, opportunity_id)
+) COMMENT='客户业务记录表';
 
 CREATE TABLE crm_customer_score_history (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '历史ID',
@@ -167,6 +327,12 @@ CREATE TABLE crm_contact (
   title VARCHAR(64) NULL COMMENT '职务',
   phone VARCHAR(32) NULL COMMENT '联系电话',
   email VARCHAR(128) NULL COMMENT '联系邮箱',
+  decision_role VARCHAR(32) NULL COMMENT '决策角色',
+  decision_relation VARCHAR(64) NULL COMMENT '决策关系',
+  influence_level VARCHAR(32) NULL COMMENT '影响力等级',
+  is_key_contact TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否关键联系人',
+  department VARCHAR(64) NULL COMMENT '所属部门',
+  remark VARCHAR(255) NULL COMMENT '联系人备注',
   is_primary TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否主要联系人',
   primary_customer_id BIGINT GENERATED ALWAYS AS (CASE WHEN is_primary = 1 THEN customer_id ELSE NULL END) STORED COMMENT '主联系人客户ID',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
@@ -197,6 +363,22 @@ CREATE TABLE crm_lead_assignment_history (
   INDEX idx_tenant_to_owner (tenant_id, to_owner_user_id)
 ) COMMENT='线索负责人变更历史表';
 
+CREATE TABLE crm_handover_batch (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '交接批次ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  from_owner_user_id BIGINT NOT NULL COMMENT '原负责人用户ID',
+  to_owner_user_id BIGINT NOT NULL COMMENT '新负责人用户ID',
+  actor_user_id BIGINT NOT NULL COMMENT '操作人用户ID',
+  reason VARCHAR(255) NOT NULL COMMENT '交接原因',
+  lead_count INT NOT NULL DEFAULT 0 COMMENT '交接线索数',
+  customer_count INT NOT NULL DEFAULT 0 COMMENT '交接客户数',
+  opportunity_count INT NOT NULL DEFAULT 0 COMMENT '交接商机数',
+  task_count INT NOT NULL DEFAULT 0 COMMENT '交接任务数',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_tenant_handover_created (tenant_id, created_at),
+  INDEX idx_tenant_from_owner (tenant_id, from_owner_user_id)
+) COMMENT='CRM批量交接批次表';
+
 CREATE TABLE crm_opportunity (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '商机ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
@@ -204,6 +386,7 @@ CREATE TABLE crm_opportunity (
   name VARCHAR(128) NOT NULL COMMENT '商机名称',
   owner_user_id BIGINT NOT NULL COMMENT '负责人用户ID',
   amount_cent INT NOT NULL DEFAULT 0 COMMENT '预计成交金额分',
+  pipeline_code VARCHAR(64) NOT NULL DEFAULT 'default' COMMENT '销售管道编码',
   stage VARCHAR(32) NOT NULL DEFAULT 'qualified' COMMENT '阶段：qualified需求确认，proposal报价，negotiation谈判，won赢单，lost输单',
   status VARCHAR(32) NOT NULL DEFAULT 'open' COMMENT '状态：open推进中，won赢单，lost输单',
   loss_reason VARCHAR(255) NULL COMMENT '输单原因',
@@ -211,7 +394,7 @@ CREATE TABLE crm_opportunity (
   next_follow_at DATETIME NULL COMMENT '下次跟进时间',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
-  INDEX idx_tenant_owner_stage (tenant_id, owner_user_id, stage),
+  INDEX idx_tenant_owner_stage (tenant_id, owner_user_id, pipeline_code, stage),
   INDEX idx_tenant_next_follow (tenant_id, next_follow_at)
 ) COMMENT='CRM销售商机表';
 
@@ -245,16 +428,40 @@ CREATE TABLE crm_follow_task (
   INDEX idx_tenant_source (tenant_id, source_type, source_id)
 ) COMMENT='CRM跟进任务表';
 
+CREATE TABLE tenant_notification (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '通知ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  recipient_user_id BIGINT NOT NULL COMMENT '接收人用户ID',
+  notification_type VARCHAR(64) NOT NULL COMMENT '通知类型',
+  title VARCHAR(128) NOT NULL COMMENT '通知标题',
+  content VARCHAR(1000) NULL COMMENT '通知内容',
+  read_status VARCHAR(32) NOT NULL DEFAULT 'unread' COMMENT '已读状态：unread未读，read已读',
+  source_type VARCHAR(32) NULL COMMENT '来源对象类型',
+  source_id BIGINT NULL COMMENT '来源对象ID',
+  read_at DATETIME NULL COMMENT '已读时间',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  INDEX idx_tenant_recipient_status_created (tenant_id, recipient_user_id, read_status, created_at),
+  INDEX idx_tenant_source (tenant_id, source_type, source_id)
+) COMMENT='租户站内通知表';
+
 CREATE TABLE crm_automation_rule (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '规则ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
   name VARCHAR(128) NOT NULL COMMENT '规则名称',
   trigger_type VARCHAR(64) NOT NULL COMMENT '触发类型',
+  trigger_config TEXT NULL COMMENT '触发器配置JSON',
+  condition_config TEXT NULL COMMENT '条件配置JSON',
   action_type VARCHAR(64) NOT NULL COMMENT '动作类型',
+  action_config TEXT NULL COMMENT '动作配置JSON',
+  enabled TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否启用',
+  priority INT NOT NULL DEFAULT 100 COMMENT '执行优先级',
+  repeat_protect_key VARCHAR(128) NULL COMMENT '重复保护键',
   status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
   created_by BIGINT NOT NULL COMMENT '创建人用户ID',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-  INDEX idx_tenant_status (tenant_id, status)
+  INDEX idx_tenant_status (tenant_id, status),
+  INDEX idx_tenant_enabled_priority (tenant_id, enabled, priority)
 ) COMMENT='租户自定义自动化规则表';
 
 CREATE TABLE crm_automation_execution_log (
@@ -271,6 +478,99 @@ CREATE TABLE crm_automation_execution_log (
   INDEX idx_tenant_executed_at (tenant_id, executed_at),
   INDEX idx_tenant_rule (tenant_id, rule_code)
 ) COMMENT='CRM自动化执行日志表';
+
+CREATE TABLE crm_custom_field_definition (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '字段定义ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  object_type VARCHAR(32) NOT NULL COMMENT '对象类型：customer客户，lead线索，opportunity商机',
+  field_code VARCHAR(64) NOT NULL COMMENT '字段编码',
+  field_name VARCHAR(128) NOT NULL COMMENT '字段名称',
+  field_type VARCHAR(32) NOT NULL COMMENT '字段类型：text文本，number数字，date日期，select单选',
+  option_config VARCHAR(1000) NULL COMMENT '选项配置',
+  status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_tenant_object_field (tenant_id, object_type, field_code),
+  INDEX idx_tenant_object_status (tenant_id, object_type, status)
+) COMMENT='CRM自定义字段定义表';
+
+CREATE TABLE crm_custom_field_value (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '字段值ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  object_type VARCHAR(32) NOT NULL COMMENT '对象类型',
+  object_id BIGINT NOT NULL COMMENT '对象ID',
+  field_definition_id BIGINT NOT NULL COMMENT '字段定义ID',
+  field_code VARCHAR(64) NOT NULL COMMENT '字段编码',
+  field_value VARCHAR(2000) NULL COMMENT '字段值',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_tenant_object_field_value (tenant_id, object_type, object_id, field_definition_id),
+  INDEX idx_tenant_object (tenant_id, object_type, object_id)
+) COMMENT='CRM自定义字段值表';
+
+CREATE TABLE crm_tag (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '标签ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  tag_name VARCHAR(64) NOT NULL COMMENT '标签名称',
+  color VARCHAR(32) NULL COMMENT '标签颜色',
+  status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态：active启用，deleted已删除',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_tenant_tag_name (tenant_id, tag_name),
+  INDEX idx_tenant_tag_status (tenant_id, status)
+) COMMENT='CRM标签表';
+
+CREATE TABLE crm_object_tag (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '对象标签关系ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  object_type VARCHAR(32) NOT NULL COMMENT '对象类型：customer客户，lead线索，opportunity商机',
+  object_id BIGINT NOT NULL COMMENT '对象ID',
+  tag_id BIGINT NOT NULL COMMENT '标签ID',
+  actor_user_id BIGINT NULL COMMENT '操作人用户ID',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  UNIQUE KEY uk_tenant_object_tag (tenant_id, object_type, object_id, tag_id),
+  INDEX idx_tenant_tag_object (tenant_id, tag_id, object_type),
+  INDEX idx_tenant_object (tenant_id, object_type, object_id)
+) COMMENT='CRM对象标签关系表';
+
+CREATE TABLE crm_user_view_preference (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '视图偏好ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  user_id BIGINT NOT NULL COMMENT '用户ID',
+  object_type VARCHAR(32) NOT NULL COMMENT '对象类型',
+  view_name VARCHAR(64) NOT NULL COMMENT '视图名称',
+  filter_config TEXT NULL COMMENT '筛选配置JSON',
+  column_config TEXT NULL COMMENT '列配置JSON',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_tenant_user_object_view (tenant_id, user_id, object_type, view_name),
+  INDEX idx_tenant_user_object (tenant_id, user_id, object_type)
+) COMMENT='CRM用户视图偏好表';
+
+CREATE TABLE crm_recycle_bin_record (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '回收站记录ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  object_type VARCHAR(32) NOT NULL COMMENT '对象类型',
+  object_id BIGINT NOT NULL COMMENT '对象ID',
+  snapshot_json TEXT NULL COMMENT '对象快照JSON',
+  status VARCHAR(32) NOT NULL DEFAULT 'deleted' COMMENT '状态：deleted已删除，restored已恢复',
+  deleted_by BIGINT NOT NULL COMMENT '删除人用户ID',
+  restored_by BIGINT NULL COMMENT '恢复人用户ID',
+  deleted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '删除时间',
+  restored_at DATETIME NULL COMMENT '恢复时间',
+  INDEX idx_tenant_status_deleted (tenant_id, status, deleted_at),
+  INDEX idx_tenant_object (tenant_id, object_type, object_id)
+) COMMENT='CRM回收站记录表';
+
+CREATE TABLE platform_usage_event (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '使用事件ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  feature_code VARCHAR(128) NOT NULL COMMENT '功能编码',
+  usage_count INT NOT NULL DEFAULT 1 COMMENT '使用次数',
+  occurred_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '发生时间',
+  INDEX idx_tenant_feature_occurred (tenant_id, feature_code, occurred_at),
+  INDEX idx_feature_occurred (feature_code, occurred_at)
+) COMMENT='平台功能使用事件表';
 
 CREATE TABLE billing_plan (
   code VARCHAR(32) PRIMARY KEY COMMENT '套餐编码',

@@ -16,6 +16,7 @@ import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.MemberSalesTarget;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.TenantCrmSetting;
+import com.aicode.saas.module.tenant.mapper.TenantDepartmentMapper;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.service.support.ConsoleDisplayNameResolver;
@@ -48,7 +49,10 @@ public class TenantBossDashboardQueryService {
     private final ObjectProvider<OpportunityMapper> opportunityMapperProvider;
     private final ObjectProvider<MemberSalesTargetMapper> memberSalesTargetMapperProvider;
     private final ObjectProvider<TenantCrmSettingMapper> tenantCrmSettingMapperProvider;
+    private final ObjectProvider<TenantSalesProcessService> salesProcessServiceProvider;
     private final ConsoleDisplayNameResolver displayNameResolver;
+    private ObjectProvider<RbacPermissionService> rbacPermissionServiceProvider;
+    private ObjectProvider<TenantDepartmentMapper> tenantDepartmentMapperProvider;
 
     /**
      * 注入老板看板查询依赖，所有指标都在租户业务服务内按租户边界和负责人范围聚合。
@@ -64,6 +68,25 @@ public class TenantBossDashboardQueryService {
                                            ObjectProvider<MemberSalesTargetMapper> memberSalesTargetMapperProvider,
                                            ObjectProvider<TenantCrmSettingMapper> tenantCrmSettingMapperProvider,
                                            ConsoleDisplayNameResolver displayNameResolver) {
+        this(planMapperProvider, subscriptionMapperProvider, tenantMemberMapperProvider, customerMapperProvider,
+                leadMapperProvider, followTaskMapperProvider, opportunityMapperProvider, memberSalesTargetMapperProvider,
+                tenantCrmSettingMapperProvider, displayNameResolver, null);
+    }
+
+    /**
+     * 注入老板看板查询依赖和销售流程配置依赖，报表漏斗可按租户自定义阶段展示。
+     */
+    public TenantBossDashboardQueryService(ObjectProvider<PlanMapper> planMapperProvider,
+                                           ObjectProvider<SubscriptionMapper> subscriptionMapperProvider,
+                                           ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                                           ObjectProvider<CustomerMapper> customerMapperProvider,
+                                           ObjectProvider<LeadMapper> leadMapperProvider,
+                                           ObjectProvider<FollowTaskMapper> followTaskMapperProvider,
+                                           ObjectProvider<OpportunityMapper> opportunityMapperProvider,
+                                           ObjectProvider<MemberSalesTargetMapper> memberSalesTargetMapperProvider,
+                                           ObjectProvider<TenantCrmSettingMapper> tenantCrmSettingMapperProvider,
+                                           ConsoleDisplayNameResolver displayNameResolver,
+                                           ObjectProvider<TenantSalesProcessService> salesProcessServiceProvider) {
         this.planMapperProvider = planMapperProvider;
         this.subscriptionMapperProvider = subscriptionMapperProvider;
         this.tenantMemberMapperProvider = tenantMemberMapperProvider;
@@ -74,6 +97,17 @@ public class TenantBossDashboardQueryService {
         this.memberSalesTargetMapperProvider = memberSalesTargetMapperProvider;
         this.tenantCrmSettingMapperProvider = tenantCrmSettingMapperProvider;
         this.displayNameResolver = displayNameResolver;
+        this.salesProcessServiceProvider = salesProcessServiceProvider;
+    }
+
+    /**
+     * 注入 CRM 数据范围依赖，老板看板和团队报表必须按角色数据范围收敛负责人集合。
+     */
+    @Autowired(required = false)
+    public void setDataScopeDependencies(ObjectProvider<RbacPermissionService> rbacPermissionServiceProvider,
+                                         ObjectProvider<TenantDepartmentMapper> tenantDepartmentMapperProvider) {
+        this.rbacPermissionServiceProvider = rbacPermissionServiceProvider;
+        this.tenantDepartmentMapperProvider = tenantDepartmentMapperProvider;
     }
 
     /**
@@ -81,7 +115,7 @@ public class TenantBossDashboardQueryService {
      */
     public Map<String, Object> tenantBossDashboardSummary(Long tenantId, Long currentUserId, String roleCode) {
         Plan plan = ensureBossDashboardEnabled(tenantId);
-        Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode);
+        List<Long> ownerScope = effectiveCrmOwnerScope(tenantId, currentUserId, roleCode);
         List<Lead> leads = filterCurrentOwnerLeads(requireLeadMapper().selectList(tenantLeadQuery(tenantId,
                 ownerScope)), tenantId, ownerScope);
         List<FollowTask> tasks = requireFollowTaskMapper().selectList(bossDashboardFollowTaskQuery(tenantId,
@@ -106,7 +140,7 @@ public class TenantBossDashboardQueryService {
     public List<Map<String, Object>> tenantBossDashboardMemberRanking(Long tenantId, Long currentUserId,
                                                                       String roleCode) {
         ensureBossDashboardEnabled(tenantId);
-        Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode);
+        List<Long> ownerScope = effectiveCrmOwnerScope(tenantId, currentUserId, roleCode);
         Map<Long, Map<String, Object>> ownerRows = bossDashboardOwnerRows(tenantId, ownerScope);
         List<Lead> leads = requireLeadMapper().selectList(tenantLeadQuery(tenantId, ownerScope));
         List<Customer> customers = requireCustomerMapper().selectList(tenantCustomerQuery(tenantId, ownerScope));
@@ -128,7 +162,7 @@ public class TenantBossDashboardQueryService {
     public Map<String, Object> tenantBossDashboardConversionStats(Long tenantId, Long currentUserId,
                                                                   String roleCode) {
         ensureBossDashboardEnabled(tenantId);
-        Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode);
+        List<Long> ownerScope = effectiveCrmOwnerScope(tenantId, currentUserId, roleCode);
         List<Lead> leads = filterCurrentOwnerLeads(requireLeadMapper().selectList(tenantLeadQuery(tenantId,
                 ownerScope)), tenantId, ownerScope);
         List<Customer> customers = filterCurrentOwnerCustomers(requireCustomerMapper().selectList(
@@ -148,7 +182,7 @@ public class TenantBossDashboardQueryService {
                 "opportunityCount", opportunities.size(),
                 "wonOpportunityCount", wonOpportunityCount,
                 "winRate", percent(wonOpportunityCount, opportunities.size()),
-                "stageStats", opportunityStageRows(opportunities),
+                "stageStats", opportunityStageRows(tenantId, opportunities),
                 "sourceStats", leadSourceConversionRows(leads)
         );
     }
@@ -159,7 +193,7 @@ public class TenantBossDashboardQueryService {
     public List<Map<String, Object>> tenantBossDashboardLossReasonStats(Long tenantId, Long currentUserId,
                                                                         String roleCode) {
         ensureBossDashboardEnabled(tenantId);
-        Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode);
+        List<Long> ownerScope = effectiveCrmOwnerScope(tenantId, currentUserId, roleCode);
         List<Opportunity> opportunities = requireOpportunityMapper().selectList(tenantOpportunityQuery(tenantId, "lost",
                 ownerScope));
         return lossReasonRows(filterCurrentOwnerOpportunities(opportunities, tenantId, ownerScope));
@@ -183,67 +217,59 @@ public class TenantBossDashboardQueryService {
     /**
      * 计算当前角色可读取的最小负责人范围，owner/admin 可读全租户，普通成员只能读本人。
      */
-    private Long effectiveCrmOwnerScope(Long currentUserId, String roleCode) {
-        return roleCode == null || "owner".equals(roleCode) || "admin".equals(roleCode)
-                ? null
-                : currentUserId;
+    private List<Long> effectiveCrmOwnerScope(Long tenantId, Long currentUserId, String roleCode) {
+        return new CrmDataScopeResolver(rbacPermissionServiceProvider, tenantMemberMapperProvider,
+                tenantDepartmentMapperProvider)
+                .readableOwnerUserIds(tenantId, currentUserId, roleCode, null);
     }
 
     /**
      * 构造输单商机查询条件，始终绑定租户和输单状态，再叠加普通成员负责人范围。
      */
-    private QueryWrapper<Opportunity> tenantOpportunityQuery(Long tenantId, String status, Long ownerScope) {
+    private QueryWrapper<Opportunity> tenantOpportunityQuery(Long tenantId, String status, List<Long> ownerScope) {
         QueryWrapper<Opportunity> query = new QueryWrapper<Opportunity>().eq("tenant_id", tenantId);
         if (status != null) {
             query.eq("status", status);
         }
-        if (ownerScope != null) {
-            query.eq("owner_user_id", ownerScope);
-        }
+        applyOwnerScope(query, ownerScope);
         return query;
     }
 
     /**
      * 构造线索查询条件，转化统计必须始终绑定租户和最小负责人范围。
      */
-    private QueryWrapper<Lead> tenantLeadQuery(Long tenantId, Long ownerScope) {
+    private QueryWrapper<Lead> tenantLeadQuery(Long tenantId, List<Long> ownerScope) {
         QueryWrapper<Lead> query = new QueryWrapper<Lead>().eq("tenant_id", tenantId);
-        if (ownerScope != null) {
-            query.eq("owner_user_id", ownerScope);
-        }
+        applyOwnerScope(query, ownerScope);
         return query;
     }
 
     /**
      * 构造老板看板跟进任务查询条件，保留已完成和待处理任务以同时支持今日完成与逾期风险统计。
      */
-    private QueryWrapper<FollowTask> bossDashboardFollowTaskQuery(Long tenantId, Long ownerScope) {
+    private QueryWrapper<FollowTask> bossDashboardFollowTaskQuery(Long tenantId, List<Long> ownerScope) {
         QueryWrapper<FollowTask> query = new QueryWrapper<FollowTask>().eq("tenant_id", tenantId);
-        if (ownerScope != null) {
-            query.eq("owner_user_id", ownerScope);
-        }
+        applyOwnerScope(query, ownerScope);
         return query;
     }
 
     /**
      * 构造客户查询条件，转化统计必须始终绑定租户和最小负责人范围。
      */
-    private QueryWrapper<Customer> tenantCustomerQuery(Long tenantId, Long ownerScope) {
+    private QueryWrapper<Customer> tenantCustomerQuery(Long tenantId, List<Long> ownerScope) {
         QueryWrapper<Customer> query = new QueryWrapper<Customer>().eq("tenant_id", tenantId);
-        if (ownerScope != null) {
-            query.eq("owner_user_id", ownerScope);
-        }
+        applyOwnerScope(query, ownerScope);
         return query;
     }
 
     /**
      * 二次过滤当前租户和负责人范围内的线索，防御异常 Mapper 返回越界数据。
      */
-    private List<Lead> filterCurrentOwnerLeads(List<Lead> leads, Long tenantId, Long ownerScope) {
+    private List<Lead> filterCurrentOwnerLeads(List<Lead> leads, Long tenantId, List<Long> ownerScope) {
         List<Lead> rows = new ArrayList<>();
         for (Lead lead : leads) {
             if (lead != null && tenantId.equals(lead.getTenantId())
-                    && (ownerScope == null || ownerScope.equals(lead.getOwnerUserId()))) {
+                    && ownerMatches(ownerScope, lead.getOwnerUserId())) {
                 rows.add(lead);
             }
         }
@@ -253,11 +279,11 @@ public class TenantBossDashboardQueryService {
     /**
      * 二次过滤当前租户和负责人范围内的客户，防御异常 Mapper 返回越界数据。
      */
-    private List<Customer> filterCurrentOwnerCustomers(List<Customer> customers, Long tenantId, Long ownerScope) {
+    private List<Customer> filterCurrentOwnerCustomers(List<Customer> customers, Long tenantId, List<Long> ownerScope) {
         List<Customer> rows = new ArrayList<>();
         for (Customer customer : customers) {
             if (customer != null && tenantId.equals(customer.getTenantId())
-                    && (ownerScope == null || ownerScope.equals(customer.getOwnerUserId()))) {
+                    && ownerMatches(ownerScope, customer.getOwnerUserId())) {
                 rows.add(customer);
             }
         }
@@ -268,11 +294,11 @@ public class TenantBossDashboardQueryService {
      * 二次过滤当前租户和负责人范围，防御异常 Mapper 或测试桩返回越界数据。
      */
     private List<Opportunity> filterCurrentOwnerOpportunities(List<Opportunity> opportunities, Long tenantId,
-                                                              Long ownerScope) {
+                                                              List<Long> ownerScope) {
         List<Opportunity> rows = new ArrayList<>();
         for (Opportunity opportunity : opportunities) {
             if (opportunity != null && tenantId.equals(opportunity.getTenantId())
-                    && (ownerScope == null || ownerScope.equals(opportunity.getOwnerUserId()))) {
+                    && ownerMatches(ownerScope, opportunity.getOwnerUserId())) {
                 rows.add(opportunity);
             }
         }
@@ -282,7 +308,7 @@ public class TenantBossDashboardQueryService {
     /**
      * 初始化老板看板成员排行行，普通成员只保留本人，避免通过排行接口扩大团队视图。
      */
-    private Map<Long, Map<String, Object>> bossDashboardOwnerRows(Long tenantId, Long ownerScope) {
+    private Map<Long, Map<String, Object>> bossDashboardOwnerRows(Long tenantId, List<Long> ownerScope) {
         Map<Long, Map<String, Object>> rows = new LinkedHashMap<>();
         List<TenantMember> members = requireTenantMemberMapper().selectList(tenantMemberQuery(tenantId));
         if (members != null) {
@@ -291,15 +317,19 @@ public class TenantBossDashboardQueryService {
                     continue;
                 }
                 Long ownerUserId = member.getUserId();
-                if (ownerScope != null && !ownerScope.equals(ownerUserId)) {
+                if (!ownerMatches(ownerScope, ownerUserId)) {
                     continue;
                 }
                 rows.put(ownerUserId, bossDashboardOwnerRow(ownerUserId, actorName(ownerUserId),
                         member.getRoleCode()));
             }
         }
-        if (ownerScope != null && !rows.containsKey(ownerScope)) {
-            rows.put(ownerScope, bossDashboardOwnerRow(ownerScope, actorName(ownerScope), "member"));
+        if (ownerScope != null) {
+            for (Long ownerUserId : ownerScope) {
+                if (!rows.containsKey(ownerUserId)) {
+                    rows.put(ownerUserId, bossDashboardOwnerRow(ownerUserId, actorName(ownerUserId), "member"));
+                }
+            }
         }
         return rows;
     }
@@ -343,7 +373,7 @@ public class TenantBossDashboardQueryService {
      * 汇总成员负责线索数，异常 Mapper 返回的其他租户线索会被过滤。
      */
     private void fillBossDashboardLeadCounts(Map<Long, Map<String, Object>> ownerRows,
-                                             List<Lead> leads, Long tenantId, Long ownerScope) {
+                                             List<Lead> leads, Long tenantId, List<Long> ownerScope) {
         LocalDate sevenDayStart = LocalDate.now().minusDays(6);
         LocalDate tomorrow = LocalDate.now().plusDays(1);
         for (Lead lead : leads) {
@@ -365,7 +395,7 @@ public class TenantBossDashboardQueryService {
      * 汇总本月和近七天新增客户数，客户创建时间作为老板看板成员新增客户口径。
      */
     private void fillBossDashboardCustomerCounts(Map<Long, Map<String, Object>> ownerRows,
-                                                 List<Customer> customers, Long tenantId, Long ownerScope) {
+                                                 List<Customer> customers, Long tenantId, List<Long> ownerScope) {
         LocalDate monthStart = LocalDate.now().withDayOfMonth(1);
         LocalDate nextMonthStart = monthStart.plusMonths(1);
         LocalDate sevenDayStart = LocalDate.now().minusDays(6);
@@ -391,7 +421,7 @@ public class TenantBossDashboardQueryService {
      * 汇总成员已完成跟进次数、近七天跟进次数和逾期未完成任务数。
      */
     private void fillBossDashboardFollowCounts(Map<Long, Map<String, Object>> ownerRows,
-                                               List<FollowTask> tasks, Long tenantId, Long ownerScope) {
+                                               List<FollowTask> tasks, Long tenantId, List<Long> ownerScope) {
         LocalDate today = LocalDate.now();
         LocalDate sevenDayStart = today.minusDays(6);
         LocalDate tomorrow = today.plusDays(1);
@@ -420,7 +450,7 @@ public class TenantBossDashboardQueryService {
      * 汇总成员商机总金额和赢单金额，当前按商机负责人归属。
      */
     private void fillBossDashboardOpportunityAmounts(Map<Long, Map<String, Object>> ownerRows,
-                                                     List<Opportunity> opportunities, Long tenantId, Long ownerScope) {
+                                                     List<Opportunity> opportunities, Long tenantId, List<Long> ownerScope) {
         for (Opportunity opportunity : opportunities) {
             if (!isCurrentOwnerOpportunity(opportunity, tenantId, ownerScope)) {
                 continue;
@@ -440,7 +470,7 @@ public class TenantBossDashboardQueryService {
      * 为成员排行补充个人目标完成度，未配置个人目标时使用租户月目标平均拆解兜底。
      */
     private void fillBossDashboardTargetStats(Map<Long, Map<String, Object>> ownerRows,
-                                              List<Opportunity> opportunities, Long tenantId, Long ownerScope) {
+                                              List<Opportunity> opportunities, Long tenantId, List<Long> ownerScope) {
         if (ownerRows.isEmpty()) {
             return;
         }
@@ -455,7 +485,8 @@ public class TenantBossDashboardQueryService {
             MemberSalesTarget personalTarget = personalTargets.get(ownerUserId);
             boolean personalTargetConfigured = personalTarget != null;
             long ownerGoal = personalTargetConfigured ? safeTargetAmountCent(personalTarget) : fallbackGoal;
-            long monthWonAmountCent = sumMonthWonOpportunityAmount(opportunities, tenantId, ownerUserId);
+            long monthWonAmountCent = sumMonthWonOpportunityAmount(opportunities, tenantId,
+                    java.util.Collections.singletonList(ownerUserId));
             int attainmentRate = ownerGoal <= 0 ? 0 : percent(monthWonAmountCent, ownerGoal);
             row.put("monthlyGoalAmountCent", ownerGoal);
             row.put("personalTargetConfigured", personalTargetConfigured);
@@ -482,16 +513,14 @@ public class TenantBossDashboardQueryService {
     /**
      * 查询指定月份成员个人目标，按负责人编号索引用于成员排行达成率计算。
      */
-    private Map<Long, MemberSalesTarget> memberSalesTargetsByOwner(Long tenantId, String targetMonth, Long ownerScope) {
+    private Map<Long, MemberSalesTarget> memberSalesTargetsByOwner(Long tenantId, String targetMonth, List<Long> ownerScope) {
         Map<Long, MemberSalesTarget> targets = new LinkedHashMap<>();
         MemberSalesTargetMapper mapper = memberSalesTargetMapper();
         if (mapper == null) {
             return targets;
         }
         QueryWrapper<MemberSalesTarget> query = memberSalesTargetQuery(tenantId, targetMonth);
-        if (ownerScope != null) {
-            query.eq("owner_user_id", ownerScope);
-        }
+        applyOwnerScope(query, ownerScope);
         List<MemberSalesTarget> rows = mapper.selectList(query);
         if (rows == null) {
             return targets;
@@ -499,7 +528,7 @@ public class TenantBossDashboardQueryService {
         for (MemberSalesTarget target : rows) {
             if (target != null && tenantId.equals(target.getTenantId())
                     && targetMonth.equals(target.getTargetMonth())
-                    && (ownerScope == null || ownerScope.equals(target.getOwnerUserId()))) {
+                    && ownerMatches(ownerScope, target.getOwnerUserId())) {
                 targets.put(target.getOwnerUserId(), target);
             }
         }
@@ -567,10 +596,10 @@ public class TenantBossDashboardQueryService {
     /**
      * 按销售阶段聚合商机数量和金额，保持老板看板漏斗阶段顺序稳定。
      */
-    private List<Map<String, Object>> opportunityStageRows(List<Opportunity> opportunities) {
+    private List<Map<String, Object>> opportunityStageRows(Long tenantId, List<Opportunity> opportunities) {
         List<Map<String, Object>> rows = new ArrayList<>();
-        String[] stages = new String[] {"qualified", "proposal", "negotiation", "won", "lost"};
-        for (String stage : stages) {
+        for (Map<String, Object> stageRow : salesStageRows(tenantId)) {
+            String stage = String.valueOf(stageRow.get("stageCode"));
             int count = 0;
             long amountCent = 0L;
             for (Opportunity opportunity : opportunities) {
@@ -579,10 +608,52 @@ public class TenantBossDashboardQueryService {
                     amountCent += safeAmountCent(opportunity);
                 }
             }
-            rows.add(row("stage", stage, "stageName", opportunityStageName(stage),
+            rows.add(row("stage", stage, "stageName", stageRow.get("stageName"),
+                    "winProbability", safeWinProbability(stageRow),
                     "count", count, "amountCent", amountCent));
         }
         return rows;
+    }
+
+    /**
+     * 读取租户销售阶段配置，未接入配置服务时保持老板看板默认五阶段兼容。
+     */
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> salesStageRows(Long tenantId) {
+        TenantSalesProcessService salesProcessService = salesProcessService();
+        if (salesProcessService == null) {
+            return defaultSalesStageRows();
+        }
+        Object stages = salesProcessService.tenantSalesProcess(tenantId).get("stages");
+        if (!(stages instanceof List) || ((List<?>) stages).isEmpty()) {
+            return defaultSalesStageRows();
+        }
+        return (List<Map<String, Object>>) stages;
+    }
+
+    /**
+     * 构造默认报表漏斗阶段，兼容未配置销售流程的旧租户和旧测试路径。
+     */
+    private List<Map<String, Object>> defaultSalesStageRows() {
+        List<Map<String, Object>> stages = new ArrayList<>();
+        stages.add(row("stageCode", "qualified", "stageName", "已确认需求", "winProbability", 30));
+        stages.add(row("stageCode", "proposal", "stageName", "方案报价", "winProbability", 55));
+        stages.add(row("stageCode", "negotiation", "stageName", "商务谈判", "winProbability", 75));
+        stages.add(row("stageCode", "won", "stageName", "赢单", "winProbability", 100));
+        stages.add(row("stageCode", "lost", "stageName", "输单", "winProbability", 0));
+        return stages;
+    }
+
+    private int safeWinProbability(Map<String, Object> stageRow) {
+        Object value = stageRow.get("winProbability");
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return 0;
+        }
+        return Integer.parseInt(String.valueOf(value));
+    }
+
+    private TenantSalesProcessService salesProcessService() {
+        return salesProcessServiceProvider == null ? null : salesProcessServiceProvider.getIfAvailable();
     }
 
     /**
@@ -699,7 +770,7 @@ public class TenantBossDashboardQueryService {
     /**
      * 统计今日新增线索，二次校验租户和负责人，避免异常 Mapper 返回越权数据。
      */
-    private int countTodayNewLeads(List<Lead> leads, Long tenantId, Long ownerScope) {
+    private int countTodayNewLeads(List<Lead> leads, Long tenantId, List<Long> ownerScope) {
         int count = 0;
         LocalDate today = LocalDate.now();
         for (Lead lead : leads) {
@@ -715,7 +786,7 @@ public class TenantBossDashboardQueryService {
     /**
      * 统计今日已完成跟进任务，作为老板看板观察团队过程动作的基础口径。
      */
-    private int countTodayCompletedFollowTasks(List<FollowTask> tasks, Long tenantId, Long ownerScope) {
+    private int countTodayCompletedFollowTasks(List<FollowTask> tasks, Long tenantId, List<Long> ownerScope) {
         int count = 0;
         LocalDate today = LocalDate.now();
         for (FollowTask task : tasks) {
@@ -732,7 +803,7 @@ public class TenantBossDashboardQueryService {
     /**
      * 统计逾期未跟进任务，只有 pending 且截止时间早于今天才计入风险。
      */
-    private int countOverdueFollowTasks(List<FollowTask> tasks, Long tenantId, Long ownerScope) {
+    private int countOverdueFollowTasks(List<FollowTask> tasks, Long tenantId, List<Long> ownerScope) {
         int count = 0;
         LocalDate today = LocalDate.now();
         for (FollowTask task : tasks) {
@@ -749,7 +820,7 @@ public class TenantBossDashboardQueryService {
     /**
      * 汇总本月赢单金额，当前没有独立赢单时间字段，沿用 updatedAt 作为进入赢单阶段的统计时间。
      */
-    private long sumMonthWonOpportunityAmount(List<Opportunity> opportunities, Long tenantId, Long ownerScope) {
+    private long sumMonthWonOpportunityAmount(List<Opportunity> opportunities, Long tenantId, List<Long> ownerScope) {
         long amountCent = 0L;
         LocalDate monthStart = LocalDate.now().withDayOfMonth(1);
         LocalDate nextMonthStart = monthStart.plusMonths(1);
@@ -766,7 +837,7 @@ public class TenantBossDashboardQueryService {
     /**
      * 汇总本月预计成交金额，只统计仍在推进中且预计成交日落在本月的商机。
      */
-    private long sumMonthExpectedOpportunityAmount(List<Opportunity> opportunities, Long tenantId, Long ownerScope) {
+    private long sumMonthExpectedOpportunityAmount(List<Opportunity> opportunities, Long tenantId, List<Long> ownerScope) {
         long amountCent = 0L;
         LocalDate monthStart = LocalDate.now().withDayOfMonth(1);
         LocalDate nextMonthStart = monthStart.plusMonths(1);
@@ -785,7 +856,7 @@ public class TenantBossDashboardQueryService {
     /**
      * 统计高风险商机，当前以推进中且下次跟进已逾期作为最小风险口径。
      */
-    private int countHighRiskOpportunities(List<Opportunity> opportunities, Long tenantId, Long ownerScope) {
+    private int countHighRiskOpportunities(List<Opportunity> opportunities, Long tenantId, List<Long> ownerScope) {
         int count = 0;
         LocalDate today = LocalDate.now();
         for (Opportunity opportunity : opportunities) {
@@ -802,37 +873,60 @@ public class TenantBossDashboardQueryService {
     /**
      * 判断线索是否属于当前租户和当前可见负责人范围。
      */
-    private boolean isCurrentOwnerLead(Lead lead, Long tenantId, Long ownerScope) {
+    private boolean isCurrentOwnerLead(Lead lead, Long tenantId, List<Long> ownerScope) {
         return lead != null
                 && tenantId.equals(lead.getTenantId())
-                && (ownerScope == null || ownerScope.equals(lead.getOwnerUserId()));
+                && ownerMatches(ownerScope, lead.getOwnerUserId());
     }
 
     /**
      * 判断客户是否属于当前租户和当前可见负责人范围。
      */
-    private boolean isCurrentOwnerCustomer(Customer customer, Long tenantId, Long ownerScope) {
+    private boolean isCurrentOwnerCustomer(Customer customer, Long tenantId, List<Long> ownerScope) {
         return customer != null
                 && tenantId.equals(customer.getTenantId())
-                && (ownerScope == null || ownerScope.equals(customer.getOwnerUserId()));
+                && ownerMatches(ownerScope, customer.getOwnerUserId());
     }
 
     /**
      * 判断跟进任务是否属于当前租户和当前可见负责人范围。
      */
-    private boolean isCurrentOwnerFollowTask(FollowTask task, Long tenantId, Long ownerScope) {
+    private boolean isCurrentOwnerFollowTask(FollowTask task, Long tenantId, List<Long> ownerScope) {
         return task != null
                 && tenantId.equals(task.getTenantId())
-                && (ownerScope == null || ownerScope.equals(task.getOwnerUserId()));
+                && ownerMatches(ownerScope, task.getOwnerUserId());
     }
 
     /**
      * 判断商机是否属于当前租户和当前可见负责人范围。
      */
-    private boolean isCurrentOwnerOpportunity(Opportunity opportunity, Long tenantId, Long ownerScope) {
+    private boolean isCurrentOwnerOpportunity(Opportunity opportunity, Long tenantId, List<Long> ownerScope) {
         return opportunity != null
                 && tenantId.equals(opportunity.getTenantId())
-                && (ownerScope == null || ownerScope.equals(opportunity.getOwnerUserId()));
+                && ownerMatches(ownerScope, opportunity.getOwnerUserId());
+    }
+
+    /**
+     * 判断负责人是否落在当前数据范围内，null 表示全租户，空集合表示无可读数据。
+     */
+    private boolean ownerMatches(List<Long> ownerScope, Long ownerUserId) {
+        return ownerScope == null || ownerScope.contains(ownerUserId);
+    }
+
+    /**
+     * 对查询追加服务端负责人集合条件，确保部门主管和普通成员不能通过参数扩大范围。
+     */
+    private <T> void applyOwnerScope(QueryWrapper<T> query, List<Long> ownerScope) {
+        if (ownerScope == null) {
+            return;
+        }
+        if (ownerScope.isEmpty()) {
+            query.apply("1 = 0");
+        } else if (ownerScope.size() == 1) {
+            query.eq("owner_user_id", ownerScope.get(0));
+        } else {
+            query.in("owner_user_id", ownerScope);
+        }
     }
 
     /**

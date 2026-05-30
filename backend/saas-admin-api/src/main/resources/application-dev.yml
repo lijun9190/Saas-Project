@@ -1,0 +1,21 @@
+spring:
+  datasource:
+    # 本地开发固定连接本机 MySQL 测试库，生产环境不要激活 dev profile。
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://127.0.0.1:13306/saas_project?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    username: root
+    password: 123456
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+
+saas:
+  security:
+    # 仅供本地开发使用的 JWT 密钥，长度满足 HS256 要求。
+    jwt-secret: local-dev-jwt-secret-must-be-at-least-32-bytes
+    expose-password-reset-token: false
+  demo:
+    seed:
+      enabled: true
+      default-password: Demo@123456

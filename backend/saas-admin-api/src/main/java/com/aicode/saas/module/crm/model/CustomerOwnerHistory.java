@@ -17,6 +17,7 @@ public class CustomerOwnerHistory {
     private Long fromOwnerUserId;
     private Long toOwnerUserId;
     private Long actorUserId;
+    private String transferReason;
     private LocalDateTime changedAt;
 
     /**
@@ -30,12 +31,21 @@ public class CustomerOwnerHistory {
      */
     public CustomerOwnerHistory(Long id, Long tenantId, Long customerId, Long fromOwnerUserId,
                                 Long toOwnerUserId, Long actorUserId) {
+        this(id, tenantId, customerId, fromOwnerUserId, toOwnerUserId, actorUserId, null);
+    }
+
+    /**
+     * 创建带交接原因的客户负责人变更历史，用于独立客户转移动作进入客户时间线。
+     */
+    public CustomerOwnerHistory(Long id, Long tenantId, Long customerId, Long fromOwnerUserId,
+                                Long toOwnerUserId, Long actorUserId, String transferReason) {
         this.id = id;
         this.tenantId = tenantId;
         this.customerId = customerId;
         this.fromOwnerUserId = fromOwnerUserId;
         this.toOwnerUserId = toOwnerUserId;
         this.actorUserId = actorUserId;
+        this.transferReason = transferReason;
         this.changedAt = LocalDateTime.now();
     }
 
@@ -45,5 +55,6 @@ public class CustomerOwnerHistory {
     public Long getFromOwnerUserId() { return fromOwnerUserId; }
     public Long getToOwnerUserId() { return toOwnerUserId; }
     public Long getActorUserId() { return actorUserId; }
+    public String getTransferReason() { return transferReason; }
     public LocalDateTime getChangedAt() { return changedAt; }
 }

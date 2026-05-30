@@ -8,10 +8,14 @@ import com.aicode.saas.service.RbacPermissionService;
 import com.aicode.saas.service.TenantBossDashboardQueryService;
 import com.aicode.saas.service.TenantBillingService;
 import com.aicode.saas.service.TenantAutomationService;
+import com.aicode.saas.service.TenantBulkOperationService;
 import com.aicode.saas.service.TenantCrmSettingsService;
 import com.aicode.saas.service.TenantCustomerContactCommandService;
 import com.aicode.saas.service.TenantCustomerContactQueryService;
 import com.aicode.saas.service.TenantCustomerCommandService;
+import com.aicode.saas.service.TenantCustomerBusinessRecordService;
+import com.aicode.saas.service.TenantCustomerCommunicationService;
+import com.aicode.saas.service.TenantCustomerMergeService;
 import com.aicode.saas.service.TenantCustomerNoteCommandService;
 import com.aicode.saas.service.TenantCustomerQueryService;
 import com.aicode.saas.service.TenantFollowTaskCommandService;
@@ -27,10 +31,19 @@ import com.aicode.saas.service.TenantLeadOwnerLoadService;
 import com.aicode.saas.service.TenantLeadService;
 import com.aicode.saas.service.TenantMemberService;
 import com.aicode.saas.service.TenantMemberSalesTargetService;
+import com.aicode.saas.service.TenantNotificationDigestService;
+import com.aicode.saas.service.TenantNotificationService;
 import com.aicode.saas.service.TenantOpportunityCommandService;
 import com.aicode.saas.service.TenantOpportunityQueryService;
+import com.aicode.saas.service.TenantOrgService;
 import com.aicode.saas.service.TenantProfileService;
+import com.aicode.saas.service.TenantRevenueForecastService;
+import com.aicode.saas.service.TenantRecycleBinService;
+import com.aicode.saas.service.TenantSalesProcessService;
 import com.aicode.saas.service.TenantSalesWorkbenchQueryService;
+import com.aicode.saas.service.TenantSourceConversionReportService;
+import com.aicode.saas.service.TenantTagService;
+import com.aicode.saas.service.TenantUserViewPreferenceService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.security.core.Authentication;
@@ -80,6 +93,19 @@ public class TenantConsoleController {
     private TenantCustomerQueryService tenantCustomerQueryService;
     private TenantBossDashboardQueryService tenantBossDashboardQueryService;
     private TenantSalesWorkbenchQueryService tenantSalesWorkbenchQueryService;
+    private TenantSalesProcessService tenantSalesProcessService;
+    private TenantCustomerCommunicationService tenantCustomerCommunicationService;
+    private TenantCustomerBusinessRecordService tenantCustomerBusinessRecordService;
+    private TenantCustomerMergeService tenantCustomerMergeService;
+    private TenantOrgService tenantOrgService;
+    private TenantNotificationDigestService tenantNotificationDigestService;
+    private TenantNotificationService tenantNotificationService;
+    private TenantRevenueForecastService tenantRevenueForecastService;
+    private TenantSourceConversionReportService tenantSourceConversionReportService;
+    private TenantTagService tenantTagService;
+    private TenantUserViewPreferenceService tenantUserViewPreferenceService;
+    private TenantBulkOperationService tenantBulkOperationService;
+    private TenantRecycleBinService tenantRecycleBinService;
     private final RbacPermissionService rbacPermissionService;
     private final SecurityUsers securityUsers;
 
@@ -87,6 +113,55 @@ public class TenantConsoleController {
      * 注入租户后台控制器完整依赖，生产路径优先使用已拆分的租户领域服务。
      */
     @Autowired
+    public TenantConsoleController(RbacPermissionService rbacPermissionService,
+                                   SecurityUsers securityUsers,
+                                   TenantProfileService tenantProfileService,
+                                   TenantMemberService tenantMemberService,
+                                   TenantCrmSettingsService tenantCrmSettingsService,
+                                   PlatformPlanQueryService platformPlanQueryService,
+                                   TenantBillingService tenantBillingService,
+                                   TenantLeadService tenantLeadService,
+                                   TenantLeadOwnerLoadService tenantLeadOwnerLoadService,
+                                   TenantLeadImportExportService tenantLeadImportExportService,
+                                   TenantLeadCommandService tenantLeadCommandService,
+                                   TenantLeadFollowService tenantLeadFollowService,
+                                   TenantLeadAssignmentService tenantLeadAssignmentService,
+                                   TenantLeadMergeService tenantLeadMergeService,
+                                   TenantLeadConvertService tenantLeadConvertService,
+                                   TenantCustomerCommandService tenantCustomerCommandService,
+                                   TenantCustomerContactCommandService tenantCustomerContactCommandService,
+                                   TenantOpportunityQueryService tenantOpportunityQueryService,
+                                   TenantOpportunityCommandService tenantOpportunityCommandService,
+                                   TenantCustomerNoteCommandService tenantCustomerNoteCommandService,
+                                   TenantFollowTaskCommandService tenantFollowTaskCommandService,
+                                   TenantFollowTaskGenerationService tenantFollowTaskGenerationService,
+                                   TenantMemberSalesTargetService tenantMemberSalesTargetService,
+                                   TenantAutomationService tenantAutomationService,
+                                   TenantCustomerContactQueryService tenantCustomerContactQueryService,
+                                   TenantFollowTaskQueryService tenantFollowTaskQueryService,
+                                   TenantCustomerQueryService tenantCustomerQueryService,
+                                   TenantBossDashboardQueryService tenantBossDashboardQueryService,
+                                   TenantSalesWorkbenchQueryService tenantSalesWorkbenchQueryService,
+                                   TenantSalesProcessService tenantSalesProcessService) {
+        this(rbacPermissionService, securityUsers, tenantProfileService, tenantMemberService,
+                tenantCrmSettingsService, platformPlanQueryService, tenantBillingService, tenantLeadService,
+                tenantLeadOwnerLoadService, tenantLeadImportExportService, tenantLeadCommandService,
+                tenantLeadFollowService, tenantLeadAssignmentService, tenantLeadMergeService,
+                tenantLeadConvertService, tenantCustomerCommandService, tenantCustomerContactCommandService,
+                tenantOpportunityQueryService, tenantOpportunityCommandService, tenantCustomerNoteCommandService,
+                tenantFollowTaskCommandService, tenantFollowTaskGenerationService, tenantMemberSalesTargetService,
+                tenantAutomationService);
+        this.tenantCustomerContactQueryService = tenantCustomerContactQueryService;
+        this.tenantFollowTaskQueryService = tenantFollowTaskQueryService;
+        this.tenantCustomerQueryService = tenantCustomerQueryService;
+        this.tenantBossDashboardQueryService = tenantBossDashboardQueryService;
+        this.tenantSalesWorkbenchQueryService = tenantSalesWorkbenchQueryService;
+        this.tenantSalesProcessService = tenantSalesProcessService;
+    }
+
+    /**
+     * 保留销售流程配置接入前的测试构造器，旧控制器单测可继续按原依赖列表实例化。
+     */
     public TenantConsoleController(RbacPermissionService rbacPermissionService,
                                    SecurityUsers securityUsers,
                                    TenantProfileService tenantProfileService,
@@ -123,12 +198,8 @@ public class TenantConsoleController {
                 tenantLeadConvertService, tenantCustomerCommandService, tenantCustomerContactCommandService,
                 tenantOpportunityQueryService, tenantOpportunityCommandService, tenantCustomerNoteCommandService,
                 tenantFollowTaskCommandService, tenantFollowTaskGenerationService, tenantMemberSalesTargetService,
-                tenantAutomationService);
-        this.tenantCustomerContactQueryService = tenantCustomerContactQueryService;
-        this.tenantFollowTaskQueryService = tenantFollowTaskQueryService;
-        this.tenantCustomerQueryService = tenantCustomerQueryService;
-        this.tenantBossDashboardQueryService = tenantBossDashboardQueryService;
-        this.tenantSalesWorkbenchQueryService = tenantSalesWorkbenchQueryService;
+                tenantAutomationService, tenantCustomerContactQueryService, tenantFollowTaskQueryService,
+                tenantCustomerQueryService, tenantBossDashboardQueryService, tenantSalesWorkbenchQueryService, null);
     }
 
     /**
@@ -350,6 +421,102 @@ public class TenantConsoleController {
         this.tenantAutomationService = tenantAutomationService;
         this.rbacPermissionService = rbacPermissionService;
         this.securityUsers = securityUsers;
+    }
+
+    /**
+     * 注入客户沟通记录服务，避免改动历史测试构造器参数列表。
+     */
+    @Autowired(required = false)
+    public void setTenantCustomerCommunicationService(TenantCustomerCommunicationService tenantCustomerCommunicationService) {
+        this.tenantCustomerCommunicationService = tenantCustomerCommunicationService;
+    }
+
+    /**
+     * 注入客户业务记录服务，避免改动历史测试构造器参数列表。
+     */
+    @Autowired(required = false)
+    public void setTenantCustomerBusinessRecordService(TenantCustomerBusinessRecordService tenantCustomerBusinessRecordService) {
+        this.tenantCustomerBusinessRecordService = tenantCustomerBusinessRecordService;
+    }
+
+    /**
+     * 注入客户重复识别与合并服务，避免扩展控制器主构造器影响旧测试切片。
+     */
+    @Autowired(required = false)
+    public void setTenantCustomerMergeService(TenantCustomerMergeService tenantCustomerMergeService) {
+        this.tenantCustomerMergeService = tenantCustomerMergeService;
+    }
+
+    /**
+     * 注入租户组织服务，避免改动历史测试构造器参数列表。
+     */
+    @Autowired(required = false)
+    public void setTenantOrgService(TenantOrgService tenantOrgService) {
+        this.tenantOrgService = tenantOrgService;
+    }
+
+    /**
+     * 注入通知摘要服务，工作台和通知中心入口只读取当前登录用户范围的数据。
+     */
+    @Autowired(required = false)
+    public void setTenantNotificationDigestService(TenantNotificationDigestService tenantNotificationDigestService) {
+        this.tenantNotificationDigestService = tenantNotificationDigestService;
+    }
+
+    /**
+     * 注入站内通知服务，通知列表和已读更新都由服务层绑定租户与接收人范围。
+     */
+    @Autowired(required = false)
+    public void setTenantNotificationService(TenantNotificationService tenantNotificationService) {
+        this.tenantNotificationService = tenantNotificationService;
+    }
+
+    /**
+     * 注入收入预测服务，报表接口按当前登录租户和角色范围返回预测结果。
+     */
+    @Autowired(required = false)
+    public void setTenantRevenueForecastService(TenantRevenueForecastService tenantRevenueForecastService) {
+        this.tenantRevenueForecastService = tenantRevenueForecastService;
+    }
+
+    /**
+     * 注入来源转化报表服务，用于经营报表按来源定位线索质量。
+     */
+    @Autowired(required = false)
+    public void setTenantSourceConversionReportService(TenantSourceConversionReportService tenantSourceConversionReportService) {
+        this.tenantSourceConversionReportService = tenantSourceConversionReportService;
+    }
+
+    /**
+     * 注入标签服务，客户、线索和商机打标都由服务层校验租户边界。
+     */
+    @Autowired(required = false)
+    public void setTenantTagService(TenantTagService tenantTagService) {
+        this.tenantTagService = tenantTagService;
+    }
+
+    /**
+     * 注入用户视图偏好服务，筛选视图和列配置按当前用户隔离。
+     */
+    @Autowired(required = false)
+    public void setTenantUserViewPreferenceService(TenantUserViewPreferenceService tenantUserViewPreferenceService) {
+        this.tenantUserViewPreferenceService = tenantUserViewPreferenceService;
+    }
+
+    /**
+     * 注入批量操作服务，批量客户和线索更新逐条返回成功或失败原因。
+     */
+    @Autowired(required = false)
+    public void setTenantBulkOperationService(TenantBulkOperationService tenantBulkOperationService) {
+        this.tenantBulkOperationService = tenantBulkOperationService;
+    }
+
+    /**
+     * 注入回收站服务，软删除和恢复记录都限定在当前租户。
+     */
+    @Autowired(required = false)
+    public void setTenantRecycleBinService(TenantRecycleBinService tenantRecycleBinService) {
+        this.tenantRecycleBinService = tenantRecycleBinService;
     }
 
     /**
@@ -1018,6 +1185,19 @@ public class TenantConsoleController {
     }
 
     /**
+     * 将前端提交的编号参数转换为 Long，避免控制器直接信任弱类型请求体。
+     */
+    private Long toLong(Object value) {
+        if (value instanceof Number) {
+            return ((Number) value).longValue();
+        }
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return null;
+        }
+        return Long.parseLong(String.valueOf(value).trim());
+    }
+
+    /**
      * 查询当前租户资料，由租户资料服务负责状态和套餐摘要聚合。
      */
     private Map<String, Object> currentTenant(Long tenantId) {
@@ -1069,6 +1249,27 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询租户部门列表，生产路径走组织服务按当前租户限定。
+     */
+    private List<Map<String, Object>> tenantDepartments(Long tenantId) {
+        return tenantOrgService.departments(tenantId);
+    }
+
+    /**
+     * 新增租户部门，生产路径走组织服务校验父部门归属。
+     */
+    private Map<String, Object> createTenantDepartment(Long tenantId, Map<String, Object> body) {
+        return tenantOrgService.createDepartment(tenantId, body);
+    }
+
+    /**
+     * 调整成员所属部门，生产路径走组织服务校验成员和部门归属。
+     */
+    private Map<String, Object> assignTenantMemberDepartment(Long tenantId, Long memberId, Map<String, Object> body) {
+        return tenantOrgService.assignMemberDepartment(tenantId, memberId, body);
+    }
+
+    /**
      * 查询 CRM 设置，走 CRM 设置领域服务维护租户配置边界。
      */
     private Map<String, Object> tenantCrmSettings(Long tenantId) {
@@ -1080,6 +1281,20 @@ public class TenantConsoleController {
      */
     private Map<String, Object> updateTenantCrmSettings(Long tenantId, Long actorUserId, Map<String, Object> body) {
         return tenantCrmSettingsService.updateTenantCrmSettings(tenantId, actorUserId, body);
+    }
+
+    /**
+     * 查询当前租户销售流程配置，供商机阶段筛选、新建和推进统一使用。
+     */
+    private Map<String, Object> tenantSalesProcess(Long tenantId) {
+        return tenantSalesProcessService.tenantSalesProcess(tenantId);
+    }
+
+    /**
+     * 更新当前租户销售流程配置，租户边界和审计操作者都来自登录态。
+     */
+    private Map<String, Object> updateTenantSalesProcess(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        return tenantSalesProcessService.saveTenantSalesProcess(tenantId, actorUserId, body);
     }
 
     /**
@@ -1155,8 +1370,9 @@ public class TenantConsoleController {
     /**
      * 查询重复线索，生产路径走线索领域服务统一维护重复规则。
      */
-    private Map<String, Object> tenantLeadDuplicates(Long tenantId, Long currentUserId, String roleCode) {
-        return tenantLeadService.tenantLeadDuplicates(tenantId, currentUserId, roleCode);
+    private Map<String, Object> tenantLeadDuplicates(Long tenantId, Long currentUserId, String roleCode,
+                                                     String duplicateRule) {
+        return tenantLeadService.tenantLeadDuplicates(tenantId, currentUserId, roleCode, duplicateRule);
     }
 
     /**
@@ -1272,6 +1488,30 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询重复客户候选组，生产路径走客户合并服务统一维护重复规则。
+     */
+    private Map<String, Object> tenantCustomerDuplicates(Long tenantId, String duplicateRule) {
+        if (tenantCustomerMergeService == null) {
+            throw new IllegalStateException("客户合并组件不可用");
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("duplicateRule", duplicateRule == null || duplicateRule.trim().isEmpty() ? "name" : duplicateRule.trim());
+        data.put("groups", tenantCustomerMergeService.findDuplicateTenantCustomers(tenantId, duplicateRule));
+        return data;
+    }
+
+    /**
+     * 合并重复客户，生产路径走客户合并服务迁移关联对象并写入审计。
+     */
+    private Map<String, Object> mergeTenantCustomers(Long tenantId, Long actorUserId,
+                                                     String roleCode, Map<String, Object> body) {
+        if (tenantCustomerMergeService == null) {
+            throw new IllegalStateException("客户合并组件不可用");
+        }
+        return tenantCustomerMergeService.mergeTenantCustomers(tenantId, actorUserId, roleCode, body);
+    }
+
+    /**
      * 新增租户客户，生产路径走客户命令服务统一执行套餐容量和负责人归属校验。
      */
     private Map<String, Object> createTenantCustomer(Long tenantId, Long actorUserId, Map<String, Object> body) {
@@ -1284,6 +1524,14 @@ public class TenantConsoleController {
     private Map<String, Object> updateTenantCustomer(Long tenantId, Long actorUserId,
                                                      Long customerId, Map<String, Object> body) {
         return tenantCustomerCommandService.updateTenantCustomer(tenantId, actorUserId, customerId, body);
+    }
+
+    /**
+     * 转移租户客户负责人，生产路径走客户命令服务写入交接原因和负责人历史。
+     */
+    private Map<String, Object> transferTenantCustomer(Long tenantId, Long actorUserId, String roleCode,
+                                                       Long customerId, Map<String, Object> body) {
+        return tenantCustomerCommandService.transferTenantCustomer(tenantId, actorUserId, roleCode, customerId, body);
     }
 
     /**
@@ -1338,6 +1586,45 @@ public class TenantConsoleController {
      */
     private Map<String, Object> tenantSalesWorkbench(Long tenantId, Long currentUserId, String roleCode) {
         return tenantSalesWorkbenchQueryService.tenantSalesWorkbench(tenantId, currentUserId, roleCode);
+    }
+
+    /**
+     * 查询每日待办摘要，当前接口不触发邮件或外部通知，只返回工作台展示所需计数。
+     */
+    private Map<String, Object> currentUserNotificationDigest(Long tenantId, Long currentUserId) {
+        return tenantNotificationDigestService.currentUserDailyDigest(tenantId, currentUserId);
+    }
+
+    /**
+     * 查询当前用户站内通知列表，服务层会强制追加租户和接收人过滤条件。
+     */
+    private Map<String, Object> currentUserNotifications(Long tenantId, Long currentUserId, String readStatus) {
+        return tenantNotificationService.currentUserNotifications(tenantId, currentUserId, readStatus);
+    }
+
+    /**
+     * 标记当前用户通知已读，通知编号必须属于当前租户当前接收人。
+     */
+    private Map<String, Object> markCurrentUserNotificationRead(Long tenantId, Long currentUserId,
+                                                                Long notificationId) {
+        return tenantNotificationService.markCurrentUserNotificationRead(tenantId, currentUserId, notificationId);
+    }
+
+    /**
+     * 查询预计收入预测，开放商机预测和赢单金额由服务层分开计算。
+     */
+    private Map<String, Object> tenantRevenueForecast(Long tenantId, Long currentUserId, String roleCode,
+                                                      String rangeType, String startDate, String endDate) {
+        return tenantRevenueForecastService.tenantRevenueForecast(tenantId, currentUserId, roleCode,
+                rangeType, startDate, endDate);
+    }
+
+    /**
+     * 查询来源转化报表，线索、客户、商机和赢单按来源聚合。
+     */
+    private List<Map<String, Object>> tenantSourceConversionReport(Long tenantId, Long currentUserId,
+                                                                   String roleCode) {
+        return tenantSourceConversionReportService.tenantSourceConversionReport(tenantId, currentUserId, roleCode);
     }
 
     /**
@@ -1441,12 +1728,12 @@ public class TenantConsoleController {
     /**
      * 查询租户商机列表，生产路径走商机查询服务按角色收敛客户和负责人范围。
      */
-    private List<Map<String, Object>> tenantOpportunities(Long tenantId, String stage, String status,
+    private List<Map<String, Object>> tenantOpportunities(Long tenantId, String pipelineCode, String stage, String status,
                                                           Long ownerUserId, Integer minAmountCent,
                                                           Integer maxAmountCent, String expectedCloseStart,
                                                           String expectedCloseEnd, Long currentUserId,
                                                           String roleCode) {
-        return tenantOpportunityQueryService.tenantOpportunities(tenantId, stage, status, ownerUserId,
+        return tenantOpportunityQueryService.tenantOpportunities(tenantId, pipelineCode, stage, status, ownerUserId,
                 minAmountCent, maxAmountCent, expectedCloseStart, expectedCloseEnd, currentUserId, roleCode);
     }
 
@@ -1486,6 +1773,40 @@ public class TenantConsoleController {
                                                          Map<String, Object> body) {
         return tenantCustomerNoteCommandService.createTenantCustomerNote(tenantId, actorUserId,
                 roleCode, customerId, body);
+    }
+
+    /**
+     * 查询客户沟通记录，生产路径走沟通记录服务统一收敛租户、客户和角色读取范围。
+     */
+    private List<Map<String, Object>> tenantCustomerCommunications(Long tenantId, Long currentUserId,
+                                                                   String roleCode, Long customerId) {
+        return tenantCustomerCommunicationService.communications(tenantId, currentUserId, roleCode, customerId);
+    }
+
+    /**
+     * 查询客户业务记录，生产路径走业务记录服务校验客户可见范围。
+     */
+    private List<Map<String, Object>> tenantCustomerBusinessRecords(Long tenantId, Long currentUserId,
+                                                                    String roleCode, Long customerId) {
+        return tenantCustomerBusinessRecordService.businessRecords(tenantId, currentUserId, roleCode, customerId);
+    }
+
+    /**
+     * 新增客户沟通记录，生产路径走沟通记录服务校验客户归属、沟通类型和记录内容。
+     */
+    private Map<String, Object> createTenantCustomerCommunication(Long tenantId, Long actorUserId,
+                                                                  String roleCode, Long customerId,
+                                                                  Map<String, Object> body) {
+        return tenantCustomerCommunicationService.createCommunication(tenantId, actorUserId, roleCode, customerId, body);
+    }
+
+    /**
+     * 新增客户业务记录，生产路径走业务记录服务校验关联商机必须属于当前客户。
+     */
+    private Map<String, Object> createTenantCustomerBusinessRecord(Long tenantId, Long actorUserId,
+                                                                   String roleCode, Long customerId,
+                                                                   Map<String, Object> body) {
+        return tenantCustomerBusinessRecordService.createBusinessRecord(tenantId, actorUserId, roleCode, customerId, body);
     }
 
     /**
@@ -1676,6 +1997,154 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询当前租户部门列表，用于成员管理页展示组织结构。
+     */
+    @GetMapping("/departments")
+    public ApiResponse<List<Map<String, Object>>> departments(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "member.manage");
+        return ApiResponse.success(tenantDepartments(context.getTenantId()));
+    }
+
+    /**
+     * 新增当前租户部门，父部门归属由服务层校验。
+     */
+    @PostMapping("/departments")
+    public ApiResponse<Map<String, Object>> createDepartment(Authentication authentication,
+                                                             @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "member.manage");
+        return ApiResponse.success(createTenantDepartment(context.getTenantId(), body));
+    }
+
+    /**
+     * 调整成员所属部门，成员和部门都以当前登录态租户为边界。
+     */
+    @PatchMapping("/members/{memberId}/department")
+    public ApiResponse<Map<String, Object>> assignMemberDepartment(Authentication authentication,
+                                                                   @PathVariable Long memberId,
+                                                                   @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "member.manage");
+        return ApiResponse.success(assignTenantMemberDepartment(context.getTenantId(), memberId, body));
+    }
+
+    /**
+     * 新增当前租户标签，标签名称唯一性由服务层按租户校验。
+     */
+    @PostMapping("/crm/tags")
+    public ApiResponse<Map<String, Object>> createTag(Authentication authentication,
+                                                      @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantTagService.createTag(context.getTenantId(), body));
+    }
+
+    /**
+     * 为客户、线索或商机绑定标签，租户编号和操作者来自服务端登录态。
+     */
+    @PostMapping("/crm/tags/bind")
+    @SuppressWarnings("unchecked")
+    public ApiResponse<Map<String, Object>> bindObjectTags(Authentication authentication,
+                                                           @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantTagService.bindObjectTags(context.getTenantId(), context.getUserId(),
+                String.valueOf(body.get("objectType")), toLong(body.get("objectId")),
+                (List<Long>) body.get("tagIds")));
+    }
+
+    /**
+     * 按标签查询当前租户内指定对象类型的业务对象 ID。
+     */
+    @GetMapping("/crm/tags/{tagId}/objects")
+    public ApiResponse<List<Long>> objectIdsByTag(Authentication authentication,
+                                                  @PathVariable Long tagId,
+                                                  @RequestParam String objectType) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantTagService.objectIdsByTag(context.getTenantId(), objectType, tagId));
+    }
+
+    /**
+     * 软删除当前租户标签，不删除客户、线索或商机业务对象。
+     */
+    @DeleteMapping("/crm/tags/{tagId}")
+    public ApiResponse<Map<String, Object>> deleteTag(Authentication authentication,
+                                                      @PathVariable Long tagId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantTagService.deleteTag(context.getTenantId(), tagId));
+    }
+
+    /**
+     * 保存当前用户列表视图偏好，筛选条件和列配置只影响本人。
+     */
+    @PostMapping("/crm/view-preferences")
+    public ApiResponse<Map<String, Object>> saveViewPreference(Authentication authentication,
+                                                               @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantUserViewPreferenceService.savePreference(context.getTenantId(),
+                context.getUserId(), body));
+    }
+
+    /**
+     * 查询当前用户保存的视图偏好，不能读取同租户其他成员配置。
+     */
+    @GetMapping("/crm/view-preferences")
+    public ApiResponse<List<Map<String, Object>>> viewPreferences(Authentication authentication,
+                                                                  @RequestParam(required = false) String objectType) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantUserViewPreferenceService.currentUserPreferences(context.getTenantId(),
+                context.getUserId(), objectType));
+    }
+
+    /**
+     * 批量更新客户负责人，逐条返回成功或失败原因。
+     */
+    @PostMapping("/crm/customers/batch-assign")
+    @SuppressWarnings("unchecked")
+    public ApiResponse<Map<String, Object>> batchAssignCustomers(Authentication authentication,
+                                                                 @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(tenantBulkOperationService.batchAssignCustomers(context.getTenantId(),
+                (List<Long>) body.get("customerIds"), toLong(body.get("ownerUserId"))));
+    }
+
+    /**
+     * 批量更新线索状态，逐条校验当前租户归属。
+     */
+    @PostMapping("/crm/leads/batch-status")
+    @SuppressWarnings("unchecked")
+    public ApiResponse<Map<String, Object>> batchUpdateLeadStatus(Authentication authentication,
+                                                                  @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.lead.manage");
+        return ApiResponse.success(tenantBulkOperationService.batchUpdateLeadStatus(context.getTenantId(),
+                (List<Long>) body.get("leadIds"), String.valueOf(body.get("status"))));
+    }
+
+    /**
+     * 将对象放入当前租户回收站，业务对象本身不做物理删除。
+     */
+    @PostMapping("/crm/recycle-bin")
+    public ApiResponse<Map<String, Object>> moveToRecycleBin(Authentication authentication,
+                                                             @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantRecycleBinService.moveToRecycleBin(context.getTenantId(),
+                context.getUserId(), String.valueOf(body.get("objectType")), toLong(body.get("objectId")),
+                body.get("snapshotJson") == null ? null : String.valueOf(body.get("snapshotJson"))));
+    }
+
+    /**
+     * 恢复当前租户回收站记录，恢复动作只改变回收站状态。
+     */
+    @PatchMapping("/crm/recycle-bin/{recordId}/restore")
+    public ApiResponse<Map<String, Object>> restoreRecycleBin(Authentication authentication,
+                                                              @PathVariable Long recordId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantRecycleBinService.restore(context.getTenantId(), context.getUserId(),
+                recordId));
+    }
+
+    /**
      * 查询租户线索列表，可按线索名称或来源搜索，租户范围始终来自登录态。
      */
     @GetMapping("/crm/leads")
@@ -1720,11 +2189,19 @@ public class TenantConsoleController {
     /**
      * 检测当前租户可见范围内的重复线索，租户和负责人范围只来自登录态，不能由前端参数扩大。
      */
-    @GetMapping("/crm/leads/duplicates")
     public ApiResponse<Map<String, Object>> leadDuplicates(Authentication authentication) {
+        return leadDuplicates(authentication, null);
+    }
+
+    /**
+     * 检测当前租户可见范围内的重复线索，可按前端选择的重复识别规则过滤结果。
+     */
+    @GetMapping("/crm/leads/duplicates")
+    public ApiResponse<Map<String, Object>> leadDuplicates(Authentication authentication,
+                                                           @RequestParam(required = false) String duplicateRule) {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(tenantLeadDuplicates(context.getTenantId(),
-                context.getUserId(), context.getRoleCode()));
+                context.getUserId(), context.getRoleCode(), duplicateRule));
     }
 
     /**
@@ -1950,6 +2427,28 @@ public class TenantConsoleController {
     }
 
     /**
+     * 检测当前租户内的疑似重复客户，重复规则由服务端白名单校验。
+     */
+    @GetMapping("/crm/customers/duplicates")
+    public ApiResponse<Map<String, Object>> customerDuplicates(Authentication authentication,
+                                                               @RequestParam(required = false) String duplicateRule) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantCustomerDuplicates(context.getTenantId(), duplicateRule));
+    }
+
+    /**
+     * 合并当前租户内的重复客户，合并权限和租户边界均由后端登录态控制。
+     */
+    @PostMapping("/crm/customers/merge")
+    public ApiResponse<Map<String, Object>> mergeCustomers(Authentication authentication,
+                                                           @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(mergeTenantCustomers(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), body));
+    }
+
+    /**
      * 查询客户详情，租户编号来自登录态，避免前端通过参数读取其他企业客户。
      */
     @GetMapping("/crm/customers/{customerId}")
@@ -1984,10 +2483,59 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询客户沟通记录，租户编号来自登录态，客户可见范围由服务层按角色收敛。
+     */
+    @GetMapping("/crm/customers/{customerId}/communications")
+    public ApiResponse<List<Map<String, Object>>> customerCommunications(Authentication authentication,
+                                                                         @PathVariable Long customerId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantCustomerCommunications(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), customerId));
+    }
+
+    /**
+     * 新增客户沟通记录，服务层按当前租户、角色和客户负责人范围校验写入权限。
+     */
+    @PostMapping("/crm/customers/{customerId}/communications")
+    public ApiResponse<Map<String, Object>> createCustomerCommunication(Authentication authentication,
+                                                                        @PathVariable Long customerId,
+                                                                        @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(createTenantCustomerCommunication(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), customerId, body));
+    }
+
+    /**
+     * 查询客户业务记录，租户编号来自登录态，客户可见范围由服务层按角色收敛。
+     */
+    @GetMapping("/crm/customers/{customerId}/business-records")
+    public ApiResponse<List<Map<String, Object>>> customerBusinessRecords(Authentication authentication,
+                                                                          @PathVariable Long customerId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantCustomerBusinessRecords(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), customerId));
+    }
+
+    /**
+     * 新增客户业务记录，服务层校验关联商机属于当前租户当前客户。
+     */
+    @PostMapping("/crm/customers/{customerId}/business-records")
+    public ApiResponse<Map<String, Object>> createCustomerBusinessRecord(Authentication authentication,
+                                                                         @PathVariable Long customerId,
+                                                                         @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(createTenantCustomerBusinessRecord(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), customerId, body));
+    }
+
+    /**
      * 查询当前租户销售商机列表，商机属于付费 CRM 能力，读取范围仍按当前角色的数据权限控制。
      */
     @GetMapping("/crm/opportunities")
     public ApiResponse<List<Map<String, Object>>> opportunities(Authentication authentication,
+                                                                @RequestParam(required = false) String pipelineCode,
                                                                 @RequestParam(required = false) String stage,
                                                                 @RequestParam(required = false) String status,
                                                                 @RequestParam(required = false) Long ownerUserId,
@@ -1996,7 +2544,24 @@ public class TenantConsoleController {
                                                                 @RequestParam(required = false) String expectedCloseStart,
                                                                 @RequestParam(required = false) String expectedCloseEnd) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(tenantOpportunities(context.getTenantId(), stage, status,
+        return ApiResponse.success(tenantOpportunities(context.getTenantId(), pipelineCode, stage, status,
+                ownerUserId, minAmountCent, maxAmountCent, expectedCloseStart, expectedCloseEnd,
+                context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
+     * 保留旧单元测试和旧调用入口，未传管道时查询当前租户全部管道商机。
+     */
+    public ApiResponse<List<Map<String, Object>>> opportunities(Authentication authentication,
+                                                                String stage,
+                                                                String status,
+                                                                Long ownerUserId,
+                                                                Integer minAmountCent,
+                                                                Integer maxAmountCent,
+                                                                String expectedCloseStart,
+                                                                String expectedCloseEnd) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantOpportunityQueryService.tenantOpportunities(context.getTenantId(), stage, status,
                 ownerUserId, minAmountCent, maxAmountCent, expectedCloseStart, expectedCloseEnd,
                 context.getUserId(), context.getRoleCode()));
     }
@@ -2123,6 +2688,36 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询当前用户每日待办摘要，首期只用于站内和工作台展示，不发送真实邮件。
+     */
+    @GetMapping("/crm/notification-digest")
+    public ApiResponse<Map<String, Object>> notificationDigest(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(currentUserNotificationDigest(context.getTenantId(), context.getUserId()));
+    }
+
+    /**
+     * 查询当前用户通知中心列表，readStatus 可筛选 unread 或 read。
+     */
+    @GetMapping("/notifications")
+    public ApiResponse<Map<String, Object>> notifications(Authentication authentication,
+                                                         @RequestParam(required = false) String readStatus) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(currentUserNotifications(context.getTenantId(), context.getUserId(), readStatus));
+    }
+
+    /**
+     * 标记当前用户的一条通知为已读，更新范围由登录态租户和用户共同限定。
+     */
+    @PatchMapping("/notifications/{notificationId}/read")
+    public ApiResponse<Map<String, Object>> markNotificationRead(Authentication authentication,
+                                                                @PathVariable Long notificationId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(markCurrentUserNotificationRead(context.getTenantId(),
+                context.getUserId(), notificationId));
+    }
+
+    /**
      * 查询当前租户重点客户视图，客户范围由登录态租户和角色负责人范围决定。
      */
     @GetMapping("/crm/priority-customers")
@@ -2171,6 +2766,26 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.customer.manage");
         return ApiResponse.success(updateTenantCrmSettings(context.getTenantId(), context.getUserId(), body));
+    }
+
+    /**
+     * 查询当前租户销售流程配置，商机页面据此展示阶段和输单原因。
+     */
+    @GetMapping("/crm/sales-process")
+    public ApiResponse<Map<String, Object>> salesProcess(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantSalesProcess(context.getTenantId()));
+    }
+
+    /**
+     * 更新当前租户销售流程配置，只有具备商机管理权限的用户可以调整漏斗阶段。
+     */
+    @PatchMapping("/crm/sales-process")
+    public ApiResponse<Map<String, Object>> updateSalesProcess(Authentication authentication,
+                                                              @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(updateTenantSalesProcess(context.getTenantId(), context.getUserId(), body));
     }
 
     /**
@@ -2245,6 +2860,29 @@ public class TenantConsoleController {
     public ApiResponse<List<Map<String, Object>>> bossDashboardLossReasons(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(tenantBossDashboardLossReasonStats(context.getTenantId(),
+                context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
+     * 查询预计收入预测，支持本月、本季度和自定义日期范围。
+     */
+    @GetMapping("/crm/revenue-forecast")
+    public ApiResponse<Map<String, Object>> revenueForecast(Authentication authentication,
+                                                           @RequestParam(required = false) String rangeType,
+                                                           @RequestParam(required = false) String startDate,
+                                                           @RequestParam(required = false) String endDate) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantRevenueForecast(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), rangeType, startDate, endDate));
+    }
+
+    /**
+     * 查询来源转化报表，帮助定位低转化来源并钻取线索列表。
+     */
+    @GetMapping("/crm/source-conversions")
+    public ApiResponse<List<Map<String, Object>>> sourceConversions(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantSourceConversionReport(context.getTenantId(),
                 context.getUserId(), context.getRoleCode()));
     }
 
@@ -2347,6 +2985,19 @@ public class TenantConsoleController {
         requireTenantPermission(context, "crm.customer.manage");
         return ApiResponse.success(updateTenantCustomer(context.getTenantId(),
                 context.getUserId(), customerId, body));
+    }
+
+    /**
+     * 转移客户负责人，租户编号和操作人来自登录态，普通成员限制由服务层兜底。
+     */
+    @PostMapping("/crm/customers/{customerId}/transfer")
+    public ApiResponse<Map<String, Object>> transferCustomer(Authentication authentication,
+                                                             @PathVariable Long customerId,
+                                                             @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(transferTenantCustomer(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), customerId, body));
     }
 
     /**

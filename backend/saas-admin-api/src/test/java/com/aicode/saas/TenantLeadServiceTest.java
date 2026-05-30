@@ -122,7 +122,9 @@ class TenantLeadServiceTest {
 
         Map<String, Object> result = service.tenantLeadDuplicates(88L, 10L, "admin");
 
-        assertEquals(Arrays.asList("name", "phone", "email"), result.get("supportedTypes"));
+        assertEquals(Arrays.asList("name", "phone", "email", "name_phone", "name_email", "name_phone_email"),
+                result.get("supportedTypes"));
+        assertEquals("all", result.get("selectedRule"));
         List<Map<String, Object>> groups = (List<Map<String, Object>>) result.get("duplicateGroups");
         assertEquals(3, groups.size());
         assertTrue(hasDuplicateLeadGroup(groups, "name", "未来科技", Arrays.asList(301L, 302L)));
@@ -141,6 +143,38 @@ class TenantLeadServiceTest {
         String sqlSegment = queryCaptor.getValue().getSqlSegment();
         assertTrue(sqlSegment.contains("tenant_id"));
         assertFalse(sqlSegment.contains("owner_user_id"));
+    }
+
+    /**
+     * 验证重复检测可按租户选择的组合规则收敛结果，避免只想按公司和电话判断时混入邮箱重复。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildTenantLeadDuplicatesBySelectedCompositeRule() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        ObjectProvider<LeadMapper> leadMapperProvider = provider(leadMapper);
+        Lead websiteLead = new Lead(301L, 88L, "未来科技", "官网表单", 10L);
+        websiteLead.updateContactInfo("13800000001", "same@example.com");
+        Lead sameCompanyPhoneLead = new Lead(302L, 88L, " 未来科技 ", "展会", 11L);
+        sameCompanyPhoneLead.updateContactInfo("138-0000-0001", "east@example.com");
+        Lead sameEmailLead = new Lead(303L, 88L, "北辰制造", "官网表单", 10L);
+        sameEmailLead.updateContactInfo("13800000003", "same@example.com");
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                websiteLead,
+                sameCompanyPhoneLead,
+                sameEmailLead
+        ));
+        TenantLeadService service = new TenantLeadService(leadMapperProvider);
+
+        Map<String, Object> result = service.tenantLeadDuplicates(88L, 10L, "admin", "name_phone");
+
+        assertEquals("name_phone", result.get("selectedRule"));
+        assertEquals(Arrays.asList("name", "phone", "email", "name_phone", "name_email", "name_phone_email"),
+                result.get("supportedTypes"));
+        List<Map<String, Object>> groups = (List<Map<String, Object>>) result.get("duplicateGroups");
+        assertEquals(1, groups.size());
+        assertTrue(hasDuplicateLeadGroup(groups, "name_phone", "未来科技 / 13800000001",
+                Arrays.asList(301L, 302L)));
     }
 
     private boolean hasDuplicateLeadGroup(List<Map<String, Object>> groups, String type,

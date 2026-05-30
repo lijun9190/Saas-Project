@@ -69,11 +69,137 @@
         </el-row>
       </el-form>
     </el-card>
+
+    <el-card shadow="never" class="settings-card sales-process-card" v-loading="salesProcessLoading">
+      <div slot="header" class="card-head sales-process-head">
+        <div>
+          <strong>销售流程</strong>
+          <p>维护商机阶段、赢率和输单原因，保存后会立即影响商机新建、筛选和阶段推进。</p>
+        </div>
+        <el-button type="primary" icon="el-icon-check" :loading="salesProcessSaving" @click="submitSalesProcess">
+          保存流程
+        </el-button>
+      </div>
+
+      <el-form label-width="100px">
+        <el-form-item label="销售管道">
+          <div class="pipeline-editor">
+            <el-select v-model="activePipelineCode" class="pipeline-select" @change="ensureCurrentPipelineStage">
+              <el-option
+                v-for="pipeline in salesProcessForm.pipelines"
+                :key="pipeline.pipelineCode"
+                :label="pipeline.pipelineName"
+                :value="pipeline.pipelineCode"
+              />
+            </el-select>
+            <el-button size="mini" icon="el-icon-plus" @click="addPipeline">新增管道</el-button>
+            <el-button size="mini" type="text" @click="removePipeline">删除管道</el-button>
+          </div>
+        </el-form-item>
+        <el-form-item label="管道编码">
+          <el-input v-model.trim="currentPipeline.pipelineCode" disabled maxlength="64" />
+        </el-form-item>
+        <el-form-item label="管道名称">
+          <el-input v-model.trim="currentPipeline.pipelineName" maxlength="128" placeholder="默认销售流程" />
+        </el-form-item>
+      </el-form>
+
+      <div class="process-section">
+        <div class="section-bar">
+          <strong>商机阶段</strong>
+          <el-button size="mini" icon="el-icon-plus" @click="addStage">新增阶段</el-button>
+        </div>
+        <el-table :data="currentPipeline.stages" border size="small" empty-text="暂无阶段">
+          <el-table-column label="编码" min-width="120">
+            <template slot-scope="scope">
+              <el-input v-model.trim="scope.row.stageCode" size="mini" maxlength="64" />
+            </template>
+          </el-table-column>
+          <el-table-column label="名称" min-width="140">
+            <template slot-scope="scope">
+              <el-input v-model.trim="scope.row.stageName" size="mini" maxlength="64" />
+            </template>
+          </el-table-column>
+          <el-table-column label="类型" width="130">
+            <template slot-scope="scope">
+              <el-select v-model="scope.row.stageType" size="mini">
+                <el-option label="推进中" value="open" />
+                <el-option label="赢单" value="won" />
+                <el-option label="输单" value="lost" />
+              </el-select>
+            </template>
+          </el-table-column>
+          <el-table-column label="赢率" width="130">
+            <template slot-scope="scope">
+              <el-input-number v-model="scope.row.winProbability" size="mini" :min="0" :max="100" :step="5" />
+            </template>
+          </el-table-column>
+          <el-table-column label="建议停留天数" width="150">
+            <template slot-scope="scope">
+              <el-input-number v-model="scope.row.stayLimitDays" size="mini" :min="0" :max="365" :step="1" />
+            </template>
+          </el-table-column>
+          <el-table-column label="推进必填字段" width="210">
+            <template slot-scope="scope">
+              <el-select v-model="scope.row.requiredFields" multiple size="mini" collapse-tags placeholder="无">
+                <el-option label="输单原因" value="lossReason" />
+                <el-option label="预计成交日" value="expectedCloseDate" />
+                <el-option label="下次跟进" value="nextFollowAt" />
+              </el-select>
+            </template>
+          </el-table-column>
+          <el-table-column label="排序" width="110">
+            <template slot-scope="scope">
+              <el-input-number v-model="scope.row.sortOrder" size="mini" :min="0" :step="10" />
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="80">
+            <template slot-scope="scope">
+              <el-button type="text" size="mini" @click="removeStage(scope.$index)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <div class="process-section">
+        <div class="section-bar">
+          <strong>输单原因</strong>
+          <el-button size="mini" icon="el-icon-plus" @click="addLossReason">新增原因</el-button>
+        </div>
+        <el-table :data="salesProcessForm.lossReasons" border size="small" empty-text="暂无输单原因">
+          <el-table-column label="编码" min-width="140">
+            <template slot-scope="scope">
+              <el-input v-model.trim="scope.row.reasonCode" size="mini" maxlength="64" />
+            </template>
+          </el-table-column>
+          <el-table-column label="名称" min-width="160">
+            <template slot-scope="scope">
+              <el-input v-model.trim="scope.row.reasonName" size="mini" maxlength="128" />
+            </template>
+          </el-table-column>
+          <el-table-column label="排序" width="120">
+            <template slot-scope="scope">
+              <el-input-number v-model="scope.row.sortOrder" size="mini" :min="0" :step="10" />
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="80">
+            <template slot-scope="scope">
+              <el-button type="text" size="mini" @click="removeLossReason(scope.$index)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </el-card>
   </section>
 </template>
 
 <script>
-import { fetchTenantCurrent, updateTenantCurrent } from '../api/tenant'
+import {
+  fetchTenantCurrent,
+  fetchTenantSalesProcess,
+  updateTenantCurrent,
+  updateTenantSalesProcess
+} from '../api/tenant'
 
 // 构造企业设置表单默认值，避免接口字段为空时触发受控表单警告。
 function createEmptyForm() {
@@ -88,6 +214,35 @@ function createEmptyForm() {
   }
 }
 
+// 构造默认销售流程，接口不可用时页面仍能展示可保存的基础阶段。
+function createDefaultSalesProcessForm() {
+  return {
+    defaultPipelineCode: 'default',
+    pipelineName: '默认销售流程',
+    pipelines: [
+      {
+        pipelineCode: 'default',
+        pipelineName: '默认销售流程',
+        stages: [
+          { stageCode: 'qualified', stageName: '需求确认', stageType: 'open', winProbability: 10, stayLimitDays: 14, requiredFields: [], sortOrder: 10 },
+          { stageCode: 'proposal', stageName: '报价方案', stageType: 'open', winProbability: 40, stayLimitDays: 14, requiredFields: [], sortOrder: 20 },
+          { stageCode: 'negotiation', stageName: '谈判推进', stageType: 'open', winProbability: 70, stayLimitDays: 14, requiredFields: [], sortOrder: 30 },
+          { stageCode: 'won', stageName: '赢单', stageType: 'won', winProbability: 100, stayLimitDays: 0, requiredFields: [], sortOrder: 40 },
+          { stageCode: 'lost', stageName: '输单', stageType: 'lost', winProbability: 0, stayLimitDays: 0, requiredFields: ['lossReason'], sortOrder: 50 }
+        ]
+      }
+    ],
+    stages: [
+      { stageCode: 'qualified', stageName: '需求确认', stageType: 'open', winProbability: 10, stayLimitDays: 14, requiredFields: [], sortOrder: 10 },
+      { stageCode: 'proposal', stageName: '报价方案', stageType: 'open', winProbability: 40, stayLimitDays: 14, requiredFields: [], sortOrder: 20 },
+      { stageCode: 'negotiation', stageName: '谈判推进', stageType: 'open', winProbability: 70, stayLimitDays: 14, requiredFields: [], sortOrder: 30 },
+      { stageCode: 'won', stageName: '赢单', stageType: 'won', winProbability: 100, stayLimitDays: 0, requiredFields: [], sortOrder: 40 },
+      { stageCode: 'lost', stageName: '输单', stageType: 'lost', winProbability: 0, stayLimitDays: 0, requiredFields: ['lossReason'], sortOrder: 50 }
+    ],
+    lossReasons: []
+  }
+}
+
 export default {
   name: 'TenantSettings',
   data() {
@@ -95,6 +250,10 @@ export default {
       loading: false,
       saving: false,
       form: createEmptyForm(),
+      salesProcessLoading: false,
+      salesProcessSaving: false,
+      salesProcessForm: createDefaultSalesProcessForm(),
+      activePipelineCode: 'default',
       rules: {
         name: [
           { required: true, message: '请输入企业名称', trigger: 'blur' }
@@ -105,8 +264,15 @@ export default {
       }
     }
   },
+  computed: {
+    currentPipeline() {
+      const pipeline = this.salesProcessForm.pipelines.find(item => item.pipelineCode === this.activePipelineCode)
+      return pipeline || this.salesProcessForm.pipelines[0]
+    }
+  },
   async created() {
     await this.loadTenantProfile()
+    await this.loadSalesProcess()
   },
   methods: {
     // 加载当前企业资料，用于初始化企业设置表单。
@@ -146,6 +312,165 @@ export default {
           this.saving = false
         }
       })
+    },
+    // 加载当前租户销售流程配置，阶段维护入口和商机页使用同一份配置。
+    async loadSalesProcess() {
+      this.salesProcessLoading = true
+      try {
+        const response = await fetchTenantSalesProcess()
+        this.applySalesProcess(response.data.data || {})
+      } catch (error) {
+        this.salesProcessForm = createDefaultSalesProcessForm()
+      } finally {
+        this.salesProcessLoading = false
+      }
+    },
+    // 将接口销售流程映射为可编辑表格数据，避免直接修改响应对象。
+    applySalesProcess(data) {
+      const fallback = createDefaultSalesProcessForm()
+      const sourcePipelines = data.pipelines && data.pipelines.length
+        ? data.pipelines
+        : [{
+            pipelineCode: data.defaultPipelineCode || 'default',
+            pipelineName: data.pipelineName || fallback.pipelineName,
+            stages: data.stages && data.stages.length ? data.stages : fallback.stages
+          }]
+      this.salesProcessForm = {
+        defaultPipelineCode: data.defaultPipelineCode || fallback.defaultPipelineCode,
+        pipelineName: data.pipelineName || fallback.pipelineName,
+        pipelines: sourcePipelines.map(pipeline => ({
+          pipelineCode: pipeline.pipelineCode || 'default',
+          pipelineName: pipeline.pipelineName || '默认销售流程',
+          stages: (pipeline.stages || []).map(stage => ({
+            stageCode: stage.stageCode || '',
+            stageName: stage.stageName || '',
+            stageType: stage.stageType || 'open',
+            winProbability: Number(stage.winProbability || 0),
+            stayLimitDays: Number(stage.stayLimitDays == null ? 14 : stage.stayLimitDays),
+            requiredFields: Array.isArray(stage.requiredFields) ? stage.requiredFields : [],
+            sortOrder: Number(stage.sortOrder || 0)
+          }))
+        })),
+        stages: (data.stages && data.stages.length ? data.stages : fallback.stages).map(stage => ({
+          stageCode: stage.stageCode || '',
+          stageName: stage.stageName || '',
+          stageType: stage.stageType || 'open',
+          winProbability: Number(stage.winProbability || 0),
+          stayLimitDays: Number(stage.stayLimitDays == null ? 14 : stage.stayLimitDays),
+          requiredFields: Array.isArray(stage.requiredFields) ? stage.requiredFields : [],
+          sortOrder: Number(stage.sortOrder || 0)
+        })),
+        lossReasons: (data.lossReasons || []).map(reason => ({
+          reasonCode: reason.reasonCode || '',
+          reasonName: reason.reasonName || '',
+          sortOrder: Number(reason.sortOrder || 0)
+        }))
+      }
+      this.activePipelineCode = this.salesProcessForm.defaultPipelineCode
+      this.ensureCurrentPipelineStage()
+    },
+    // 新增推进中阶段，编码和名称由管理员按企业销售语言填写。
+    addStage() {
+      this.currentPipeline.stages.push({
+        stageCode: '',
+        stageName: '',
+        stageType: 'open',
+        winProbability: 0,
+        stayLimitDays: 14,
+        requiredFields: [],
+        sortOrder: (this.currentPipeline.stages.length + 1) * 10
+      })
+    },
+    // 删除阶段前保留至少一个阶段，避免保存后商机无法选择阶段。
+    removeStage(index) {
+      if (this.currentPipeline.stages.length <= 1) {
+        this.$message.warning('至少保留一个商机阶段')
+        return
+      }
+      this.currentPipeline.stages.splice(index, 1)
+    },
+    // 新增销售管道，编码初始为空，保存前由管理员填写租户内唯一编码。
+    addPipeline() {
+      const nextIndex = this.salesProcessForm.pipelines.length + 1
+      const pipeline = {
+        pipelineCode: `pipeline_${nextIndex}`,
+        pipelineName: `销售管道 ${nextIndex}`,
+        stages: [
+          { stageCode: 'qualified', stageName: '需求确认', stageType: 'open', winProbability: 10, stayLimitDays: 14, requiredFields: [], sortOrder: 10 },
+          { stageCode: 'won', stageName: '赢单', stageType: 'won', winProbability: 100, stayLimitDays: 0, requiredFields: [], sortOrder: 20 },
+          { stageCode: 'lost', stageName: '输单', stageType: 'lost', winProbability: 0, stayLimitDays: 0, requiredFields: ['lossReason'], sortOrder: 30 }
+        ]
+      }
+      this.salesProcessForm.pipelines.push(pipeline)
+      this.activePipelineCode = pipeline.pipelineCode
+    },
+    // 删除当前销售管道，默认管道和最后一个管道不可删除，避免旧商机无管道承接。
+    removePipeline() {
+      if (this.currentPipeline.pipelineCode === this.salesProcessForm.defaultPipelineCode) {
+        this.$message.warning('默认管道不能删除')
+        return
+      }
+      if (this.salesProcessForm.pipelines.length <= 1) {
+        this.$message.warning('至少保留一个销售管道')
+        return
+      }
+      const index = this.salesProcessForm.pipelines.findIndex(item => item.pipelineCode === this.activePipelineCode)
+      if (index >= 0) {
+        this.salesProcessForm.pipelines.splice(index, 1)
+        this.activePipelineCode = this.salesProcessForm.defaultPipelineCode
+      }
+    },
+    // 确保当前管道始终至少有一个阶段，避免阶段表格为空导致保存失败。
+    ensureCurrentPipelineStage() {
+      if (this.currentPipeline && (!this.currentPipeline.stages || !this.currentPipeline.stages.length)) {
+        this.$set(this.currentPipeline, 'stages', [
+          { stageCode: 'qualified', stageName: '需求确认', stageType: 'open', winProbability: 10, stayLimitDays: 14, requiredFields: [], sortOrder: 10 }
+        ])
+      }
+    },
+    // 新增输单原因，输单原因可为空但有助于老板看板分析。
+    addLossReason() {
+      this.salesProcessForm.lossReasons.push({
+        reasonCode: '',
+        reasonName: '',
+        sortOrder: (this.salesProcessForm.lossReasons.length + 1) * 10
+      })
+    },
+    // 删除当前行输单原因，已存在商机的历史文本原因不会被前端直接修改。
+    removeLossReason(index) {
+      this.salesProcessForm.lossReasons.splice(index, 1)
+    },
+    // 保存销售流程前做基础完整性校验，防止空编码导致后端拒绝或商机阶段不可读。
+    async submitSalesProcess() {
+      const invalidPipeline = this.salesProcessForm.pipelines.some(pipeline => !pipeline.pipelineCode || !pipeline.pipelineName)
+      const invalidStage = this.salesProcessForm.pipelines.some(pipeline =>
+        !pipeline.stages || !pipeline.stages.length || pipeline.stages.some(stage => !stage.stageCode || !stage.stageName)
+      )
+      const invalidReason = this.salesProcessForm.lossReasons.some(reason => !reason.reasonCode || !reason.reasonName)
+      if (invalidPipeline) {
+        this.$message.error('管道编码和名称不能为空')
+        return
+      }
+      if (invalidStage) {
+        this.$message.error('阶段编码和名称不能为空')
+        return
+      }
+      if (invalidReason) {
+        this.$message.error('输单原因编码和名称不能为空')
+        return
+      }
+      this.salesProcessSaving = true
+      try {
+        const payload = Object.assign({}, this.salesProcessForm, {
+          pipelineName: this.salesProcessForm.pipelines[0].pipelineName,
+          stages: this.salesProcessForm.pipelines[0].stages
+        })
+        const response = await updateTenantSalesProcess(payload)
+        this.applySalesProcess(response.data.data || {})
+        this.$message.success('销售流程已保存')
+      } finally {
+        this.salesProcessSaving = false
+      }
     }
   }
 }
@@ -154,6 +479,36 @@ export default {
 <style scoped>
 .settings-card {
   border: 1px solid #e5e7eb;
+}
+
+.sales-process-card {
+  margin-top: 16px;
+}
+
+.sales-process-head,
+.section-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.process-section {
+  margin-top: 16px;
+}
+
+.section-bar {
+  margin-bottom: 10px;
+}
+
+.pipeline-editor {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pipeline-select {
+  width: 260px;
 }
 
 .card-head p {

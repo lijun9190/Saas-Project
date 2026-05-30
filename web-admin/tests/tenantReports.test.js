@@ -61,7 +61,36 @@ test('报表中心展示目标、趋势、成员排行、输单原因和风险�
   assert(teamSource.includes('summary.memberGoalBreakdown'))
   assert(revenueSource.includes('summary.salesTrend'))
   assert(revenueSource.includes('summary.expectedRevenueTrend'))
+  assert(revenueSource.includes('summary.stageStats'))
   assert(teamSource.includes('bossDashboard.memberRanking'))
   assert(teamSource.includes('bossDashboard.lossReasonStats'))
   assert(revenueSource.includes('summary.crmRiskSummary'))
+})
+
+test('报表图表组件支持柱状、折线和漏斗图，并接入销售漏斗', () => {
+  const chartSource = readProjectFile('src/components/ReportChart.vue')
+  const revenueSource = readProjectFile('src/views/TenantRevenueReports.vue')
+
+  assert(chartSource.includes("default: 'bar'"))
+  assert(chartSource.includes("'line'"))
+  assert(chartSource.includes("'funnel'"))
+  assert(chartSource.includes('chart-funnel-row'))
+  assert(revenueSource.includes('ReportChart'))
+  assert(revenueSource.includes("type=\"funnel\""))
+  assert(revenueSource.includes('conversionRate'))
+  assert(revenueSource.includes('openStageOpportunities'))
+})
+
+test('经营报表接入收入预测和来源转化报表', () => {
+  const apiSource = readProjectFile('src/api/tenant.js')
+  const revenueSource = readProjectFile('src/views/TenantRevenueReports.vue')
+
+  assert(apiSource.includes('fetchTenantRevenueForecast'))
+  assert(apiSource.includes('/api/tenant/crm/revenue-forecast'))
+  assert(apiSource.includes('fetchTenantSourceConversionReport'))
+  assert(apiSource.includes('/api/tenant/crm/source-conversions'))
+  assert(revenueSource.includes('forecastRange'))
+  assert(revenueSource.includes('revenueForecast'))
+  assert(revenueSource.includes('sourceConversionRows'))
+  assert(revenueSource.includes('openSourceLeads'))
 })

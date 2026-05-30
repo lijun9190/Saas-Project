@@ -30,7 +30,10 @@ function loadTenantApi(request) {
 test('租户成员 API 封装邀请、启停和调整角色接口', () => {
   const calls = []
   const api = loadTenantApi({
-    get() {},
+    get(url) {
+      calls.push({ method: 'get', url })
+      return Promise.resolve({ data: { data: [] } })
+    },
     post(url, data) {
       calls.push({ method: 'post', url, data })
       return Promise.resolve({ data: { data } })
@@ -44,6 +47,9 @@ test('租户成员 API 封装邀请、启停和调整角色接口', () => {
   api.inviteTenantMember({ email: 'new-user@example.com', roleCode: 'member' })
   api.updateTenantMemberStatus(88, { status: 'disabled' })
   api.updateTenantMemberRole(88, { roleCode: 'admin' })
+  api.fetchTenantDepartments()
+  api.createTenantDepartment({ departmentName: '华东销售部', parentId: null })
+  api.assignTenantMemberDepartment(88, { departmentId: 10 })
 
   assert.deepStrictEqual(calls, [
     {
@@ -60,6 +66,20 @@ test('租户成员 API 封装邀请、启停和调整角色接口', () => {
       method: 'patch',
       url: '/api/tenant/members/88/role',
       data: { roleCode: 'admin' }
+    },
+    {
+      method: 'get',
+      url: '/api/tenant/departments'
+    },
+    {
+      method: 'post',
+      url: '/api/tenant/departments',
+      data: { departmentName: '华东销售部', parentId: null }
+    },
+    {
+      method: 'patch',
+      url: '/api/tenant/members/88/department',
+      data: { departmentId: 10 }
     }
   ])
 })
@@ -83,5 +103,10 @@ test('成员管理页面接入邀请弹窗、成员启停和角色调整动作',
   assert(source.includes('await inviteTenantMember'))
   assert(source.includes('await updateTenantMemberStatus'))
   assert(source.includes('await updateTenantMemberRole'))
+  assert(source.includes('fetchTenantDepartments'))
+  assert(source.includes('createTenantDepartment'))
+  assert(source.includes('assignTenantMemberDepartment'))
+  assert(source.includes('departmentDialog.visible'))
+  assert(source.includes('部门'))
   assert(source.includes('this.$message.success'))
 })

@@ -15,11 +15,15 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+
 /**
  * 认证注册服务，负责把租户注册从演示账号升级为真实用户、租户、成员和订阅落库流程。
  */
 @Service
 public class AuthRegistrationService {
+    private static final int MAX_PASSWORD_LENGTH = 128;
+    private static final int MAX_BCRYPT_PASSWORD_BYTES = 72;
     private final PasswordEncoder passwordEncoder;
     private final ObjectProvider<UserAccountMapper> userAccountMapperProvider;
     private final ObjectProvider<TenantMapper> tenantMapperProvider;
@@ -94,7 +98,11 @@ public class AuthRegistrationService {
      * 校验注册邮箱并统一转为小写，避免因为大小写差异造成重复账号。
      */
     private String requireEmail(String email) {
-        return requireText(email, "邮箱不能为空").toLowerCase();
+        String normalizedEmail = requireText(email, "邮箱不能为空").toLowerCase();
+        if (!normalizedEmail.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) {
+            throw new IllegalArgumentException("邮箱格式不正确");
+        }
+        return normalizedEmail;
     }
 
     /**
@@ -103,6 +111,12 @@ public class AuthRegistrationService {
     private void requirePassword(String password) {
         if (password == null || password.length() < 6) {
             throw new IllegalArgumentException("密码长度不能少于 6 位");
+        }
+        if (password.length() > MAX_PASSWORD_LENGTH) {
+            throw new IllegalArgumentException("密码长度不能超过 128 位");
+        }
+        if (password.getBytes(StandardCharsets.UTF_8).length > MAX_BCRYPT_PASSWORD_BYTES) {
+            throw new IllegalArgumentException("密码长度不能超过 72 字节");
         }
     }
 }

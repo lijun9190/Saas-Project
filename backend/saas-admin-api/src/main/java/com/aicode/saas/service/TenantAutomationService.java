@@ -62,10 +62,17 @@ public class TenantAutomationService {
     public Map<String, Object> createTenantAutomationRule(Long tenantId, Long actorUserId, Map<String, Object> body) {
         String name = stringValue(body.get("name"), "自动化规则名称不能为空");
         String triggerType = normalizeAutomationTriggerType(body.get("triggerType"));
+        String triggerConfig = optionalString(body.get("triggerConfig"));
+        String conditionConfig = optionalString(body.get("conditionConfig"));
         String actionType = normalizeAutomationActionType(body.get("actionType"));
+        String actionConfig = optionalString(body.get("actionConfig"));
+        Boolean enabled = booleanValue(body.get("enabled"), true);
+        Integer priority = priorityValue(body.get("priority"));
+        String repeatProtectKey = optionalString(body.get("repeatProtectKey"));
         AutomationRuleMapper mapper = requireAutomationRuleMapper();
         ensureAutomationRuleCapacity(tenantId, mapper);
-        AutomationRule rule = new AutomationRule(null, tenantId, name, triggerType, actionType, actorUserId);
+        AutomationRule rule = new AutomationRule(null, tenantId, name, triggerType, triggerConfig,
+                conditionConfig, actionType, actionConfig, enabled, priority, repeatProtectKey, actorUserId);
         mapper.insert(rule);
         writeTenantAuditLog(tenantId, actorUserId, "automation_rule.created",
                 "创建自动化规则 " + name + "，触发=" + triggerType + "，动作=" + actionType);
@@ -155,7 +162,13 @@ public class TenantAutomationService {
                 "tenantId", rule.getTenantId(),
                 "name", rule.getName(),
                 "triggerType", rule.getTriggerType(),
+                "triggerConfig", rule.getTriggerConfig(),
+                "conditionConfig", rule.getConditionConfig(),
                 "actionType", rule.getActionType(),
+                "actionConfig", rule.getActionConfig(),
+                "enabled", rule.getEnabled(),
+                "priority", rule.getPriority(),
+                "repeatProtectKey", rule.getRepeatProtectKey(),
                 "status", rule.getStatus(),
                 "createdBy", rule.getCreatedBy(),
                 "createdAt", rule.getCreatedAt()
@@ -215,7 +228,8 @@ public class TenantAutomationService {
      */
     private String normalizeAutomationActionType(Object value) {
         String actionType = stringValue(value, "自动化动作类型不能为空");
-        if ("create_follow_task".equals(actionType) || "notify_owner".equals(actionType)) {
+        if ("create_follow_task".equals(actionType) || "notify_owner".equals(actionType)
+                || "assign_lead".equals(actionType)) {
             return actionType;
         }
         throw new IllegalArgumentException("自动化动作类型无效");
@@ -241,6 +255,44 @@ public class TenantAutomationService {
         }
         String text = String.valueOf(value).trim();
         return text.isEmpty() ? null : text;
+    }
+
+    /**
+     * 读取启停配置，未传时默认启用，兼容旧控制台只提交基本字段的创建请求。
+     */
+    private Boolean booleanValue(Object value, boolean defaultValue) {
+        if (value == null) {
+            return defaultValue;
+        }
+        if (value instanceof Boolean) {
+            return (Boolean) value;
+        }
+        String text = String.valueOf(value).trim();
+        if ("true".equalsIgnoreCase(text) || "1".equals(text)) {
+            return true;
+        }
+        if ("false".equalsIgnoreCase(text) || "0".equals(text)) {
+            return false;
+        }
+        throw new IllegalArgumentException("自动化规则启停配置无效");
+    }
+
+    /**
+     * 读取执行优先级，优先级越小越先执行，未传时使用稳定默认值。
+     */
+    private Integer priorityValue(Object value) {
+        if (value == null) {
+            return 100;
+        }
+        try {
+            int priority = Integer.parseInt(String.valueOf(value).trim());
+            if (priority < 0) {
+                throw new IllegalArgumentException("自动化规则优先级不能为负数");
+            }
+            return priority;
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("自动化规则优先级无效");
+        }
     }
 
     /**

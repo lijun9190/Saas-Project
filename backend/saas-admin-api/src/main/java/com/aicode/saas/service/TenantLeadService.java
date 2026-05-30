@@ -4,6 +4,8 @@ import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
+import com.aicode.saas.module.tenant.mapper.TenantDepartmentMapper;
+import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.springframework.beans.factory.ObjectProvider;
@@ -28,6 +30,9 @@ import java.util.Map;
 public class TenantLeadService {
     private final ObjectProvider<LeadMapper> leadMapperProvider;
     private LeadFollowRecordMapper leadFollowRecordMapper;
+    private ObjectProvider<RbacPermissionService> rbacPermissionServiceProvider;
+    private ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
+    private ObjectProvider<TenantDepartmentMapper> tenantDepartmentMapperProvider;
 
     /**
      * 注入线索 Mapper，Mapper 不可用时仅保留列表演示兜底，分页和统计类入口必须真实查询。
@@ -42,6 +47,18 @@ public class TenantLeadService {
     @Autowired(required = false)
     public void setLeadFollowRecordMapper(LeadFollowRecordMapper leadFollowRecordMapper) {
         this.leadFollowRecordMapper = leadFollowRecordMapper;
+    }
+
+    /**
+     * 注入 CRM 数据范围依赖，线索列表和统计必须按角色数据范围收敛负责人集合。
+     */
+    @Autowired(required = false)
+    public void setDataScopeDependencies(ObjectProvider<RbacPermissionService> rbacPermissionServiceProvider,
+                                         ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                                         ObjectProvider<TenantDepartmentMapper> tenantDepartmentMapperProvider) {
+        this.rbacPermissionServiceProvider = rbacPermissionServiceProvider;
+        this.tenantMemberMapperProvider = tenantMemberMapperProvider;
+        this.tenantDepartmentMapperProvider = tenantDepartmentMapperProvider;
     }
 
     /**
@@ -66,7 +83,7 @@ public class TenantLeadService {
         LeadMapper leadMapper = leadMapperProvider.getIfAvailable();
         if (leadMapper != null) {
             QueryWrapper<Lead> query = tenantLeadQuery(tenantId, keyword,
-                    effectiveCrmOwnerScope(currentUserId, roleCode, null)).orderByDesc("created_at");
+                    effectiveCrmOwnerScope(tenantId, currentUserId, roleCode, null)).orderByDesc("created_at");
             List<Lead> persistedLeads = leadMapper.selectList(query);
             if (persistedLeads != null && !persistedLeads.isEmpty()) {
                 List<Map<String, Object>> rows = new ArrayList<>();
@@ -113,8 +130,9 @@ public class TenantLeadService {
         long normalizedPage = normalizePageNumber(page);
         long normalizedPageSize = normalizePageSize(pageSize);
         String normalizedViewScope = normalizeLeadViewScope(viewScope);
-        Long ownerScope = effectiveLeadPoolOwnerScope(currentUserId, roleCode, ownerUserId, normalizedViewScope);
-        boolean unassignedOnly = canReadAllCrm(roleCode) && "unassigned".equals(normalizedViewScope);
+        List<Long> ownerScope = effectiveLeadPoolOwnerScope(tenantId, currentUserId, roleCode, ownerUserId,
+                normalizedViewScope);
+        boolean unassignedOnly = ownerScope == null && "unassigned".equals(normalizedViewScope);
         QueryWrapper<Lead> query = tenantLeadQuery(tenantId, keyword, status, source,
                 ownerScope, unassignedOnly, followScope, createdStart, createdEnd).orderByDesc("created_at");
         Page<Lead> pageResult = leadMapper.selectPage(new Page<Lead>(normalizedPage, normalizedPageSize), query);
@@ -136,7 +154,7 @@ public class TenantLeadService {
     public Map<String, Object> tenantLeadQualitySummary(Long tenantId, Long currentUserId, String roleCode) {
         LeadMapper leadMapper = requireLeadMapper();
         QueryWrapper<Lead> query = tenantLeadQuery(tenantId, null,
-                effectiveCrmOwnerScope(currentUserId, roleCode, null)).orderByDesc("created_at");
+                effectiveCrmOwnerScope(tenantId, currentUserId, roleCode, null)).orderByDesc("created_at");
         List<Lead> leads = leadMapper.selectList(query);
         List<Lead> safeLeads = leads == null ? new ArrayList<Lead>() : leads;
         return row(
@@ -150,17 +168,34 @@ public class TenantLeadService {
      * 检测当前登录用户可见范围内的重复线索，按名称、手机号和邮箱分别分组。
      */
     public Map<String, Object> tenantLeadDuplicates(Long tenantId, Long currentUserId, String roleCode) {
+        return tenantLeadDuplicates(tenantId, currentUserId, roleCode, null);
+    }
+
+    /**
+     * 检测当前登录用户可见范围内的重复线索，可按租户选择的单一或组合规则收敛重复分组。
+     */
+    public Map<String, Object> tenantLeadDuplicates(Long tenantId, Long currentUserId, String roleCode,
+                                                    String duplicateRule) {
         LeadMapper leadMapper = requireLeadMapper();
         QueryWrapper<Lead> query = tenantLeadQuery(tenantId, null,
-                effectiveCrmOwnerScope(currentUserId, roleCode, null)).orderByDesc("created_at");
+                effectiveCrmOwnerScope(tenantId, currentUserId, roleCode, null)).orderByDesc("created_at");
         List<Lead> leads = leadMapper.selectList(query);
         List<Lead> safeLeads = leads == null ? new ArrayList<Lead>() : leads;
+        String selectedRuleName = normalizeSelectedDuplicateRuleName(duplicateRule);
+        List<String> selectedRules = normalizeDuplicateRules(selectedRuleName);
         List<Map<String, Object>> duplicateGroups = new ArrayList<>();
-        duplicateGroups.addAll(duplicateLeadGroupsByName(safeLeads));
-        duplicateGroups.addAll(duplicateLeadGroupsByContact(safeLeads, "phone"));
-        duplicateGroups.addAll(duplicateLeadGroupsByContact(safeLeads, "email"));
+        for (String selectedRule : selectedRules) {
+            if ("name".equals(selectedRule)) {
+                duplicateGroups.addAll(duplicateLeadGroupsByName(safeLeads));
+            } else if ("phone".equals(selectedRule) || "email".equals(selectedRule)) {
+                duplicateGroups.addAll(duplicateLeadGroupsByContact(safeLeads, selectedRule));
+            } else {
+                duplicateGroups.addAll(duplicateLeadGroupsByComposite(safeLeads, selectedRule));
+            }
+        }
         return row(
-                "supportedTypes", Arrays.asList("name", "phone", "email"),
+                "supportedTypes", supportedDuplicateTypes(),
+                "selectedRule", selectedRuleName,
                 "duplicateGroups", duplicateGroups
         );
     }
@@ -313,6 +348,34 @@ public class TenantLeadService {
     }
 
     /**
+     * 按组合规则构造重复线索分组，只有组合内每个字段都有值且组合值一致时才判定为重复。
+     */
+    private List<Map<String, Object>> duplicateLeadGroupsByComposite(List<Lead> leads, String duplicateType) {
+        Map<String, List<Lead>> compositeToLeads = new LinkedHashMap<>();
+        for (Lead lead : leads) {
+            String compositeValue = duplicateLeadCompositeValue(lead, duplicateType);
+            if (compositeValue == null) {
+                continue;
+            }
+            compositeToLeads.computeIfAbsent(compositeValue, key -> new ArrayList<>()).add(lead);
+        }
+        List<Map<String, Object>> groups = new ArrayList<>();
+        compositeToLeads.entrySet().stream()
+                .filter(entry -> entry.getValue().size() > 1)
+                .sorted(Comparator.<Map.Entry<String, List<Lead>>>comparingInt(entry -> entry.getValue().size())
+                        .reversed()
+                        .thenComparing(Map.Entry::getKey))
+                .forEach(entry -> groups.add(row(
+                        "duplicateKey", entry.getKey(),
+                        "duplicateType", duplicateType,
+                        "count", entry.getValue().size(),
+                        "leadIds", duplicateLeadIds(entry.getValue()),
+                        "leads", duplicateLeadRows(entry.getValue())
+                )));
+        return groups;
+    }
+
+    /**
      * 提取重复组内线索编号，供后续前端列表和合并接口直接定位候选线索。
      */
     private List<Long> duplicateLeadIds(List<Lead> leads) {
@@ -367,27 +430,46 @@ public class TenantLeadService {
     }
 
     /**
+     * 读取组合重复规则值，组合内任一字段为空时不参与该规则判断，避免弱匹配造成误合并。
+     */
+    private String duplicateLeadCompositeValue(Lead lead, String duplicateType) {
+        String name = optionalString(lead.getName());
+        String phone = normalizeLeadPhoneForCompare(lead.getPhone());
+        String email = normalizeLeadEmailForCompare(lead.getEmail());
+        if ("name_phone".equals(duplicateType) && name != null && phone != null) {
+            return name + " / " + phone;
+        }
+        if ("name_email".equals(duplicateType) && name != null && email != null) {
+            return name + " / " + email;
+        }
+        if ("name_phone_email".equals(duplicateType) && name != null && phone != null && email != null) {
+            return name + " / " + phone + " / " + email;
+        }
+        return null;
+    }
+
+    /**
      * 构造线索列表查询条件，并按调用方传入的负责人范围追加最小数据权限过滤。
      */
-    private QueryWrapper<Lead> tenantLeadQuery(Long tenantId, String keyword, Long ownerUserId) {
-        return tenantLeadQuery(tenantId, keyword, null, null, ownerUserId);
+    private QueryWrapper<Lead> tenantLeadQuery(Long tenantId, String keyword, List<Long> ownerUserIds) {
+        return tenantLeadQuery(tenantId, keyword, null, null, ownerUserIds);
     }
 
     /**
      * 构造线索查询条件，负责人筛选只接受后端解析后的成员编号并继续服从当前租户边界。
      */
     private QueryWrapper<Lead> tenantLeadQuery(Long tenantId, String keyword, String status,
-                                               String source, Long ownerUserId) {
-        return tenantLeadQuery(tenantId, keyword, status, source, ownerUserId, false, null, null, null);
+                                               String source, List<Long> ownerUserIds) {
+        return tenantLeadQuery(tenantId, keyword, status, source, ownerUserIds, false, null, null, null);
     }
 
     /**
      * 构造线索池查询条件，销售视图、未跟进风险和创建时间都必须叠加在当前租户范围内。
      */
     private QueryWrapper<Lead> tenantLeadQuery(Long tenantId, String keyword, String status, String source,
-                                               Long ownerUserId, boolean unassignedOnly, String followScope,
+                                               List<Long> ownerUserIds, boolean unassignedOnly, String followScope,
                                                String createdStart, String createdEnd) {
-        QueryWrapper<Lead> query = tenantScope(tenantId).leadQuery();
+        QueryWrapper<Lead> query = tenantScope(tenantId).leadQueryWithOwners(ownerUserIds);
         String normalizedKeyword = keyword == null ? "" : keyword.trim();
         if (!normalizedKeyword.isEmpty()) {
             // 搜索条件必须附着在当前租户条件之后，避免关键字查询扩大到其他企业线索。
@@ -401,10 +483,6 @@ public class TenantLeadService {
         if (normalizedSource != null) {
             // 来源筛选用于列表下拉的精确匹配，必须继续追加在 tenant_id 条件之后。
             query.eq("source", normalizedSource);
-        }
-        if (ownerUserId != null) {
-            // 负责人筛选用于销售人员视角定位线索，必须与 tenant_id 组合。
-            query.eq("owner_user_id", ownerUserId);
         }
         if (unassignedOnly) {
             query.isNull("owner_user_id");
@@ -446,35 +524,32 @@ public class TenantLeadService {
     /**
      * 计算 CRM 读取负责人范围：owner/admin 可使用请求筛选，其他租户角色只能使用当前登录用户编号。
      */
-    private Long effectiveCrmOwnerScope(Long currentUserId, String roleCode, Long requestedOwnerUserId) {
-        if (canReadAllCrm(roleCode)) {
-            return requestedOwnerUserId;
-        }
-        return currentUserId;
+    private List<Long> effectiveCrmOwnerScope(Long tenantId, Long currentUserId, String roleCode,
+                                              Long requestedOwnerUserId) {
+        return dataScopeResolver().readableOwnerUserIds(tenantId, currentUserId, roleCode, requestedOwnerUserId);
     }
 
     /**
      * 根据线索池视图计算负责人范围，普通销售无论选择何种视图都只能回到本人线索范围。
      */
-    private Long effectiveLeadPoolOwnerScope(Long currentUserId, String roleCode,
-                                             Long requestedOwnerUserId, String viewScope) {
-        if (!canReadAllCrm(roleCode)) {
-            return currentUserId;
-        }
+    private List<Long> effectiveLeadPoolOwnerScope(Long tenantId, Long currentUserId, String roleCode,
+                                                   Long requestedOwnerUserId, String viewScope) {
         if ("mine".equals(viewScope)) {
-            return currentUserId;
+            return dataScopeResolver().readableOwnerUserIds(tenantId, currentUserId, roleCode, currentUserId);
         }
         if ("unassigned".equals(viewScope)) {
-            return null;
+            List<Long> allScope = dataScopeResolver().readableOwnerUserIds(tenantId, currentUserId, roleCode, null);
+            return allScope == null ? null : new ArrayList<Long>();
         }
-        return requestedOwnerUserId;
+        return dataScopeResolver().readableOwnerUserIds(tenantId, currentUserId, roleCode, requestedOwnerUserId);
     }
 
     /**
-     * 判断当前租户角色是否拥有 CRM 全量读取范围，现阶段仅开放给 owner 和 admin。
+     * 获取数据范围解析器，线索读路径统一通过该组件解释角色和部门结构。
      */
-    private boolean canReadAllCrm(String roleCode) {
-        return roleCode == null || "owner".equals(roleCode) || "admin".equals(roleCode);
+    private CrmDataScopeResolver dataScopeResolver() {
+        return new CrmDataScopeResolver(rbacPermissionServiceProvider, tenantMemberMapperProvider,
+                tenantDepartmentMapperProvider);
     }
 
     /**
@@ -545,6 +620,35 @@ public class TenantLeadService {
             return scope;
         }
         throw new IllegalArgumentException("线索跟进筛选只能是 unfollowed 或 overdue");
+    }
+
+    /**
+     * 规范化重复识别规则，未选择时沿用名称、电话、邮箱三类默认检测，选择后只返回对应规则。
+     */
+    private List<String> normalizeDuplicateRules(String rule) {
+        List<String> supportedTypes = supportedDuplicateTypes();
+        if ("all".equals(rule)) {
+            return new ArrayList<>(supportedTypes.subList(0, 3));
+        }
+        if (supportedTypes.contains(rule)) {
+            return Arrays.asList(rule);
+        }
+        throw new IllegalArgumentException("重复识别规则不支持");
+    }
+
+    /**
+     * 规范化前端选择的重复识别规则名称，空值表示沿用旧版全部基础规则。
+     */
+    private String normalizeSelectedDuplicateRuleName(String value) {
+        String rule = optionalString(value);
+        return rule == null ? "all" : rule;
+    }
+
+    /**
+     * 返回后端支持的重复识别规则，前端据此展示可选的单字段和组合字段策略。
+     */
+    private List<String> supportedDuplicateTypes() {
+        return Arrays.asList("name", "phone", "email", "name_phone", "name_email", "name_phone_email");
     }
 
     /**

@@ -5,10 +5,13 @@ import Dashboard from '../views/Dashboard.vue'
 import TenantSettings from '../views/TenantSettings.vue'
 import TenantMembers from '../views/TenantMembers.vue'
 import TenantLeads from '../views/TenantLeads.vue'
+import TenantLeadForms from '../views/TenantLeadForms.vue'
 import TenantCustomers from '../views/TenantCustomers.vue'
 import SalesWorkbench from '../views/SalesWorkbench.vue'
 import TenantPriorityCustomers from '../views/TenantPriorityCustomers.vue'
 import TenantOpportunities from '../views/TenantOpportunities.vue'
+import TenantAutomationRules from '../views/TenantAutomationRules.vue'
+import TenantNotifications from '../views/TenantNotifications.vue'
 import TenantReports from '../views/TenantReports.vue'
 import TenantRevenueReports from '../views/TenantRevenueReports.vue'
 import TenantTeamReports from '../views/TenantTeamReports.vue'
@@ -24,6 +27,7 @@ import PlatformPermissions from '../views/PlatformPermissions.vue'
 import PlatformAuditLogs from '../views/PlatformAuditLogs.vue'
 import PlatformLoginLogs from '../views/PlatformLoginLogs.vue'
 import PlatformSubscriptionExpiries from '../views/PlatformSubscriptionExpiries.vue'
+import PlatformTenantSuccess from '../views/PlatformTenantSuccess.vue'
 
 Vue.use(Router)
 
@@ -37,16 +41,20 @@ const router = new Router({
     { path: '/tenant/crm/sales-workbench', component: SalesWorkbench, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/priority-customers', component: TenantPriorityCustomers, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/opportunities', component: TenantOpportunities, meta: { requiresAuth: true, space: 'tenant' } },
+    { path: '/tenant/crm/automation-rules', component: TenantAutomationRules, meta: { requiresAuth: true, space: 'tenant' } },
+    { path: '/tenant/notifications', component: TenantNotifications, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/reports', component: TenantReports, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/reports/revenue', component: TenantRevenueReports, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/reports/team', component: TenantTeamReports, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/leads', component: TenantLeads, meta: { requiresAuth: true, space: 'tenant' } },
+    { path: '/tenant/crm/lead-forms', component: TenantLeadForms, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/customers', component: TenantCustomers, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/billing', component: BillingCenter, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/billing/orders/:orderNo', name: 'TenantBillingOrderPayment', component: TenantBillingOrderPayment, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/platform/dashboard', component: PlatformDashboard, meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/tenants', component: PlatformTenants, meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/subscription-expiries', component: PlatformSubscriptionExpiries, meta: { requiresAuth: true, space: 'platform' } },
+    { path: '/platform/customer-success', component: PlatformTenantSuccess, meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/users', component: PlatformUsers, meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/rbac/roles', component: PlatformRolePermissions, meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/rbac/permissions', component: PlatformPermissions, meta: { requiresAuth: true, space: 'platform' } },

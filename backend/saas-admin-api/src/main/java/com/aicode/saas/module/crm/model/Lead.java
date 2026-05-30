@@ -17,6 +17,13 @@ public class Lead {
     private String source;
     private String phone;
     private String email;
+    private String channel;
+    private String campaign;
+    private String utmSource;
+    private String utmMedium;
+    private String utmCampaign;
+    private String utmContent;
+    private String utmTerm;
     private Long ownerUserId;
     private String status;
     private Long convertedCustomerId;
@@ -66,6 +73,20 @@ public class Lead {
     }
 
     /**
+     * 更新线索渠道归因字段，公开表单、广告投放和导入线索可复用同一归因口径。
+     */
+    public void updateAttribution(String channel, String campaign, String utmSource, String utmMedium,
+                                  String utmCampaign, String utmContent, String utmTerm) {
+        this.channel = channel;
+        this.campaign = campaign;
+        this.utmSource = utmSource;
+        this.utmMedium = utmMedium;
+        this.utmCampaign = utmCampaign;
+        this.utmContent = utmContent;
+        this.utmTerm = utmTerm;
+    }
+
+    /**
      * 更新线索状态，普通编辑只允许在未转化状态间流转，转客户必须走独立转化接口保留审计链路。
      */
     public void changeStatus(String status) {
@@ -85,6 +106,13 @@ public class Lead {
     public String getSource() { return source; }
     public String getPhone() { return phone; }
     public String getEmail() { return email; }
+    public String getChannel() { return channel; }
+    public String getCampaign() { return campaign; }
+    public String getUtmSource() { return utmSource; }
+    public String getUtmMedium() { return utmMedium; }
+    public String getUtmCampaign() { return utmCampaign; }
+    public String getUtmContent() { return utmContent; }
+    public String getUtmTerm() { return utmTerm; }
     public Long getOwnerUserId() { return ownerUserId; }
     public String getStatus() { return status; }
     public Long getConvertedCustomerId() { return convertedCustomerId; }

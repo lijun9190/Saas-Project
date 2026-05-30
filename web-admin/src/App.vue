@@ -38,6 +38,7 @@ export default {
           { path: '/platform/dashboard', label: '平台概览' },
           { path: '/platform/tenants', label: '租户管理' },
           { path: '/platform/subscription-expiries', label: '订阅到期' },
+          { path: '/platform/customer-success', label: '客户成功' },
           { path: '/platform/users', label: '用户管理' },
           { path: '/platform/rbac/roles', label: '角色权限' },
           { path: '/platform/rbac/permissions', label: '权限字典' },
@@ -52,10 +53,13 @@ export default {
         { path: '/tenant/settings', label: '企业设置', permission: 'tenant.profile.manage' },
         { path: '/tenant/members', label: '成员管理', permission: 'member.manage' },
         { path: '/tenant/crm/sales-workbench', label: '销售工作台', permission: 'crm.opportunity.manage' },
+        { path: '/tenant/notifications', label: '通知中心', permission: 'dashboard.view' },
         { path: '/tenant/crm/opportunities', label: '商机管理', permission: 'crm.opportunity.manage' },
+        { path: '/tenant/crm/automation-rules', label: '自动化规则', permission: 'crm.opportunity.manage' },
         { path: '/tenant/crm/priority-customers', label: '重点客户', permission: 'crm.customer.manage' },
         { path: '/tenant/crm/reports', label: '报表中心', permission: 'crm.opportunity.manage' },
         { path: '/tenant/crm/leads', label: '线索管理', permission: 'crm.lead.manage' },
+        { path: '/tenant/crm/lead-forms', label: '公开表单', permission: 'crm.lead.manage' },
         { path: '/tenant/crm/customers', label: '客户管理', permission: 'crm.customer.manage' },
         { path: '/tenant/billing', label: '套餐订阅', permission: 'billing.manage' }
       ].filter(item => this.hasTenantPermission(item.permission))

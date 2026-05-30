@@ -13,8 +13,10 @@ import com.aicode.saas.service.PlatformPlanQueryService;
 import com.aicode.saas.service.PlatformProductionHealthService;
 import com.aicode.saas.service.PlatformSubscriptionExpiryCommandService;
 import com.aicode.saas.service.PlatformSubscriptionExpiryQueryService;
+import com.aicode.saas.service.PlatformTenantHealthService;
 import com.aicode.saas.service.PlatformTenantCommandService;
 import com.aicode.saas.service.PlatformTenantQueryService;
+import com.aicode.saas.service.PlatformUsageAnalyticsService;
 import com.aicode.saas.service.PlatformUserCommandService;
 import com.aicode.saas.service.PlatformUserQueryService;
 import com.aicode.saas.service.RbacPermissionService;
@@ -31,6 +33,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -57,6 +60,8 @@ public class PlatformConsoleController {
     private final PlatformTenantQueryService platformTenantQueryService;
     private final PlatformTenantCommandService platformTenantCommandService;
     private final PlatformMetricsQueryService platformMetricsQueryService;
+    private PlatformTenantHealthService platformTenantHealthService;
+    private PlatformUsageAnalyticsService platformUsageAnalyticsService;
 
     /**
      * 保留平台指标迁移前测试构造器，平台控制器不再接收旧控制台门面。
@@ -150,6 +155,22 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 注入平台租户健康度服务，健康度明细只返回非敏感运营统计字段。
+     */
+    @Autowired(required = false)
+    public void setPlatformTenantHealthService(PlatformTenantHealthService platformTenantHealthService) {
+        this.platformTenantHealthService = platformTenantHealthService;
+    }
+
+    /**
+     * 注入平台功能使用统计服务，客户成功视图只展示聚合用量和跟进优先级。
+     */
+    @Autowired(required = false)
+    public void setPlatformUsageAnalyticsService(PlatformUsageAnalyticsService platformUsageAnalyticsService) {
+        this.platformUsageAnalyticsService = platformUsageAnalyticsService;
+    }
+
+    /**
      * 查询平台运营概览。
      */
     @GetMapping("/overview")
@@ -184,6 +205,14 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 查询平台租户健康度明细，返回租户编号、登录次数、CRM 用量和风险等级。
+     */
+    @GetMapping("/tenant-health/rows")
+    public ApiResponse<List<Map<String, Object>>> tenantHealthRows() {
+        return ApiResponse.success(platformTenantHealthService.tenantHealthRows());
+    }
+
+    /**
      * 查询平台使用趋势摘要，返回最近 7 天 CRM 使用聚合和租户活跃分桶。
      */
     @GetMapping("/usage-trend/summary")
@@ -199,6 +228,38 @@ public class PlatformConsoleController {
     public ApiResponse<Map<String, Object>> exportUsageTrendSummary(Authentication authentication) {
         return ApiResponse.success(platformMetricsQueryService.exportPlatformUsageTrendSummary(
                 CurrentUser.userId(authentication)));
+    }
+
+    /**
+     * 查询平台功能使用统计，支持按租户、功能和日期范围聚合。
+     */
+    @GetMapping("/feature-usage/summary")
+    public ApiResponse<Map<String, Object>> featureUsageSummary(@RequestParam(required = false) Long tenantId,
+                                                                @RequestParam(required = false) String featureCode,
+                                                                @RequestParam(required = false) String startDate,
+                                                                @RequestParam(required = false) String endDate) {
+        return ApiResponse.success(platformUsageAnalyticsService.featureUsageSummary(tenantId, featureCode,
+                parseDate(startDate), parseDate(endDate)));
+    }
+
+    /**
+     * 导出平台功能使用统计，CSV 仅包含租户编号、功能编码和使用次数。
+     */
+    @GetMapping("/feature-usage/export")
+    public ApiResponse<Map<String, Object>> exportFeatureUsageSummary(@RequestParam(required = false) Long tenantId,
+                                                                      @RequestParam(required = false) String featureCode,
+                                                                      @RequestParam(required = false) String startDate,
+                                                                      @RequestParam(required = false) String endDate) {
+        return ApiResponse.success(platformUsageAnalyticsService.exportFeatureUsageSummary(tenantId, featureCode,
+                parseDate(startDate), parseDate(endDate)));
+    }
+
+    /**
+     * 查询客户成功跟进列表，按功能使用量给出租户跟进优先级。
+     */
+    @GetMapping("/customer-success/follow-ups")
+    public ApiResponse<List<Map<String, Object>>> customerSuccessFollowUps() {
+        return ApiResponse.success(platformUsageAnalyticsService.customerSuccessRows());
     }
 
     /**
@@ -676,5 +737,15 @@ public class PlatformConsoleController {
                                                             @RequestParam(required = false) String keyword) {
         return ApiResponse.success(platformLoginLogQueryService.exportPlatformLoginLogs(CurrentUser.userId(authentication),
                 loginResult, userType, startTime, endTime, keyword));
+    }
+
+    /**
+     * 解析日期筛选参数，空字符串视为不限制日期范围。
+     */
+    private LocalDate parseDate(String value) {
+        if (value == null || value.trim().isEmpty()) {
+            return null;
+        }
+        return LocalDate.parse(value.trim());
     }
 }

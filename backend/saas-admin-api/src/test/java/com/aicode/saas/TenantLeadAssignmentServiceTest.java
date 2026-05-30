@@ -13,6 +13,7 @@ import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.service.TenantLeadAssignmentService;
+import com.aicode.saas.service.TenantNotificationService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -48,6 +49,7 @@ class TenantLeadAssignmentServiceTest {
         LeadAssignmentHistoryMapper historyMapper = mock(LeadAssignmentHistoryMapper.class);
         FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantNotificationService notificationService = mock(TenantNotificationService.class);
         when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Lead(301L, 88L, "未来科技", "官网", 10L));
         when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantMember(1L, 88L, 20L, "member"));
         when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售B", "sales-b@example.com", "hash"));
@@ -55,6 +57,7 @@ class TenantLeadAssignmentServiceTest {
                 provider(tenantMemberMapper), provider(userAccountMapper), provider(auditLogMapper));
         service.setLeadAssignmentHistoryMapper(historyMapper);
         service.setFollowTaskMapper(followTaskMapper);
+        service.setTenantNotificationService(notificationService);
 
         Map<String, Object> result = service.assignTenantLead(88L, 10L, 301L, map("ownerUserId", 20L));
 
@@ -76,7 +79,46 @@ class TenantLeadAssignmentServiceTest {
         assertEquals("lead", taskCaptor.getValue().getSourceType());
         assertEquals(301L, taskCaptor.getValue().getSourceId());
         assertNotNull(taskCaptor.getValue().getDueAt());
+        ArgumentCaptor<Map> notificationCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(notificationService).createTenantNotification(org.mockito.Mockito.eq(88L),
+                org.mockito.Mockito.eq(20L), notificationCaptor.capture());
+        assertEquals("lead_assigned", notificationCaptor.getValue().get("notificationType"));
+        assertEquals("lead", notificationCaptor.getValue().get("sourceType"));
+        assertEquals(301L, notificationCaptor.getValue().get("sourceId"));
         verify(auditLogMapper, times(2)).insert(any(AuditLog.class));
+    }
+
+    /**
+     * 验证主管可从线索池领取未分配线索，领取后负责人变为当前用户并写入分配历史。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldClaimUnassignedTenantLeadFromPool() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        LeadAssignmentHistoryMapper historyMapper = mock(LeadAssignmentHistoryMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        TenantNotificationService notificationService = mock(TenantNotificationService.class);
+        when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Lead(301L, 88L, "池中线索", "官网", null));
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantMember(1L, 88L, 20L, "department_manager"));
+        when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "主管", "manager@example.com", "hash"));
+        TenantLeadAssignmentService service = new TenantLeadAssignmentService(provider(leadMapper),
+                provider(tenantMemberMapper), provider(userAccountMapper), missingProvider());
+        service.setLeadAssignmentHistoryMapper(historyMapper);
+        service.setFollowTaskMapper(followTaskMapper);
+        service.setTenantNotificationService(notificationService);
+
+        Map<String, Object> result = service.claimUnassignedTenantLead(88L, 20L, 301L);
+
+        assertEquals(20L, result.get("ownerUserId"));
+        ArgumentCaptor<QueryWrapper> loadCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(leadMapper).selectOne(loadCaptor.capture());
+        assertTrue(loadCaptor.getValue().getSqlSegment().contains("owner_user_id IS NULL"));
+        verify(historyMapper).insert(any(LeadAssignmentHistory.class));
+        verify(followTaskMapper).insert(any(FollowTask.class));
+        verify(notificationService, org.mockito.Mockito.never())
+                .createTenantNotification(any(Long.class), any(Long.class), any(Map.class));
     }
 
     /**

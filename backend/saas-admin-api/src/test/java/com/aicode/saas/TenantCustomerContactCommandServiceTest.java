@@ -53,6 +53,12 @@ class TenantCustomerContactCommandServiceTest {
                 "title", "采购总监",
                 "phone", "13800000001",
                 "email", "wang@example.com",
+                "decisionRole", "decision_maker",
+                "decisionRelation", "直接决策",
+                "influenceLevel", "high",
+                "keyContact", true,
+                "department", "采购部",
+                "remark", "预算拍板人",
                 "primary", true
         ));
 
@@ -79,6 +85,12 @@ class TenantCustomerContactCommandServiceTest {
         assertEquals(88L, contactCaptor.getValue().getTenantId());
         assertEquals(501L, contactCaptor.getValue().getCustomerId());
         assertEquals("王经理", contactCaptor.getValue().getName());
+        assertEquals("decision_maker", contactCaptor.getValue().getDecisionRole());
+        assertEquals("直接决策", contactCaptor.getValue().getDecisionRelation());
+        assertEquals("high", contactCaptor.getValue().getInfluenceLevel());
+        assertEquals(true, contactCaptor.getValue().getKeyContact());
+        assertEquals("采购部", contactCaptor.getValue().getDepartment());
+        assertEquals("预算拍板人", contactCaptor.getValue().getRemark());
         verify(auditLogMapper).insert(any(AuditLog.class));
     }
 
@@ -106,6 +118,12 @@ class TenantCustomerContactCommandServiceTest {
                         "title", "采购总监",
                         "phone", "13800000002",
                         "email", "new@example.com",
+                        "decisionRole", "influencer",
+                        "decisionRelation", "技术影响",
+                        "influenceLevel", "medium",
+                        "keyContact", false,
+                        "department", "技术部",
+                        "remark", "技术评估人",
                         "primary", false
                 )));
 

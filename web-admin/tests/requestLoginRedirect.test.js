@@ -1,0 +1,109 @@
+const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
+
+function test(name, fn) {
+  try {
+    fn()
+    console.log(`PASS ${name}`)
+  } catch (error) {
+    console.error(`FAIL ${name}`)
+    throw error
+  }
+}
+
+function loadRequestApi({ axios, message, router }) {
+  const sourcePath = path.resolve(__dirname, '../src/api/request.js')
+  const source = fs.readFileSync(sourcePath, 'utf8')
+    .replace(/import axios from 'axios'\r?\n/, '')
+    .replace(/import \{ Message \} from 'element-ui'\r?\n/, '')
+    .replace(/import router from '..\/router'\r?\n/, '')
+    .replace(/export default request\r?\n?/, 'return request')
+
+  const window = {
+    localStorage: {
+      removeItem() {},
+      getItem() {
+        return null
+      }
+    }
+  }
+  const factory = new Function('axios', 'Message', 'router', 'window', source)
+  return factory(axios, message, router, window)
+}
+
+function createAxiosStub() {
+  const handlers = { request: null, responseError: null }
+  const request = {
+    interceptors: {
+      request: {
+        use(resolve) {
+          handlers.request = resolve
+        }
+      },
+      response: {
+        use(resolve, reject) {
+          handlers.responseError = reject
+        }
+      }
+    }
+  }
+  return {
+    handlers,
+    axios: {
+      create() {
+        return request
+      }
+    }
+  }
+}
+
+test('登录页收到 401 时不重复跳转登录页', () => {
+  const replaceCalls = []
+  const axiosStub = createAxiosStub()
+  loadRequestApi({
+    axios: axiosStub.axios,
+    message: { error() {} },
+    router: {
+      currentRoute: { path: '/login', query: {} },
+      replace(target) {
+        replaceCalls.push(target)
+      }
+    }
+  })
+
+  axiosStub.handlers.responseError({
+    response: {
+      status: 401,
+      config: { url: '/api/auth/login' },
+      data: { message: '账号或密码错误' }
+    }
+  }).catch(() => {})
+
+  assert.deepStrictEqual(replaceCalls, [])
+})
+
+test('非登录页收到 401 时跳转登录页', () => {
+  const replaceCalls = []
+  const axiosStub = createAxiosStub()
+  loadRequestApi({
+    axios: axiosStub.axios,
+    message: { error() {} },
+    router: {
+      currentRoute: { path: '/tenant/dashboard', query: {} },
+      replace(target) {
+        replaceCalls.push(target)
+      }
+    }
+  })
+
+  axiosStub.handlers.responseError({
+    response: {
+      status: 401,
+      config: { url: '/api/tenant/current' },
+      data: { message: '未登录' }
+    }
+  }).catch(() => {})
+
+  assert.deepStrictEqual(replaceCalls, ['/login'])
+})

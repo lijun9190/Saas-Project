@@ -120,7 +120,7 @@ public class TenantLeadMergeService {
     }
 
     /**
-     * 读取线索重复维度值，邮箱统一小写比较，名称和电话复用去空白后的展示值。
+     * 读取线索重复维度值，邮箱统一小写比较，组合规则必须所有参与字段都存在。
      */
     private String duplicateLeadValue(Lead lead, String duplicateType) {
         if ("phone".equals(duplicateType)) {
@@ -128,6 +128,18 @@ public class TenantLeadMergeService {
         }
         if ("email".equals(duplicateType)) {
             return normalizeLeadEmailForCompare(lead.getEmail());
+        }
+        String name = optionalString(lead.getName());
+        String phone = normalizeLeadPhoneForCompare(lead.getPhone());
+        String email = normalizeLeadEmailForCompare(lead.getEmail());
+        if ("name_phone".equals(duplicateType) && name != null && phone != null) {
+            return name + " / " + phone;
+        }
+        if ("name_email".equals(duplicateType) && name != null && email != null) {
+            return name + " / " + email;
+        }
+        if ("name_phone_email".equals(duplicateType) && name != null && phone != null && email != null) {
+            return name + " / " + phone + " / " + email;
         }
         return optionalString(lead.getName());
     }
@@ -231,10 +243,12 @@ public class TenantLeadMergeService {
         if (duplicateType == null) {
             return "name";
         }
-        if ("name".equals(duplicateType) || "phone".equals(duplicateType) || "email".equals(duplicateType)) {
+        if ("name".equals(duplicateType) || "phone".equals(duplicateType) || "email".equals(duplicateType)
+                || "name_phone".equals(duplicateType) || "name_email".equals(duplicateType)
+                || "name_phone_email".equals(duplicateType)) {
             return duplicateType;
         }
-        throw new IllegalArgumentException("重复线索合并维度只能是 name、phone 或 email");
+        throw new IllegalArgumentException("重复线索合并维度不支持");
     }
 
     /**

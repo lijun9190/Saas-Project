@@ -18,6 +18,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.lang.reflect.Method;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -68,6 +71,35 @@ class SecurityUsersTest {
         assertEquals("真实用户", record.getName());
         assertEquals("tenant", record.getUserType());
         assertEquals("admin", record.getRoleCode());
+    }
+
+    /**
+     * 验证登录邮箱会统一归一化为小写，避免大小写输入在区分大小写排序规则下登录失败。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldNormalizeLoginEmailBeforeDatabaseLookup() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> memberMapperProvider = mock(ObjectProvider.class);
+        UserAccount account = new UserAccount(10L, "真实用户", "real-user@example.com", passwordEncoder.encode("12345678"));
+        TenantMember member = new TenantMember(20L, 99L, 10L, "admin");
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(memberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenAnswer(invocation -> {
+            QueryWrapper wrapper = invocation.getArgument(0);
+            wrapper.getSqlSegment();
+            return wrapper.getParamNameValuePairs().containsValue("real-user@example.com") ? account : null;
+        });
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(member);
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, memberMapperProvider,
+                emptyProvider());
+
+        SecurityUserRecord record = securityUsers.login("REAL-USER@EXAMPLE.COM", "12345678");
+
+        assertEquals("real-user@example.com", record.getEmail());
     }
 
     /**
@@ -681,6 +713,122 @@ class SecurityUsersTest {
 
         assertEquals("用户账号不存在", exception.getMessage());
         verify(userAccountMapper, never()).updateById(any(UserAccount.class));
+    }
+
+    /**
+     * 验证密码重置方法声明事务边界，确保消费 Token 和写入新密码在同一数据库事务内完成。
+     */
+    @Test
+    void shouldWrapPasswordResetInTransaction() throws Exception {
+        Method method = SecurityUsers.class.getMethod("resetTenantPassword",
+                Object.class, Object.class, Object.class, String.class, String.class);
+
+        assertTrue(method.isAnnotationPresent(Transactional.class));
+    }
+
+    /**
+     * 验证新密码按 BCrypt 实际参与计算的 UTF-8 字节长度限制，避免 72 字节后内容被静默截断。
+     */
+    @Test
+    void shouldRejectPasswordLongerThanBcryptInputLimit() {
+        SecurityUsers securityUsers = new SecurityUsers(new BCryptPasswordEncoder(),
+                emptyProvider(), emptyProvider(), emptyProvider());
+        String tooLongPassword = "1234567890123456789012345678901234567890123456789012345678901234567890123";
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> securityUsers.resetTenantPassword("recover-user@example.com", "token", tooLongPassword,
+                        "203.0.113.8", "JUnit"));
+
+        assertEquals("密码长度不能超过 72 字节", exception.getMessage());
+    }
+
+    /**
+     * 验证租户状态查询失败时拒绝登录，避免数据库抖动期间放行已停用企业成员。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectLoginWhenTenantStatusLookupFails() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> memberMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        UserAccount account = new UserAccount(10L, "真实用户", "real-user@example.com", passwordEncoder.encode("12345678"));
+        TenantMember member = new TenantMember(20L, 99L, 10L, "admin");
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(memberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(member);
+        when(tenantMapper.selectById(99L)).thenThrow(new RuntimeException("tenant table unavailable"));
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, memberMapperProvider,
+                emptyProvider(), tenantMapperProvider);
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> securityUsers.login("real-user@example.com", "12345678"));
+
+        assertEquals("企业状态校验失败，请稍后重试", exception.getMessage());
+    }
+
+    /**
+     * 验证超长新密码会被拒绝，避免 BCrypt 对异常大输入造成 CPU 消耗放大。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectTenantPasswordChangeWhenNewPasswordTooLong() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, emptyProvider(), emptyProvider());
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> securityUsers.changeTenantPassword(10L, "old-pass-123", repeat("a", 129)));
+
+        assertEquals("密码长度不能超过 128 位", exception.getMessage());
+        verify(userAccountMapper, never()).updateById(any(UserAccount.class));
+    }
+
+    /**
+     * 验证租户成员查询带有稳定排序，多个企业成员登录时不会依赖数据库默认返回顺序。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldOrderActiveTenantMemberLookupDeterministically() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> memberMapperProvider = mock(ObjectProvider.class);
+        UserAccount account = new UserAccount(10L, "真实用户", "real-user@example.com", passwordEncoder.encode("12345678"));
+        TenantMember member = new TenantMember(20L, 99L, 10L, "admin");
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(memberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(member);
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, memberMapperProvider,
+                emptyProvider());
+
+        securityUsers.login("real-user@example.com", "12345678");
+
+        ArgumentCaptor<QueryWrapper> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(tenantMemberMapper).selectOne(wrapperCaptor.capture());
+        String sqlSegment = wrapperCaptor.getValue().getSqlSegment().toLowerCase();
+        assertTrue(sqlSegment.contains("order by"));
+        assertTrue(sqlSegment.contains("id asc"));
+    }
+
+    /**
+     * 构造指定长度的测试密码，避免测试中硬编码超长字符串影响可读性。
+     */
+    private String repeat(String text, int times) {
+        StringBuilder builder = new StringBuilder();
+        for (int index = 0; index < times; index++) {
+            builder.append(text);
+        }
+        return builder.toString();
     }
 
     @SuppressWarnings("unchecked")

@@ -1,0 +1,260 @@
+package com.aicode.saas.service;
+
+import com.aicode.saas.module.crm.mapper.CustomerMapper;
+import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
+import com.aicode.saas.module.crm.mapper.HandoverBatchMapper;
+import com.aicode.saas.module.crm.mapper.LeadMapper;
+import com.aicode.saas.module.crm.mapper.OpportunityMapper;
+import com.aicode.saas.module.crm.model.HandoverBatch;
+import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.FollowTask;
+import com.aicode.saas.module.crm.model.Lead;
+import com.aicode.saas.module.crm.model.Opportunity;
+import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
+import com.aicode.saas.module.tenant.model.TenantMember;
+import com.aicode.saas.module.system.mapper.UserAccountMapper;
+import com.aicode.saas.module.system.model.UserAccount;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * 租户批量交接服务，负责成员停用前将其负责的 CRM 数据交接给可用成员。
+ */
+@Service
+public class TenantHandoverService {
+    private final ObjectProvider<LeadMapper> leadMapperProvider;
+    private final ObjectProvider<CustomerMapper> customerMapperProvider;
+    private final ObjectProvider<OpportunityMapper> opportunityMapperProvider;
+    private final ObjectProvider<FollowTaskMapper> followTaskMapperProvider;
+    private final ObjectProvider<HandoverBatchMapper> handoverBatchMapperProvider;
+    private final ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
+    private final ObjectProvider<UserAccountMapper> userAccountMapperProvider;
+
+    /**
+     * 注入交接所需 Mapper，所有批量更新都必须绑定当前租户和旧负责人条件。
+     */
+    public TenantHandoverService(ObjectProvider<LeadMapper> leadMapperProvider,
+                                 ObjectProvider<CustomerMapper> customerMapperProvider,
+                                 ObjectProvider<OpportunityMapper> opportunityMapperProvider,
+                                 ObjectProvider<FollowTaskMapper> followTaskMapperProvider,
+                                 ObjectProvider<HandoverBatchMapper> handoverBatchMapperProvider,
+                                 ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                                 ObjectProvider<UserAccountMapper> userAccountMapperProvider) {
+        this.leadMapperProvider = leadMapperProvider;
+        this.customerMapperProvider = customerMapperProvider;
+        this.opportunityMapperProvider = opportunityMapperProvider;
+        this.followTaskMapperProvider = followTaskMapperProvider;
+        this.handoverBatchMapperProvider = handoverBatchMapperProvider;
+        this.tenantMemberMapperProvider = tenantMemberMapperProvider;
+        this.userAccountMapperProvider = userAccountMapperProvider;
+    }
+
+    /**
+     * 批量交接成员负责的线索、客户、开放商机和未完成任务，并记录交接批次摘要。
+     */
+    @Transactional
+    public Map<String, Object> handoverMemberCrmData(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        Long fromOwnerUserId = longValue(body == null ? null : body.get("fromOwnerUserId"), "原负责人不能为空");
+        Long toOwnerUserId = longValue(body == null ? null : body.get("toOwnerUserId"), "接收负责人不能为空");
+        String reason = stringValue(body == null ? null : body.get("reason"), "交接原因不能为空");
+        if (fromOwnerUserId.equals(toOwnerUserId)) {
+            throw new IllegalArgumentException("接收负责人不能与原负责人相同");
+        }
+        ensureTenantMemberExists(tenantId, fromOwnerUserId, "原负责人不存在或不属于当前企业");
+        ensureAssignableTenantMember(tenantId, toOwnerUserId);
+
+        int leadCount = count(requireLeadMapper().selectCount(leadOwnerQuery(tenantId, fromOwnerUserId)));
+        int customerCount = count(requireCustomerMapper().selectCount(customerOwnerQuery(tenantId, fromOwnerUserId)));
+        int opportunityCount = count(requireOpportunityMapper().selectCount(opportunityOwnerQuery(tenantId, fromOwnerUserId)
+                .eq("status", "open")));
+        int taskCount = count(requireFollowTaskMapper().selectCount(followTaskOwnerQuery(tenantId, fromOwnerUserId)
+                .eq("status", "pending")));
+
+        requireLeadMapper().update(null, leadOwnerUpdate(tenantId, fromOwnerUserId, toOwnerUserId));
+        requireCustomerMapper().update(null, customerOwnerUpdate(tenantId, fromOwnerUserId, toOwnerUserId));
+        requireOpportunityMapper().update(null, opportunityOwnerUpdate(tenantId, fromOwnerUserId, toOwnerUserId)
+                .eq("status", "open"));
+        requireFollowTaskMapper().update(null, followTaskOwnerUpdate(tenantId, fromOwnerUserId, toOwnerUserId)
+                .eq("status", "pending"));
+
+        HandoverBatch batch = new HandoverBatch(null, tenantId, fromOwnerUserId, toOwnerUserId,
+                actorUserId, reason, leadCount, customerCount, opportunityCount, taskCount);
+        requireHandoverBatchMapper().insert(batch);
+        return row("tenantId", tenantId, "fromOwnerUserId", fromOwnerUserId,
+                "toOwnerUserId", toOwnerUserId, "actorUserId", actorUserId,
+                "reason", reason, "leadCount", (long) leadCount, "customerCount", (long) customerCount,
+                "opportunityCount", (long) opportunityCount, "taskCount", (long) taskCount);
+    }
+
+    /**
+     * 构造按租户和负责人统计的查询条件，交接前统计必须与后续更新范围一致。
+     */
+    private QueryWrapper<Lead> leadOwnerQuery(Long tenantId, Long ownerUserId) {
+        return new QueryWrapper<Lead>().eq("tenant_id", tenantId).eq("owner_user_id", ownerUserId);
+    }
+
+    private QueryWrapper<Customer> customerOwnerQuery(Long tenantId, Long ownerUserId) {
+        return new QueryWrapper<Customer>().eq("tenant_id", tenantId).eq("owner_user_id", ownerUserId);
+    }
+
+    private QueryWrapper<Opportunity> opportunityOwnerQuery(Long tenantId, Long ownerUserId) {
+        return new QueryWrapper<Opportunity>().eq("tenant_id", tenantId).eq("owner_user_id", ownerUserId);
+    }
+
+    private QueryWrapper<FollowTask> followTaskOwnerQuery(Long tenantId, Long ownerUserId) {
+        return new QueryWrapper<FollowTask>().eq("tenant_id", tenantId).eq("owner_user_id", ownerUserId);
+    }
+
+    /**
+     * 构造按租户和旧负责人更新为新负责人的条件，避免批量更新跨租户或覆盖其他负责人。
+     */
+    private UpdateWrapper<Lead> leadOwnerUpdate(Long tenantId, Long fromOwnerUserId, Long toOwnerUserId) {
+        return ownerUpdate(tenantId, fromOwnerUserId, toOwnerUserId);
+    }
+
+    private UpdateWrapper<Customer> customerOwnerUpdate(Long tenantId, Long fromOwnerUserId, Long toOwnerUserId) {
+        return ownerUpdate(tenantId, fromOwnerUserId, toOwnerUserId);
+    }
+
+    private UpdateWrapper<Opportunity> opportunityOwnerUpdate(Long tenantId, Long fromOwnerUserId, Long toOwnerUserId) {
+        return ownerUpdate(tenantId, fromOwnerUserId, toOwnerUserId);
+    }
+
+    private UpdateWrapper<FollowTask> followTaskOwnerUpdate(Long tenantId, Long fromOwnerUserId, Long toOwnerUserId) {
+        return ownerUpdate(tenantId, fromOwnerUserId, toOwnerUserId);
+    }
+
+    /**
+     * 构造按租户和旧负责人更新为新负责人的条件，避免批量更新跨租户或覆盖其他负责人。
+     */
+    private <T> UpdateWrapper<T> ownerUpdate(Long tenantId, Long fromOwnerUserId, Long toOwnerUserId) {
+        return new UpdateWrapper<T>().set("owner_user_id", toOwnerUserId)
+                .eq("tenant_id", tenantId)
+                .eq("owner_user_id", fromOwnerUserId);
+    }
+
+    /**
+     * 校验成员属于当前租户，原负责人即使已停用也允许作为交接来源。
+     */
+    private TenantMember ensureTenantMemberExists(Long tenantId, Long userId, String message) {
+        TenantMember member = requireTenantMemberMapper().selectOne(tenantScope(tenantId).tenantMemberQuery()
+                .eq("user_id", userId));
+        if (member == null) {
+            throw new IllegalArgumentException(message);
+        }
+        return member;
+    }
+
+    /**
+     * 校验接收人必须是当前租户 active 成员且账号可用，避免交接给停用账号。
+     */
+    private void ensureAssignableTenantMember(Long tenantId, Long ownerUserId) {
+        TenantMember member = ensureTenantMemberExists(tenantId, ownerUserId, "接收负责人不存在或不属于当前企业");
+        if (!"active".equals(member.getStatus())) {
+            throw new IllegalStateException("接收负责人不可用");
+        }
+        UserAccount account = loadUserAccount(ownerUserId);
+        if (account == null || !"active".equals(account.getStatus())) {
+            throw new IllegalStateException("接收负责人账号不可用");
+        }
+    }
+
+    /**
+     * 读取必填数字参数，交接负责人编号必须来自服务端校验后的业务请求。
+     */
+    private Long longValue(Object value, String message) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            throw new IllegalArgumentException(message);
+        }
+        try {
+            return Long.valueOf(String.valueOf(value).trim());
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+
+    /**
+     * 读取必填文本参数，交接原因用于后续审计和成员停用前复核。
+     */
+    private String stringValue(Object value, String message) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            throw new IllegalArgumentException(message);
+        }
+        return String.valueOf(value).trim();
+    }
+
+    private int count(Long value) {
+        return value == null ? 0 : value.intValue();
+    }
+
+    private LeadMapper requireLeadMapper() {
+        LeadMapper mapper = leadMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("线索组件不可用");
+        }
+        return mapper;
+    }
+
+    private CustomerMapper requireCustomerMapper() {
+        CustomerMapper mapper = customerMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("客户组件不可用");
+        }
+        return mapper;
+    }
+
+    private OpportunityMapper requireOpportunityMapper() {
+        OpportunityMapper mapper = opportunityMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("商机组件不可用");
+        }
+        return mapper;
+    }
+
+    private FollowTaskMapper requireFollowTaskMapper() {
+        FollowTaskMapper mapper = followTaskMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("任务组件不可用");
+        }
+        return mapper;
+    }
+
+    private HandoverBatchMapper requireHandoverBatchMapper() {
+        HandoverBatchMapper mapper = handoverBatchMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("交接批次组件不可用");
+        }
+        return mapper;
+    }
+
+    private TenantMemberMapper requireTenantMemberMapper() {
+        TenantMemberMapper mapper = tenantMemberMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("成员组件不可用");
+        }
+        return mapper;
+    }
+
+    private UserAccount loadUserAccount(Long userId) {
+        UserAccountMapper mapper = userAccountMapperProvider.getIfAvailable();
+        return mapper == null ? null : mapper.selectById(userId);
+    }
+
+    private TenantScopedQueryFactory tenantScope(Long tenantId) {
+        return TenantScopedQueryFactory.forTenant(tenantId);
+    }
+
+    private Map<String, Object> row(Object... values) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        for (int i = 0; i < values.length; i += 2) {
+            data.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return data;
+    }
+}

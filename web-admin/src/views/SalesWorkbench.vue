@@ -50,6 +50,32 @@
         </div>
       </div>
 
+      <div class="digest-strip">
+        <div class="digest-title">
+          <strong>每日待办摘要</strong>
+          <span>今日任务、逾期任务、重点客户和停滞商机</span>
+        </div>
+        <div class="digest-metrics">
+          <button type="button" @click="followTaskScope = 'today'; loadFollowTasks()">
+            <span>今日任务</span>
+            <strong>{{ notificationDigest.todayTaskCount || 0 }}</strong>
+          </button>
+          <button type="button" @click="followTaskScope = 'overdue'; loadFollowTasks()">
+            <span>逾期任务</span>
+            <strong>{{ notificationDigest.overdueTaskCount || 0 }}</strong>
+          </button>
+          <button type="button" @click="openPriorityCustomersPage">
+            <span>重点客户</span>
+            <strong>{{ notificationDigest.priorityCustomerCount || 0 }}</strong>
+          </button>
+          <button type="button" @click="openReportsPage">
+            <span>停滞商机</span>
+            <strong>{{ notificationDigest.staleOpportunityCount || 0 }}</strong>
+          </button>
+        </div>
+        <el-button size="mini" icon="el-icon-bell" @click="openNotificationsPage">通知中心</el-button>
+      </div>
+
       <el-alert
         v-if="summary.professionalAnalytics === false"
         class="workbench-alert"
@@ -102,8 +128,8 @@
               <div class="follow-main">
                 <div class="follow-title-row">
                   <strong>{{ task.title }}</strong>
+                  <span>{{ task.ownerName || '-' }} · {{ task.dueAt || '-' }}</span>
                 </div>
-                <span>{{ task.ownerName || '-' }} · {{ task.dueAt || '-' }}</span>
                 <em>{{ followTaskPriorityReasons(task) }}</em>
               </div>
               <div class="follow-state-cell">
@@ -212,6 +238,22 @@
           </div>
         </el-card>
 
+        <el-card shadow="never" class="workbench-card">
+          <div slot="header" class="card-head">
+            <strong>销售漏斗</strong>
+            <span>按当前企业销售流程阶段展示商机数量和金额。</span>
+          </div>
+          <div class="funnel-list">
+            <div v-for="stage in summary.stageStats" :key="stage.stage" class="funnel-row">
+              <div>
+                <span>{{ stage.stageName }}</span>
+                <em>{{ stage.count || 0 }} 个商机 · {{ formatRate(stage.winProbability) }}</em>
+              </div>
+              <strong>{{ formatMoney(stage.amountCent) }}</strong>
+            </div>
+          </div>
+        </el-card>
+
         <el-card shadow="never" class="workbench-card risk-action-card">
           <div slot="header" class="card-head">
             <strong>CRM 风险摘要</strong>
@@ -234,9 +276,27 @@
               <span>逾期预计金额</span>
               <strong>{{ formatMoney((summary.crmRiskSummary || {}).overdueExpectedAmountCent) }}</strong>
             </div>
+            <div>
+              <span>停滞商机</span>
+              <strong>{{ summary.stagnantOpportunityCount || 0 }}</strong>
+            </div>
+          </div>
+          <div class="mini-list stagnant-opportunity-list">
+            <button
+              v-for="row in visibleStagnantOpportunities"
+              :key="row.id"
+              type="button"
+              class="mini-list-item"
+              @click="openStagnantOpportunity(row)"
+            >
+              <span>{{ row.name }}</span>
+              <em>{{ row.stageName || row.stage }} · 已停留 {{ row.stayDays || 0 }} 天 / 建议 {{ row.stayLimitDays || 0 }} 天</em>
+            </button>
+            <span v-if="!visibleStagnantOpportunities.length" class="mini-empty">暂无停滞商机</span>
           </div>
           <div class="card-actions">
             <el-button size="mini" icon="el-icon-data-analysis" @click="openReportsPage">进入报表中心</el-button>
+            <el-button size="mini" icon="el-icon-s-order" @click="openOpportunitiesPage">进入商机管理</el-button>
           </div>
         </el-card>
       </div>
@@ -316,6 +376,7 @@ import {
   fetchTenantFollowTasks,
   fetchTenantMemberSalesTargets,
   fetchTenantMembers,
+  fetchTenantNotificationDigest,
   fetchTenantCrmSettings,
   fetchTenantSalesWorkbench,
   postponeTenantFollowTask,
@@ -341,8 +402,10 @@ export default {
         salesGoal: {},
         memberGoalBreakdown: [],
         priorityCustomerSummary: {},
-        crmRiskSummary: {}
+        crmRiskSummary: {},
+        stagnantOpportunities: []
       },
+      notificationDigest: {},
       crmSettingsSaving: false,
       crmSettingsForm: {
         staleCustomerDays: 30,
@@ -408,6 +471,9 @@ export default {
     },
     visibleStaleCustomers() {
       return (this.summary.staleCustomers || []).slice(0, 3)
+    },
+    visibleStagnantOpportunities() {
+      return (this.summary.stagnantOpportunities || []).slice(0, 3)
     }
   },
   async created() {
@@ -434,6 +500,7 @@ export default {
         this.syncMemberTargetForm(this.summary.memberGoalBreakdown || [])
         await this.loadFollowTaskOwners()
         await this.loadFollowTasks()
+        await this.loadNotificationDigest()
       } catch (error) {
         const message = error.response && error.response.data && error.response.data.message
         if (message === '当前套餐未开通销售工作台') {
@@ -550,6 +617,15 @@ export default {
         path: '/tenant/crm/reports'
       })
     },
+    // 加载当前用户每日待办摘要，摘要只用于工作台入口，不触发外部消息发送。
+    async loadNotificationDigest() {
+      try {
+        const response = await fetchTenantNotificationDigest()
+        this.notificationDigest = response.data.data || {}
+      } catch (error) {
+        this.notificationDigest = {}
+      }
+    },
     // 加载任务负责人筛选选项，筛选只作为查询条件，后端仍按当前角色收敛可见范围。
     async loadFollowTaskOwners() {
       try {
@@ -630,6 +706,16 @@ export default {
         }
       })
     },
+    // 从停滞风险摘要进入商机管理，后端仍按当前登录态校验可见范围。
+    openStagnantOpportunity(row) {
+      this.$router.push({
+        path: '/tenant/crm/opportunities',
+        query: {
+          opportunityId: row.id,
+          status: 'open'
+        }
+      })
+    },
     // 工作台只保留客户提醒摘要，完整筛选、联系人和跟进记录交给客户管理页承接。
     openCustomersPage() {
       this.$router.push({
@@ -655,6 +741,12 @@ export default {
     openPriorityCustomersPage() {
       this.$router.push({
         path: '/tenant/crm/priority-customers'
+      })
+    },
+    // 进入通知中心查看站内通知列表和未读消息。
+    openNotificationsPage() {
+      this.$router.push({
+        path: '/tenant/notifications'
       })
     },
     // 从旧工作台商机入口进入时转交给商机管理页，保持转客户后的连续动作不失效。
@@ -900,6 +992,55 @@ export default {
   gap: 18px;
 }
 
+.digest-strip {
+  display: grid;
+  grid-template-columns: minmax(180px, 260px) minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: center;
+  padding: 14px 16px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+}
+
+.digest-title {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.digest-title strong {
+  color: #111827;
+}
+
+.digest-title span,
+.digest-metrics span {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.digest-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.digest-metrics button {
+  padding: 10px 12px;
+  text-align: left;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.digest-metrics strong {
+  display: block;
+  margin-top: 4px;
+  color: #111827;
+  font-size: 20px;
+}
+
 .workbench-card {
   border: 1px solid #e5e7eb;
 }
@@ -1093,11 +1234,11 @@ export default {
 
 .compact-follow-item {
   display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) 180px 132px;
-  gap: 16px;
+  grid-template-columns: 6px minmax(0, 1fr) auto 112px;
+  gap: 12px;
   align-items: center;
-  min-height: 78px;
-  padding: 13px 18px;
+  min-height: 48px;
+  padding: 6px 12px;
   background: transparent;
 }
 
@@ -1110,8 +1251,8 @@ export default {
 }
 
 .follow-status-dot {
-  width: 6px;
-  height: 42px;
+  width: 4px;
+  height: 30px;
   background: #3b82f6;
   border-radius: 999px;
 }
@@ -1127,6 +1268,8 @@ export default {
 .follow-title-row {
   display: flex;
   align-items: center;
+  gap: 10px;
+  min-width: 0;
 }
 
 .follow-main span,
@@ -1135,21 +1278,34 @@ export default {
 }
 
 .follow-title-row strong {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   color: #111827;
-  font-size: 15px;
-  line-height: 1.35;
+  font-size: 14px;
+  line-height: 1.25;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.follow-main span,
-.follow-main em {
-  margin-top: 5px;
+.follow-title-row span {
+  flex: 0 0 auto;
   color: #64748b;
   font-size: 12px;
   font-style: normal;
-  line-height: 1.45;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.follow-main em {
+  overflow: hidden;
+  margin-top: 3px;
+  color: #64748b;
+  font-size: 12px;
+  font-style: normal;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .follow-state-cell,
@@ -1161,19 +1317,29 @@ export default {
 }
 
 .follow-state-cell {
-  flex-direction: column;
-  gap: 8px;
-  align-items: flex-start;
+  gap: 6px;
+  justify-content: flex-start;
 }
 
 .follow-tags {
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
+}
+
+.follow-state-cell .el-tag,
+.follow-tags .el-tag {
+  height: 20px;
+  line-height: 18px;
+  padding: 0 5px;
 }
 
 .follow-actions {
-  gap: 8px;
+  gap: 6px;
   justify-content: flex-end;
+}
+
+.follow-actions .el-button--mini {
+  padding: 2px 0;
 }
 
 .compact-more {
@@ -1313,8 +1479,22 @@ export default {
     grid-template-columns: 1fr;
   }
 
+  .digest-strip,
+  .digest-metrics {
+    grid-template-columns: 1fr;
+  }
+
   .compact-follow-item {
     grid-template-columns: 8px minmax(0, 1fr);
+  }
+
+  .follow-title-row {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+
+  .follow-title-row span {
+    flex: 1 0 100%;
   }
 
   .follow-state-cell,

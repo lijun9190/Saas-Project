@@ -12,14 +12,24 @@
       >
         邀请成员
       </el-button>
+      <el-button
+        v-if="canUseTenantButton('member.manage')"
+        plain
+        @click="departmentDialog.visible = true"
+      >
+        新增部门
+      </el-button>
     </div>
 
     <el-table :data="members" v-loading="loading" stripe>
       <el-table-column prop="name" label="姓名" min-width="140" />
       <el-table-column prop="email" label="邮箱" min-width="220" />
       <el-table-column prop="roleCode" label="角色" width="120" />
+      <el-table-column label="部门" width="140">
+        <template slot-scope="{ row }">{{ departmentName(row.departmentId) }}</template>
+      </el-table-column>
       <el-table-column prop="status" label="状态" width="120" />
-      <el-table-column label="操作" width="180">
+      <el-table-column label="操作" width="250">
         <template slot-scope="{ row }">
           <el-button
             v-if="canUseTenantButton('member.status')"
@@ -38,6 +48,14 @@
             @click="openRoleDialog(row)"
           >
             调整角色
+          </el-button>
+          <el-button
+            v-if="canUseTenantButton('member.manage')"
+            type="text"
+            size="small"
+            @click="openMemberDepartmentDialog(row)"
+          >
+            调整部门
           </el-button>
         </template>
       </el-table-column>
@@ -76,6 +94,50 @@
       </span>
     </el-dialog>
 
+    <el-dialog title="新增部门" :visible.sync="departmentDialog.visible" width="420px">
+      <el-form :model="departmentDialog.form" label-position="top">
+        <el-form-item label="部门名称" required>
+          <el-input v-model.trim="departmentDialog.form.departmentName" />
+        </el-form-item>
+        <el-form-item label="上级部门">
+          <el-select v-model="departmentDialog.form.parentId" clearable class="member-role-select">
+            <el-option
+              v-for="department in departments"
+              :key="department.id"
+              :label="department.departmentName"
+              :value="department.id"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <span slot="footer">
+        <el-button :disabled="departmentDialog.loading" @click="departmentDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="departmentDialog.loading" @click="submitDepartment">保存</el-button>
+      </span>
+    </el-dialog>
+
+    <el-dialog title="调整部门" :visible.sync="memberDepartmentDialog.visible" width="420px">
+      <el-form :model="memberDepartmentDialog.form" label-position="top">
+        <el-form-item label="成员">
+          <el-input :value="memberDepartmentDialog.member ? memberDepartmentDialog.member.email : ''" disabled />
+        </el-form-item>
+        <el-form-item label="部门">
+          <el-select v-model="memberDepartmentDialog.form.departmentId" clearable class="member-role-select">
+            <el-option
+              v-for="department in departments"
+              :key="department.id"
+              :label="department.departmentName"
+              :value="department.id"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <span slot="footer">
+        <el-button :disabled="memberDepartmentDialog.loading" @click="memberDepartmentDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="memberDepartmentDialog.loading" @click="submitMemberDepartment">保存</el-button>
+      </span>
+    </el-dialog>
+
     <el-dialog title="调整角色" :visible.sync="roleDialog.visible" width="380px">
       <el-form :model="roleDialog.form" label-position="top">
         <el-form-item label="成员">
@@ -103,6 +165,9 @@
 
 <script>
 import {
+  assignTenantMemberDepartment,
+  createTenantDepartment,
+  fetchTenantDepartments,
   fetchTenantMembers,
   inviteTenantMember,
   updateTenantMemberRole,
@@ -115,6 +180,7 @@ export default {
   data() {
     return {
       members: [],
+      departments: [],
       loading: false,
       rowActionLoading: '',
       inviteDialog: {
@@ -132,11 +198,27 @@ export default {
         form: {
           roleCode: 'member'
         }
+      },
+      departmentDialog: {
+        visible: false,
+        loading: false,
+        form: {
+          departmentName: '',
+          parentId: null
+        }
+      },
+      memberDepartmentDialog: {
+        visible: false,
+        loading: false,
+        member: null,
+        form: {
+          departmentId: null
+        }
       }
     }
   },
   async created() {
-    await this.loadMembers()
+    await Promise.all([this.loadMembers(), this.loadDepartments()])
   },
   methods: {
     // 按服务端按钮权限摘要控制成员操作入口，真正的成员变更仍由后端 RBAC 拦截。
@@ -158,6 +240,21 @@ export default {
       } finally {
         this.loading = false
       }
+    },
+    // 加载当前租户部门列表，成员归属展示和调整都使用这份租户内选项。
+    async loadDepartments() {
+      try {
+        const response = await fetchTenantDepartments()
+        this.departments = response.data.data || []
+      } catch (error) {
+        this.departments = []
+        this.$message.error(this.errorMessage(error, '部门列表加载失败'))
+      }
+    },
+    // 按部门编号展示部门名称，未归属部门的成员显示未分配。
+    departmentName(departmentId) {
+      const department = this.departments.find(item => item.id === departmentId)
+      return department ? department.departmentName : '未分配'
     },
     // 打开邀请弹窗时重置表单，避免上一次输入影响下一次邀请。
     openInviteDialog() {
@@ -222,6 +319,53 @@ export default {
         this.$message.error(this.errorMessage(error, '成员角色更新失败'))
       } finally {
         this.roleDialog.loading = false
+      }
+    },
+    // 打开成员部门调整弹窗，复制当前部门避免直接修改表格行对象。
+    openMemberDepartmentDialog(row) {
+      this.memberDepartmentDialog.member = row
+      this.memberDepartmentDialog.form = {
+        departmentId: row.departmentId || null
+      }
+      this.memberDepartmentDialog.visible = true
+    },
+    // 新增部门后刷新部门选项，供后续成员归属立即选择。
+    async submitDepartment() {
+      if (!this.departmentDialog.form.departmentName) {
+        this.$message.error('请填写部门名称')
+        return
+      }
+      this.departmentDialog.loading = true
+      try {
+        await createTenantDepartment(this.departmentDialog.form)
+        this.$message.success('部门已新增')
+        this.departmentDialog.visible = false
+        this.departmentDialog.form = { departmentName: '', parentId: null }
+        await this.loadDepartments()
+      } catch (error) {
+        this.$message.error(this.errorMessage(error, '部门新增失败'))
+      } finally {
+        this.departmentDialog.loading = false
+      }
+    },
+    // 保存成员部门归属后刷新成员列表，服务端负责校验成员和部门都属于当前租户。
+    async submitMemberDepartment() {
+      if (!this.memberDepartmentDialog.member) {
+        return
+      }
+      this.memberDepartmentDialog.loading = true
+      try {
+        await assignTenantMemberDepartment(
+          this.memberDepartmentDialog.member.memberId || this.memberDepartmentDialog.member.id,
+          this.memberDepartmentDialog.form
+        )
+        this.$message.success('成员部门已更新')
+        this.memberDepartmentDialog.visible = false
+        await this.loadMembers()
+      } catch (error) {
+        this.$message.error(this.errorMessage(error, '成员部门更新失败'))
+      } finally {
+        this.memberDepartmentDialog.loading = false
       }
     },
     // 统一读取后端 ApiResponse 错误消息，避免吞掉容量、重复成员等业务提示。

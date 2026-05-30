@@ -14,26 +14,34 @@ public class LoginRateLimitService {
     private static final int MAX_FAILURES = 5;
     private static final int WINDOW_MINUTES = 15;
     private static final int LOCK_MINUTES = 15;
+    private static final int DEFAULT_MAX_COUNTERS = 100_000;
     private final Map<String, LoginFailureCounter> counters = new ConcurrentHashMap<>();
+    private final int maxCounters;
+
+    /**
+     * 使用生产默认容量限制，避免登录失败计数器在攻击流量下无界增长。
+     */
+    public LoginRateLimitService() {
+        this(DEFAULT_MAX_COUNTERS);
+    }
+
+    /**
+     * 注入计数器容量上限，测试可使用较小容量验证淘汰行为。
+     */
+    public LoginRateLimitService(int maxCounters) {
+        this.maxCounters = Math.max(1, maxCounters);
+    }
 
     /**
      * 判断指定账号是否仍处于限流窗口内，过期计数会在读取时自动清理。
      */
     public boolean isLimited(String email) {
         String key = normalizeKey(email);
-        LoginFailureCounter counter = counters.get(key);
-        if (counter == null) {
-            return false;
-        }
         LocalDateTime now = LocalDateTime.now();
-        if (counter.lockedUntil != null && counter.lockedUntil.isAfter(now)) {
-            return true;
-        }
-        if (counter.lastFailedAt == null || counter.lastFailedAt.plusMinutes(WINDOW_MINUTES).isBefore(now)) {
-            counters.remove(key);
-            return false;
-        }
-        return false;
+        LoginFailureCounter counter = counters.computeIfPresent(key, (ignored, existing) ->
+                existing.lastFailedAt == null || existing.lastFailedAt.plusMinutes(WINDOW_MINUTES).isBefore(now)
+                        ? null : existing);
+        return counter != null && counter.lockedUntil != null && counter.lockedUntil.isAfter(now);
     }
 
     /**
@@ -42,6 +50,7 @@ public class LoginRateLimitService {
     public void recordFailure(String email) {
         String key = normalizeKey(email);
         LocalDateTime now = LocalDateTime.now();
+        ensureCapacityFor(key, now);
         counters.compute(key, (ignored, existing) -> {
             LoginFailureCounter counter = existing;
             if (counter == null || counter.lastFailedAt == null
@@ -80,6 +89,33 @@ public class LoginRateLimitService {
             return "[empty]";
         }
         return email.trim().toLowerCase();
+    }
+
+    /**
+     * 写入新账号计数前先清理过期记录，容量仍满时淘汰最早失败的记录。
+     */
+    private void ensureCapacityFor(String key, LocalDateTime now) {
+        if (counters.containsKey(key) || counters.size() < maxCounters) {
+            return;
+        }
+        counters.entrySet().removeIf(entry ->
+                entry.getValue().lastFailedAt == null
+                        || entry.getValue().lastFailedAt.plusMinutes(WINDOW_MINUTES).isBefore(now));
+        if (counters.size() < maxCounters) {
+            return;
+        }
+        String oldestKey = null;
+        LocalDateTime oldestAt = null;
+        for (Map.Entry<String, LoginFailureCounter> entry : counters.entrySet()) {
+            LocalDateTime failedAt = entry.getValue().lastFailedAt;
+            if (oldestAt == null || (failedAt != null && failedAt.isBefore(oldestAt))) {
+                oldestAt = failedAt;
+                oldestKey = entry.getKey();
+            }
+        }
+        if (oldestKey != null) {
+            counters.remove(oldestKey);
+        }
     }
 
     /**

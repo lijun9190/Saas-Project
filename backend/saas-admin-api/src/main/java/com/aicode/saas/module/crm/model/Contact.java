@@ -21,6 +21,13 @@ public class Contact {
     private String email;
     @TableField("is_primary")
     private Boolean primaryContact;
+    private String decisionRole;
+    private String decisionRelation;
+    private String influenceLevel;
+    @TableField("is_key_contact")
+    private Boolean keyContact;
+    private String department;
+    private String remark;
     private LocalDateTime createdAt;
 
     /**
@@ -56,6 +63,19 @@ public class Contact {
         this.primaryContact = Boolean.TRUE.equals(primaryContact);
     }
 
+    /**
+     * 更新联系人决策链信息，用于客户 360 识别决策人、影响人和关键联系人。
+     */
+    public void updateDecisionInfo(String decisionRole, String decisionRelation, String influenceLevel,
+                                   Boolean keyContact, String department, String remark) {
+        this.decisionRole = decisionRole;
+        this.decisionRelation = decisionRelation;
+        this.influenceLevel = influenceLevel;
+        this.keyContact = Boolean.TRUE.equals(keyContact);
+        this.department = department;
+        this.remark = remark;
+    }
+
     public Long getId() { return id; }
     public Long getTenantId() { return tenantId; }
     public Long getCustomerId() { return customerId; }
@@ -64,5 +84,11 @@ public class Contact {
     public String getPhone() { return phone; }
     public String getEmail() { return email; }
     public Boolean getPrimaryContact() { return primaryContact; }
+    public String getDecisionRole() { return decisionRole; }
+    public String getDecisionRelation() { return decisionRelation; }
+    public String getInfluenceLevel() { return influenceLevel; }
+    public Boolean getKeyContact() { return keyContact; }
+    public String getDepartment() { return department; }
+    public String getRemark() { return remark; }
     public LocalDateTime getCreatedAt() { return createdAt; }
 }

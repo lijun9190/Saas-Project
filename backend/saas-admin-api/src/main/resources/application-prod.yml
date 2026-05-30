@@ -1,0 +1,21 @@
+spring:
+  datasource:
+    # 默认配置要求通过环境变量注入连接信息，开发环境请显式激活 dev profile。
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+
+saas:
+  security:
+    # JWT 密钥必须从外部注入，避免在默认配置中固化任何生产或共享环境密钥。
+    jwt-secret: ${JWT_SECRET_KEY}
+    expose-password-reset-token: false
+  demo:
+    seed:
+      enabled: ${SAAS_DEMO_SEED_ENABLED:false}
+      default-password: ${SAAS_DEMO_DEFAULT_PASSWORD}

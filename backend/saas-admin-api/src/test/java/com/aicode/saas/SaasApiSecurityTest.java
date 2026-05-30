@@ -46,6 +46,7 @@ import com.aicode.saas.module.tenant.model.Tenant;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.security.JwtTokenService;
 import com.aicode.saas.security.LoginUser;
+import com.jayway.jsonpath.JsonPath;
 import com.aicode.saas.service.SaasMvpService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
@@ -62,6 +63,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -97,7 +99,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {
         "spring.autoconfigure.exclude=org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration",
         "saas.mybatis.enabled=false",
-        "saas.demo.seed.enabled=false"
+        "saas.demo.seed.enabled=false",
+        "saas.demo.seed.default-password=test-demo-seed-password",
+        "saas.security.jwt-secret=test-jwt-secret-for-saas-api-security-tests-2026",
+        "saas.security.expose-password-reset-token=true"
 })
 @AutoConfigureMockMvc
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
@@ -209,6 +214,26 @@ class SaasApiSecurityTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.token", not(blankOrNullString())));
+    }
+
+    /**
+     * 验证登录接口返回的 JWT 可立即访问受保护接口，覆盖前端登录后进入工作台的认证闭环。
+     */
+    @Test
+    void shouldUseReturnedLoginTokenForAuthenticatedApi() throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/auth/login")
+                        .contentType("application/json")
+                        .content("{\"email\":\"tenant-admin@example.com\",\"password\":\"12345678\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andReturn();
+        String token = JsonPath.read(result.getResponse().getContentAsString(), "$.data.token");
+
+        mockMvc.perform(get("/api/auth/me")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.email").value("tenant-admin@example.com"));
     }
 
     /**
@@ -345,7 +370,7 @@ class SaasApiSecurityTest {
         String token = tenantToken("owner");
 
         mockMvc.perform(post("/api/auth/logout")
-                        .header("Authorization", "Bearer " + token))
+                        .header("Authorization", "bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.loggedOut").value(true))
@@ -361,8 +386,22 @@ class SaasApiSecurityTest {
         Assertions.assertFalse(auditLog.getDetail().contains(token));
 
         mockMvc.perform(get("/api/auth/me")
-                        .header("Authorization", "Bearer " + token))
+                        .header("Authorization", "bearer " + token))
                 .andExpect(status().isUnauthorized());
+    }
+
+    /**
+     * 验证 Bearer 认证方案名大小写不敏感，兼容标准客户端发送的小写 scheme。
+     */
+    @Test
+    void shouldAuthenticateLowercaseBearerToken() throws Exception {
+        String token = tenantToken("owner");
+
+        mockMvc.perform(get("/api/auth/me")
+                        .header("Authorization", "bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.email").value("tenant-member@example.com"));
     }
 
     /**
@@ -420,6 +459,40 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.userType").value("tenant"))
                 .andExpect(jsonPath("$.data.roleCode").value("owner"))
                 .andExpect(jsonPath("$.data.tenantId", not(blankOrNullString())));
+    }
+
+    /**
+     * 验证注册接口具备基础限速，避免公开注册入口被高频滥用。
+     */
+    @Test
+    void shouldRateLimitRepeatedTenantRegistrations() throws Exception {
+        when(userAccountMapper.selectOne(any())).thenReturn(null);
+        doAnswer(invocation -> {
+            UserAccount account = invocation.getArgument(0);
+            ReflectionTestUtils.setField(account, "id", 100L);
+            return 1;
+        }).when(userAccountMapper).insert(any(UserAccount.class));
+        doAnswer(invocation -> {
+            Tenant tenant = invocation.getArgument(0);
+            ReflectionTestUtils.setField(tenant, "id", 200L);
+            return 1;
+        }).when(tenantMapper).insert(any(Tenant.class));
+
+        for (int index = 0; index < 5; index++) {
+            mockMvc.perform(post("/api/auth/register")
+                            .contentType("application/json")
+                            .content("{\"name\":\"注册用户\",\"email\":\"register-user@example.com\","
+                                    + "\"password\":\"12345678\",\"tenantName\":\"星河科技\"}"))
+                    .andExpect(status().isOk());
+        }
+
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType("application/json")
+                        .content("{\"name\":\"注册用户\",\"email\":\"register-user@example.com\","
+                                + "\"password\":\"12345678\",\"tenantName\":\"星河科技\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value(429))
+                .andExpect(jsonPath("$.message").value("操作过于频繁，请稍后再试"));
     }
 
     /**
@@ -563,10 +636,10 @@ class SaasApiSecurityTest {
     }
 
     /**
-     * 验证租户用户可通过公开找回密码接口重置密码，响应和审计都不包含明文密码或密码摘要。
+     * 验证公开找回密码接口只发起重置流程，不能在未校验一次性令牌时直接改密。
      */
     @Test
-    void shouldRecoverTenantPasswordWithoutReturningSensitiveCredential() throws Exception {
+    void shouldStartTenantPasswordRecoveryWithoutChangingPassword() throws Exception {
         BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
         UserAccount account = new UserAccount(30L, "租户成员", "recover-user@example.com",
                 passwordEncoder.encode("old-pass-123"));
@@ -576,7 +649,39 @@ class SaasApiSecurityTest {
 
         mockMvc.perform(post("/api/auth/password/forgot")
                         .contentType("application/json")
-                        .content("{\"email\":\"recover-user@example.com\",\"newPassword\":\"new-pass-123\"}"))
+                        .content("{\"email\":\"recover-user@example.com\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.requested").value(true))
+                .andExpect(jsonPath("$.data.email").value("r***@example.com"))
+                .andExpect(jsonPath("$.data.resetToken").doesNotExist())
+                .andExpect(jsonPath("$.data.password").doesNotExist())
+                .andExpect(jsonPath("$.data.passwordHash").doesNotExist())
+                .andExpect(jsonPath("$.data.jwt").doesNotExist());
+
+        Assertions.assertTrue(passwordEncoder.matches("old-pass-123", account.getPasswordHash()));
+        verify(userAccountMapper, never()).updateById(any(UserAccount.class));
+        verify(auditLogMapper, never()).insert(any(AuditLog.class));
+    }
+
+    /**
+     * 验证租户用户必须携带有效一次性重置令牌才能完成改密，响应和审计都不包含明文密码或密码摘要。
+     */
+    @Test
+    void shouldResetTenantPasswordOnlyWithValidRecoveryToken() throws Exception {
+        BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccount account = new UserAccount(30L, "租户成员", "recover-user@example.com",
+                passwordEncoder.encode("old-pass-123"));
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantMember(40L, 300L, 30L, "admin"));
+        when(tenantMapper.selectById(300L)).thenReturn(new Tenant(300L, "恢复密码企业"));
+
+        String resetToken = passwordResetToken("recover-user@example.com");
+
+        mockMvc.perform(post("/api/auth/password/reset")
+                        .contentType("application/json")
+                        .content("{\"email\":\"recover-user@example.com\",\"resetToken\":\"" + resetToken
+                                + "\",\"newPassword\":\"new-pass-123\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.reset").value(true))
@@ -599,6 +704,55 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证无效重置令牌不能改密，避免攻击者只凭邮箱和新密码接管账号。
+     */
+    @Test
+    void shouldRejectPasswordResetWhenRecoveryTokenInvalid() throws Exception {
+        UserAccount account = new UserAccount(30L, "租户成员", "recover-user@example.com",
+                new BCryptPasswordEncoder().encode("old-pass-123"));
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantMember(40L, 300L, 30L, "admin"));
+        when(tenantMapper.selectById(300L)).thenReturn(new Tenant(300L, "恢复密码企业"));
+
+        mockMvc.perform(post("/api/auth/password/reset")
+                        .contentType("application/json")
+                        .content("{\"email\":\"recover-user@example.com\",\"resetToken\":\"bad-token\","
+                                + "\"newPassword\":\"new-pass-123\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value("密码重置令牌无效或已过期"));
+
+        verify(userAccountMapper, never()).updateById(any(UserAccount.class));
+        verify(auditLogMapper, never()).insert(any(AuditLog.class));
+    }
+
+    /**
+     * 验证找回密码发起接口具备基础限速，避免高频邮箱枚举和重置令牌轰炸。
+     */
+    @Test
+    void shouldRateLimitRepeatedPasswordRecoveryRequests() throws Exception {
+        UserAccount account = new UserAccount(30L, "租户成员", "recover-user@example.com",
+                new BCryptPasswordEncoder().encode("old-pass-123"));
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantMember(40L, 300L, 30L, "admin"));
+        when(tenantMapper.selectById(300L)).thenReturn(new Tenant(300L, "恢复密码企业"));
+
+        for (int index = 0; index < 5; index++) {
+            mockMvc.perform(post("/api/auth/password/forgot")
+                            .contentType("application/json")
+                            .content("{\"email\":\"recover-user@example.com\"}"))
+                    .andExpect(status().isOk());
+        }
+
+        mockMvc.perform(post("/api/auth/password/forgot")
+                        .contentType("application/json")
+                        .content("{\"email\":\"recover-user@example.com\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value(429))
+                .andExpect(jsonPath("$.message").value("操作过于频繁，请稍后再试"));
+    }
+
+    /**
      * 验证平台账号不能通过租户找回密码接口重置，避免绕过平台账号安全策略。
      */
     @Test
@@ -611,9 +765,10 @@ class SaasApiSecurityTest {
         mockMvc.perform(post("/api/auth/password/forgot")
                         .contentType("application/json")
                         .content("{\"email\":\"platform-admin@example.com\",\"newPassword\":\"new-pass-123\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value(400))
-                .andExpect(jsonPath("$.message").value("平台账号不允许通过租户找回密码重置"));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.requested").value(true))
+                .andExpect(jsonPath("$.data.resetToken").doesNotExist());
 
         verify(userAccountMapper, never()).updateById(any(UserAccount.class));
         verify(auditLogMapper, never()).insert(any(AuditLog.class));
@@ -629,9 +784,10 @@ class SaasApiSecurityTest {
         mockMvc.perform(post("/api/auth/password/forgot")
                         .contentType("application/json")
                         .content("{\"email\":\"missing-user@example.com\",\"newPassword\":\"new-pass-123\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value(400))
-                .andExpect(jsonPath("$.message").value("用户账号不存在"));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.requested").value(true))
+                .andExpect(jsonPath("$.data.resetToken").doesNotExist());
 
         verify(userAccountMapper, never()).updateById(any(UserAccount.class));
         verify(auditLogMapper, never()).insert(any(AuditLog.class));
@@ -650,9 +806,10 @@ class SaasApiSecurityTest {
         mockMvc.perform(post("/api/auth/password/forgot")
                         .contentType("application/json")
                         .content("{\"email\":\"disabled-user@example.com\",\"newPassword\":\"new-pass-123\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value(400))
-                .andExpect(jsonPath("$.message").value("账号已停用，请联系管理员"));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.requested").value(true))
+                .andExpect(jsonPath("$.data.resetToken").doesNotExist());
 
         verify(userAccountMapper, never()).updateById(any(UserAccount.class));
         verify(auditLogMapper, never()).insert(any(AuditLog.class));
@@ -674,9 +831,10 @@ class SaasApiSecurityTest {
         mockMvc.perform(post("/api/auth/password/forgot")
                         .contentType("application/json")
                         .content("{\"email\":\"disabled-tenant-user@example.com\",\"newPassword\":\"new-pass-123\"}"))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value(400))
-                .andExpect(jsonPath("$.message").value("企业已停用，请联系平台运营"));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.requested").value(true))
+                .andExpect(jsonPath("$.data.resetToken").doesNotExist());
 
         verify(userAccountMapper, never()).updateById(any(UserAccount.class));
     }
@@ -5453,6 +5611,20 @@ class SaasApiSecurityTest {
         String userType = platform ? "platform" : "tenant";
         String roleCode = platform ? "platform_admin" : "owner";
         return jwtTokenService.createToken(new LoginUser(userId, tenantId, email, userType, roleCode));
+    }
+
+    /**
+     * 先发起密码找回并提取一次性令牌，用于确认重置接口的端到端安全测试。
+     */
+    private String passwordResetToken(String email) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/auth/password/forgot")
+                        .header("X-Test-Expose-Reset-Token", "true")
+                        .contentType("application/json")
+                        .content("{\"email\":\"" + email + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.resetToken").isNotEmpty())
+                .andReturn();
+        return JsonPath.read(result.getResponse().getContentAsString(), "$.data.resetToken");
     }
 
     /**

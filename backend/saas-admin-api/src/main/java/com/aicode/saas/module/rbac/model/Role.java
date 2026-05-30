@@ -15,6 +15,7 @@ public class Role {
     private String roleScope;
     private Integer builtIn;
     private String status;
+    private String dataScope;
 
     /**
      * 提供 MyBatis-Plus 反射实例化入口，查询 sys_role 表时由框架填充字段。
@@ -32,6 +33,7 @@ public class Role {
         this.roleScope = roleScope;
         this.builtIn = 1;
         this.status = "active";
+        this.dataScope = defaultDataScope(roleCode);
     }
 
     /**
@@ -44,6 +46,7 @@ public class Role {
         this.roleScope = roleScope;
         this.builtIn = builtIn;
         this.status = status;
+        this.dataScope = defaultDataScope(roleCode);
     }
 
     /**
@@ -53,10 +56,31 @@ public class Role {
         this.status = status;
     }
 
+    /**
+     * 修改角色数据范围，角色授权页保存配置时由服务端校验枚举后写入。
+     */
+    public void changeDataScope(String dataScope) {
+        this.dataScope = dataScope;
+    }
+
+    /**
+     * 根据内置角色推导默认数据范围，兼容旧库缺少 data_scope 的角色记录。
+     */
+    private String defaultDataScope(String roleCode) {
+        if ("owner".equals(roleCode) || "admin".equals(roleCode) || "tenant_admin".equals(roleCode)) {
+            return "all";
+        }
+        if ("department_manager".equals(roleCode)) {
+            return "department_and_children";
+        }
+        return "self";
+    }
+
     public Long getId() { return id; }
     public String getRoleCode() { return roleCode; }
     public String getRoleName() { return roleName; }
     public String getRoleScope() { return roleScope; }
     public Integer getBuiltIn() { return builtIn; }
     public String getStatus() { return status; }
+    public String getDataScope() { return dataScope; }
 }

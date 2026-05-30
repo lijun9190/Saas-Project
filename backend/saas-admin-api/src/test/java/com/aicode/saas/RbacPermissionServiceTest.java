@@ -114,6 +114,20 @@ class RbacPermissionServiceTest {
     }
 
     /**
+     * 验证租户内置角色拥有稳定的数据范围兜底，避免角色表未初始化时读取权限扩大。
+     */
+    @Test
+    void shouldReturnFallbackDataScopesForTenantRoles() {
+        RbacPermissionService service = new RbacPermissionService(emptyProvider(), emptyProvider(),
+                emptyProvider(), emptyProvider());
+
+        assertEquals("all", service.dataScope("tenant", "owner"));
+        assertEquals("all", service.dataScope("tenant", "admin"));
+        assertEquals("self", service.dataScope("tenant", "member"));
+        assertEquals("department_and_children", service.dataScope("tenant", "department_manager"));
+    }
+
+    /**
      * 验证旧数据库只有 crm.manage 时，仍可覆盖新拆分出的 CRM 细粒度权限。
      */
     @Test

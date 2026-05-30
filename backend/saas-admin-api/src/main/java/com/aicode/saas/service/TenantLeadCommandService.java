@@ -30,6 +30,7 @@ public class TenantLeadCommandService {
     private final ObjectProvider<PlanEntitlementService> planEntitlementServiceProvider;
     private LeadFollowRecordMapper leadFollowRecordMapper;
     private FollowTaskMapper followTaskMapper;
+    private TenantAutomationExecutionService automationExecutionService;
 
     /**
      * 注入线索命令所需 Mapper 和套餐权益服务，写操作在 Mapper 不可用时按入口语义降级或报错。
@@ -59,6 +60,14 @@ public class TenantLeadCommandService {
     }
 
     /**
+     * 注入自动化执行服务，线索创建成功后触发租户配置的新线索分配规则。
+     */
+    @Autowired(required = false)
+    public void setAutomationExecutionService(TenantAutomationExecutionService automationExecutionService) {
+        this.automationExecutionService = automationExecutionService;
+    }
+
+    /**
      * 新增租户线索，租户与负责人都来自服务端登录态，写入前执行套餐线索容量校验。
      */
     public Map<String, Object> createTenantLead(Long tenantId, Long actorUserId, Map<String, Object> body) {
@@ -66,14 +75,33 @@ public class TenantLeadCommandService {
         String source = stringValue(body.get("source"), "线索来源不能为空");
         String phone = normalizeLeadPhone(body.get("phone"));
         String email = normalizeLeadEmail(body.get("email"));
+        String channel = optionalString(body.get("channel"));
+        String campaign = optionalString(body.get("campaign"));
+        String utmSource = optionalString(body.get("utmSource"));
+        String utmMedium = optionalString(body.get("utmMedium"));
+        String utmCampaign = optionalString(body.get("utmCampaign"));
+        String utmContent = optionalString(body.get("utmContent"));
+        String utmTerm = optionalString(body.get("utmTerm"));
         ensureLeadCapacity(tenantId, 1);
         Lead lead = new Lead(null, tenantId, name, source, actorUserId);
         lead.updateContactInfo(phone, email);
+        lead.updateAttribution(channel, campaign, utmSource, utmMedium, utmCampaign, utmContent, utmTerm);
         LeadMapper leadMapper = leadMapperProvider.getIfAvailable();
         if (leadMapper != null) {
             leadMapper.insert(lead);
         }
+        executeLeadCreatedAutomation(tenantId, actorUserId, lead);
         return leadRow(lead);
+    }
+
+    /**
+     * 在线索创建落库后触发自动化，组件缺失或线索编号未生成时不影响主流程。
+     */
+    private void executeLeadCreatedAutomation(Long tenantId, Long actorUserId, Lead lead) {
+        if (automationExecutionService == null || lead.getId() == null) {
+            return;
+        }
+        automationExecutionService.executeLeadCreated(tenantId, actorUserId, lead);
     }
 
     /**
@@ -174,6 +202,13 @@ public class TenantLeadCommandService {
                 "source", lead.getSource(),
                 "phone", lead.getPhone(),
                 "email", lead.getEmail(),
+                "channel", lead.getChannel(),
+                "campaign", lead.getCampaign(),
+                "utmSource", lead.getUtmSource(),
+                "utmMedium", lead.getUtmMedium(),
+                "utmCampaign", lead.getUtmCampaign(),
+                "utmContent", lead.getUtmContent(),
+                "utmTerm", lead.getUtmTerm(),
                 "ownerUserId", lead.getOwnerUserId(),
                 "status", lead.getStatus(),
                 "convertedCustomerId", lead.getConvertedCustomerId(),

@@ -118,6 +118,35 @@ class TenantLeadMergeServiceTest {
     }
 
     /**
+     * 验证组合重复规则合并时会校验组合值一致，并在返回值和审计明细中保留组合重复类型。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldMergeDuplicateLeadsByCompositeRuleAndKeepDuplicateType() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        LeadFollowRecordMapper leadFollowRecordMapper = mock(LeadFollowRecordMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        Lead masterLead = new Lead(301L, 88L, "未来科技", "官网表单", 10L);
+        masterLead.updateContactInfo("13800000001", "master@example.com");
+        Lead mergedLead = new Lead(302L, 88L, " 未来科技 ", "展会", 11L);
+        mergedLead.updateContactInfo("138-0000-0001", "merged@example.com");
+        when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(masterLead, mergedLead);
+        TenantLeadMergeService service = new TenantLeadMergeService(provider(leadMapper), provider(auditLogMapper));
+        service.setLeadFollowRecordMapper(leadFollowRecordMapper);
+
+        Map<String, Object> result = service.mergeTenantLeads(88L, 10L, "admin", map(
+                "masterLeadId", 301L,
+                "mergedLeadIds", Arrays.asList(302L),
+                "duplicateType", "name_phone"
+        ));
+
+        assertEquals("name_phone", result.get("duplicateReason"));
+        ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditCaptor.capture());
+        assertTrue(auditCaptor.getValue().getDetail().contains("重复原因=name_phone"));
+    }
+
+    /**
      * 验证普通成员不能通过合并接口处理本人不可见线索，避免借合并动作跨负责人删除数据。
      */
     @Test

@@ -98,6 +98,14 @@
               <el-table-column label="达成率" width="90">
                 <template slot-scope="{ row }">{{ formatRate(row.attainmentRate) }}</template>
               </el-table-column>
+              <el-table-column label="钻取" width="220">
+                <template slot-scope="{ row }">
+                  <el-button type="text" size="mini" @click="openOwnerDetail(row, 'customers')">客户</el-button>
+                  <el-button type="text" size="mini" @click="openOwnerDetail(row, 'leads')">线索</el-button>
+                  <el-button type="text" size="mini" @click="openOwnerDetail(row, 'opportunities')">商机</el-button>
+                  <el-button type="text" size="mini" @click="openOwnerDetail(row, 'tasks')">任务</el-button>
+                </template>
+              </el-table-column>
             </el-table>
           </el-card>
 
@@ -191,6 +199,20 @@ export default {
     openReportsHome() {
       this.$router.push({
         path: '/tenant/crm/reports'
+      })
+    },
+    // 从成员排行钻取到业务明细，后端仍按当前用户角色限制 ownerUserId 可读范围。
+    openOwnerDetail(row, target) {
+      const query = { ownerUserId: row.ownerUserId }
+      const paths = {
+        customers: '/tenant/crm/customers',
+        leads: '/tenant/crm/leads',
+        opportunities: '/tenant/crm/opportunities',
+        tasks: '/tenant/crm/sales-workbench'
+      }
+      this.$router.push({
+        path: paths[target] || '/tenant/crm/reports/team',
+        query
       })
     },
     formatMoney(amountCent) {

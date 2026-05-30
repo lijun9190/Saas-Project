@@ -1,6 +1,7 @@
 package com.aicode.saas;
 
 import com.aicode.saas.security.JwtTokenService;
+import com.aicode.saas.security.JwtTokenInvalidationService;
 import com.aicode.saas.security.SecurityConfig;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -20,7 +21,8 @@ class SecurityConfigTest {
      */
     @Test
     void shouldAllowLocalhostDevPortForCorsLogin() {
-        SecurityConfig securityConfig = new SecurityConfig(mock(JwtTokenService.class));
+        SecurityConfig securityConfig = new SecurityConfig(mock(JwtTokenService.class),
+                mock(JwtTokenInvalidationService.class));
         CorsConfigurationSource source = securityConfig.corsConfigurationSource();
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/auth/login");
         request.addHeader("Origin", "http://localhost:8083");
@@ -28,5 +30,18 @@ class SecurityConfigTest {
         CorsConfiguration configuration = source.getCorsConfiguration(request);
 
         assertEquals("http://localhost:8083", configuration.checkOrigin("http://localhost:8083"));
+    }
+
+    /**
+     * 验证公开线索提交路径在安全配置中放行，公开表单 key 校验由业务服务负责。
+     */
+    @Test
+    void shouldPermitPublicLeadCaptureEndpoint() throws Exception {
+        String source = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(
+                "src/main/java/com/aicode/saas/security/SecurityConfig.java")), java.nio.charset.StandardCharsets.UTF_8);
+
+        org.junit.jupiter.api.Assertions.assertTrue(source.contains("/api/public/leads"));
+        org.junit.jupiter.api.Assertions.assertTrue(source.indexOf("/api/public/leads")
+                < source.indexOf(".antMatchers(\"/api/tenant/**\")"));
     }
 }

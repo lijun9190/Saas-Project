@@ -38,7 +38,10 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
       calls.push({ method: 'post', url, data })
       return Promise.resolve({ data: { data } })
     },
-    patch() {},
+    patch(url, data) {
+      calls.push({ method: 'patch', url, data })
+      return Promise.resolve({ data: { data } })
+    },
     delete() {}
   })
 
@@ -54,9 +57,12 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
   assert.strictEqual(typeof api.mergeTenantLeads, 'function')
   assert.strictEqual(typeof api.previewTenantLeadImport, 'function')
   assert.strictEqual(typeof api.importTenantLeads, 'function')
+  assert.strictEqual(typeof api.fetchTenantLeadForms, 'function')
+  assert.strictEqual(typeof api.createTenantLeadForm, 'function')
+  assert.strictEqual(typeof api.updateTenantLeadFormStatus, 'function')
 
   api.fetchTenantLeadQualitySummary({ tenantId: 99 })
-  api.fetchTenantLeadDuplicates({ tenantId: 99, ownerUserId: 88 })
+  api.fetchTenantLeadDuplicates({ duplicateRule: 'name_phone', tenantId: 99, ownerUserId: 88 })
   api.mergeTenantLeads({ masterLeadId: 301, mergedLeadIds: [302], duplicateType: 'phone', tenantId: 99 })
   api.fetchTenantLeadsPage({
     viewScope: 'unassigned',
@@ -78,8 +84,22 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
   api.fetchTenantLeadOwnerLoads({ tenantId: 99 })
   api.fetchTenantLeadAssignmentHistory(301)
   api.convertTenantLead(301, { contactName: '张三', tenantId: 99 })
-  api.previewTenantLeadImport('name,source\n重复线索,官网表单')
-  api.importTenantLeads('name,source\n重复线索,官网表单', { skipConflictRows: true })
+  api.previewTenantLeadImport('公司,渠道\n重复线索,官网表单', {
+    fieldMapping: {
+      name: '公司',
+      source: '渠道'
+    }
+  })
+  api.importTenantLeads('公司,渠道\n重复线索,官网表单', {
+    skipConflictRows: true,
+    fieldMapping: {
+      name: '公司',
+      source: '渠道'
+    }
+  })
+  api.fetchTenantLeadForms()
+  api.createTenantLeadForm({ defaultSource: '官网表单', ownerStrategy: 'load', defaultOwnerUserId: 20 })
+  api.updateTenantLeadFormStatus(101, { status: 'inactive' })
 
   assert.deepStrictEqual(calls, [
     {
@@ -90,7 +110,9 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
     {
       method: 'get',
       url: '/api/tenant/crm/leads/duplicates',
-      params: {}
+      params: {
+        duplicateRule: 'name_phone'
+      }
     },
     {
       method: 'post',
@@ -164,18 +186,71 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
       method: 'post',
       url: '/api/tenant/crm/leads/import/preview',
       data: {
-        content: 'name,source\n重复线索,官网表单'
+        content: '公司,渠道\n重复线索,官网表单',
+        fieldMapping: {
+          name: '公司',
+          source: '渠道'
+        }
       }
     },
     {
       method: 'post',
       url: '/api/tenant/crm/leads/import',
       data: {
-        content: 'name,source\n重复线索,官网表单',
-        skipConflictRows: true
+        content: '公司,渠道\n重复线索,官网表单',
+        skipConflictRows: true,
+        fieldMapping: {
+          name: '公司',
+          source: '渠道'
+        }
+      }
+    },
+    {
+      method: 'get',
+      url: '/api/tenant/crm/lead-forms',
+      params: undefined
+    },
+    {
+      method: 'post',
+      url: '/api/tenant/crm/lead-forms',
+      data: {
+        defaultSource: '官网表单',
+        ownerStrategy: 'load',
+        defaultOwnerUserId: 20
+      }
+    },
+    {
+      method: 'patch',
+      url: '/api/tenant/crm/lead-forms/101/status',
+      data: {
+        status: 'inactive'
       }
     }
   ])
+})
+
+test('公开表单配置页面展示提交地址并支持启停', () => {
+  const source = readProjectFile('src/views/TenantLeadForms.vue')
+  const routerSource = readProjectFile('src/router/index.js')
+  const appSource = readProjectFile('src/App.vue')
+
+  assert(source.includes('TenantLeadForms'))
+  assert(source.includes('fetchTenantLeadForms'))
+  assert(source.includes('createTenantLeadForm'))
+  assert(source.includes('updateTenantLeadFormStatus'))
+  assert(source.includes('publicSubmitUrl'))
+  assert(source.includes('/api/public/leads/'))
+  assert(source.includes('默认来源'))
+  assert(source.includes('负责人策略'))
+  assert(source.includes('ownerStrategy'))
+  assert(source.includes('defaultOwnerUserId'))
+  assert(source.includes('submitLeadForm'))
+  assert(source.includes('toggleLeadFormStatus'))
+  assert(source.includes('启用'))
+  assert(source.includes('停用'))
+  assert(routerSource.includes('TenantLeadForms'))
+  assert(routerSource.includes('/tenant/crm/lead-forms'))
+  assert(appSource.includes('公开表单'))
 })
 
 test('线索管理页面提供新增、分配和转客户真实操作闭环', () => {
@@ -195,6 +270,10 @@ test('线索管理页面提供新增、分配和转客户真实操作闭环', ()
   assert(source.includes('importTenantLeads'))
   assert(source.includes('qualitySummary'))
   assert(source.includes('duplicateDialog.visible'))
+  assert(source.includes('duplicateDialog.selectedRule'))
+  assert(source.includes('duplicateRuleOptions'))
+  assert(source.includes('组合重复'))
+  assert(source.includes('fetchTenantLeadDuplicates({'))
   assert(source.includes('duplicateDialog.groups'))
   assert(source.includes('duplicateDialog.merging'))
   assert(source.includes('masterLeadId'))
@@ -215,6 +294,13 @@ test('线索管理页面提供新增、分配和转客户真实操作闭环', ()
   assert(source.includes('confirmImportLeads'))
   assert(source.includes('markImportPreviewDirty'))
   assert(source.includes('skipConflictRows'))
+  assert(source.includes('fieldMapping'))
+  assert(source.includes('importFieldMappings'))
+  assert(source.includes('recognizedFields'))
+  assert(source.includes('conflictFields'))
+  assert(source.includes('字段映射'))
+  assert(source.includes('识别字段'))
+  assert(source.includes('冲突字段'))
   assert(source.includes('skippedConflictCount'))
   assert(source.includes('跳过冲突行'))
   assert(source.includes('预览导入'))

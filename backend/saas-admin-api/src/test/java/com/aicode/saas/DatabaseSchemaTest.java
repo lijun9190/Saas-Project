@@ -210,6 +210,24 @@ class DatabaseSchemaTest {
         assertTrue(Pattern.compile("INDEX\\s+idx_tenant_customer\\s+\\(tenant_id,\\s*customer_id\\)", Pattern.CASE_INSENSITIVE)
                 .matcher(contactDefinition)
                 .find());
+        assertTrue(Pattern.compile("decision_role\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'决策角色'", Pattern.CASE_INSENSITIVE)
+                .matcher(contactDefinition)
+                .find());
+        assertTrue(Pattern.compile("decision_relation\\s+VARCHAR\\(64\\)\\s+NULL\\s+COMMENT\\s+'决策关系'", Pattern.CASE_INSENSITIVE)
+                .matcher(contactDefinition)
+                .find());
+        assertTrue(Pattern.compile("influence_level\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'影响力等级'", Pattern.CASE_INSENSITIVE)
+                .matcher(contactDefinition)
+                .find());
+        assertTrue(Pattern.compile("is_key_contact\\s+TINYINT\\(1\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'是否关键联系人'", Pattern.CASE_INSENSITIVE)
+                .matcher(contactDefinition)
+                .find());
+        assertTrue(Pattern.compile("department\\s+VARCHAR\\(64\\)\\s+NULL\\s+COMMENT\\s+'所属部门'", Pattern.CASE_INSENSITIVE)
+                .matcher(contactDefinition)
+                .find());
+        assertTrue(Pattern.compile("remark\\s+VARCHAR\\(255\\)\\s+NULL\\s+COMMENT\\s+'联系人备注'", Pattern.CASE_INSENSITIVE)
+                .matcher(contactDefinition)
+                .find());
     }
 
     /**
@@ -226,6 +244,42 @@ class DatabaseSchemaTest {
         assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_primary_contact\\s+\\(tenant_id,\\s*primary_customer_id\\)",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(contactDefinition)
+                .find());
+    }
+
+    /**
+     * 验证客户表持久化客户画像字段，客户列表、详情和导出才能使用统一数据来源。
+     */
+    @Test
+    void shouldPersistCustomerProfileFields() throws IOException {
+        String customerDefinition = tableDefinition("crm_customer", "CRM客户表");
+
+        assertTrue(Pattern.compile("industry\\s+VARCHAR\\(64\\)\\s+NULL\\s+COMMENT\\s+'客户行业'", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
+        assertTrue(Pattern.compile("region\\s+VARCHAR\\(64\\)\\s+NULL\\s+COMMENT\\s+'客户地区'", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
+        assertTrue(Pattern.compile("company_size\\s+VARCHAR\\(64\\)\\s+NULL\\s+COMMENT\\s+'客户规模'", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
+        assertTrue(Pattern.compile("customer_type\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'客户类型'", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
+        assertTrue(Pattern.compile("lifecycle_stage\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'生命周期阶段'", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
+        assertTrue(Pattern.compile("source\\s+VARCHAR\\(64\\)\\s+NULL\\s+COMMENT\\s+'客户来源'", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
+        assertTrue(Pattern.compile("last_deal_at\\s+DATETIME\\s+NULL\\s+COMMENT\\s+'最近成交时间'", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
+        assertTrue(Pattern.compile("health_status\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'客户健康状态'", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_lifecycle\\s+\\(tenant_id,\\s*lifecycle_stage\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
                 .find());
     }
 
@@ -260,6 +314,238 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证租户站内通知表包含接收人、已读状态和来源对象字段，通知中心只能按租户和用户读取。
+     */
+    @Test
+    void shouldPersistTenantNotificationTableWithRecipientReadAndSourceFields() throws IOException {
+        String definition = tableDefinition("tenant_notification", "租户站内通知表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("recipient_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'接收人用户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("notification_type\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'通知类型'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("title\\s+VARCHAR\\(128\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'通知标题'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("content\\s+VARCHAR\\(1000\\)\\s+NULL\\s+COMMENT\\s+'通知内容'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("read_status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'unread'\\s+COMMENT\\s+'已读状态：unread未读，read已读'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("source_type\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'来源对象类型'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("source_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'来源对象ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("read_at\\s+DATETIME\\s+NULL\\s+COMMENT\\s+'已读时间'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_recipient_status_created\\s+\\(tenant_id,\\s*recipient_user_id,\\s*read_status,\\s*created_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+    }
+
+    /**
+     * 验证自定义字段定义表按租户和对象类型约束字段编码唯一。
+     */
+    @Test
+    void shouldPersistCustomFieldDefinitionTable() throws IOException {
+        String definition = tableDefinition("crm_custom_field_definition", "CRM自定义字段定义表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("object_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'对象类型：customer客户，lead线索，opportunity商机'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("field_code\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'字段编码'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("field_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'字段类型：text文本，number数字，date日期，select单选'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_object_field\\s+\\(tenant_id,\\s*object_type,\\s*field_code\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+    }
+
+    /**
+     * 验证自定义字段值表按租户、对象和字段定义隔离字段值。
+     */
+    @Test
+    void shouldPersistCustomFieldValueTable() throws IOException {
+        String definition = tableDefinition("crm_custom_field_value", "CRM自定义字段值表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("object_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'对象类型'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("object_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'对象ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("field_definition_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'字段定义ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_object_field_value\\s+\\(tenant_id,\\s*object_type,\\s*object_id,\\s*field_definition_id\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+    }
+
+    /**
+     * 验证 CRM 标签表按租户和标签名称约束唯一，删除标签只通过状态字段软删除。
+     */
+    @Test
+    void shouldPersistCrmTagTable() throws IOException {
+        String definition = tableDefinition("crm_tag", "CRM标签表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("tag_name\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'标签名称'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'active'\\s+COMMENT\\s+'状态：active启用，deleted已删除'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_tag_name\\s+\\(tenant_id,\\s*tag_name\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+    }
+
+    /**
+     * 验证对象标签关系表支持客户、线索和商机多标签绑定，并按租户对象筛选。
+     */
+    @Test
+    void shouldPersistCrmObjectTagTable() throws IOException {
+        String definition = tableDefinition("crm_object_tag", "CRM对象标签关系表");
+
+        assertTrue(Pattern.compile("object_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'对象类型：customer客户，lead线索，opportunity商机'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("tag_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'标签ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_object_tag\\s+\\(tenant_id,\\s*object_type,\\s*object_id,\\s*tag_id\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_tag_object\\s+\\(tenant_id,\\s*tag_id,\\s*object_type\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+    }
+
+    /**
+     * 验证用户视图偏好表按租户、用户、对象和视图名保存个人筛选与列配置。
+     */
+    @Test
+    void shouldPersistUserViewPreferenceTable() throws IOException {
+        String definition = tableDefinition("crm_user_view_preference", "CRM用户视图偏好表");
+
+        assertTrue(Pattern.compile("user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'用户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("filter_config\\s+TEXT\\s+NULL\\s+COMMENT\\s+'筛选配置JSON'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("column_config\\s+TEXT\\s+NULL\\s+COMMENT\\s+'列配置JSON'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_user_object_view\\s+\\(tenant_id,\\s*user_id,\\s*object_type,\\s*view_name\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+    }
+
+    /**
+     * 验证回收站记录表保留对象快照、删除人和恢复人，支持租户内恢复。
+     */
+    @Test
+    void shouldPersistRecycleBinRecordTable() throws IOException {
+        String definition = tableDefinition("crm_recycle_bin_record", "CRM回收站记录表");
+
+        assertTrue(Pattern.compile("snapshot_json\\s+TEXT\\s+NULL\\s+COMMENT\\s+'对象快照JSON'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'deleted'\\s+COMMENT\\s+'状态：deleted已删除，restored已恢复'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("restored_by\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'恢复人用户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_status_deleted\\s+\\(tenant_id,\\s*status,\\s*deleted_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+    }
+
+    /**
+     * 验证平台功能使用事件表只保存租户、功能编码、次数和发生时间等非敏感统计字段。
+     */
+    @Test
+    void shouldPersistPlatformUsageEventTable() throws IOException {
+        String definition = tableDefinition("platform_usage_event", "平台功能使用事件表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("feature_code\\s+VARCHAR\\(128\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'功能编码'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("usage_count\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+1\\s+COMMENT\\s+'使用次数'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_feature_occurred\\s+\\(tenant_id,\\s*feature_code,\\s*occurred_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+    }
+
+    /**
      * 验证客户负责人变更历史独立成表，客户时间线可稳定展示负责人交接过程。
      */
     @Test
@@ -279,6 +565,9 @@ class DatabaseSchemaTest {
                 .matcher(historyDefinition)
                 .find());
         assertTrue(Pattern.compile("actor_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'操作人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("transfer_reason\\s+VARCHAR\\(255\\)\\s+NULL\\s+COMMENT\\s+'转移原因'", Pattern.CASE_INSENSITIVE)
                 .matcher(historyDefinition)
                 .find());
         assertTrue(Pattern.compile("changed_at\\s+DATETIME\\s+NOT\\s+NULL\\s+DEFAULT\\s+CURRENT_TIMESTAMP\\s+COMMENT\\s+'变更时间'", Pattern.CASE_INSENSITIVE)
@@ -310,6 +599,115 @@ class DatabaseSchemaTest {
                 .find());
         assertTrue(Pattern.compile("INDEX\\s+idx_tenant_customer_created\\s+\\(tenant_id,\\s*customer_id,\\s*created_at\\)", Pattern.CASE_INSENSITIVE)
                 .matcher(noteDefinition)
+                .find());
+    }
+
+    /**
+     * 验证客户附件元数据独立成表，附件只保存业务元信息和外部存储键。
+     */
+    @Test
+    void shouldPersistCrmCustomerAttachmentMetadataTable() throws IOException {
+        String attachmentDefinition = tableDefinition("crm_customer_attachment", "客户附件元数据表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(attachmentDefinition)
+                .find());
+        assertTrue(Pattern.compile("customer_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'客户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(attachmentDefinition)
+                .find());
+        assertTrue(Pattern.compile("file_name\\s+VARCHAR\\(255\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'文件名'", Pattern.CASE_INSENSITIVE)
+                .matcher(attachmentDefinition)
+                .find());
+        assertTrue(Pattern.compile("content_type\\s+VARCHAR\\(128\\)\\s+NULL\\s+COMMENT\\s+'文件类型'", Pattern.CASE_INSENSITIVE)
+                .matcher(attachmentDefinition)
+                .find());
+        assertTrue(Pattern.compile("file_size\\s+BIGINT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'文件大小字节'", Pattern.CASE_INSENSITIVE)
+                .matcher(attachmentDefinition)
+                .find());
+        assertTrue(Pattern.compile("storage_key\\s+VARCHAR\\(255\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'外部存储键'", Pattern.CASE_INSENSITIVE)
+                .matcher(attachmentDefinition)
+                .find());
+        assertTrue(Pattern.compile("uploaded_by_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'上传人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(attachmentDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_customer_created\\s+\\(tenant_id,\\s*customer_id,\\s*created_at\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(attachmentDefinition)
+                .find());
+    }
+
+    /**
+     * 验证客户业务记录独立成表，合同金额、周期、状态和关联商机都必须绑定当前租户客户。
+     */
+    @Test
+    void shouldPersistCrmCustomerBusinessRecordTable() throws IOException {
+        String definition = tableDefinition("crm_customer_business_record", "客户业务记录表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("customer_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'客户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("opportunity_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'关联商机ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("record_name\\s+VARCHAR\\(128\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'业务记录名称'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("amount_cent\\s+BIGINT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'金额分'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("record_status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'业务状态'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_customer_business\\s+\\(tenant_id,\\s*customer_id,\\s*created_at\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+    }
+
+    /**
+     * 验证租户部门和成员部门归属字段存在，后续数据权限可基于组织结构计算。
+     */
+    @Test
+    void shouldPersistTenantDepartmentAndMemberDepartment() throws IOException {
+        String departmentDefinition = tableDefinition("tenant_department", "租户部门表");
+        String memberDefinition = tableDefinition("tenant_member", "企业成员表");
+
+        assertTrue(Pattern.compile("parent_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'上级部门ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(departmentDefinition)
+                .find());
+        assertTrue(Pattern.compile("department_name\\s+VARCHAR\\(128\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'部门名称'", Pattern.CASE_INSENSITIVE)
+                .matcher(departmentDefinition)
+                .find());
+        assertTrue(Pattern.compile("department_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'所属部门ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(memberDefinition)
+                .find());
+    }
+
+    /**
+     * 验证客户沟通记录独立成表，沟通类型和发生时间必须可进入客户时间线。
+     */
+    @Test
+    void shouldPersistCrmCustomerCommunicationTable() throws IOException {
+        String communicationDefinition = tableDefinition("crm_customer_communication", "客户沟通记录表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(communicationDefinition)
+                .find());
+        assertTrue(Pattern.compile("customer_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'客户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(communicationDefinition)
+                .find());
+        assertTrue(Pattern.compile("communication_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'沟通类型：phone电话，email邮件，meeting会议，im即时消息，other其他'", Pattern.CASE_INSENSITIVE)
+                .matcher(communicationDefinition)
+                .find());
+        assertTrue(Pattern.compile("content\\s+VARCHAR\\(1000\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'沟通内容'", Pattern.CASE_INSENSITIVE)
+                .matcher(communicationDefinition)
+                .find());
+        assertTrue(Pattern.compile("communicated_at\\s+DATETIME\\s+NOT\\s+NULL\\s+COMMENT\\s+'沟通时间'", Pattern.CASE_INSENSITIVE)
+                .matcher(communicationDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_customer_communicated\\s+\\(tenant_id,\\s*customer_id,\\s*communicated_at\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(communicationDefinition)
                 .find());
     }
 
@@ -395,6 +793,70 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证销售流程配置独立成表，并在商机表持久化所属销售管道，避免阶段配置只能硬编码在代码中。
+     */
+    @Test
+    void shouldPersistTenantSalesProcessConfigurationTables() throws IOException {
+        String pipelineDefinition = tableDefinition("crm_sales_pipeline", "租户销售管道表");
+        String stageDefinition = tableDefinition("crm_sales_stage", "租户销售阶段表");
+        String lossReasonDefinition = tableDefinition("crm_loss_reason", "租户输单原因表");
+        String opportunityDefinition = tableDefinition("crm_opportunity", "CRM销售商机表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(pipelineDefinition)
+                .find());
+        assertTrue(Pattern.compile("pipeline_code\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'管道编码'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(pipelineDefinition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_pipeline\\s+\\(tenant_id,\\s*pipeline_code\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(pipelineDefinition)
+                .find());
+        assertTrue(Pattern.compile("stage_code\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'阶段编码'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(stageDefinition)
+                .find());
+        assertTrue(Pattern.compile("stage_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'open'\\s+COMMENT\\s+'阶段类型：open推进中，won赢单，lost输单'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(stageDefinition)
+                .find());
+        assertTrue(Pattern.compile("win_probability\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'阶段赢率百分比'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(stageDefinition)
+                .find());
+        assertTrue(Pattern.compile("stay_limit_days\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+14\\s+COMMENT\\s+'建议停留天数'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(stageDefinition)
+                .find());
+        assertTrue(Pattern.compile("required_fields\\s+VARCHAR\\(255\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+''\\s+COMMENT\\s+'阶段推进必填字段'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(stageDefinition)
+                .find());
+        assertTrue(Pattern.compile("sort_order\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'阶段排序'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(stageDefinition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_pipeline_stage\\s+\\(tenant_id,\\s*pipeline_code,\\s*stage_code\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(stageDefinition)
+                .find());
+        assertTrue(Pattern.compile("reason_code\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'输单原因编码'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(lossReasonDefinition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_loss_reason\\s+\\(tenant_id,\\s*reason_code\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(lossReasonDefinition)
+                .find());
+        assertTrue(Pattern.compile("pipeline_code\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'default'\\s+COMMENT\\s+'销售管道编码'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(opportunityDefinition)
+                .find());
+    }
+
+    /**
      * 验证线索表具备电话和邮箱字段，为后续联系方式维度重复识别提供结构化基础。
      */
     @Test
@@ -412,6 +874,55 @@ class DatabaseSchemaTest {
                 .find());
         assertTrue(Pattern.compile("INDEX\\s+idx_tenant_email\\s+\\(tenant_id,\\s*email\\)", Pattern.CASE_INSENSITIVE)
                 .matcher(leadDefinition)
+                .find());
+    }
+
+    /**
+     * 验证线索表具备渠道归因字段，公开表单和导入线索可保留活动及 UTM 来源。
+     */
+    @Test
+    void shouldPersistLeadAttributionFields() throws IOException {
+        String leadDefinition = tableDefinition("crm_lead", "CRM线索表");
+
+        assertTrue(Pattern.compile("channel\\s+VARCHAR\\(64\\)\\s+NULL\\s+COMMENT\\s+'获客渠道'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition)
+                .find());
+        assertTrue(Pattern.compile("campaign\\s+VARCHAR\\(128\\)\\s+NULL\\s+COMMENT\\s+'营销活动'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition)
+                .find());
+        assertTrue(Pattern.compile("utm_source\\s+VARCHAR\\(128\\)\\s+NULL\\s+COMMENT\\s+'UTM来源'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition)
+                .find());
+        assertTrue(Pattern.compile("utm_medium\\s+VARCHAR\\(128\\)\\s+NULL\\s+COMMENT\\s+'UTM媒介'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition)
+                .find());
+        assertTrue(Pattern.compile("utm_campaign\\s+VARCHAR\\(128\\)\\s+NULL\\s+COMMENT\\s+'UTM活动'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition)
+                .find());
+        assertTrue(Pattern.compile("utm_content\\s+VARCHAR\\(128\\)\\s+NULL\\s+COMMENT\\s+'UTM内容'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition)
+                .find());
+        assertTrue(Pattern.compile("utm_term\\s+VARCHAR\\(128\\)\\s+NULL\\s+COMMENT\\s+'UTM关键词'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_channel\\s+\\(tenant_id,\\s*channel\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition)
+                .find());
+    }
+
+    /**
+     * 验证线索和客户负责人允许为空，为未分配线索池和客户池提供数据库结构基础。
+     */
+    @Test
+    void shouldAllowUnassignedLeadAndCustomerPoolOwners() throws IOException {
+        String leadDefinition = tableDefinition("crm_lead", "CRM线索表");
+        String customerDefinition = tableDefinition("crm_customer", "CRM客户表");
+
+        assertTrue(Pattern.compile("owner_user_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'负责人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition)
+                .find());
+        assertTrue(Pattern.compile("owner_user_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'负责人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
                 .find());
     }
 
@@ -544,6 +1055,43 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证自动化规则表支持结构化配置，规则执行器必须能读取触发、条件、动作和重复保护配置。
+     */
+    @Test
+    void shouldPersistStructuredAutomationRuleTable() throws IOException {
+        String ruleDefinition = tableDefinition("crm_automation_rule", "租户自定义自动化规则表");
+
+        assertTrue(Pattern.compile("trigger_config\\s+TEXT\\s+NULL\\s+COMMENT\\s+'触发器配置JSON'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(ruleDefinition)
+                .find());
+        assertTrue(Pattern.compile("condition_config\\s+TEXT\\s+NULL\\s+COMMENT\\s+'条件配置JSON'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(ruleDefinition)
+                .find());
+        assertTrue(Pattern.compile("action_config\\s+TEXT\\s+NULL\\s+COMMENT\\s+'动作配置JSON'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(ruleDefinition)
+                .find());
+        assertTrue(Pattern.compile("enabled\\s+TINYINT\\(1\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+1\\s+COMMENT\\s+'是否启用'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(ruleDefinition)
+                .find());
+        assertTrue(Pattern.compile("priority\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+100\\s+COMMENT\\s+'执行优先级'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(ruleDefinition)
+                .find());
+        assertTrue(Pattern.compile("repeat_protect_key\\s+VARCHAR\\(128\\)\\s+NULL\\s+COMMENT\\s+'重复保护键'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(ruleDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_enabled_priority\\s+\\(tenant_id,\\s*enabled,\\s*priority\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(ruleDefinition)
+                .find());
+    }
+
+    /**
      * 验证线索负责人变更历史表具备租户、线索、原负责人、新负责人和操作者字段。
      */
     @Test
@@ -567,6 +1115,27 @@ class DatabaseSchemaTest {
                 .find());
         assertTrue(Pattern.compile("INDEX\\s+idx_tenant_lead_assigned\\s+\\(tenant_id,\\s*lead_id,\\s*assigned_at\\)", Pattern.CASE_INSENSITIVE)
                 .matcher(historyDefinition)
+                .find());
+    }
+
+    /**
+     * 验证批量交接批次表记录旧负责人、新负责人、操作人和各类对象交接数量。
+     */
+    @Test
+    void shouldPersistCrmHandoverBatchTable() throws IOException {
+        String definition = tableDefinition("crm_handover_batch", "CRM批量交接批次表");
+
+        assertTrue(Pattern.compile("from_owner_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'原负责人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("to_owner_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'新负责人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("lead_count\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'交接线索数'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_handover_created\\s+\\(tenant_id,\\s*created_at\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
                 .find());
     }
 
@@ -597,8 +1166,9 @@ class DatabaseSchemaTest {
     void shouldSeedBuiltInRbacRolesAndPermissions() throws IOException {
         String dataSql = dataSql();
 
-        assertTrue(dataSql.contains("('owner', '企业所有者', 'tenant', 1, 'active')"));
-        assertTrue(dataSql.contains("('platform_admin', '平台管理员', 'platform', 1, 'active')"));
+        assertTrue(dataSql.contains("('owner', '企业所有者', 'tenant', 1, 'all', 'active')"));
+        assertTrue(dataSql.contains("('department_manager', '部门主管', 'tenant', 1, 'department_and_children', 'active')"));
+        assertTrue(dataSql.contains("('platform_admin', '平台管理员', 'platform', 1, 'all', 'active')"));
         assertTrue(dataSql.contains("('crm.lead.manage', '线索管理', 'crm', 'active')"));
         assertTrue(dataSql.contains("('crm.assignment.manage', '线索分配管理', 'crm', 'active')"));
         assertTrue(dataSql.contains("('billing.manage', '订阅账单管理', 'billing', 'active')"));
@@ -627,6 +1197,27 @@ class DatabaseSchemaTest {
         assertTrue(normalized.contains("from crm_opportunity"));
         assertTrue(normalized.contains("from billing_subscription"));
         assertFalse(Pattern.compile("\\b(drop|truncate|delete|update|insert|alter|create|replace)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
+     * 验证销售流程结构补丁只补齐缺失结构，不包含清空或删除业务数据的高风险语句。
+     */
+    @Test
+    void shouldKeepSalesProcessSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/crm_sales_process_schema_patch.sql");
+
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_sales_pipeline"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_sales_stage"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_loss_reason"));
+        assertTrue(sql.contains("'crm_opportunity'"));
+        assertTrue(sql.contains("'pipeline_code'"));
+        assertTrue(sql.contains("'crm_sales_stage'"));
+        assertTrue(sql.contains("'stay_limit_days'"));
+        assertTrue(sql.contains("'required_fields'"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(sql)
                 .find());

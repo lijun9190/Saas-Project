@@ -9,12 +9,14 @@ import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.MemberSalesTargetMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
+import com.aicode.saas.module.crm.mapper.OpportunityStageHistoryMapper;
 import com.aicode.saas.module.crm.mapper.TenantCrmSettingMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.MemberSalesTarget;
 import com.aicode.saas.module.crm.model.Opportunity;
+import com.aicode.saas.module.crm.model.OpportunityStageHistory;
 import com.aicode.saas.module.crm.model.TenantCrmSetting;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
@@ -27,6 +29,7 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -53,6 +56,8 @@ public class TenantSalesWorkbenchQueryService {
     private final ObjectProvider<OpportunityMapper> opportunityMapperProvider;
     private final ObjectProvider<MemberSalesTargetMapper> memberSalesTargetMapperProvider;
     private final ObjectProvider<TenantCrmSettingMapper> tenantCrmSettingMapperProvider;
+    private final ObjectProvider<TenantSalesProcessService> salesProcessServiceProvider;
+    private final ObjectProvider<OpportunityStageHistoryMapper> opportunityStageHistoryMapperProvider;
     private final ConsoleDisplayNameResolver displayNameResolver;
 
     /**
@@ -69,6 +74,45 @@ public class TenantSalesWorkbenchQueryService {
                                             ObjectProvider<MemberSalesTargetMapper> memberSalesTargetMapperProvider,
                                             ObjectProvider<TenantCrmSettingMapper> tenantCrmSettingMapperProvider,
                                             ConsoleDisplayNameResolver displayNameResolver) {
+        this(planMapperProvider, subscriptionMapperProvider, tenantMemberMapperProvider, customerMapperProvider,
+                leadMapperProvider, followTaskMapperProvider, opportunityMapperProvider, memberSalesTargetMapperProvider,
+                tenantCrmSettingMapperProvider, displayNameResolver, null, null);
+    }
+
+    /**
+     * 注入销售工作台读模型和销售流程配置依赖，使漏斗阶段可按租户配置展示。
+     */
+    public TenantSalesWorkbenchQueryService(ObjectProvider<PlanMapper> planMapperProvider,
+                                            ObjectProvider<SubscriptionMapper> subscriptionMapperProvider,
+                                            ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                                            ObjectProvider<CustomerMapper> customerMapperProvider,
+                                            ObjectProvider<LeadMapper> leadMapperProvider,
+                                            ObjectProvider<FollowTaskMapper> followTaskMapperProvider,
+                                            ObjectProvider<OpportunityMapper> opportunityMapperProvider,
+                                            ObjectProvider<MemberSalesTargetMapper> memberSalesTargetMapperProvider,
+                                            ObjectProvider<TenantCrmSettingMapper> tenantCrmSettingMapperProvider,
+                                            ConsoleDisplayNameResolver displayNameResolver,
+                                            ObjectProvider<TenantSalesProcessService> salesProcessServiceProvider) {
+        this(planMapperProvider, subscriptionMapperProvider, tenantMemberMapperProvider, customerMapperProvider,
+                leadMapperProvider, followTaskMapperProvider, opportunityMapperProvider, memberSalesTargetMapperProvider,
+                tenantCrmSettingMapperProvider, displayNameResolver, salesProcessServiceProvider, null);
+    }
+
+    /**
+     * 注入销售工作台读模型、销售流程配置和阶段历史依赖，支持停滞商机风险识别。
+     */
+    public TenantSalesWorkbenchQueryService(ObjectProvider<PlanMapper> planMapperProvider,
+                                            ObjectProvider<SubscriptionMapper> subscriptionMapperProvider,
+                                            ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                                            ObjectProvider<CustomerMapper> customerMapperProvider,
+                                            ObjectProvider<LeadMapper> leadMapperProvider,
+                                            ObjectProvider<FollowTaskMapper> followTaskMapperProvider,
+                                            ObjectProvider<OpportunityMapper> opportunityMapperProvider,
+                                            ObjectProvider<MemberSalesTargetMapper> memberSalesTargetMapperProvider,
+                                            ObjectProvider<TenantCrmSettingMapper> tenantCrmSettingMapperProvider,
+                                            ConsoleDisplayNameResolver displayNameResolver,
+                                            ObjectProvider<TenantSalesProcessService> salesProcessServiceProvider,
+                                            ObjectProvider<OpportunityStageHistoryMapper> opportunityStageHistoryMapperProvider) {
         this.planMapperProvider = planMapperProvider;
         this.subscriptionMapperProvider = subscriptionMapperProvider;
         this.tenantMemberMapperProvider = tenantMemberMapperProvider;
@@ -79,6 +123,8 @@ public class TenantSalesWorkbenchQueryService {
         this.memberSalesTargetMapperProvider = memberSalesTargetMapperProvider;
         this.tenantCrmSettingMapperProvider = tenantCrmSettingMapperProvider;
         this.displayNameResolver = displayNameResolver;
+        this.salesProcessServiceProvider = salesProcessServiceProvider;
+        this.opportunityStageHistoryMapperProvider = opportunityStageHistoryMapperProvider;
     }
 
     /**
@@ -92,11 +138,15 @@ public class TenantSalesWorkbenchQueryService {
                 .selectList(tenantOpportunityQuery(tenantId, ownerScope)), tenantId, ownerScope);
         List<FollowTask> tasks = filterCurrentOwnerFollowTasks(requireFollowTaskMapper()
                 .selectList(followTaskQuery(tenantId, ownerScope)), tenantId, ownerScope);
+        List<Map<String, Object>> salesStages = salesStageRows(tenantId);
+        List<Map<String, Object>> stagnantOpportunities = stagnantOpportunityRows(tenantId, ownerScope,
+                opportunities, salesStages);
+        Map<String, Object> expectedRevenue = expectedRevenueSummary(opportunities, tenantId, ownerScope, salesStages);
         Map<String, Object> data = row(
                 "planCode", plan.getCode(),
                 "planName", plan.getName(),
                 "professionalAnalytics", plan.isAnalyticsEnabled(),
-                "stageStats", opportunityStageRows(opportunities),
+                "stageStats", opportunityStageRows(opportunities, salesStages),
                 "todayFollows", todayFollowRows(tasks),
                 "staleCustomerThresholdDays", safeStaleCustomerDays(crmSetting),
                 "dueSoonTaskHours", safeDueSoonTaskHours(crmSetting),
@@ -106,9 +156,12 @@ public class TenantSalesWorkbenchQueryService {
                 "customerOpportunityScoreWeight", safeCustomerOpportunityScoreWeight(crmSetting),
                 "salesGoal", salesGoalSummary(tenantId, opportunities, ownerScope, crmSetting),
                 "priorityCustomerSummary", priorityCustomerSummary(tenantId, ownerScope),
-                "expectedRevenue", expectedRevenueSummary(opportunities, tenantId, ownerScope),
+                "expectedRevenue", expectedRevenue,
                 "openAmountCent", sumOpenOpportunityAmount(opportunities),
-                "openCount", countOpenOpportunities(opportunities)
+                "openCount", countOpenOpportunities(opportunities),
+                "stagnantOpportunityCount", stagnantOpportunities.size(),
+                "stagnantOpportunities", stagnantOpportunities,
+                "crmRiskSummary", crmRiskSummary(expectedRevenue, stagnantOpportunities)
         );
         if (plan.isAnalyticsEnabled()) {
             data.put("ownerStats", opportunityOwnerRows(opportunities));
@@ -116,6 +169,24 @@ public class TenantSalesWorkbenchQueryService {
             data.put("wonAmountCent", sumWonOpportunityAmount(opportunities));
         }
         return data;
+    }
+
+    /**
+     * 汇总工作台风险摘要，停滞商机与逾期预计成交同时进入销售风险等级判断。
+     */
+    private Map<String, Object> crmRiskSummary(Map<String, Object> expectedRevenue,
+                                               List<Map<String, Object>> stagnantOpportunities) {
+        int overdueExpectedCount = intValue(expectedRevenue.get("overdueExpectedCount"));
+        int stagnantCount = stagnantOpportunities == null ? 0 : stagnantOpportunities.size();
+        String riskLevel = overdueExpectedCount + stagnantCount >= 3 ? "high"
+                : overdueExpectedCount + stagnantCount > 0 ? "medium" : "low";
+        return row(
+                "riskLevel", riskLevel,
+                "noContactCustomerCount", 0,
+                "overdueExpectedOpportunityCount", overdueExpectedCount,
+                "overdueExpectedAmountCent", expectedRevenue.get("overdueExpectedAmountCent"),
+                "stagnantOpportunityCount", stagnantCount
+        );
     }
 
     /**
@@ -219,10 +290,11 @@ public class TenantSalesWorkbenchQueryService {
     /**
      * 按销售阶段聚合商机数量和金额，保持前端漏斗顺序稳定。
      */
-    private List<Map<String, Object>> opportunityStageRows(List<Opportunity> opportunities) {
+    private List<Map<String, Object>> opportunityStageRows(List<Opportunity> opportunities, List<Map<String, Object>> stages) {
         List<Map<String, Object>> rows = new ArrayList<>();
-        String[] stages = new String[] {"qualified", "proposal", "negotiation", "won", "lost"};
-        for (String stage : stages) {
+        int firstStageCount = -1;
+        for (Map<String, Object> stageRow : stages) {
+            String stage = String.valueOf(stageRow.get("stageCode"));
             int count = 0;
             long amountCent = 0L;
             for (Opportunity opportunity : opportunities) {
@@ -231,7 +303,12 @@ public class TenantSalesWorkbenchQueryService {
                     amountCent += safeAmountCent(opportunity);
                 }
             }
-            rows.add(row("stage", stage, "stageName", opportunityStageName(stage),
+            if (firstStageCount < 0) {
+                firstStageCount = count;
+            }
+            rows.add(row("stage", stage, "stageName", stageRow.get("stageName"),
+                    "winProbability", safeWinProbability(stageRow),
+                    "conversionRate", percent(count, Math.max(firstStageCount, 1)),
                     "count", count, "amountCent", amountCent));
         }
         return rows;
@@ -319,7 +396,7 @@ public class TenantSalesWorkbenchQueryService {
      * 汇总预计成交金额，按开放商机、预计成交日期和漏斗阶段权重输出销售预测。
      */
     private Map<String, Object> expectedRevenueSummary(List<Opportunity> opportunities, Long tenantId,
-                                                       Long ownerScope) {
+                                                       Long ownerScope, List<Map<String, Object>> stages) {
         LocalDate today = LocalDate.now();
         LocalDate monthStart = today.withDayOfMonth(1);
         LocalDate nextMonthStart = monthStart.plusMonths(1);
@@ -337,7 +414,7 @@ public class TenantSalesWorkbenchQueryService {
             long amountCent = safeAmountCent(opportunity);
             // 加权预测只计算尚未逾期的开放商机，逾期预计成交额单独进入风险口径。
             if (!opportunity.getExpectedCloseDate().isBefore(today)) {
-                weightedExpectedAmountCent += amountCent * stageWeightPercent(opportunity.getStage()) / 100;
+                weightedExpectedAmountCent += amountCent * stageWeightPercent(opportunity.getStage(), stages) / 100;
             }
             if (!opportunity.getExpectedCloseDate().isBefore(monthStart)
                     && opportunity.getExpectedCloseDate().isBefore(nextMonthStart)) {
@@ -356,6 +433,122 @@ public class TenantSalesWorkbenchQueryService {
                 "overdueExpectedAmountCent", overdueExpectedAmountCent,
                 "overdueExpectedCount", overdueExpectedCount
         );
+    }
+
+    /**
+     * 识别阶段停留超过建议天数的开放商机，帮助销售优先处理长时间卡在当前阶段的机会。
+     */
+    private List<Map<String, Object>> stagnantOpportunityRows(Long tenantId, Long ownerScope,
+                                                              List<Opportunity> opportunities,
+                                                              List<Map<String, Object>> stages) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        Map<Long, OpportunityStageHistory> currentStageHistories = latestCurrentStageHistories(tenantId, opportunities);
+        LocalDate today = LocalDate.now();
+        for (Opportunity opportunity : opportunities) {
+            if (!isCurrentOwnerOpportunity(opportunity, tenantId, ownerScope)
+                    || !"open".equals(opportunity.getStatus())) {
+                continue;
+            }
+            int stayLimitDays = stageStayLimitDays(opportunity.getStage(), stages);
+            if (stayLimitDays <= 0) {
+                continue;
+            }
+            LocalDateTime stageEnteredAt = stageEnteredAt(opportunity, currentStageHistories.get(opportunity.getId()));
+            long stayDays = stageEnteredAt == null ? 0 : ChronoUnit.DAYS.between(stageEnteredAt.toLocalDate(), today);
+            if (stayDays > stayLimitDays) {
+                rows.add(row(
+                        "id", opportunity.getId(),
+                        "name", opportunity.getName(),
+                        "customerId", opportunity.getCustomerId(),
+                        "ownerUserId", opportunity.getOwnerUserId(),
+                        "stage", opportunity.getStage(),
+                        "stageName", stageDisplayName(opportunity.getStage(), stages),
+                        "stayDays", stayDays,
+                        "stayLimitDays", stayLimitDays,
+                        "amountCent", safeAmountCent(opportunity)
+                ));
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 按商机当前阶段挑选最新进入记录，避免历史阶段反复进出时误用旧时间。
+     */
+    private Map<Long, OpportunityStageHistory> latestCurrentStageHistories(Long tenantId, List<Opportunity> opportunities) {
+        Map<Long, OpportunityStageHistory> histories = new LinkedHashMap<>();
+        OpportunityStageHistoryMapper mapper = opportunityStageHistoryMapper();
+        if (mapper == null || opportunities == null || opportunities.isEmpty()) {
+            return histories;
+        }
+        List<OpportunityStageHistory> rows = mapper.selectList(new QueryWrapper<OpportunityStageHistory>()
+                .eq("tenant_id", tenantId));
+        if (rows == null) {
+            return histories;
+        }
+        for (Opportunity opportunity : opportunities) {
+            if (opportunity == null || opportunity.getId() == null) {
+                continue;
+            }
+            for (OpportunityStageHistory history : rows) {
+                if (!isCurrentStageHistory(tenantId, opportunity, history)) {
+                    continue;
+                }
+                OpportunityStageHistory previous = histories.get(opportunity.getId());
+                if (previous == null || isAfter(history.getChangedAt(), previous.getChangedAt())) {
+                    histories.put(opportunity.getId(), history);
+                }
+            }
+        }
+        return histories;
+    }
+
+    /**
+     * 判断阶段历史是否对应商机当前阶段，租户和商机编号都必须匹配。
+     */
+    private boolean isCurrentStageHistory(Long tenantId, Opportunity opportunity, OpportunityStageHistory history) {
+        return history != null
+                && tenantId.equals(history.getTenantId())
+                && opportunity.getId().equals(history.getOpportunityId())
+                && opportunity.getStage() != null
+                && opportunity.getStage().equals(history.getToStage());
+    }
+
+    /**
+     * 历史记录缺失时回落到商机更新时间，再回落到创建时间，兼容旧商机数据。
+     */
+    private LocalDateTime stageEnteredAt(Opportunity opportunity, OpportunityStageHistory history) {
+        if (history != null && history.getChangedAt() != null) {
+            return history.getChangedAt();
+        }
+        if (opportunity.getUpdatedAt() != null) {
+            return opportunity.getUpdatedAt();
+        }
+        return opportunity.getCreatedAt();
+    }
+
+    /**
+     * 返回阶段建议停留天数，0 或空值表示该阶段不启用停滞风险。
+     */
+    private int stageStayLimitDays(String stage, List<Map<String, Object>> stages) {
+        for (Map<String, Object> stageRow : stages) {
+            if (stage != null && stage.equals(stageRow.get("stageCode"))) {
+                return intValue(stageRow.get("stayLimitDays"));
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * 返回阶段展示名称，优先使用租户配置，缺失时回落到旧默认名称。
+     */
+    private String stageDisplayName(String stage, List<Map<String, Object>> stages) {
+        for (Map<String, Object> stageRow : stages) {
+            if (stage != null && stage.equals(stageRow.get("stageCode"))) {
+                return String.valueOf(stageRow.get("stageName"));
+            }
+        }
+        return opportunityStageName(stage);
     }
 
     /**
@@ -525,7 +718,12 @@ public class TenantSalesWorkbenchQueryService {
     /**
      * 根据商机阶段返回销售预测权重。
      */
-    private int stageWeightPercent(String stage) {
+    private int stageWeightPercent(String stage, List<Map<String, Object>> stages) {
+        for (Map<String, Object> stageRow : stages) {
+            if (stage.equals(stageRow.get("stageCode"))) {
+                return safeWinProbability(stageRow);
+            }
+        }
         if ("qualified".equals(stage)) {
             return 30;
         }
@@ -536,6 +734,71 @@ public class TenantSalesWorkbenchQueryService {
             return 75;
         }
         return 0;
+    }
+
+    /**
+     * 读取租户销售阶段配置，组件缺失或未配置时回落到工作台默认五阶段。
+     */
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> salesStageRows(Long tenantId) {
+        TenantSalesProcessService salesProcessService = salesProcessService();
+        if (salesProcessService == null) {
+            return defaultSalesStageRows();
+        }
+        Object stages = salesProcessService.tenantSalesProcess(tenantId).get("stages");
+        if (!(stages instanceof List) || ((List<?>) stages).isEmpty()) {
+            return defaultSalesStageRows();
+        }
+        return (List<Map<String, Object>>) stages;
+    }
+
+    /**
+     * 构造默认漏斗阶段，兼容未启用销售流程配置服务的旧启动路径。
+     */
+    private List<Map<String, Object>> defaultSalesStageRows() {
+        List<Map<String, Object>> stages = new ArrayList<>();
+        stages.add(row("stageCode", "qualified", "stageName", "已确认需求", "winProbability", 30));
+        stages.add(row("stageCode", "proposal", "stageName", "方案报价", "winProbability", 55));
+        stages.add(row("stageCode", "negotiation", "stageName", "商务谈判", "winProbability", 75));
+        stages.add(row("stageCode", "won", "stageName", "赢单", "winProbability", 100));
+        stages.add(row("stageCode", "lost", "stageName", "输单", "winProbability", 0));
+        return stages;
+    }
+
+    private int safeWinProbability(Map<String, Object> stageRow) {
+        Object value = stageRow.get("winProbability");
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return 0;
+        }
+        return Integer.parseInt(String.valueOf(value));
+    }
+
+    /**
+     * 将接口配置中的整数值安全转换，空值或非法值按 0 处理。
+     */
+    private int intValue(Object value) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return 0;
+        }
+        return Integer.parseInt(String.valueOf(value));
+    }
+
+    /**
+     * 比较两个可为空时间，空时间视为更早，避免脏历史阻断最新记录选择。
+     */
+    private boolean isAfter(LocalDateTime candidate, LocalDateTime base) {
+        if (candidate == null) {
+            return false;
+        }
+        return base == null || candidate.isAfter(base);
+    }
+
+    private TenantSalesProcessService salesProcessService() {
+        return salesProcessServiceProvider == null ? null : salesProcessServiceProvider.getIfAvailable();
+    }
+
+    private OpportunityStageHistoryMapper opportunityStageHistoryMapper() {
+        return opportunityStageHistoryMapperProvider == null ? null : opportunityStageHistoryMapperProvider.getIfAvailable();
     }
 
     /**

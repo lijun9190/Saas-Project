@@ -1,5 +1,6 @@
 package com.aicode.saas.common;
 
+import com.aicode.saas.security.RateLimitExceededException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -19,6 +20,15 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ApiResponse<Void> handleBusinessException(RuntimeException exception) {
         return ApiResponse.fail(400, exception.getMessage());
+    }
+
+    /**
+     * 处理公开认证动作限流异常，返回 429 让客户端和网关按配额耗尽语义处理。
+     */
+    @ExceptionHandler(RateLimitExceededException.class)
+    @ResponseStatus(HttpStatus.TOO_MANY_REQUESTS)
+    public ApiResponse<Void> handleRateLimitExceeded(RateLimitExceededException exception) {
+        return ApiResponse.fail(429, exception.getMessage());
     }
 
     /**

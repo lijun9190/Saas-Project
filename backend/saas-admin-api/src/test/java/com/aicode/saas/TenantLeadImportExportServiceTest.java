@@ -139,6 +139,63 @@ class TenantLeadImportExportServiceTest {
     }
 
     /**
+     * 验证导入预览支持自定义字段映射，并返回识别字段和冲突字段。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldPreviewLeadImportWithFieldMappingAndConflictFields() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Lead(301L, 88L, "已有重复", "历史导入", 10L)
+        ));
+        TenantLeadImportExportService service = new TenantLeadImportExportService(provider(leadMapper),
+                provider(mock(AuditLogMapper.class)), provider(mock(PlanEntitlementService.class)));
+
+        Map<String, Object> result = service.previewTenantLeadImport(88L, 10L, map(
+                "content", "公司,渠道,手机号,广告来源\n已有重复,官网表单,13800000001,baidu\n",
+                "fieldMapping", map(
+                        "name", "公司",
+                        "source", "渠道",
+                        "phone", "手机号",
+                        "utmSource", "广告来源"
+                )
+        ));
+
+        Map<String, Object> summary = (Map<String, Object>) result.get("summary");
+        assertTrue(((List<String>) summary.get("recognizedFields")).contains("utmSource"));
+        assertTrue(((List<String>) summary.get("conflictFields")).contains("name"));
+    }
+
+    /**
+     * 验证正式导入会按字段映射落库，支持映射到归因字段。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldImportLeadRowsByFieldMapping() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(java.util.Collections.emptyList());
+        TenantLeadImportExportService service = new TenantLeadImportExportService(provider(leadMapper),
+                provider(mock(AuditLogMapper.class)), provider(mock(PlanEntitlementService.class)));
+
+        service.importTenantLeads(88L, 10L, map(
+                "content", "公司,渠道,手机号,广告来源\n映射线索,官网表单,13800000001,baidu\n",
+                "fieldMapping", map(
+                        "name", "公司",
+                        "source", "渠道",
+                        "phone", "手机号",
+                        "utmSource", "广告来源"
+                )
+        ));
+
+        ArgumentCaptor<Lead> leadCaptor = ArgumentCaptor.forClass(Lead.class);
+        verify(leadMapper).insert(leadCaptor.capture());
+        assertEquals("映射线索", leadCaptor.getValue().getName());
+        assertEquals("官网表单", leadCaptor.getValue().getSource());
+        assertEquals("13800000001", leadCaptor.getValue().getPhone());
+        assertEquals("baidu", leadCaptor.getValue().getUtmSource());
+    }
+
+    /**
      * 构造可返回指定 Bean 的 ObjectProvider，贴近服务构造器的依赖注入方式。
      */
     @SuppressWarnings("unchecked")

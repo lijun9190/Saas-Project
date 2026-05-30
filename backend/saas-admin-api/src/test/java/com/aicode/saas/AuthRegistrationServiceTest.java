@@ -49,11 +49,13 @@ class AuthRegistrationServiceTest {
         when(memberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
         when(subscriptionMapperProvider.getIfAvailable()).thenReturn(subscriptionMapper);
         when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        UserAccount[] savedAccount = new UserAccount[1];
         doAnswer(invocation -> {
             UserAccount account = invocation.getArgument(0);
             java.lang.reflect.Field idField = UserAccount.class.getDeclaredField("id");
             idField.setAccessible(true);
             idField.set(account, 101L);
+            savedAccount[0] = account;
             return 1;
         }).when(userAccountMapper).insert(any(UserAccount.class));
         doAnswer(invocation -> {
@@ -77,7 +79,7 @@ class AuthRegistrationServiceTest {
         assertEquals("注册用户", record.getName());
         assertEquals("tenant", record.getUserType());
         assertEquals("owner", record.getRoleCode());
-        assertTrue(passwordEncoder.matches("12345678", record.getPasswordHash()));
+        assertTrue(passwordEncoder.matches("12345678", savedAccount[0].getPasswordHash()));
     }
 
     /**

@@ -18,6 +18,7 @@ public class Opportunity {
     private String name;
     private Long ownerUserId;
     private Integer amountCent;
+    private String pipelineCode;
     private String stage;
     private String status;
     private String lossReason;
@@ -43,6 +44,7 @@ public class Opportunity {
         this.name = name;
         this.ownerUserId = ownerUserId;
         this.amountCent = amountCent;
+        this.pipelineCode = "default";
         this.stage = stage;
         this.status = "open";
         this.expectedCloseDate = expectedCloseDate;
@@ -74,6 +76,17 @@ public class Opportunity {
     }
 
     /**
+     * 设置商机所属销售管道，旧数据或空值统一回落到默认管道。
+     */
+    public void usePipeline(String pipelineCode) {
+        if (pipelineCode == null || pipelineCode.trim().isEmpty()) {
+            this.pipelineCode = "default";
+            return;
+        }
+        this.pipelineCode = pipelineCode.trim();
+    }
+
+    /**
      * 更新商机阶段、状态和输单原因，非输单阶段会清空原因，避免旧原因污染当前漏斗统计。
      */
     public void changeStage(String stage, String status, String lossReason) {
@@ -83,12 +96,24 @@ public class Opportunity {
         this.updatedAt = LocalDateTime.now();
     }
 
+    /**
+     * 推进商机阶段并同步本次推进补充字段，支持阶段必填规则一次性保存。
+     */
+    public void changeStageWithFields(String stage, String status, String lossReason,
+                                      LocalDate expectedCloseDate, LocalDateTime nextFollowAt) {
+        changeStage(stage, status, lossReason);
+        this.expectedCloseDate = expectedCloseDate;
+        this.nextFollowAt = nextFollowAt;
+        this.updatedAt = LocalDateTime.now();
+    }
+
     public Long getId() { return id; }
     public Long getTenantId() { return tenantId; }
     public Long getCustomerId() { return customerId; }
     public String getName() { return name; }
     public Long getOwnerUserId() { return ownerUserId; }
     public Integer getAmountCent() { return amountCent; }
+    public String getPipelineCode() { return pipelineCode == null ? "default" : pipelineCode; }
     public String getStage() { return stage; }
     public String getStatus() { return status; }
     public String getLossReason() { return lossReason; }

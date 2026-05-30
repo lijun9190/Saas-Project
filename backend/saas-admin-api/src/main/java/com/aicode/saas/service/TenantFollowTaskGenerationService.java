@@ -3,16 +3,20 @@ package com.aicode.saas.service;
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.crm.mapper.AutomationExecutionLogMapper;
+import com.aicode.saas.module.crm.mapper.AutomationRuleMapper;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.mapper.TenantCrmSettingMapper;
 import com.aicode.saas.module.crm.model.AutomationExecutionLog;
+import com.aicode.saas.module.crm.model.AutomationRule;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.TenantCrmSetting;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -33,6 +37,7 @@ import java.util.Map;
 @Service
 public class TenantFollowTaskGenerationService {
     private static final Logger log = LoggerFactory.getLogger(TenantFollowTaskGenerationService.class);
+    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
     private static final int DEFAULT_STALE_CUSTOMER_DAYS = 30;
     private static final int DEFAULT_DUE_SOON_TASK_HOURS = 24;
     private static final int DEFAULT_OPPORTUNITY_CLOSE_REMINDER_DAYS = 7;
@@ -48,6 +53,7 @@ public class TenantFollowTaskGenerationService {
     private OpportunityMapper opportunityMapper;
     private TenantCrmSettingMapper tenantCrmSettingMapper;
     private AutomationExecutionLogMapper automationExecutionLogMapper;
+    private AutomationRuleMapper automationRuleMapper;
 
     /**
      * 注入任务生成所需 Mapper，客户读取、任务写入和审计记录都必须绑定服务端租户边界。
@@ -90,6 +96,14 @@ public class TenantFollowTaskGenerationService {
     @Autowired(required = false)
     public void setAutomationExecutionLogMapper(AutomationExecutionLogMapper automationExecutionLogMapper) {
         this.automationExecutionLogMapper = automationExecutionLogMapper;
+    }
+
+    /**
+     * 注入自动化规则 Mapper，用于读取租户配置的长期未跟进提醒规则。
+     */
+    @Autowired(required = false)
+    public void setAutomationRuleMapper(AutomationRuleMapper automationRuleMapper) {
+        this.automationRuleMapper = automationRuleMapper;
     }
 
     /**
@@ -136,6 +150,39 @@ public class TenantFollowTaskGenerationService {
         return row("createdCount", createdCount, "skippedCount", skippedCount,
                 "staleCustomerThresholdDays", staleCustomerThresholdDays,
                 "createdCustomerIds", createdCustomerIds);
+    }
+
+    /**
+     * 试运行长期未跟进客户自动化规则，只返回影响范围，不创建任务和日志。
+     */
+    public Map<String, Object> previewStaleCustomerAutomationRule(Long tenantId, Long actorUserId,
+                                                                  String roleCode, Long ruleId) {
+        AutomationRule rule = loadStaleCustomerAutomationRule(tenantId, ruleId);
+        StaleCustomerRuleConfig config = staleCustomerRuleConfig(rule);
+        StaleCustomerRuleResult result = evaluateStaleCustomerRule(tenantId, actorUserId, roleCode, config, false);
+        return row("affectedCustomerCount", result.createdCount, "taskCount", result.createdCount,
+                "skippedCount", result.skippedCount,
+                "staleCustomerThresholdDays", config.staleDays);
+    }
+
+    /**
+     * 正式执行长期未跟进客户自动化规则，按规则配置创建任务并记录执行日志。
+     */
+    public Map<String, Object> executeStaleCustomerAutomationRule(Long tenantId, Long actorUserId,
+                                                                  String roleCode, Long ruleId) {
+        AutomationRule rule = loadStaleCustomerAutomationRule(tenantId, ruleId);
+        StaleCustomerRuleConfig config = staleCustomerRuleConfig(rule);
+        StaleCustomerRuleResult result = evaluateStaleCustomerRule(tenantId, actorUserId, roleCode, config, true);
+        if (result.createdCount > 0) {
+            writeTenantAuditLog(tenantId, actorUserId, "follow_task.stale_customer_automation_created",
+                    "按自动化规则为长期未跟进客户生成跟进任务 " + result.createdCount + " 条");
+        }
+        recordAutomationExecutionLog(tenantId, ruleCode(rule), rule.getName(), rule.getTriggerType(),
+                "success", result.createdCount, result.skippedCount,
+                "长期未跟进阈值=" + config.staleDays + "天");
+        return row("createdCount", result.createdCount, "skippedCount", result.skippedCount,
+                "staleCustomerThresholdDays", config.staleDays,
+                "createdCustomerIds", result.createdCustomerIds);
     }
 
     /**
@@ -589,5 +636,135 @@ public class TenantFollowTaskGenerationService {
             data.put(String.valueOf(values[i]), values[i + 1]);
         }
         return data;
+    }
+
+    /**
+     * 加载当前租户指定的长期未跟进客户自动化规则，并校验规则类型和启停状态。
+     */
+    private AutomationRule loadStaleCustomerAutomationRule(Long tenantId, Long ruleId) {
+        if (automationRuleMapper == null) {
+            throw new IllegalStateException("自动化规则组件不可用");
+        }
+        AutomationRule rule = automationRuleMapper.selectOne(tenantScope(tenantId).automationRuleQuery()
+                .eq("id", ruleId)
+                .eq("trigger_type", "customer_inactive")
+                .eq("action_type", "create_follow_task")
+                .eq("status", "active"));
+        if (rule == null || !tenantId.equals(rule.getTenantId()) || Boolean.FALSE.equals(rule.getEnabled())) {
+            throw new IllegalArgumentException("自动化规则不存在或不可用");
+        }
+        return rule;
+    }
+
+    /**
+     * 解析长期未跟进规则配置，条件控制未跟进天数，动作控制任务文案和到期天数。
+     */
+    private StaleCustomerRuleConfig staleCustomerRuleConfig(AutomationRule rule) {
+        Map<String, Object> condition = jsonConfig(rule.getConditionConfig());
+        Map<String, Object> action = jsonConfig(rule.getActionConfig());
+        int staleDays = positiveInt(condition.get("staleDays"), DEFAULT_STALE_CUSTOMER_DAYS, "长期未跟进天数必须大于 0");
+        int dueDays = positiveInt(action.get("dueDays"), 1, "长期未跟进任务到期天数必须大于 0");
+        String title = optionalString(action.get("title"));
+        String content = optionalString(action.get("content"));
+        return new StaleCustomerRuleConfig(staleDays, dueDays,
+                title == null ? "跟进长期未跟进客户" : title,
+                content == null ? "系统根据长期未跟进客户提醒自动生成，请尽快重新推进客户关系。" : content);
+    }
+
+    /**
+     * 评估长期未跟进规则，试运行只统计数量，正式执行才创建任务。
+     */
+    private StaleCustomerRuleResult evaluateStaleCustomerRule(Long tenantId, Long actorUserId, String roleCode,
+                                                              StaleCustomerRuleConfig config, boolean writeTask) {
+        Long ownerScope = effectiveCrmOwnerScope(actorUserId, roleCode, null);
+        List<Customer> customers = filterCurrentOwnerCustomers(
+                requireCustomerMapper().selectList(tenantCustomerQuery(tenantId, ownerScope)), tenantId, ownerScope);
+        StaleCustomerRuleResult result = new StaleCustomerRuleResult();
+        for (Customer customer : customers) {
+            Map<String, Object> activity = customerActivitySummary(customer, config.staleDays);
+            if (!"stale".equals(activity.get("activityStatus"))) {
+                continue;
+            }
+            if (customer.getOwnerUserId() == null || hasPendingCustomerFollowTask(tenantId, customer.getId())) {
+                result.skippedCount++;
+                continue;
+            }
+            result.createdCount++;
+            result.createdCustomerIds.add(customer.getId());
+            if (writeTask) {
+                FollowTask task = new FollowTask(null, tenantId, customer.getOwnerUserId(), "customer", customer.getId(),
+                        config.title + "：" + customer.getName(), config.content,
+                        LocalDateTime.now().plusDays(config.dueDays));
+                requireFollowTaskMapper().insert(task);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 解析规则 JSON 配置，空配置按空对象处理，非法配置返回清晰业务错误。
+     */
+    private Map<String, Object> jsonConfig(String text) {
+        String value = optionalString(text);
+        if (value == null) {
+            return java.util.Collections.emptyMap();
+        }
+        try {
+            return JSON_MAPPER.readValue(value, new TypeReference<Map<String, Object>>() {});
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("自动化规则配置不是有效 JSON");
+        }
+    }
+
+    /**
+     * 读取正整数配置，未配置时使用默认值，非法值直接拒绝执行规则。
+     */
+    private int positiveInt(Object value, int defaultValue, String message) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return defaultValue;
+        }
+        try {
+            int parsed = Integer.parseInt(String.valueOf(value).trim());
+            if (parsed <= 0) {
+                throw new IllegalArgumentException(message);
+            }
+            return parsed;
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+
+    /**
+     * 生成稳定规则编码，优先使用重复保护键，否则使用规则编号兜底。
+     */
+    private String ruleCode(AutomationRule rule) {
+        String repeatProtectKey = optionalString(rule.getRepeatProtectKey());
+        return repeatProtectKey == null ? "automation_rule_" + rule.getId() : repeatProtectKey;
+    }
+
+    /**
+     * 长期未跟进规则动作配置，封装任务文案和到期时间策略。
+     */
+    private static class StaleCustomerRuleConfig {
+        private final int staleDays;
+        private final int dueDays;
+        private final String title;
+        private final String content;
+
+        private StaleCustomerRuleConfig(int staleDays, int dueDays, String title, String content) {
+            this.staleDays = staleDays;
+            this.dueDays = dueDays;
+            this.title = title;
+            this.content = content;
+        }
+    }
+
+    /**
+     * 长期未跟进规则评估结果，试运行和正式执行共用同一统计口径。
+     */
+    private static class StaleCustomerRuleResult {
+        private int createdCount;
+        private int skippedCount;
+        private final List<Long> createdCustomerIds = new ArrayList<>();
     }
 }

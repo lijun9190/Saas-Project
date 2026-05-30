@@ -15,7 +15,13 @@ public class AutomationRule {
     private Long tenantId;
     private String name;
     private String triggerType;
+    private String triggerConfig;
+    private String conditionConfig;
     private String actionType;
+    private String actionConfig;
+    private Boolean enabled;
+    private Integer priority;
+    private String repeatProtectKey;
     private String status;
     private Long createdBy;
     private LocalDateTime createdAt;
@@ -31,11 +37,28 @@ public class AutomationRule {
      */
     public AutomationRule(Long id, Long tenantId, String name, String triggerType,
                           String actionType, Long createdBy) {
+        this(id, tenantId, name, triggerType, null, null, actionType, null,
+                true, 100, null, createdBy);
+    }
+
+    /**
+     * 创建结构化租户自动化规则，将触发、条件、动作和重复保护配置一并持久化供执行器使用。
+     */
+    public AutomationRule(Long id, Long tenantId, String name, String triggerType,
+                          String triggerConfig, String conditionConfig, String actionType,
+                          String actionConfig, Boolean enabled, Integer priority,
+                          String repeatProtectKey, Long createdBy) {
         this.id = id;
         this.tenantId = tenantId;
         this.name = name;
         this.triggerType = triggerType;
+        this.triggerConfig = triggerConfig;
+        this.conditionConfig = conditionConfig;
         this.actionType = actionType;
+        this.actionConfig = actionConfig;
+        this.enabled = enabled == null ? Boolean.TRUE : enabled;
+        this.priority = priority == null ? 100 : priority;
+        this.repeatProtectKey = repeatProtectKey;
         this.status = "active";
         this.createdBy = createdBy;
         this.createdAt = LocalDateTime.now();
@@ -45,7 +68,13 @@ public class AutomationRule {
     public Long getTenantId() { return tenantId; }
     public String getName() { return name; }
     public String getTriggerType() { return triggerType; }
+    public String getTriggerConfig() { return triggerConfig; }
+    public String getConditionConfig() { return conditionConfig; }
     public String getActionType() { return actionType; }
+    public String getActionConfig() { return actionConfig; }
+    public Boolean getEnabled() { return enabled; }
+    public Integer getPriority() { return priority; }
+    public String getRepeatProtectKey() { return repeatProtectKey; }
     public String getStatus() { return status; }
     public Long getCreatedBy() { return createdBy; }
     public LocalDateTime getCreatedAt() { return createdAt; }

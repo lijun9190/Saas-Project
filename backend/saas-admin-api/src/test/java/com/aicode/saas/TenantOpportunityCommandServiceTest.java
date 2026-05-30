@@ -10,14 +10,19 @@ import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityStageHistoryMapper;
+import com.aicode.saas.module.crm.mapper.SalesStageMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.OpportunityStageHistory;
+import com.aicode.saas.module.crm.model.SalesStage;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
+import com.aicode.saas.service.TenantSalesProcessService;
+import com.aicode.saas.service.TenantAutomationExecutionService;
+import com.aicode.saas.service.TenantNotificationService;
 import com.aicode.saas.service.TenantOpportunityCommandService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -120,6 +125,160 @@ class TenantOpportunityCommandServiceTest {
     }
 
     /**
+     * 验证创建商机时允许使用当前租户自定义阶段，并返回租户配置的阶段名称。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCreateOpportunityWithTenantCustomStageConfiguration() {
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        SalesStageMapper salesStageMapper = mock(SalesStageMapper.class);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic"))
+                .thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "未来客户", 20L, null, "陈总"));
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new TenantMember(201L, 88L, 20L, "member"));
+        when(userAccountMapper.selectById(20L))
+                .thenReturn(new UserAccount(20L, "销售A", "sales-a@example.com", "[REDACTED]"));
+        when(salesStageMapper.selectList(any(QueryWrapper.class)))
+                .thenReturn(java.util.Arrays.asList(
+                        new SalesStage(null, 88L, "default", "discovery", "需求调研", "open", 20, 10, "active"),
+                        new SalesStage(null, 88L, "default", "contract", "合同确认", "open", 80, 20, "active"),
+                        new SalesStage(null, 88L, "default", "won", "赢单", "won", 100, 30, "active"),
+                        new SalesStage(null, 88L, "default", "lost", "输单", "lost", 0, 40, "active")
+                ));
+        doAnswer(invocation -> {
+            Opportunity inserted = invocation.getArgument(0);
+            ReflectionTestUtils.setField(inserted, "id", 902L);
+            return 1;
+        }).when(opportunityMapper).insert(any(Opportunity.class));
+        TenantSalesProcessService salesProcessService = new TenantSalesProcessService(missingProvider(),
+                provider(salesStageMapper), missingProvider(), missingProvider());
+        TenantOpportunityCommandService service = new TenantOpportunityCommandService(provider(planMapper),
+                provider(subscriptionMapper), provider(customerMapper), provider(opportunityMapper),
+                provider(tenantMemberMapper), provider(userAccountMapper), missingProvider(),
+                provider(salesProcessService));
+        service.setFollowTaskMapper(followTaskMapper);
+
+        Map<String, Object> result = service.createTenantOpportunity(88L, 20L, "member", map(
+                "customerId", 501L,
+                "name", "企业软件采购",
+                "amountCent", 128000,
+                "stage", "contract"
+        ));
+
+        assertEquals("contract", result.get("stage"));
+        assertEquals("合同确认", result.get("stageName"));
+        ArgumentCaptor<Opportunity> opportunityCaptor = ArgumentCaptor.forClass(Opportunity.class);
+        verify(opportunityMapper).insert(opportunityCaptor.capture());
+        assertEquals("default", opportunityCaptor.getValue().getPipelineCode());
+        assertEquals("contract", opportunityCaptor.getValue().getStage());
+    }
+
+    /**
+     * 验证创建商机时可选择租户内非默认销售管道，并只允许使用该管道下的阶段。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCreateOpportunityWithSelectedSalesPipeline() {
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        SalesStageMapper salesStageMapper = mock(SalesStageMapper.class);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic"))
+                .thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "未来客户", 20L, null, "陈总"));
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new TenantMember(201L, 88L, 20L, "member"));
+        when(userAccountMapper.selectById(20L))
+                .thenReturn(new UserAccount(20L, "销售A", "sales-a@example.com", "[REDACTED]"));
+        when(salesStageMapper.selectList(any(QueryWrapper.class))).thenReturn(java.util.Arrays.asList(
+                new SalesStage(null, 88L, "renewal", "renewal_check", "续费确认", "open", 60, 10, "active"),
+                new SalesStage(null, 88L, "renewal", "renewal_won", "续费成功", "won", 100, 20, "active")
+        ));
+        TenantSalesProcessService salesProcessService = new TenantSalesProcessService(missingProvider(),
+                provider(salesStageMapper), missingProvider(), missingProvider());
+        TenantOpportunityCommandService service = new TenantOpportunityCommandService(provider(planMapper),
+                provider(subscriptionMapper), provider(customerMapper), provider(opportunityMapper),
+                provider(tenantMemberMapper), provider(userAccountMapper), missingProvider(),
+                provider(salesProcessService));
+
+        Map<String, Object> result = service.createTenantOpportunity(88L, 20L, "member", map(
+                "customerId", 501L,
+                "name", "续费商机",
+                "amountCent", 68000,
+                "pipelineCode", "renewal",
+                "stage", "renewal_check"
+        ));
+
+        assertEquals("renewal", result.get("pipelineCode"));
+        assertEquals("renewal_check", result.get("stage"));
+        assertEquals("续费确认", result.get("stageName"));
+        ArgumentCaptor<Opportunity> opportunityCaptor = ArgumentCaptor.forClass(Opportunity.class);
+        verify(opportunityMapper).insert(opportunityCaptor.capture());
+        assertEquals("renewal", opportunityCaptor.getValue().getPipelineCode());
+        assertEquals("renewal_check", opportunityCaptor.getValue().getStage());
+    }
+
+    /**
+     * 验证租户配置了销售阶段后，商机阶段不能使用未启用或不存在的阶段编码。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectOpportunityStageOutsideTenantSalesProcess() {
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        SalesStageMapper salesStageMapper = mock(SalesStageMapper.class);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic"))
+                .thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "未来客户", 20L, null, "陈总"));
+        when(salesStageMapper.selectList(any(QueryWrapper.class)))
+                .thenReturn(java.util.Arrays.asList(
+                        new SalesStage(null, 88L, "default", "discovery", "需求调研", "open", 20, 10, "active"),
+                        new SalesStage(null, 88L, "default", "won", "赢单", "won", 100, 30, "active"),
+                        new SalesStage(null, 88L, "default", "lost", "输单", "lost", 0, 40, "active")
+                ));
+        TenantSalesProcessService salesProcessService = new TenantSalesProcessService(missingProvider(),
+                provider(salesStageMapper), missingProvider(), missingProvider());
+        TenantOpportunityCommandService service = new TenantOpportunityCommandService(provider(planMapper),
+                provider(subscriptionMapper), provider(customerMapper), provider(opportunityMapper),
+                provider(tenantMemberMapper), provider(userAccountMapper), missingProvider(),
+                provider(salesProcessService));
+
+        IllegalArgumentException error = org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> service.createTenantOpportunity(88L, 20L, "member", map(
+                        "customerId", 501L,
+                        "name", "企业软件采购",
+                        "amountCent", 128000,
+                        "stage", "proposal"
+                )));
+
+        assertEquals("商机阶段不属于当前销售流程", error.getMessage());
+        verify(opportunityMapper, never()).insert(any(Opportunity.class));
+    }
+
+    /**
      * 验证阶段推进带当前租户条件更新商机、写入阶段历史，并在赢单时关闭当前待办。
      */
     @Test
@@ -131,6 +290,8 @@ class TenantOpportunityCommandServiceTest {
         FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
         OpportunityStageHistoryMapper historyMapper = mock(OpportunityStageHistoryMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantAutomationExecutionService automationExecutionService = mock(TenantAutomationExecutionService.class);
+        TenantNotificationService notificationService = mock(TenantNotificationService.class);
         Opportunity opportunity = new Opportunity(901L, 88L, 501L, "专业版续费", 20L,
                 128000, "proposal", LocalDate.now().plusDays(3), LocalDateTime.now().plusDays(1));
         FollowTask pendingTask = new FollowTask(701L, 88L, 20L, "opportunity", 901L,
@@ -146,6 +307,8 @@ class TenantOpportunityCommandServiceTest {
                 missingProvider(), missingProvider(), provider(auditLogMapper));
         service.setFollowTaskMapper(followTaskMapper);
         service.setOpportunityStageHistoryMapper(historyMapper);
+        service.setAutomationExecutionService(automationExecutionService);
+        service.setTenantNotificationService(notificationService);
 
         Map<String, Object> result = service.updateTenantOpportunityStage(88L, 20L, "member", 901L, map(
                 "stage", "won",
@@ -178,6 +341,81 @@ class TenantOpportunityCommandServiceTest {
         assertTrue(taskUpdateCaptor.getValue().getParamNameValuePairs().containsValue(701L));
         verify(followTaskMapper, never()).updateById(any(FollowTask.class));
         verify(auditLogMapper).insert(any(AuditLog.class));
+        verify(automationExecutionService).executeOpportunityStageChanged(88L, opportunity, "proposal", "won");
+        verify(notificationService, never())
+                .createTenantNotification(any(Long.class), any(Long.class), any(Map.class));
+    }
+
+    /**
+     * 验证管理员推进他人商机阶段后会通知商机负责人，通知来源指向当前商机。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldNotifyOpportunityOwnerWhenOtherActorChangesStage() {
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        OpportunityStageHistoryMapper historyMapper = mock(OpportunityStageHistoryMapper.class);
+        TenantNotificationService notificationService = mock(TenantNotificationService.class);
+        Opportunity opportunity = new Opportunity(901L, 88L, 501L, "专业版续费", 20L,
+                128000, "proposal", LocalDate.now().plusDays(3), null);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic"))
+                .thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(opportunityMapper.selectOne(any(QueryWrapper.class))).thenReturn(opportunity);
+        TenantOpportunityCommandService service = new TenantOpportunityCommandService(provider(planMapper),
+                provider(subscriptionMapper), missingProvider(), provider(opportunityMapper),
+                missingProvider(), missingProvider(), missingProvider());
+        service.setFollowTaskMapper(followTaskMapper);
+        service.setOpportunityStageHistoryMapper(historyMapper);
+        service.setTenantNotificationService(notificationService);
+
+        service.updateTenantOpportunityStage(88L, 10L, "admin", 901L, map("stage", "negotiation"));
+
+        ArgumentCaptor<Map> notificationCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(notificationService).createTenantNotification(org.mockito.Mockito.eq(88L),
+                org.mockito.Mockito.eq(20L), notificationCaptor.capture());
+        assertEquals("opportunity_stage_changed", notificationCaptor.getValue().get("notificationType"));
+        assertEquals("opportunity", notificationCaptor.getValue().get("sourceType"));
+        assertEquals(901L, notificationCaptor.getValue().get("sourceId"));
+    }
+
+    /**
+     * 验证阶段配置要求输单原因时，商机推进到输单阶段必须提交原因。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectStageChangeWhenRequiredLossReasonMissing() {
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        SalesStageMapper salesStageMapper = mock(SalesStageMapper.class);
+        Opportunity opportunity = new Opportunity(901L, 88L, 501L, "专业版续费", 20L,
+                128000, "proposal", LocalDate.now().plusDays(3), LocalDateTime.now().plusDays(1));
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic"))
+                .thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(opportunityMapper.selectOne(any(QueryWrapper.class))).thenReturn(opportunity);
+        when(salesStageMapper.selectList(any(QueryWrapper.class))).thenReturn(java.util.Arrays.asList(
+                new SalesStage(null, 88L, "default", "proposal", "报价方案", "open", 40, 14, "", 20, "active"),
+                new SalesStage(null, 88L, "default", "lost", "输单", "lost", 0, 0, "lossReason", 30, "active")
+        ));
+        TenantSalesProcessService salesProcessService = new TenantSalesProcessService(missingProvider(),
+                provider(salesStageMapper), missingProvider(), missingProvider());
+        TenantOpportunityCommandService service = new TenantOpportunityCommandService(provider(planMapper),
+                provider(subscriptionMapper), missingProvider(), provider(opportunityMapper),
+                missingProvider(), missingProvider(), missingProvider(), provider(salesProcessService));
+
+        IllegalArgumentException error = org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> service.updateTenantOpportunityStage(88L, 20L, "member", 901L, map(
+                        "stage", "lost"
+                )));
+
+        assertEquals("推进到该阶段必须填写输单原因", error.getMessage());
+        verify(opportunityMapper, never()).update(any(Opportunity.class), any(QueryWrapper.class));
     }
 
     /**
@@ -239,6 +477,44 @@ class TenantOpportunityCommandServiceTest {
         assertTrue(taskUpdateCaptor.getValue().getParamNameValuePairs().containsValue(701L));
         verify(followTaskMapper, never()).insert(any(FollowTask.class));
         verify(opportunityMapper, never()).updateById(any(Opportunity.class));
+    }
+
+    /**
+     * 验证阶段配置要求预计成交日时，普通编辑进入该阶段也必须提交预计成交日。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectOpportunityUpdateWhenRequiredExpectedCloseDateMissing() {
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        SalesStageMapper salesStageMapper = mock(SalesStageMapper.class);
+        Opportunity opportunity = new Opportunity(901L, 88L, 501L, "专业版续费", 20L,
+                128000, "proposal", null, null);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic"))
+                .thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(opportunityMapper.selectOne(any(QueryWrapper.class))).thenReturn(opportunity);
+        when(salesStageMapper.selectList(any(QueryWrapper.class))).thenReturn(java.util.Arrays.asList(
+                new SalesStage(null, 88L, "default", "proposal", "报价方案", "open", 40, 14, "", 20, "active"),
+                new SalesStage(null, 88L, "default", "contract", "合同确认", "open", 80, 21, "expectedCloseDate", 30, "active")
+        ));
+        TenantSalesProcessService salesProcessService = new TenantSalesProcessService(missingProvider(),
+                provider(salesStageMapper), missingProvider(), missingProvider());
+        TenantOpportunityCommandService service = new TenantOpportunityCommandService(provider(planMapper),
+                provider(subscriptionMapper), missingProvider(), provider(opportunityMapper),
+                missingProvider(), missingProvider(), missingProvider(), provider(salesProcessService));
+
+        IllegalArgumentException error = org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> service.updateTenantOpportunity(88L, 20L, "member", 901L, map(
+                        "name", "专业版续费",
+                        "amountCent", 128000,
+                        "stage", "contract"
+                )));
+
+        assertEquals("推进到该阶段必须填写预计成交日", error.getMessage());
+        verify(opportunityMapper, never()).update(any(Opportunity.class), any(QueryWrapper.class));
     }
 
     /**

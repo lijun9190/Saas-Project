@@ -72,9 +72,13 @@ public class TenantCustomerContactCommandService {
         String phone = optionalString(body.get("phone"));
         String email = optionalString(body.get("email"));
         Boolean primaryContact = optionalBooleanValue(body.get("primary"));
+        ContactDecisionInput decisionInput = contactDecisionInput(body);
         ContactMapper mapper = requireContactMapper();
         clearOtherPrimaryContactsWhenNeeded(mapper, tenantId, customerId, primaryContact);
         Contact contact = new Contact(null, tenantId, customerId, name, title, phone, email, primaryContact);
+        contact.updateDecisionInfo(decisionInput.decisionRole, decisionInput.decisionRelation,
+                decisionInput.influenceLevel, decisionInput.keyContact, decisionInput.department,
+                decisionInput.remark);
         insertContactWithPrimaryConflictHandling(mapper, contact);
         writeTenantAuditLog(tenantId, actorUserId, "contact.created",
                 "客户 " + customerId + " 新增联系人 " + name);
@@ -97,8 +101,12 @@ public class TenantCustomerContactCommandService {
         String phone = optionalString(body.get("phone"));
         String email = optionalString(body.get("email"));
         Boolean primaryContact = optionalBooleanValue(body.get("primary"));
+        ContactDecisionInput decisionInput = contactDecisionInput(body);
         clearOtherPrimaryContactsWhenNeeded(mapper, tenantId, customerId, primaryContact);
         contact.updateBasicInfo(name, title, phone, email, primaryContact);
+        contact.updateDecisionInfo(decisionInput.decisionRole, decisionInput.decisionRelation,
+                decisionInput.influenceLevel, decisionInput.keyContact, decisionInput.department,
+                decisionInput.remark);
         updateContactWithPrimaryConflictHandling(mapper, tenantId, customerId, contact);
         writeTenantAuditLog(tenantId, actorUserId, "contact.updated",
                 "客户 " + customerId + " 更新联系人 " + contactId + " 为 " + name);
@@ -228,7 +236,27 @@ public class TenantCustomerContactCommandService {
                 "title", contact.getTitle(),
                 "phone", contact.getPhone(),
                 "email", contact.getEmail(),
+                "decisionRole", contact.getDecisionRole(),
+                "decisionRelation", contact.getDecisionRelation(),
+                "influenceLevel", contact.getInfluenceLevel(),
+                "keyContact", contact.getKeyContact(),
+                "department", contact.getDepartment(),
+                "remark", contact.getRemark(),
                 "primary", contact.getPrimaryContact()
+        );
+    }
+
+    /**
+     * 读取联系人决策链字段，空白字段统一为 null，关键联系人未传时按 false 处理。
+     */
+    private ContactDecisionInput contactDecisionInput(Map<String, Object> body) {
+        return new ContactDecisionInput(
+                optionalString(body.get("decisionRole")),
+                optionalString(body.get("decisionRelation")),
+                optionalString(body.get("influenceLevel")),
+                optionalBooleanValue(body.get("keyContact")),
+                optionalString(body.get("department")),
+                optionalString(body.get("remark"))
         );
     }
 
@@ -320,5 +348,27 @@ public class TenantCustomerContactCommandService {
             data.put(String.valueOf(values[i]), values[i + 1]);
         }
         return data;
+    }
+
+    /**
+     * 联系人决策链输入值对象，避免创建和编辑路径重复解析同一组字段。
+     */
+    private static class ContactDecisionInput {
+        private final String decisionRole;
+        private final String decisionRelation;
+        private final String influenceLevel;
+        private final Boolean keyContact;
+        private final String department;
+        private final String remark;
+
+        private ContactDecisionInput(String decisionRole, String decisionRelation, String influenceLevel,
+                                     Boolean keyContact, String department, String remark) {
+            this.decisionRole = decisionRole;
+            this.decisionRelation = decisionRelation;
+            this.influenceLevel = influenceLevel;
+            this.keyContact = keyContact;
+            this.department = department;
+            this.remark = remark;
+        }
     }
 }

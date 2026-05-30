@@ -4,6 +4,7 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
 import io.jsonwebtoken.security.Keys;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
@@ -16,8 +17,17 @@ import java.util.Date;
 @Service
 public class JwtTokenService {
     private static final long EXPIRE_MILLIS = 24L * 60L * 60L * 1000L;
-    private final SecretKey secretKey = Keys.hmacShaKeyFor(
-            "saas-project-commercial-mvp-jwt-secret-key-2026".getBytes(StandardCharsets.UTF_8));
+    private final SecretKey secretKey;
+
+    /**
+     * 从配置注入 JWT 签名密钥，避免源码和构建产物中固定生产密钥。
+     */
+    public JwtTokenService(@Value("${saas.security.jwt-secret}") String jwtSecret) {
+        if (jwtSecret == null || jwtSecret.getBytes(StandardCharsets.UTF_8).length < 32) {
+            throw new IllegalStateException("JWT 签名密钥长度不能少于 32 字节");
+        }
+        this.secretKey = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
+    }
 
     /**
      * 根据登录用户生成 JWT，令牌中只放非敏感身份与权限信息。

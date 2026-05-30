@@ -43,6 +43,7 @@ test('租户商机 API 封装支持高级筛选和编辑接口', () => {
   })
 
   api.fetchTenantOpportunities({
+    pipelineCode: 'renewal',
     stage: 'proposal',
     status: 'open',
     ownerUserId: 10,
@@ -66,6 +67,7 @@ test('租户商机 API 封装支持高级筛选和编辑接口', () => {
       options: {
         params: {
           stage: 'proposal',
+          pipelineCode: 'renewal',
           status: 'open',
           ownerUserId: 10,
           minAmountCent: 1000000,
@@ -89,6 +91,59 @@ test('租户商机 API 封装支持高级筛选和编辑接口', () => {
   ])
 })
 
+test('租户销售流程 API 封装支持读取和保存', () => {
+  const calls = []
+  const api = loadTenantApi({
+    get(url) {
+      calls.push({ method: 'get', url })
+      return Promise.resolve({ data: { data: {} } })
+    },
+    post() {},
+    patch(url, data) {
+      calls.push({ method: 'patch', url, data })
+      return Promise.resolve({ data: { data } })
+    },
+    delete() {}
+  })
+
+  api.fetchTenantSalesProcess()
+  api.updateTenantSalesProcess({
+    tenantId: 999,
+    defaultPipelineCode: 'default',
+    pipelines: [
+      {
+        pipelineCode: 'default',
+        pipelineName: '企业软件销售',
+        stages: [{ stageCode: 'contract', stageName: '合同确认', stageType: 'open', winProbability: 80, stayLimitDays: 21, sortOrder: 20 }]
+      }
+    ],
+    pipelineName: '企业软件销售',
+    stages: [{ stageCode: 'contract', stageName: '合同确认', stageType: 'open', winProbability: 80, stayLimitDays: 21, sortOrder: 20 }],
+    lossReasons: [{ reasonCode: 'price', reasonName: '价格过高', sortOrder: 10 }]
+  })
+
+  assert.deepStrictEqual(calls, [
+    { method: 'get', url: '/api/tenant/crm/sales-process' },
+    {
+      method: 'patch',
+      url: '/api/tenant/crm/sales-process',
+      data: {
+        pipelineName: '企业软件销售',
+        defaultPipelineCode: 'default',
+        pipelines: [
+          {
+            pipelineCode: 'default',
+            pipelineName: '企业软件销售',
+            stages: [{ stageCode: 'contract', stageName: '合同确认', stageType: 'open', winProbability: 80, stayLimitDays: 21, sortOrder: 20 }]
+          }
+        ],
+        stages: [{ stageCode: 'contract', stageName: '合同确认', stageType: 'open', winProbability: 80, stayLimitDays: 21, sortOrder: 20 }],
+        lossReasons: [{ reasonCode: 'price', reasonName: '价格过高', sortOrder: 10 }]
+      }
+    }
+  ])
+})
+
 test('商机管理独立页接入高级筛选栏和编辑弹窗', () => {
   const source = readProjectFile('src/views/TenantOpportunities.vue')
   const routerSource = readProjectFile('src/router/index.js')
@@ -99,6 +154,15 @@ test('商机管理独立页接入高级筛选栏和编辑弹窗', () => {
   assert(source.includes('resetOpportunityFilters'))
   assert(source.includes('openEditOpportunityDialog'))
   assert(source.includes('updateTenantOpportunity'))
+  assert(source.includes('fetchTenantSalesProcess'))
+  assert(source.includes('loadSalesProcess'))
+  assert(source.includes('defaultOpenStage'))
+  assert(source.includes('pipelineCode'))
+  assert(source.includes('pipelineStages'))
+  assert(source.includes('stageAdvanceDialog'))
+  assert(source.includes('requiredStageFields'))
+  assert(source.includes('requiredFields'))
+  assert(source.includes('lossReason'))
   assert(source.includes('编辑商机'))
   assert(source.includes('minAmountYuan'))
   assert(source.includes('expectedCloseRange'))
@@ -107,10 +171,33 @@ test('商机管理独立页接入高级筛选栏和编辑弹窗', () => {
   assert(appSource.includes('商机管理'))
 })
 
+test('企业设置页提供销售流程配置维护入口', () => {
+  const source = readProjectFile('src/views/TenantSettings.vue')
+
+  assert(source.includes('销售流程'))
+  assert(source.includes('salesProcessForm'))
+  assert(source.includes('activePipelineCode'))
+  assert(source.includes('addPipeline'))
+  assert(source.includes('stayLimitDays'))
+  assert(source.includes('建议停留天数'))
+  assert(source.includes('requiredFields'))
+  assert(source.includes('推进必填字段'))
+  assert(source.includes('fetchTenantSalesProcess'))
+  assert(source.includes('updateTenantSalesProcess'))
+  assert(source.includes('addStage'))
+  assert(source.includes('addLossReason'))
+  assert(source.includes('submitSalesProcess'))
+})
+
 test('销售工作台不再直接承载完整商机管理页', () => {
   const source = readProjectFile('src/views/SalesWorkbench.vue')
 
   assert(source.includes('openOpportunitiesPage'))
+  assert(source.includes('summary.stageStats'))
+  assert(source.includes('funnel-list'))
+  assert(source.includes('stagnantOpportunityCount'))
+  assert(source.includes('stagnantOpportunities'))
+  assert(source.includes('停滞商机'))
   assert(source.includes("path: '/tenant/crm/opportunities'"))
   assert(!source.includes('<strong>商机列表</strong>'))
   assert(!source.includes('opportunityFilters'))

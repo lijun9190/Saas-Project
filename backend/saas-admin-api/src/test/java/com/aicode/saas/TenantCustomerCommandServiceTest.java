@@ -2,10 +2,12 @@ package com.aicode.saas;
 
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.crm.mapper.CustomerLifecycleHistoryMapper;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.CustomerOwnerHistoryMapper;
 import com.aicode.saas.module.crm.mapper.CustomerScoreHistoryMapper;
 import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.CustomerLifecycleHistory;
 import com.aicode.saas.module.crm.model.CustomerOwnerHistory;
 import com.aicode.saas.module.crm.model.CustomerScoreHistory;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
@@ -14,11 +16,13 @@ import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.service.PlanEntitlementService;
 import com.aicode.saas.service.TenantCustomerCommandService;
+import com.aicode.saas.service.TenantNotificationService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 
+import java.time.LocalDateTime;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -60,12 +64,28 @@ class TenantCustomerCommandServiceTest {
                 "tenantId", 999L,
                 "name", "重点客户",
                 "contactName", "陈总",
-                "priority", "high"
+                "priority", "high",
+                "industry", "软件服务",
+                "region", "华东",
+                "companySize", "100-499人",
+                "customerType", "enterprise",
+                "lifecycleStage", "active",
+                "source", "referral",
+                "lastDealAt", "2026-05-01T10:30:00",
+                "healthStatus", "healthy"
         ));
 
         assertEquals(88L, result.get("tenantId"));
         assertEquals("high", result.get("priority"));
         assertEquals("高优先级", result.get("priorityName"));
+        assertEquals("软件服务", result.get("industry"));
+        assertEquals("华东", result.get("region"));
+        assertEquals("100-499人", result.get("companySize"));
+        assertEquals("enterprise", result.get("customerType"));
+        assertEquals("active", result.get("lifecycleStage"));
+        assertEquals("referral", result.get("source"));
+        assertEquals(LocalDateTime.of(2026, 5, 1, 10, 30), result.get("lastDealAt"));
+        assertEquals("healthy", result.get("healthStatus"));
         verify(entitlementService).ensureCustomerCapacity(88L);
         ArgumentCaptor<QueryWrapper> memberQueryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
         verify(tenantMemberMapper).selectOne(memberQueryCaptor.capture());
@@ -79,6 +99,14 @@ class TenantCustomerCommandServiceTest {
         assertEquals(88L, customerCaptor.getValue().getTenantId());
         assertEquals(10L, customerCaptor.getValue().getOwnerUserId());
         assertEquals("high", customerCaptor.getValue().getPriority());
+        assertEquals("软件服务", customerCaptor.getValue().getIndustry());
+        assertEquals("华东", customerCaptor.getValue().getRegion());
+        assertEquals("100-499人", customerCaptor.getValue().getCompanySize());
+        assertEquals("enterprise", customerCaptor.getValue().getCustomerType());
+        assertEquals("active", customerCaptor.getValue().getLifecycleStage());
+        assertEquals("referral", customerCaptor.getValue().getSource());
+        assertEquals(LocalDateTime.of(2026, 5, 1, 10, 30), customerCaptor.getValue().getLastDealAt());
+        assertEquals("healthy", customerCaptor.getValue().getHealthStatus());
         verify(auditLogMapper).insert(any(AuditLog.class));
     }
 
@@ -93,8 +121,10 @@ class TenantCustomerCommandServiceTest {
         UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
         CustomerOwnerHistoryMapper ownerHistoryMapper = mock(CustomerOwnerHistoryMapper.class);
         CustomerScoreHistoryMapper scoreHistoryMapper = mock(CustomerScoreHistoryMapper.class);
+        CustomerLifecycleHistoryMapper lifecycleHistoryMapper = mock(CustomerLifecycleHistoryMapper.class);
         Customer customer = new Customer(501L, 88L, "评分客户", 20L, null, "王经理");
         customer.updatePriority("normal");
+        customer.updateProfile(null, null, null, null, "active", null, null, null);
         when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(customer);
         when(tenantMemberMapper.selectOne(any(QueryWrapper.class)))
                 .thenReturn(new TenantMember(202L, 88L, 21L, "member"));
@@ -104,17 +134,36 @@ class TenantCustomerCommandServiceTest {
                 provider(tenantMemberMapper), provider(userAccountMapper), missingProvider(), missingProvider());
         service.setCustomerOwnerHistoryMapper(ownerHistoryMapper);
         service.setCustomerScoreHistoryMapper(scoreHistoryMapper);
+        service.setCustomerLifecycleHistoryMapper(lifecycleHistoryMapper);
 
         service.updateTenantCustomer(88L, 10L, 501L, map(
                 "tenantId", 999L,
                 "name", "评分客户",
                 "contactName", "王经理",
                 "priority", "vip",
-                "ownerUserId", 21L
+                "ownerUserId", 21L,
+                "industry", "智能制造",
+                "region", "华南",
+                "companySize", "500-999人",
+                "customerType", "strategic",
+                "lifecycleStage", "won",
+                "source", "event",
+                "lastDealAt", "2026-05-02T09:00:00",
+                "healthStatus", "watch"
         ));
 
         ArgumentCaptor<QueryWrapper> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
         verify(customerMapper).update(any(Customer.class), wrapperCaptor.capture());
+        ArgumentCaptor<Customer> updatedCustomerCaptor = ArgumentCaptor.forClass(Customer.class);
+        verify(customerMapper).update(updatedCustomerCaptor.capture(), any(QueryWrapper.class));
+        assertEquals("智能制造", updatedCustomerCaptor.getValue().getIndustry());
+        assertEquals("华南", updatedCustomerCaptor.getValue().getRegion());
+        assertEquals("500-999人", updatedCustomerCaptor.getValue().getCompanySize());
+        assertEquals("strategic", updatedCustomerCaptor.getValue().getCustomerType());
+        assertEquals("won", updatedCustomerCaptor.getValue().getLifecycleStage());
+        assertEquals("event", updatedCustomerCaptor.getValue().getSource());
+        assertEquals(LocalDateTime.of(2026, 5, 2, 9, 0), updatedCustomerCaptor.getValue().getLastDealAt());
+        assertEquals("watch", updatedCustomerCaptor.getValue().getHealthStatus());
         String sqlSegment = wrapperCaptor.getValue().getSqlSegment();
         assertTrue(sqlSegment.contains("tenant_id"));
         assertTrue(sqlSegment.contains("id"));
@@ -132,6 +181,117 @@ class TenantCustomerCommandServiceTest {
         assertEquals(20, scoreHistoryCaptor.getValue().getOldScore());
         assertEquals(65, scoreHistoryCaptor.getValue().getNewScore());
         assertEquals("客户优先级调整", scoreHistoryCaptor.getValue().getChangeReason());
+        ArgumentCaptor<CustomerLifecycleHistory> lifecycleHistoryCaptor = ArgumentCaptor.forClass(CustomerLifecycleHistory.class);
+        verify(lifecycleHistoryMapper).insert(lifecycleHistoryCaptor.capture());
+        assertEquals(88L, lifecycleHistoryCaptor.getValue().getTenantId());
+        assertEquals(501L, lifecycleHistoryCaptor.getValue().getCustomerId());
+        assertEquals("active", lifecycleHistoryCaptor.getValue().getFromStage());
+        assertEquals("won", lifecycleHistoryCaptor.getValue().getToStage());
+        assertEquals(10L, lifecycleHistoryCaptor.getValue().getActorUserId());
+    }
+
+    /**
+     * 验证管理员可通过独立转移入口交接客户负责人，并记录转移原因和操作人。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldTransferTenantCustomerAndRecordReason() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        CustomerOwnerHistoryMapper ownerHistoryMapper = mock(CustomerOwnerHistoryMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantNotificationService notificationService = mock(TenantNotificationService.class);
+        Customer customer = new Customer(501L, 88L, "交接客户", 20L, null, "王经理");
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(customer);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new TenantMember(202L, 88L, 21L, "member"));
+        when(userAccountMapper.selectById(21L))
+                .thenReturn(new UserAccount(21L, "销售B", "sales-b@example.com", "[REDACTED]"));
+        TenantCustomerCommandService service = new TenantCustomerCommandService(provider(customerMapper),
+                provider(tenantMemberMapper), provider(userAccountMapper), provider(auditLogMapper), missingProvider());
+        service.setCustomerOwnerHistoryMapper(ownerHistoryMapper);
+        service.setTenantNotificationService(notificationService);
+
+        Map<String, Object> result = service.transferTenantCustomer(88L, 10L, "admin", 501L, map(
+                "toOwnerUserId", 21L,
+                "reason", "销售区域调整"
+        ));
+
+        assertEquals(501L, result.get("customerId"));
+        assertEquals(20L, result.get("fromOwnerUserId"));
+        assertEquals(21L, result.get("toOwnerUserId"));
+        assertEquals("销售区域调整", result.get("reason"));
+        ArgumentCaptor<Customer> customerCaptor = ArgumentCaptor.forClass(Customer.class);
+        ArgumentCaptor<QueryWrapper> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(customerMapper).update(customerCaptor.capture(), wrapperCaptor.capture());
+        assertEquals(21L, customerCaptor.getValue().getOwnerUserId());
+        String sqlSegment = wrapperCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("tenant_id"));
+        assertTrue(sqlSegment.contains("id"));
+        ArgumentCaptor<CustomerOwnerHistory> ownerHistoryCaptor = ArgumentCaptor.forClass(CustomerOwnerHistory.class);
+        verify(ownerHistoryMapper).insert(ownerHistoryCaptor.capture());
+        assertEquals(20L, ownerHistoryCaptor.getValue().getFromOwnerUserId());
+        assertEquals(21L, ownerHistoryCaptor.getValue().getToOwnerUserId());
+        assertEquals(10L, ownerHistoryCaptor.getValue().getActorUserId());
+        assertEquals("销售区域调整", ownerHistoryCaptor.getValue().getTransferReason());
+        ArgumentCaptor<Map> notificationCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(notificationService).createTenantNotification(org.mockito.Mockito.eq(88L),
+                org.mockito.Mockito.eq(21L), notificationCaptor.capture());
+        assertEquals("customer_transferred", notificationCaptor.getValue().get("notificationType"));
+        assertEquals("customer", notificationCaptor.getValue().get("sourceType"));
+        assertEquals(501L, notificationCaptor.getValue().get("sourceId"));
+        verify(auditLogMapper).insert(any(AuditLog.class));
+    }
+
+    /**
+     * 验证客户池领取只允许命中未分配客户，领取后负责人变为当前用户并写入负责人历史。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldClaimUnassignedTenantCustomerFromPool() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        CustomerOwnerHistoryMapper ownerHistoryMapper = mock(CustomerOwnerHistoryMapper.class);
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Customer(501L, 88L, "池中客户", null, null, "陈总"));
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new TenantMember(1L, 88L, 20L, "department_manager"));
+        when(userAccountMapper.selectById(20L))
+                .thenReturn(new UserAccount(20L, "主管", "manager@example.com", "[REDACTED]"));
+        TenantCustomerCommandService service = new TenantCustomerCommandService(provider(customerMapper),
+                provider(tenantMemberMapper), provider(userAccountMapper), missingProvider(), missingProvider());
+        service.setCustomerOwnerHistoryMapper(ownerHistoryMapper);
+
+        Map<String, Object> result = service.claimUnassignedTenantCustomer(88L, 20L, 501L);
+
+        assertEquals(20L, result.get("ownerUserId"));
+        ArgumentCaptor<QueryWrapper> loadCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(customerMapper).selectOne(loadCaptor.capture());
+        assertTrue(loadCaptor.getValue().getSqlSegment().contains("owner_user_id IS NULL"));
+        verify(ownerHistoryMapper).insert(any(CustomerOwnerHistory.class));
+    }
+
+    /**
+     * 验证普通成员不能把客户转移给其他负责人，避免成员绕过团队交接流程扩大数据影响面。
+     */
+    @Test
+    void shouldRejectMemberTransferTenantCustomer() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        Customer customer = new Customer(501L, 88L, "交接客户", 20L, null, "王经理");
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(customer);
+        TenantCustomerCommandService service = new TenantCustomerCommandService(provider(customerMapper),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> service.transferTenantCustomer(88L, 20L, "member", 501L, map(
+                        "toOwnerUserId", 21L,
+                        "reason", "个人交接"
+                )));
+
+        assertEquals("普通成员不能转移客户", exception.getMessage());
+        verify(customerMapper, never()).update(any(Customer.class), any(QueryWrapper.class));
     }
 
     /**

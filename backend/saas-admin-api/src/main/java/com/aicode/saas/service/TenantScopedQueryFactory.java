@@ -1,11 +1,15 @@
 package com.aicode.saas.service;
 
 import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.CustomerAttachment;
+import com.aicode.saas.module.crm.model.CustomerBusinessRecord;
+import com.aicode.saas.module.crm.model.CustomerCommunication;
 import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.AutomationExecutionLog;
 import com.aicode.saas.module.crm.model.AutomationRule;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.CustomerNote;
+import com.aicode.saas.module.crm.model.CustomerLifecycleHistory;
 import com.aicode.saas.module.crm.model.CustomerOwnerHistory;
 import com.aicode.saas.module.crm.model.CustomerScoreHistory;
 import com.aicode.saas.module.crm.model.Lead;
@@ -18,7 +22,10 @@ import com.aicode.saas.module.crm.model.TenantCrmSetting;
 import com.aicode.saas.module.billing.model.Order;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.tenant.model.TenantMember;
+import com.aicode.saas.module.tenant.model.TenantDepartment;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+
+import java.util.Collection;
 
 /**
  * 租户查询工厂，统一为租户业务查询追加 tenant_id 边界条件。
@@ -58,6 +65,13 @@ public class TenantScopedQueryFactory {
     }
 
     /**
+     * 创建客户查询并追加服务端负责人数据范围，空集合代表无可读负责人。
+     */
+    public QueryWrapper<Customer> customerQueryWithOwners(Collection<Long> ownerUserIds) {
+        return applyOwnerScope(customerQuery(), ownerUserIds);
+    }
+
+    /**
      * 创建联系人查询条件，同时绑定当前租户和客户编号，避免客户联系人跨租户串读。
      */
     public QueryWrapper<Contact> contactQuery(Long customerId) {
@@ -76,10 +90,46 @@ public class TenantScopedQueryFactory {
     }
 
     /**
+     * 创建客户生命周期历史查询条件，同时绑定当前租户和客户编号，避免阶段轨迹跨租户串读。
+     */
+    public QueryWrapper<CustomerLifecycleHistory> customerLifecycleHistoryQuery(Long customerId) {
+        return new QueryWrapper<CustomerLifecycleHistory>()
+                .eq("tenant_id", tenantId)
+                .eq("customer_id", customerId);
+    }
+
+    /**
      * 创建客户内部备注查询条件，同时绑定当前租户和客户编号，避免协作备注跨租户串读。
      */
     public QueryWrapper<CustomerNote> customerNoteQuery(Long customerId) {
         return new QueryWrapper<CustomerNote>()
+                .eq("tenant_id", tenantId)
+                .eq("customer_id", customerId);
+    }
+
+    /**
+     * 创建客户附件元数据查询条件，同时绑定当前租户和客户编号，避免附件元数据跨客户串读。
+     */
+    public QueryWrapper<CustomerAttachment> customerAttachmentQuery(Long customerId) {
+        return new QueryWrapper<CustomerAttachment>()
+                .eq("tenant_id", tenantId)
+                .eq("customer_id", customerId);
+    }
+
+    /**
+     * 创建客户沟通记录查询条件，同时绑定当前租户和客户编号，避免沟通历史跨客户串读。
+     */
+    public QueryWrapper<CustomerCommunication> customerCommunicationQuery(Long customerId) {
+        return new QueryWrapper<CustomerCommunication>()
+                .eq("tenant_id", tenantId)
+                .eq("customer_id", customerId);
+    }
+
+    /**
+     * 创建客户业务记录查询条件，同时绑定当前租户和客户编号，避免合同记录跨客户串读。
+     */
+    public QueryWrapper<CustomerBusinessRecord> customerBusinessRecordQuery(Long customerId) {
+        return new QueryWrapper<CustomerBusinessRecord>()
                 .eq("tenant_id", tenantId)
                 .eq("customer_id", customerId);
     }
@@ -119,6 +169,13 @@ public class TenantScopedQueryFactory {
     }
 
     /**
+     * 创建商机查询并追加服务端负责人数据范围，部门主管可传入多个成员负责人。
+     */
+    public QueryWrapper<Opportunity> opportunityQueryWithOwners(Collection<Long> ownerUserIds) {
+        return applyOwnerScope(opportunityQuery(), ownerUserIds);
+    }
+
+    /**
      * 创建商机阶段历史查询条件，同时绑定当前租户和客户编号，避免客户时间线跨租户读取商机过程。
      */
     public QueryWrapper<OpportunityStageHistory> opportunityStageHistoryQuery(Long customerId) {
@@ -132,6 +189,13 @@ public class TenantScopedQueryFactory {
      */
     public QueryWrapper<FollowTask> followTaskQuery() {
         return new QueryWrapper<FollowTask>().eq("tenant_id", tenantId);
+    }
+
+    /**
+     * 创建跟进任务查询并追加服务端负责人数据范围，避免前端 owner 参数绕过。
+     */
+    public QueryWrapper<FollowTask> followTaskQueryWithOwners(Collection<Long> ownerUserIds) {
+        return applyOwnerScope(followTaskQuery(), ownerUserIds);
     }
 
     /**
@@ -149,6 +213,13 @@ public class TenantScopedQueryFactory {
     }
 
     /**
+     * 创建公开线索表单查询条件，默认绑定当前租户，避免表单 key 配置跨企业串读。
+     */
+    public QueryWrapper<com.aicode.saas.module.crm.model.TenantLeadForm> tenantLeadFormQuery() {
+        return new QueryWrapper<com.aicode.saas.module.crm.model.TenantLeadForm>().eq("tenant_id", tenantId);
+    }
+
+    /**
      * 创建租户 CRM 设置查询条件，设置表按租户唯一记录读取，避免前端传入租户编号切换规则。
      */
     public QueryWrapper<TenantCrmSetting> tenantCrmSettingQuery() {
@@ -160,6 +231,13 @@ public class TenantScopedQueryFactory {
      */
     public QueryWrapper<TenantMember> tenantMemberQuery() {
         return new QueryWrapper<TenantMember>().eq("tenant_id", tenantId);
+    }
+
+    /**
+     * 创建租户部门查询条件，所有组织结构读写都必须绑定当前租户。
+     */
+    public QueryWrapper<TenantDepartment> tenantDepartmentQuery() {
+        return new QueryWrapper<TenantDepartment>().eq("tenant_id", tenantId);
     }
 
     /**
@@ -181,5 +259,28 @@ public class TenantScopedQueryFactory {
      */
     public QueryWrapper<Subscription> subscriptionQuery() {
         return new QueryWrapper<Subscription>().eq("tenant_id", tenantId);
+    }
+
+    /**
+     * 在线索查询上追加服务端负责人数据范围，null 表示全租户，空集合表示无数据。
+     */
+    public QueryWrapper<Lead> leadQueryWithOwners(Collection<Long> ownerUserIds) {
+        return applyOwnerScope(leadQuery(), ownerUserIds);
+    }
+
+    /**
+     * 将负责人集合追加到任意含 owner_user_id 的 CRM 查询，统一处理空集合的无数据语义。
+     */
+    private <T> QueryWrapper<T> applyOwnerScope(QueryWrapper<T> query, Collection<Long> ownerUserIds) {
+        if (ownerUserIds == null) {
+            return query;
+        }
+        if (ownerUserIds.isEmpty()) {
+            return query.apply("1 = 0");
+        }
+        if (ownerUserIds.size() == 1) {
+            return query.eq("owner_user_id", ownerUserIds.iterator().next());
+        }
+        return query.in("owner_user_id", ownerUserIds);
     }
 }

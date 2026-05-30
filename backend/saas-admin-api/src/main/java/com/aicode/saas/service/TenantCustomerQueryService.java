@@ -3,6 +3,9 @@ package com.aicode.saas.service;
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
+import com.aicode.saas.module.crm.mapper.CustomerCommunicationMapper;
+import com.aicode.saas.module.crm.mapper.CustomerBusinessRecordMapper;
+import com.aicode.saas.module.crm.mapper.CustomerLifecycleHistoryMapper;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.CustomerNoteMapper;
 import com.aicode.saas.module.crm.mapper.CustomerOwnerHistoryMapper;
@@ -13,6 +16,9 @@ import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityStageHistoryMapper;
 import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.CustomerCommunication;
+import com.aicode.saas.module.crm.model.CustomerBusinessRecord;
+import com.aicode.saas.module.crm.model.CustomerLifecycleHistory;
 import com.aicode.saas.module.crm.model.CustomerNote;
 import com.aicode.saas.module.crm.model.CustomerOwnerHistory;
 import com.aicode.saas.module.crm.model.CustomerScoreHistory;
@@ -22,6 +28,8 @@ import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.OpportunityStageHistory;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
+import com.aicode.saas.module.tenant.mapper.TenantDepartmentMapper;
+import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.service.support.ConsoleCsvExporter;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -60,6 +68,12 @@ public class TenantCustomerQueryService {
     private final ObjectProvider<OpportunityStageHistoryMapper> opportunityStageHistoryMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final ObjectProvider<PlanEntitlementService> planEntitlementServiceProvider;
+    private ObjectProvider<CustomerCommunicationMapper> customerCommunicationMapperProvider;
+    private ObjectProvider<CustomerBusinessRecordMapper> customerBusinessRecordMapperProvider;
+    private ObjectProvider<CustomerLifecycleHistoryMapper> customerLifecycleHistoryMapperProvider;
+    private ObjectProvider<RbacPermissionService> rbacPermissionServiceProvider;
+    private ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
+    private ObjectProvider<TenantDepartmentMapper> tenantDepartmentMapperProvider;
 
     /**
      * 注入客户查询依赖，所有客户读路径都必须从服务端租户和当前角色范围构造查询条件。
@@ -117,7 +131,7 @@ public class TenantCustomerQueryService {
     public List<Map<String, Object>> tenantCustomers(Long tenantId, String keyword,
                                                      Long currentUserId, String roleCode) {
         QueryWrapper<Customer> query = tenantCustomerQuery(tenantId, keyword, null,
-                effectiveCrmOwnerScope(currentUserId, roleCode, null)).orderByDesc("created_at");
+                effectiveCrmOwnerScope(tenantId, currentUserId, roleCode, null)).orderByDesc("created_at");
         List<Customer> customers = requireCustomerMapper().selectList(query);
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Customer customer : customers) {
@@ -134,7 +148,7 @@ public class TenantCustomerQueryService {
         long normalizedPage = normalizePageNumber(page);
         long normalizedPageSize = normalizePageSize(pageSize);
         QueryWrapper<Customer> query = tenantCustomerQuery(tenantId, keyword, priority,
-                effectiveCrmOwnerScope(currentUserId, roleCode, null)).orderByDesc("created_at");
+                effectiveCrmOwnerScope(tenantId, currentUserId, roleCode, null)).orderByDesc("created_at");
         Page<Customer> pageResult = requireCustomerMapper()
                 .selectPage(new Page<Customer>(normalizedPage, normalizedPageSize), query);
         List<Map<String, Object>> records = new ArrayList<>();
@@ -156,7 +170,247 @@ public class TenantCustomerQueryService {
                                                     Long currentUserId, String roleCode) {
         Customer customer = loadTenantCustomerForRead(requireCustomerMapper(), tenantId, customerId,
                 currentUserId, roleCode);
-        return customerRow(customer);
+        Map<String, Object> detail = customerRow(customer);
+        List<Map<String, Object>> contacts = customer360Contacts(tenantId, customerId);
+        List<Map<String, Object>> notes = customer360Notes(tenantId, customerId);
+        List<Map<String, Object>> followTasks = customer360FollowTasks(tenantId, customerId);
+        List<Map<String, Object>> opportunities = customer360Opportunities(tenantId, customerId);
+        List<Map<String, Object>> ownerHistories = customer360OwnerHistories(tenantId, customerId);
+        List<Map<String, Object>> businessRecords = customer360BusinessRecords(tenantId, customerId);
+        detail.put("contacts", contacts);
+        detail.put("notes", notes);
+        detail.put("followTasks", followTasks);
+        detail.put("opportunities", opportunities);
+        detail.put("sourceLead", customer360SourceLead(tenantId, customer));
+        detail.put("ownerHistories", ownerHistories);
+        detail.put("businessRecords", businessRecords);
+        detail.put("customer360Summary", customer360Summary(contacts, notes, followTasks, opportunities,
+                ownerHistories));
+        return detail;
+    }
+
+    /**
+     * 注入 CRM 数据范围依赖，按角色数据范围和部门结构收敛客户、商机等读取路径。
+     */
+    @Autowired(required = false)
+    public void setDataScopeDependencies(ObjectProvider<RbacPermissionService> rbacPermissionServiceProvider,
+                                         ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                                         ObjectProvider<TenantDepartmentMapper> tenantDepartmentMapperProvider) {
+        this.rbacPermissionServiceProvider = rbacPermissionServiceProvider;
+        this.tenantMemberMapperProvider = tenantMemberMapperProvider;
+        this.tenantDepartmentMapperProvider = tenantDepartmentMapperProvider;
+    }
+
+    /**
+     * 注入客户业务记录 Mapper，用于客户 360 详情展示合同或服务记录摘要。
+     */
+    @Autowired(required = false)
+    public void setCustomerBusinessRecordMapperProvider(ObjectProvider<CustomerBusinessRecordMapper> customerBusinessRecordMapperProvider) {
+        this.customerBusinessRecordMapperProvider = customerBusinessRecordMapperProvider;
+    }
+
+    /**
+     * 注入客户生命周期历史 Mapper，用于客户时间线展示生命周期调整轨迹。
+     */
+    @Autowired(required = false)
+    public void setCustomerLifecycleHistoryMapperProvider(ObjectProvider<CustomerLifecycleHistoryMapper> customerLifecycleHistoryMapperProvider) {
+        this.customerLifecycleHistoryMapperProvider = customerLifecycleHistoryMapperProvider;
+    }
+
+    /**
+     * 聚合客户联系人摘要，详情页只消费当前租户当前客户下的数据。
+     */
+    private List<Map<String, Object>> customer360Contacts(Long tenantId, Long customerId) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        ContactMapper mapper = optionalMapper(contactMapperProvider);
+        if (mapper == null) {
+            return rows;
+        }
+        List<Contact> contacts = mapper.selectList(tenantScope(tenantId).contactQuery(customerId).orderByDesc("is_primary"));
+        if (contacts == null) {
+            return rows;
+        }
+        for (Contact contact : contacts) {
+            if (contact != null && tenantId.equals(contact.getTenantId()) && customerId.equals(contact.getCustomerId())) {
+                rows.add(row("id", contact.getId(), "name", contact.getName(), "title", contact.getTitle(),
+                        "phone", contact.getPhone(), "email", contact.getEmail(),
+                        "primary", Boolean.TRUE.equals(contact.getPrimaryContact()),
+                        "createdAt", contact.getCreatedAt()));
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 聚合客户内部备注摘要，跨客户或跨租户返回会被二次过滤。
+     */
+    private List<Map<String, Object>> customer360Notes(Long tenantId, Long customerId) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        CustomerNoteMapper mapper = optionalMapper(customerNoteMapperProvider);
+        if (mapper == null) {
+            return rows;
+        }
+        List<CustomerNote> notes = mapper.selectList(tenantScope(tenantId).customerNoteQuery(customerId)
+                .orderByDesc("created_at"));
+        if (notes == null) {
+            return rows;
+        }
+        for (CustomerNote note : notes) {
+            if (note != null && tenantId.equals(note.getTenantId()) && customerId.equals(note.getCustomerId())) {
+                rows.add(row("id", note.getId(), "actorUserId", note.getActorUserId(),
+                        "content", note.getContent(), "createdAt", note.getCreatedAt()));
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 聚合客户来源的跟进任务，用于详情页直接看到待办和历史动作。
+     */
+    private List<Map<String, Object>> customer360FollowTasks(Long tenantId, Long customerId) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        FollowTaskMapper mapper = optionalMapper(followTaskMapperProvider);
+        if (mapper == null) {
+            return rows;
+        }
+        List<FollowTask> tasks = mapper.selectList(tenantScope(tenantId).followTaskQuery()
+                .eq("source_type", "customer")
+                .eq("source_id", customerId)
+                .orderByDesc("due_at"));
+        if (tasks == null) {
+            return rows;
+        }
+        for (FollowTask task : tasks) {
+            if (task != null && tenantId.equals(task.getTenantId())
+                    && "customer".equals(task.getSourceType()) && customerId.equals(task.getSourceId())) {
+                rows.add(row("id", task.getId(), "ownerUserId", task.getOwnerUserId(),
+                        "title", task.getTitle(), "content", task.getContent(), "dueAt", task.getDueAt(),
+                        "status", task.getStatus(), "completedAt", task.getCompletedAt()));
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 聚合客户关联商机，开放商机和历史商机都进入客户 360 基础视图。
+     */
+    private List<Map<String, Object>> customer360Opportunities(Long tenantId, Long customerId) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        OpportunityMapper mapper = optionalMapper(opportunityMapperProvider);
+        if (mapper == null) {
+            return rows;
+        }
+        List<Opportunity> opportunities = mapper.selectList(tenantScope(tenantId).opportunityQuery()
+                .eq("customer_id", customerId)
+                .orderByDesc("updated_at"));
+        if (opportunities == null) {
+            return rows;
+        }
+        for (Opportunity opportunity : opportunities) {
+            if (opportunity != null && tenantId.equals(opportunity.getTenantId())
+                    && customerId.equals(opportunity.getCustomerId())) {
+                rows.add(row("id", opportunity.getId(), "name", opportunity.getName(),
+                        "ownerUserId", opportunity.getOwnerUserId(), "amountCent", safeAmountCent(opportunity),
+                        "pipelineCode", opportunity.getPipelineCode(), "stage", opportunity.getStage(),
+                        "stageName", opportunityStageName(opportunity.getStage()), "status", opportunity.getStatus(),
+                        "expectedCloseDate", opportunity.getExpectedCloseDate(), "nextFollowAt", opportunity.getNextFollowAt()));
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 读取客户来源线索，来源为空或组件缺失时返回空对象，避免详情页额外失败。
+     */
+    private Map<String, Object> customer360SourceLead(Long tenantId, Customer customer) {
+        if (customer.getSourceLeadId() == null) {
+            return null;
+        }
+        LeadMapper mapper = optionalMapper(leadMapperProvider);
+        if (mapper == null) {
+            return null;
+        }
+        Lead lead = mapper.selectOne(tenantScope(tenantId).leadQuery().eq("id", customer.getSourceLeadId()));
+        if (lead == null || !tenantId.equals(lead.getTenantId()) || !customer.getSourceLeadId().equals(lead.getId())) {
+            return null;
+        }
+        return row("id", lead.getId(), "name", lead.getName(), "source", lead.getSource(),
+                "ownerUserId", lead.getOwnerUserId(), "status", lead.getStatus(), "createdAt", lead.getCreatedAt());
+    }
+
+    /**
+     * 聚合客户负责人历史，先按租户客户查询，再二次过滤异常数据。
+     */
+    private List<Map<String, Object>> customer360OwnerHistories(Long tenantId, Long customerId) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        CustomerOwnerHistoryMapper mapper = optionalMapper(customerOwnerHistoryMapperProvider);
+        if (mapper == null) {
+            return rows;
+        }
+        List<CustomerOwnerHistory> histories = mapper.selectList(tenantScope(tenantId)
+                .customerOwnerHistoryQuery(customerId)
+                .orderByDesc("changed_at"));
+        if (histories == null) {
+            return rows;
+        }
+        for (CustomerOwnerHistory history : histories) {
+            if (history != null && tenantId.equals(history.getTenantId()) && customerId.equals(history.getCustomerId())) {
+                rows.add(row("id", history.getId(), "fromOwnerUserId", history.getFromOwnerUserId(),
+                        "toOwnerUserId", history.getToOwnerUserId(), "actorUserId", history.getActorUserId(),
+                        "transferReason", history.getTransferReason(), "changedAt", history.getChangedAt()));
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 聚合客户业务记录摘要，详情页用它展示合同金额、状态和周期。
+     */
+    private List<Map<String, Object>> customer360BusinessRecords(Long tenantId, Long customerId) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        CustomerBusinessRecordMapper mapper = optionalMapper(customerBusinessRecordMapperProvider);
+        if (mapper == null) {
+            return rows;
+        }
+        List<CustomerBusinessRecord> records = mapper.selectList(tenantScope(tenantId)
+                .customerBusinessRecordQuery(customerId)
+                .orderByDesc("created_at"));
+        if (records == null) {
+            return rows;
+        }
+        for (CustomerBusinessRecord record : records) {
+            if (record != null && tenantId.equals(record.getTenantId()) && customerId.equals(record.getCustomerId())) {
+                rows.add(row("id", record.getId(), "opportunityId", record.getOpportunityId(),
+                        "recordName", record.getRecordName(), "amountCent", record.getAmountCent(),
+                        "recordStatus", record.getRecordStatus(), "startDate", record.getStartDate(),
+                        "endDate", record.getEndDate(), "createdByUserId", record.getCreatedByUserId(),
+                        "createdAt", record.getCreatedAt()));
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 汇总客户 360 顶部指标，帮助前端快速展示当前客户关系完整度和推进规模。
+     */
+    private Map<String, Object> customer360Summary(List<Map<String, Object>> contacts,
+                                                   List<Map<String, Object>> notes,
+                                                   List<Map<String, Object>> followTasks,
+                                                   List<Map<String, Object>> opportunities,
+                                                   List<Map<String, Object>> ownerHistories) {
+        int openOpportunityCount = 0;
+        long openOpportunityAmountCent = 0L;
+        for (Map<String, Object> opportunity : opportunities) {
+            if ("open".equals(opportunity.get("status"))) {
+                openOpportunityCount++;
+                openOpportunityAmountCent += safeLong(opportunity.get("amountCent"));
+            }
+        }
+        return row("contactCount", contacts.size(), "noteCount", notes.size(),
+                "followTaskCount", followTasks.size(), "opportunityCount", opportunities.size(),
+                "openOpportunityCount", openOpportunityCount,
+                "openOpportunityAmountCent", openOpportunityAmountCent,
+                "ownerHistoryCount", ownerHistories.size());
     }
 
     /**
@@ -173,18 +427,29 @@ public class TenantCustomerQueryService {
         addOpportunityTimelineEvents(events, tenantId, customerId);
         addCustomerFollowTaskTimelineEvents(events, tenantId, customerId);
         addCustomerOwnerTimelineEvents(events, tenantId, customerId);
+        addCustomerLifecycleTimelineEvents(events, tenantId, customerId);
         addCustomerNoteTimelineEvents(events, tenantId, customerId);
+        addCustomerCommunicationTimelineEvents(events, tenantId, customerId);
         addCustomerScoreTimelineEvents(events, tenantId, customerId);
         addOpportunityStageTimelineEvents(events, tenantId, customerId);
+        addCustomerMergeTimelineEvents(events, tenantId, customerId);
         events.sort(Comparator.comparing(this::timelineOccurredAtForSort).reversed());
         return events;
+    }
+
+    /**
+     * 注入客户沟通记录 Mapper，用于客户时间线补充电话、邮件、会议、IM 等互动历史。
+     */
+    @Autowired(required = false)
+    public void setCustomerCommunicationMapperProvider(ObjectProvider<CustomerCommunicationMapper> customerCommunicationMapperProvider) {
+        this.customerCommunicationMapperProvider = customerCommunicationMapperProvider;
     }
 
     /**
      * 查询当前租户重点客户视图，只返回当前角色可见范围内的 high/vip 客户，并补充推进中商机摘要。
      */
     public List<Map<String, Object>> tenantPriorityCustomers(Long tenantId, Long currentUserId, String roleCode) {
-        Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, null);
+        List<Long> ownerScope = effectiveCrmOwnerScope(tenantId, currentUserId, roleCode, null);
         List<Customer> customers = filterReadableCustomers(requireCustomerMapper()
                 .selectList(tenantCustomerQuery(tenantId, null, null, ownerScope)), tenantId, ownerScope);
         List<Opportunity> opportunities = loadReadableOpportunities(tenantId, ownerScope);
@@ -211,7 +476,7 @@ public class TenantCustomerQueryService {
         ensureExportFeatureEnabled(tenantId);
         consumeMonthlyExportQuota(tenantId);
         List<Customer> customers = requireCustomerMapper().selectList(tenantCustomerQuery(tenantId, null, null,
-                effectiveCrmOwnerScope(actorUserId, roleCode, null)).orderByDesc("created_at"));
+                effectiveCrmOwnerScope(tenantId, actorUserId, roleCode, null)).orderByDesc("created_at"));
         writeTenantAuditLog(tenantId, actorUserId, "customer.exported",
                 "导出客户 " + customers.size() + " 条");
         return row(
@@ -250,16 +515,14 @@ public class TenantCustomerQueryService {
      */
     private Customer loadTenantCustomerForRead(CustomerMapper customerMapper, Long tenantId, Long customerId,
                                                Long currentUserId, String roleCode) {
-        Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, null);
+        List<Long> ownerScope = effectiveCrmOwnerScope(tenantId, currentUserId, roleCode, null);
         QueryWrapper<Customer> query = tenantScope(tenantId).customerQuery().eq("id", customerId);
-        if (ownerScope != null) {
-            query.eq("owner_user_id", ownerScope);
-        }
+        applyOwnerScope(query, ownerScope);
         Customer customer = customerMapper.selectOne(query);
         if (customer == null) {
             throw new IllegalArgumentException("客户不存在或不属于当前企业");
         }
-        ensureCrmOwnerReadable(customer.getOwnerUserId(), currentUserId, roleCode);
+        ensureCrmOwnerReadable(customer.getOwnerUserId(), tenantId, currentUserId, roleCode);
         return customer;
     }
 
@@ -267,8 +530,8 @@ public class TenantCustomerQueryService {
      * 构造客户查询条件，列表、分页和详情入口共用同一套租户隔离和关键字搜索语义。
      */
     private QueryWrapper<Customer> tenantCustomerQuery(Long tenantId, String keyword,
-                                                       String priority, Long ownerUserId) {
-        QueryWrapper<Customer> query = tenantScope(tenantId).customerQuery();
+                                                       String priority, List<Long> ownerUserIds) {
+        QueryWrapper<Customer> query = tenantScope(tenantId).customerQueryWithOwners(ownerUserIds);
         String normalizedKeyword = keyword == null ? "" : keyword.trim();
         if (!normalizedKeyword.isEmpty()) {
             // 搜索条件必须附着在当前租户条件之后，避免关键字查询扩大到其他企业客户。
@@ -277,9 +540,6 @@ public class TenantCustomerQueryService {
         String normalizedPriority = normalizeCustomerPriorityFilter(priority);
         if (normalizedPriority != null) {
             query.eq("priority", normalizedPriority);
-        }
-        if (ownerUserId != null) {
-            query.eq("owner_user_id", ownerUserId);
         }
         return query;
     }
@@ -299,6 +559,14 @@ public class TenantCustomerQueryService {
                 "contactName", customer.getContactName(),
                 "priority", priority,
                 "priorityName", customerPriorityName(priority),
+                "industry", customer.getIndustry(),
+                "region", customer.getRegion(),
+                "companySize", customer.getCompanySize(),
+                "customerType", customer.getCustomerType(),
+                "lifecycleStage", customer.getLifecycleStage(),
+                "source", customer.getSource(),
+                "lastDealAt", customer.getLastDealAt(),
+                "healthStatus", customer.getHealthStatus(),
                 "createdAt", customer.getCreatedAt(),
                 "lastFollowAt", null,
                 "unfollowedDays", unfollowedDays(customer.getCreatedAt()),
@@ -327,6 +595,14 @@ public class TenantCustomerQueryService {
                 "contactName", customer.getContactName(),
                 "priority", priority,
                 "priorityName", priorityCustomerPriorityName(priority),
+                "industry", customer.getIndustry(),
+                "region", customer.getRegion(),
+                "companySize", customer.getCompanySize(),
+                "customerType", customer.getCustomerType(),
+                "lifecycleStage", customer.getLifecycleStage(),
+                "source", customer.getSource(),
+                "lastDealAt", customer.getLastDealAt(),
+                "healthStatus", customer.getHealthStatus(),
                 "createdAt", customer.getCreatedAt(),
                 "lastFollowAt", activity.get("lastFollowAt"),
                 "unfollowedDays", activity.get("unfollowedDays"),
@@ -379,22 +655,20 @@ public class TenantCustomerQueryService {
     /**
      * 读取当前租户和负责人范围内的商机，Mapper 缺失时返回空摘要而不扩大客户可见范围。
      */
-    private List<Opportunity> loadReadableOpportunities(Long tenantId, Long ownerScope) {
+    private List<Opportunity> loadReadableOpportunities(Long tenantId, List<Long> ownerScope) {
         OpportunityMapper mapper = optionalMapper(opportunityMapperProvider);
         if (mapper == null) {
             return new ArrayList<>();
         }
         QueryWrapper<Opportunity> query = tenantScope(tenantId).opportunityQuery();
-        if (ownerScope != null) {
-            query.eq("owner_user_id", ownerScope);
-        }
+        applyOwnerScope(query, ownerScope);
         return filterReadableOpportunities(mapper.selectList(query), tenantId, ownerScope);
     }
 
     /**
      * 对客户列表做服务层二次过滤，避免异常 Mapper 返回导致普通成员看到他人客户。
      */
-    private List<Customer> filterReadableCustomers(List<Customer> customers, Long tenantId, Long ownerScope) {
+    private List<Customer> filterReadableCustomers(List<Customer> customers, Long tenantId, List<Long> ownerScope) {
         List<Customer> rows = new ArrayList<>();
         if (customers == null) {
             return rows;
@@ -403,7 +677,7 @@ public class TenantCustomerQueryService {
             if (customer == null || !tenantId.equals(customer.getTenantId())) {
                 continue;
             }
-            if (ownerScope != null && !ownerScope.equals(customer.getOwnerUserId())) {
+            if (ownerScope != null && !ownerScope.contains(customer.getOwnerUserId())) {
                 continue;
             }
             rows.add(customer);
@@ -414,7 +688,7 @@ public class TenantCustomerQueryService {
     /**
      * 对商机列表做服务层二次过滤，确保重点客户摘要只使用当前租户和负责人范围内商机。
      */
-    private List<Opportunity> filterReadableOpportunities(List<Opportunity> opportunities, Long tenantId, Long ownerScope) {
+    private List<Opportunity> filterReadableOpportunities(List<Opportunity> opportunities, Long tenantId, List<Long> ownerScope) {
         List<Opportunity> rows = new ArrayList<>();
         if (opportunities == null) {
             return rows;
@@ -423,7 +697,7 @@ public class TenantCustomerQueryService {
             if (opportunity == null || !tenantId.equals(opportunity.getTenantId())) {
                 continue;
             }
-            if (ownerScope != null && !ownerScope.equals(opportunity.getOwnerUserId())) {
+            if (ownerScope != null && !ownerScope.contains(opportunity.getOwnerUserId())) {
                 continue;
             }
             rows.add(opportunity);
@@ -718,15 +992,58 @@ public class TenantCustomerQueryService {
             }
             events.add(timelineEvent("customer_owner_changed", "客户负责人变更",
                     "负责人由用户" + history.getFromOwnerUserId() + "变更为用户" + history.getToOwnerUserId()
-                            + "，操作人=用户" + history.getActorUserId(),
+                            + "，操作人=用户" + history.getActorUserId() + customerOwnerTransferReasonText(history),
                     history.getChangedAt(), history.getId(), "customer_owner_history"));
         }
+    }
+
+    /**
+     * 将客户转移原因补充到时间线描述，普通编辑产生的旧历史为空时保持兼容。
+     */
+    private String customerOwnerTransferReasonText(CustomerOwnerHistory history) {
+        String reason = history.getTransferReason();
+        if (reason == null || reason.trim().isEmpty()) {
+            return "";
+        }
+        return "，原因=" + reason.trim();
     }
 
     /**
      * 对负责人历史查询结果做租户和客户防御校验，避免异常 Mapper 返回导致时间线串数。
      */
     private boolean isCurrentCustomerOwnerHistory(CustomerOwnerHistory history, Long tenantId, Long customerId) {
+        return history != null
+                && tenantId.equals(history.getTenantId())
+                && customerId.equals(history.getCustomerId());
+    }
+
+    /**
+     * 记录客户生命周期变化事件，阶段变化必须来自当前租户当前客户历史表。
+     */
+    private void addCustomerLifecycleTimelineEvents(List<Map<String, Object>> events, Long tenantId, Long customerId) {
+        CustomerLifecycleHistoryMapper mapper = optionalMapper(customerLifecycleHistoryMapperProvider);
+        if (mapper == null) {
+            return;
+        }
+        List<CustomerLifecycleHistory> histories = mapper.selectList(tenantScope(tenantId)
+                .customerLifecycleHistoryQuery(customerId)
+                .orderByDesc("changed_at"));
+        for (CustomerLifecycleHistory history : histories) {
+            if (!isCurrentCustomerLifecycleHistory(history, tenantId, customerId)) {
+                continue;
+            }
+            events.add(timelineEvent("customer_lifecycle_changed", "客户生命周期变更",
+                    "生命周期由" + customerLifecycleStageName(history.getFromStage()) + "变更为"
+                            + customerLifecycleStageName(history.getToStage()) + "，原因="
+                            + history.getChangeReason() + "，操作人=用户" + history.getActorUserId(),
+                    history.getChangedAt(), history.getId(), "customer_lifecycle_history"));
+        }
+    }
+
+    /**
+     * 对客户生命周期历史查询结果做租户和客户防御校验，避免其他客户阶段混入时间线。
+     */
+    private boolean isCurrentCustomerLifecycleHistory(CustomerLifecycleHistory history, Long tenantId, Long customerId) {
         return history != null
                 && tenantId.equals(history.getTenantId())
                 && customerId.equals(history.getCustomerId());
@@ -751,6 +1068,51 @@ public class TenantCustomerQueryService {
                     note.getContent() + "，操作人=用户" + note.getActorUserId(),
                     note.getCreatedAt(), note.getId(), "customer_note"));
         }
+    }
+
+    /**
+     * 记录客户沟通事件，沟通记录只从当前租户和当前客户编号范围读取。
+     */
+    private void addCustomerCommunicationTimelineEvents(List<Map<String, Object>> events, Long tenantId, Long customerId) {
+        CustomerCommunicationMapper mapper = optionalMapper(customerCommunicationMapperProvider);
+        if (mapper == null) {
+            return;
+        }
+        List<CustomerCommunication> communications = mapper.selectList(tenantScope(tenantId)
+                .customerCommunicationQuery(customerId)
+                .orderByDesc("communicated_at"));
+        if (communications == null) {
+            return;
+        }
+        for (CustomerCommunication communication : communications) {
+            if (communication == null || !tenantId.equals(communication.getTenantId())
+                    || !customerId.equals(communication.getCustomerId())) {
+                continue;
+            }
+            events.add(timelineEvent("customer_communication",
+                    "客户沟通：" + communicationTypeName(communication.getCommunicationType()),
+                    communication.getContent() + "，记录人=用户" + communication.getActorUserId(),
+                    communication.getCommunicatedAt(), communication.getId(), "customer_communication"));
+        }
+    }
+
+    /**
+     * 将沟通类型转换为客户时间线标题。
+     */
+    private String communicationTypeName(String type) {
+        if ("phone".equals(type)) {
+            return "电话";
+        }
+        if ("email".equals(type)) {
+            return "邮件";
+        }
+        if ("meeting".equals(type)) {
+            return "会议";
+        }
+        if ("im".equals(type)) {
+            return "IM";
+        }
+        return "其他";
     }
 
     /**
@@ -818,6 +1180,27 @@ public class TenantCustomerQueryService {
     }
 
     /**
+     * 将客户合并审计补充到主客户时间线，便于客户 360 内追溯重复客户治理动作。
+     */
+    private void addCustomerMergeTimelineEvents(List<Map<String, Object>> events, Long tenantId, Long customerId) {
+        AuditLogMapper mapper = auditLogMapperProvider == null ? null : auditLogMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            return;
+        }
+        List<AuditLog> logs = mapper.selectList(new QueryWrapper<AuditLog>()
+                .eq("tenant_id", tenantId)
+                .eq("action", "customer.merged")
+                .like("detail", "主客户=" + customerId));
+        for (AuditLog log : logs) {
+            if (log == null || !tenantId.equals(log.getTenantId()) || !"customer.merged".equals(log.getAction())) {
+                continue;
+            }
+            events.add(timelineEvent("customer_merged", "客户合并",
+                    log.getDetail(), log.getCreatedAt(), log.getId(), "audit_log"));
+        }
+    }
+
+    /**
      * 对商机阶段历史查询结果做租户和客户防御校验，避免客户过程串入其他客户。
      */
     private boolean isCurrentOpportunityStageHistory(OpportunityStageHistory history, Long tenantId, Long customerId) {
@@ -866,32 +1249,43 @@ public class TenantCustomerQueryService {
     }
 
     /**
-     * 计算 CRM 读取负责人范围：owner/admin 可使用请求筛选，其他租户角色只能使用当前登录用户编号。
+     * 计算 CRM 读取负责人范围：全租户角色返回 null，其余角色返回服务端可信负责人集合。
      */
-    private Long effectiveCrmOwnerScope(Long currentUserId, String roleCode, Long requestedOwnerUserId) {
-        if (canReadAllCrm(roleCode)) {
-            return requestedOwnerUserId;
-        }
-        return currentUserId;
-    }
-
-    /**
-     * 判断当前租户角色是否拥有 CRM 全量读取范围，现阶段兼容 owner、admin 和 tenant_admin。
-     */
-    private boolean canReadAllCrm(String roleCode) {
-        return roleCode == null || "owner".equals(roleCode)
-                || "admin".equals(roleCode) || "tenant_admin".equals(roleCode);
+    private List<Long> effectiveCrmOwnerScope(Long tenantId, Long currentUserId, String roleCode,
+                                              Long requestedOwnerUserId) {
+        return dataScopeResolver().readableOwnerUserIds(tenantId, currentUserId, roleCode, requestedOwnerUserId);
     }
 
     /**
      * 对已加载实体再做负责人校验，避免异常 Mapper 或测试桩返回不符合查询条件的数据。
      */
-    private void ensureCrmOwnerReadable(Long ownerUserId, Long currentUserId, String roleCode) {
-        if (canReadAllCrm(roleCode)) {
+    private void ensureCrmOwnerReadable(Long ownerUserId, Long tenantId, Long currentUserId, String roleCode) {
+        if (!dataScopeResolver().canReadOwner(ownerUserId, tenantId, currentUserId, roleCode)) {
+            throw new IllegalStateException("无权读取该 CRM 数据");
+        }
+    }
+
+    /**
+     * 获取数据范围解析器，集中复用角色数据范围和组织结构计算逻辑。
+     */
+    private CrmDataScopeResolver dataScopeResolver() {
+        return new CrmDataScopeResolver(rbacPermissionServiceProvider, tenantMemberMapperProvider,
+                tenantDepartmentMapperProvider);
+    }
+
+    /**
+     * 对已创建查询追加负责人集合条件，null 表示全量，空集合表示无可读数据。
+     */
+    private <T> void applyOwnerScope(QueryWrapper<T> query, List<Long> ownerUserIds) {
+        if (ownerUserIds == null) {
             return;
         }
-        if (currentUserId == null || ownerUserId == null || !currentUserId.equals(ownerUserId)) {
-            throw new IllegalStateException("无权读取该 CRM 数据");
+        if (ownerUserIds.isEmpty()) {
+            query.apply("1 = 0");
+        } else if (ownerUserIds.size() == 1) {
+            query.eq("owner_user_id", ownerUserIds.get(0));
+        } else {
+            query.in("owner_user_id", ownerUserIds);
         }
     }
 
@@ -964,12 +1358,20 @@ public class TenantCustomerQueryService {
      * 生成客户导出 CSV，字段限定为 CRM 基础信息，避免输出账号密码、Token 等敏感数据。
      */
     private String customerExportCsv(List<Customer> customers) {
-        StringBuilder content = new StringBuilder("客户ID,客户名称,联系人,优先级,负责人ID,来源线索ID\n");
+        StringBuilder content = new StringBuilder("客户ID,客户名称,联系人,优先级,行业,地区,规模,客户类型,生命周期,客户来源,最近成交时间,健康状态,负责人ID,来源线索ID\n");
         for (Customer customer : customers) {
             content.append(ConsoleCsvExporter.csvValue(customer.getId())).append(',')
                     .append(ConsoleCsvExporter.csvValue(customer.getName())).append(',')
                     .append(ConsoleCsvExporter.csvValue(customer.getContactName())).append(',')
                     .append(ConsoleCsvExporter.csvValue(customerPriorityName(customerPriority(customer)))).append(',')
+                    .append(ConsoleCsvExporter.csvValue(customer.getIndustry())).append(',')
+                    .append(ConsoleCsvExporter.csvValue(customer.getRegion())).append(',')
+                    .append(ConsoleCsvExporter.csvValue(customer.getCompanySize())).append(',')
+                    .append(ConsoleCsvExporter.csvValue(customer.getCustomerType())).append(',')
+                    .append(ConsoleCsvExporter.csvValue(customer.getLifecycleStage())).append(',')
+                    .append(ConsoleCsvExporter.csvValue(customer.getSource())).append(',')
+                    .append(ConsoleCsvExporter.csvValue(customer.getLastDealAt())).append(',')
+                    .append(ConsoleCsvExporter.csvValue(customer.getHealthStatus())).append(',')
                     .append(ConsoleCsvExporter.csvValue(customer.getOwnerUserId())).append(',')
                     .append(ConsoleCsvExporter.csvValue(customer.getSourceLeadId())).append('\n');
         }
@@ -1117,6 +1519,31 @@ public class TenantCustomerQueryService {
             return "高优先级";
         }
         return "普通";
+    }
+
+    /**
+     * 将客户生命周期阶段转换为中文名称，时间线和详情保持同一展示口径。
+     */
+    private String customerLifecycleStageName(String stage) {
+        if ("prospect".equals(stage)) {
+            return "潜在客户";
+        }
+        if ("active".equals(stage)) {
+            return "活跃客户";
+        }
+        if ("dormant".equals(stage)) {
+            return "沉默客户";
+        }
+        if ("risk".equals(stage)) {
+            return "流失风险";
+        }
+        if ("lost".equals(stage)) {
+            return "已流失";
+        }
+        if ("won".equals(stage)) {
+            return "已成交客户";
+        }
+        return "未设置";
     }
 
     /**

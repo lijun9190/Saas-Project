@@ -5,13 +5,14 @@ VALUES
   ('basic', '基础版', 9900, 20, 500, 2000, 1, 0, 20, 3, 'basic'),
   ('professional', '专业版', 29900, 100, 5000, 20000, 1, 1, 200, 20, 'advanced');
 
-INSERT INTO sys_role (role_code, role_name, role_scope, built_in, status)
+INSERT INTO sys_role (role_code, role_name, role_scope, built_in, data_scope, status)
 VALUES
-  ('owner', '企业所有者', 'tenant', 1, 'active'),
-  ('admin', '企业管理员', 'tenant', 1, 'active'),
-  ('member', '企业成员', 'tenant', 1, 'active'),
-  ('platform_admin', '平台管理员', 'platform', 1, 'active'),
-  ('platform_operator', '平台运营', 'platform', 1, 'active');
+  ('owner', '企业所有者', 'tenant', 1, 'all', 'active'),
+  ('admin', '企业管理员', 'tenant', 1, 'all', 'active'),
+  ('department_manager', '部门主管', 'tenant', 1, 'department_and_children', 'active'),
+  ('member', '企业成员', 'tenant', 1, 'self', 'active'),
+  ('platform_admin', '平台管理员', 'platform', 1, 'all', 'active'),
+  ('platform_operator', '平台运营', 'platform', 1, 'all', 'active');
 
 INSERT INTO sys_permission (permission_code, permission_name, permission_group, status)
 VALUES

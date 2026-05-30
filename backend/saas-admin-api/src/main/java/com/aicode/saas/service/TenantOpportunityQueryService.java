@@ -6,6 +6,9 @@ import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.model.Opportunity;
+import com.aicode.saas.module.tenant.mapper.TenantDepartmentMapper;
+import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
+import com.aicode.saas.service.TenantSalesProcessService.SalesStageDefinition;
 import com.aicode.saas.service.support.ConsoleDisplayNameResolver;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
@@ -27,8 +30,12 @@ public class TenantOpportunityQueryService {
     private final ObjectProvider<PlanMapper> planMapperProvider;
     private final ObjectProvider<SubscriptionMapper> subscriptionMapperProvider;
     private final ObjectProvider<OpportunityMapper> opportunityMapperProvider;
+    private final ObjectProvider<TenantSalesProcessService> salesProcessServiceProvider;
     private final ConsoleDisplayNameResolver displayNameResolver;
     private OpportunityMapper opportunityMapper;
+    private ObjectProvider<RbacPermissionService> rbacPermissionServiceProvider;
+    private ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
+    private ObjectProvider<TenantDepartmentMapper> tenantDepartmentMapperProvider;
 
     /**
      * 注入商机查询所需 Mapper 和展示名称解析组件，商机读取必须先通过套餐和租户边界校验。
@@ -38,10 +45,22 @@ public class TenantOpportunityQueryService {
                                          ObjectProvider<SubscriptionMapper> subscriptionMapperProvider,
                                          ObjectProvider<OpportunityMapper> opportunityMapperProvider,
                                          ConsoleDisplayNameResolver displayNameResolver) {
+        this(planMapperProvider, subscriptionMapperProvider, opportunityMapperProvider, displayNameResolver, null);
+    }
+
+    /**
+     * 注入商机查询和销售流程配置依赖，列表展示阶段名称时优先使用租户自定义流程。
+     */
+    public TenantOpportunityQueryService(ObjectProvider<PlanMapper> planMapperProvider,
+                                         ObjectProvider<SubscriptionMapper> subscriptionMapperProvider,
+                                         ObjectProvider<OpportunityMapper> opportunityMapperProvider,
+                                         ConsoleDisplayNameResolver displayNameResolver,
+                                         ObjectProvider<TenantSalesProcessService> salesProcessServiceProvider) {
         this.planMapperProvider = planMapperProvider;
         this.subscriptionMapperProvider = subscriptionMapperProvider;
         this.opportunityMapperProvider = opportunityMapperProvider;
         this.displayNameResolver = displayNameResolver;
+        this.salesProcessServiceProvider = salesProcessServiceProvider;
     }
 
     /**
@@ -57,6 +76,18 @@ public class TenantOpportunityQueryService {
     }
 
     /**
+     * 注入 CRM 数据范围依赖，商机列表必须按角色数据范围和部门结构收敛负责人集合。
+     */
+    @Autowired(required = false)
+    public void setDataScopeDependencies(ObjectProvider<RbacPermissionService> rbacPermissionServiceProvider,
+                                         ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                                         ObjectProvider<TenantDepartmentMapper> tenantDepartmentMapperProvider) {
+        this.rbacPermissionServiceProvider = rbacPermissionServiceProvider;
+        this.tenantMemberMapperProvider = tenantMemberMapperProvider;
+        this.tenantDepartmentMapperProvider = tenantDepartmentMapperProvider;
+    }
+
+    /**
      * 查询当前租户销售商机列表，普通成员只能看到本人负责商机，owner/admin 可看当前租户全部商机。
      */
     public List<Map<String, Object>> tenantOpportunities(Long tenantId, String stage, String status,
@@ -64,10 +95,24 @@ public class TenantOpportunityQueryService {
                                                          Integer maxAmountCent, String expectedCloseStart,
                                                          String expectedCloseEnd, Long currentUserId,
                                                          String roleCode) {
+        return tenantOpportunities(tenantId, null, stage, status, requestedOwnerUserId, minAmountCent,
+                maxAmountCent, expectedCloseStart, expectedCloseEnd, currentUserId, roleCode);
+    }
+
+    /**
+     * 查询当前租户销售商机列表，可按销售管道和阶段筛选，阶段校验使用所选管道的流程配置。
+     */
+    public List<Map<String, Object>> tenantOpportunities(Long tenantId, String pipelineCode, String stage, String status,
+                                                         Long requestedOwnerUserId, Integer minAmountCent,
+                                                         Integer maxAmountCent, String expectedCloseStart,
+                                                         String expectedCloseEnd, Long currentUserId,
+                                                         String roleCode) {
         ensurePaidCrmFeatureEnabled(tenantId);
-        String normalizedStage = normalizeOptionalOpportunityStage(stage);
+        String normalizedPipelineCode = normalizeOptionalPipelineCode(pipelineCode);
+        String stagePipelineCode = normalizedPipelineCode == null ? defaultPipelineCode() : normalizedPipelineCode;
+        String normalizedStage = normalizeOptionalOpportunityStage(tenantId, stagePipelineCode, stage);
         String normalizedStatus = normalizeOpportunityStatus(status);
-        Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, requestedOwnerUserId);
+        List<Long> ownerScope = effectiveCrmOwnerScope(tenantId, currentUserId, roleCode, requestedOwnerUserId);
         Integer normalizedMinAmount = optionalNonNegativeInteger(minAmountCent, "最小金额不能小于 0");
         Integer normalizedMaxAmount = optionalNonNegativeInteger(maxAmountCent, "最大金额不能小于 0");
         if (normalizedMinAmount != null && normalizedMaxAmount != null && normalizedMinAmount > normalizedMaxAmount) {
@@ -79,7 +124,7 @@ public class TenantOpportunityQueryService {
                 && parsedExpectedCloseStart.isAfter(parsedExpectedCloseEnd)) {
             throw new IllegalArgumentException("预计成交开始日期不能晚于结束日期");
         }
-        QueryWrapper<Opportunity> query = tenantOpportunityQuery(tenantId, normalizedStage, normalizedStatus,
+        QueryWrapper<Opportunity> query = tenantOpportunityQuery(tenantId, normalizedPipelineCode, normalizedStage, normalizedStatus,
                 ownerScope, normalizedMinAmount, normalizedMaxAmount, parsedExpectedCloseStart,
                 parsedExpectedCloseEnd).orderByDesc("updated_at");
         List<Opportunity> opportunities = requireOpportunityMapper().selectList(query);
@@ -88,7 +133,7 @@ public class TenantOpportunityQueryService {
             return rows;
         }
         for (Opportunity opportunity : opportunities) {
-            if (isCurrentFilteredOpportunity(opportunity, tenantId, normalizedStage, normalizedStatus, ownerScope,
+            if (isCurrentFilteredOpportunity(opportunity, tenantId, normalizedPipelineCode, normalizedStage, normalizedStatus, ownerScope,
                     normalizedMinAmount, normalizedMaxAmount, parsedExpectedCloseStart, parsedExpectedCloseEnd)) {
                 rows.add(opportunityRow(opportunity));
             }
@@ -99,20 +144,19 @@ public class TenantOpportunityQueryService {
     /**
      * 构造商机查询条件，所有筛选都必须叠加在当前租户范围内。
      */
-    private QueryWrapper<Opportunity> tenantOpportunityQuery(Long tenantId, String stage, String status,
-                                                             Long ownerUserId, Integer minAmountCent,
+    private QueryWrapper<Opportunity> tenantOpportunityQuery(Long tenantId, String pipelineCode, String stage, String status,
+                                                             List<Long> ownerUserIds, Integer minAmountCent,
                                                              Integer maxAmountCent, LocalDate expectedCloseStart,
                                                              LocalDate expectedCloseEnd) {
-        QueryWrapper<Opportunity> query = tenantScope(tenantId).opportunityQuery();
+        QueryWrapper<Opportunity> query = tenantScope(tenantId).opportunityQueryWithOwners(ownerUserIds);
+        if (pipelineCode != null) {
+            query.eq("pipeline_code", pipelineCode);
+        }
         if (stage != null) {
             query.eq("stage", stage);
         }
         if (status != null) {
             query.eq("status", status);
-        }
-        if (ownerUserId != null) {
-            // 商机负责人范围继续叠加在 tenant_id 上，避免同一用户编号跨企业串读商机。
-            query.eq("owner_user_id", ownerUserId);
         }
         if (minAmountCent != null) {
             query.ge("amount_cent", minAmountCent);
@@ -132,10 +176,13 @@ public class TenantOpportunityQueryService {
     /**
      * 对 Mapper 返回的商机做二次业务防御，避免测试桩或异常 Mapper 返回跨租户数据。
      */
-    private boolean isCurrentFilteredOpportunity(Opportunity opportunity, Long tenantId, String stage, String status,
-                                                 Long ownerUserId, Integer minAmountCent, Integer maxAmountCent,
+    private boolean isCurrentFilteredOpportunity(Opportunity opportunity, Long tenantId, String pipelineCode, String stage, String status,
+                                                 List<Long> ownerUserIds, Integer minAmountCent, Integer maxAmountCent,
                                                  LocalDate expectedCloseStart, LocalDate expectedCloseEnd) {
         if (opportunity == null || !tenantId.equals(opportunity.getTenantId())) {
+            return false;
+        }
+        if (pipelineCode != null && !pipelineCode.equals(opportunity.getPipelineCode())) {
             return false;
         }
         if (stage != null && !stage.equals(opportunity.getStage())) {
@@ -144,7 +191,7 @@ public class TenantOpportunityQueryService {
         if (status != null && !status.equals(opportunity.getStatus())) {
             return false;
         }
-        if (ownerUserId != null && !ownerUserId.equals(opportunity.getOwnerUserId())) {
+        if (ownerUserIds != null && !ownerUserIds.contains(opportunity.getOwnerUserId())) {
             return false;
         }
         Integer amountCent = opportunity.getAmountCent();
@@ -225,8 +272,9 @@ public class TenantOpportunityQueryService {
                 "ownerUserId", opportunity.getOwnerUserId(),
                 "ownerName", actorName(opportunity.getOwnerUserId()),
                 "amountCent", opportunity.getAmountCent(),
+                "pipelineCode", opportunity.getPipelineCode(),
                 "stage", opportunity.getStage(),
-                "stageName", opportunityStageName(opportunity.getStage()),
+                "stageName", opportunityStageName(opportunity.getTenantId(), opportunity.getPipelineCode(), opportunity.getStage()),
                 "status", opportunity.getStatus(),
                 "lossReason", opportunity.getLossReason(),
                 "expectedCloseDate", opportunity.getExpectedCloseDate(),
@@ -249,7 +297,11 @@ public class TenantOpportunityQueryService {
     /**
      * 将商机阶段转换为中文名称，前端和导出展示统一复用该口径。
      */
-    private String opportunityStageName(String stage) {
+    private String opportunityStageName(Long tenantId, String pipelineCode, String stage) {
+        TenantSalesProcessService salesProcessService = currentSalesProcessService();
+        if (salesProcessService != null) {
+            return salesProcessService.stageName(tenantId, pipelineCode, stage);
+        }
         if ("qualified".equals(stage)) {
             return "需求确认";
         }
@@ -271,11 +323,46 @@ public class TenantOpportunityQueryService {
     /**
      * 规范化可选商机阶段筛选，空值代表查询全部阶段。
      */
-    private String normalizeOptionalOpportunityStage(String value) {
+    private String normalizeOptionalOpportunityStage(Long tenantId, String pipelineCode, String value) {
         if (optionalString(value) == null) {
             return null;
         }
+        TenantSalesProcessService salesProcessService = currentSalesProcessService();
+        if (salesProcessService != null) {
+            SalesStageDefinition definition = salesProcessService.normalizeStage(tenantId, pipelineCode, value);
+            return definition.getStageCode();
+        }
         return normalizeOpportunityStage(value);
+    }
+
+    /**
+     * 规范化可选销售管道筛选，空值代表查询全部管道。
+     */
+    private String normalizeOptionalPipelineCode(Object value) {
+        String pipelineCode = optionalString(value);
+        if (pipelineCode == null) {
+            return null;
+        }
+        TenantSalesProcessService salesProcessService = currentSalesProcessService();
+        return salesProcessService == null ? pipelineCode : salesProcessService.normalizePipelineCode(pipelineCode);
+    }
+
+    /**
+     * 获取默认管道编码，销售流程服务缺失时保持旧字段默认值。
+     */
+    private String defaultPipelineCode() {
+        TenantSalesProcessService salesProcessService = currentSalesProcessService();
+        return salesProcessService == null ? "default" : salesProcessService.defaultPipelineCode();
+    }
+
+    /**
+     * 获取销售流程服务，可选依赖便于旧测试和未配置 Mapper 的启动场景兼容。
+     */
+    private TenantSalesProcessService currentSalesProcessService() {
+        if (salesProcessServiceProvider == null) {
+            return null;
+        }
+        return salesProcessServiceProvider.getIfAvailable();
     }
 
     /**
@@ -310,18 +397,11 @@ public class TenantOpportunityQueryService {
     /**
      * 计算 CRM 读取负责人范围：owner/admin 可使用请求筛选，其他租户角色只能使用当前登录用户编号。
      */
-    private Long effectiveCrmOwnerScope(Long currentUserId, String roleCode, Long requestedOwnerUserId) {
-        if (canReadAllCrm(roleCode)) {
-            return requestedOwnerUserId;
-        }
-        return currentUserId;
-    }
-
-    /**
-     * 判断当前租户角色是否拥有 CRM 全量读取范围，现阶段仅开放给 owner 和 admin。
-     */
-    private boolean canReadAllCrm(String roleCode) {
-        return roleCode == null || "owner".equals(roleCode) || "admin".equals(roleCode);
+    private List<Long> effectiveCrmOwnerScope(Long tenantId, Long currentUserId, String roleCode,
+                                              Long requestedOwnerUserId) {
+        return new CrmDataScopeResolver(rbacPermissionServiceProvider, tenantMemberMapperProvider,
+                tenantDepartmentMapperProvider)
+                .readableOwnerUserIds(tenantId, currentUserId, roleCode, requestedOwnerUserId);
     }
 
     /**

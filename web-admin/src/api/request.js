@@ -23,17 +23,43 @@ request.interceptors.response.use(
     if (error.response && error.response.status === 401) {
       window.localStorage.removeItem('saas_token')
       window.localStorage.removeItem('saas_user')
-      router.replace('/login')
+      replaceLoginRoute('/login')
     }
     if (isInactiveTenantError(error)) {
       window.localStorage.removeItem('saas_token')
       window.localStorage.removeItem('saas_user')
       Message.error('企业已停用，请联系平台运营')
-      router.replace({ path: '/login', query: { reason: 'tenant-inactive' } })
+      replaceLoginRoute({ path: '/login', query: { reason: 'tenant-inactive' } })
     }
     return Promise.reject(error)
   }
 )
+
+// 登录态失效时只在目标地址不同才跳转，避免 Vue Router 抛出重复导航错误遮挡登录页。
+function replaceLoginRoute(target) {
+  if (isSameRoute(target)) {
+    return
+  }
+  router.replace(target)
+}
+
+// 对比当前路由和目标登录路由，允许租户停用等场景通过 query 变化刷新登录页提示。
+function isSameRoute(target) {
+  const currentRoute = router.currentRoute || {}
+  const targetPath = typeof target === 'string' ? target : target.path
+  const targetQuery = typeof target === 'string' ? {} : (target.query || {})
+  return currentRoute.path === targetPath && isSameQuery(currentRoute.query || {}, targetQuery)
+}
+
+// 路由 query 只关心键值是否一致，避免对象引用不同导致误判。
+function isSameQuery(left, right) {
+  const leftKeys = Object.keys(left).sort()
+  const rightKeys = Object.keys(right).sort()
+  if (leftKeys.length !== rightKeys.length) {
+    return false
+  }
+  return leftKeys.every((key, index) => key === rightKeys[index] && String(left[key]) === String(right[key]))
+}
 
 // 识别租户后台旧 Token 被企业停用状态拦截的业务错误，统一清理会话并给出明确提示。
 function isInactiveTenantError(error) {

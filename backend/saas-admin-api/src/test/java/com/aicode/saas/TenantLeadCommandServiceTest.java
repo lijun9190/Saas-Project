@@ -7,6 +7,7 @@ import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.service.PlanEntitlementService;
+import com.aicode.saas.service.TenantAutomationExecutionService;
 import com.aicode.saas.service.TenantLeadCommandService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -58,6 +59,74 @@ class TenantLeadCommandServiceTest {
         assertEquals(10L, leadCaptor.getValue().getOwnerUserId());
         assertEquals("13800000001", leadCaptor.getValue().getPhone());
         assertEquals("sales@example.com", leadCaptor.getValue().getEmail());
+    }
+
+    /**
+     * 验证新增线索可保存渠道、活动和 UTM 归因字段，字段为空时仍保持兼容。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSaveLeadAttributionFieldsWhenCreatingLead() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        TenantLeadCommandService service = new TenantLeadCommandService(provider(leadMapper),
+                missingProvider(), missingProvider());
+
+        Map<String, Object> result = service.createTenantLead(88L, 10L, map(
+                "name", "广告线索",
+                "source", "官网表单",
+                "channel", "sem",
+                "campaign", "春季投放",
+                "utmSource", "baidu",
+                "utmMedium", "cpc",
+                "utmCampaign", "spring_sale",
+                "utmContent", "banner_a",
+                "utmTerm", "crm系统"
+        ));
+
+        assertEquals("sem", result.get("channel"));
+        assertEquals("春季投放", result.get("campaign"));
+        assertEquals("baidu", result.get("utmSource"));
+        assertEquals("cpc", result.get("utmMedium"));
+        assertEquals("spring_sale", result.get("utmCampaign"));
+        assertEquals("banner_a", result.get("utmContent"));
+        assertEquals("crm系统", result.get("utmTerm"));
+        ArgumentCaptor<Lead> leadCaptor = ArgumentCaptor.forClass(Lead.class);
+        verify(leadMapper).insert(leadCaptor.capture());
+        assertEquals("sem", leadCaptor.getValue().getChannel());
+        assertEquals("春季投放", leadCaptor.getValue().getCampaign());
+        assertEquals("baidu", leadCaptor.getValue().getUtmSource());
+        assertEquals("cpc", leadCaptor.getValue().getUtmMedium());
+        assertEquals("spring_sale", leadCaptor.getValue().getUtmCampaign());
+        assertEquals("banner_a", leadCaptor.getValue().getUtmContent());
+        assertEquals("crm系统", leadCaptor.getValue().getUtmTerm());
+    }
+
+    /**
+     * 验证新增线索落库后会触发新线索自动化规则，自动分配使用已生成的线索编号。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldTriggerLeadCreatedAutomationAfterCreatingLead() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        TenantAutomationExecutionService automationExecutionService = mock(TenantAutomationExecutionService.class);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            Lead inserted = invocation.getArgument(0);
+            org.springframework.test.util.ReflectionTestUtils.setField(inserted, "id", 301L);
+            return 1;
+        }).when(leadMapper).insert(any(Lead.class));
+        TenantLeadCommandService service = new TenantLeadCommandService(provider(leadMapper),
+                missingProvider(), missingProvider());
+        service.setAutomationExecutionService(automationExecutionService);
+
+        service.createTenantLead(88L, 10L, map(
+                "name", "官网线索",
+                "source", "官网"
+        ));
+
+        ArgumentCaptor<Lead> leadCaptor = ArgumentCaptor.forClass(Lead.class);
+        verify(automationExecutionService).executeLeadCreated(org.mockito.ArgumentMatchers.eq(88L),
+                org.mockito.ArgumentMatchers.eq(10L), leadCaptor.capture());
+        assertEquals(301L, leadCaptor.getValue().getId());
     }
 
     /**

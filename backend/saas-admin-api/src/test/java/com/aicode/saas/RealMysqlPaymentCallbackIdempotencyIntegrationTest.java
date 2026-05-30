@@ -43,7 +43,7 @@ class RealMysqlPaymentCallbackIdempotencyIntegrationTest {
         String lowerUrl = url.toLowerCase(Locale.ROOT);
         boolean explicitlyAllowedDefaultDatabase = Boolean.parseBoolean(System.getProperty(ALLOW_DEFAULT_DATABASE_PROPERTY));
         Assumptions.assumeTrue(lowerUrl.contains("test") || lowerUrl.contains("integration") || explicitlyAllowedDefaultDatabase,
-                "真实 MySQL 集成测试只允许连接测试库；如 application.yml 已确认是测试库，请显式设置 -D"
+                "真实 MySQL 集成测试只允许连接测试库；如 application-prod.yml 已确认是测试库，请显式设置 -D"
                         + ALLOW_DEFAULT_DATABASE_PROPERTY + "=true");
         Assumptions.assumeFalse(lowerUrl.matches(".*[/]saas_project([?].*)?$") && !explicitlyAllowedDefaultDatabase,
                 "真实 MySQL 集成测试不能直接连接默认业务库 saas_project，除非显式确认该库为测试库");
@@ -536,12 +536,12 @@ class RealMysqlPaymentCallbackIdempotencyIntegrationTest {
     }
 
     /**
-     * 从 application.yml 读取测试库 datasource 配置，避免 Maven 命令行暴露数据库连接参数。
+     * 从 application-prod.yml 读取测试库 datasource 配置，避免 Maven 命令行暴露数据库连接参数。
      */
     private static String applicationDatasourceProperty(String key) {
         String yaml;
         try {
-            yaml = readClasspathResource("application.yml");
+            yaml = readClasspathResource("application-prod.yml");
         } catch (Exception ex) {
             return null;
         }
@@ -581,7 +581,7 @@ class RealMysqlPaymentCallbackIdempotencyIntegrationTest {
     }
 
     /**
-     * 支持 application.yml 中常见的 ${ENV:default} 占位符，避免测试命令行携带明文密码。
+     * 支持 application-prod.yml 中常见的 ${ENV:default} 占位符，避免测试命令行携带明文密码。
      */
     private static String resolveSpringPlaceholder(String value) {
         if (!value.startsWith("${") || !value.endsWith("}")) {

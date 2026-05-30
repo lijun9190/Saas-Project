@@ -40,6 +40,7 @@ public class TenantLeadAssignmentService {
     private LeadAssignmentHistoryMapper leadAssignmentHistoryMapper;
     private LeadFollowRecordMapper leadFollowRecordMapper;
     private FollowTaskMapper followTaskMapper;
+    private TenantNotificationService tenantNotificationService;
 
     /**
      * 注入线索分配所需 Mapper，所有负责人变更都必须在服务端租户边界内完成。
@@ -79,6 +80,14 @@ public class TenantLeadAssignmentService {
     }
 
     /**
+     * 注入站内通知服务，用于线索分配后提醒新负责人。
+     */
+    @Autowired(required = false)
+    public void setTenantNotificationService(TenantNotificationService tenantNotificationService) {
+        this.tenantNotificationService = tenantNotificationService;
+    }
+
+    /**
      * 分配当前租户线索负责人，负责人必须是当前企业内可用成员。
      */
     public Map<String, Object> assignTenantLead(Long tenantId, Long actorUserId, Long leadId, Map<String, Object> body) {
@@ -87,6 +96,17 @@ public class TenantLeadAssignmentService {
         Lead lead = loadTenantLeadForUpdate(leadMapper, tenantId, leadId);
         ensureAssignableTenantMember(tenantId, ownerUserId);
         assignTenantLeadOwner(leadMapper, tenantId, actorUserId, lead, ownerUserId);
+        return leadRow(lead);
+    }
+
+    /**
+     * 领取未分配线索，只有池中线索才能被当前成员接手并生成负责人历史。
+     */
+    public Map<String, Object> claimUnassignedTenantLead(Long tenantId, Long actorUserId, Long leadId) {
+        LeadMapper leadMapper = requireLeadMapper();
+        Lead lead = loadUnassignedTenantLeadForUpdate(leadMapper, tenantId, leadId);
+        ensureAssignableTenantMember(tenantId, actorUserId);
+        assignTenantLeadOwner(leadMapper, tenantId, actorUserId, lead, actorUserId);
         return leadRow(lead);
     }
 
@@ -171,6 +191,23 @@ public class TenantLeadAssignmentService {
         writeTenantAuditLog(tenantId, actorUserId, "lead.assigned",
                 "线索 " + lead.getId() + " 分配给成员 " + ownerUserId);
         createAssignedLeadFirstFollowTask(tenantId, actorUserId, lead, ownerUserId);
+        notifyLeadAssigned(tenantId, actorUserId, lead, ownerUserId);
+    }
+
+    /**
+     * 线索分配后通知新负责人，操作者本人接手时跳过，避免无意义自通知。
+     */
+    private void notifyLeadAssigned(Long tenantId, Long actorUserId, Lead lead, Long ownerUserId) {
+        if (tenantNotificationService == null || ownerUserId == null || ownerUserId.equals(actorUserId)) {
+            return;
+        }
+        tenantNotificationService.createTenantNotification(tenantId, ownerUserId, row(
+                "notificationType", "lead_assigned",
+                "title", "新线索分配",
+                "content", "线索已分配给你：" + lead.getName(),
+                "sourceType", "lead",
+                "sourceId", lead.getId()
+        ));
     }
 
     /**
@@ -279,6 +316,19 @@ public class TenantLeadAssignmentService {
                 .eq("id", leadId));
         if (lead == null) {
             throw new IllegalArgumentException("线索不存在或不属于当前企业");
+        }
+        return lead;
+    }
+
+    /**
+     * 按未分配池语义读取线索，已分配线索不能通过领取入口重复抢占。
+     */
+    private Lead loadUnassignedTenantLeadForUpdate(LeadMapper leadMapper, Long tenantId, Long leadId) {
+        Lead lead = leadMapper.selectOne(tenantScope(tenantId).leadQuery()
+                .eq("id", leadId)
+                .isNull("owner_user_id"));
+        if (lead == null) {
+            throw new IllegalArgumentException("线索不存在、已分配或不属于当前企业");
         }
         return lead;
     }

@@ -18,6 +18,14 @@ public class Customer {
     private Long sourceLeadId;
     private String contactName;
     private String priority;
+    private String industry;
+    private String region;
+    private String companySize;
+    private String customerType;
+    private String lifecycleStage;
+    private String source;
+    private LocalDateTime lastDealAt;
+    private String healthStatus;
     private LocalDateTime createdAt;
 
     /**
@@ -56,6 +64,29 @@ public class Customer {
     }
 
     /**
+     * 更新客户经营画像字段，供列表、详情和导出使用同一份客户资料。
+     */
+    public void updateProfile(String industry, String region, String companySize, String customerType,
+                              String lifecycleStage, String source, LocalDateTime lastDealAt,
+                              String healthStatus) {
+        this.industry = industry;
+        this.region = region;
+        this.companySize = companySize;
+        this.customerType = customerType;
+        this.lifecycleStage = lifecycleStage;
+        this.source = source;
+        this.lastDealAt = lastDealAt;
+        this.healthStatus = healthStatus;
+    }
+
+    /**
+     * 手动调整客户生命周期阶段，调整历史由服务层写入生命周期历史表。
+     */
+    public void updateLifecycleStage(String lifecycleStage) {
+        this.lifecycleStage = lifecycleStage;
+    }
+
+    /**
      * 调整客户负责人，后续客户可见范围和跟进任务会基于新的负责人计算。
      */
     public void assignOwner(Long ownerUserId) {
@@ -69,5 +100,13 @@ public class Customer {
     public Long getSourceLeadId() { return sourceLeadId; }
     public String getContactName() { return contactName; }
     public String getPriority() { return priority; }
+    public String getIndustry() { return industry; }
+    public String getRegion() { return region; }
+    public String getCompanySize() { return companySize; }
+    public String getCustomerType() { return customerType; }
+    public String getLifecycleStage() { return lifecycleStage; }
+    public String getSource() { return source; }
+    public LocalDateTime getLastDealAt() { return lastDealAt; }
+    public String getHealthStatus() { return healthStatus; }
     public LocalDateTime getCreatedAt() { return createdAt; }
 }

@@ -14,6 +14,7 @@ import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.OpportunityStageHistory;
+import com.aicode.saas.service.TenantSalesProcessService.SalesStageDefinition;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
@@ -43,9 +44,12 @@ public class TenantOpportunityCommandService {
     private final ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
     private final ObjectProvider<UserAccountMapper> userAccountMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private final ObjectProvider<TenantSalesProcessService> salesProcessServiceProvider;
     private OpportunityMapper opportunityMapper;
     private FollowTaskMapper followTaskMapper;
     private OpportunityStageHistoryMapper opportunityStageHistoryMapper;
+    private TenantAutomationExecutionService automationExecutionService;
+    private TenantNotificationService tenantNotificationService;
 
     /**
      * 注入商机命令所需 Mapper，所有商机写操作都基于服务端可信租户和当前登录用户完成。
@@ -58,6 +62,21 @@ public class TenantOpportunityCommandService {
                                            ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
                                            ObjectProvider<UserAccountMapper> userAccountMapperProvider,
                                            ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
+        this(planMapperProvider, subscriptionMapperProvider, customerMapperProvider, opportunityMapperProvider,
+                tenantMemberMapperProvider, userAccountMapperProvider, auditLogMapperProvider, null);
+    }
+
+    /**
+     * 注入商机命令和销售流程配置依赖，使商机阶段可以按租户自定义流程校验。
+     */
+    public TenantOpportunityCommandService(ObjectProvider<PlanMapper> planMapperProvider,
+                                           ObjectProvider<SubscriptionMapper> subscriptionMapperProvider,
+                                           ObjectProvider<CustomerMapper> customerMapperProvider,
+                                           ObjectProvider<OpportunityMapper> opportunityMapperProvider,
+                                           ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                                           ObjectProvider<UserAccountMapper> userAccountMapperProvider,
+                                           ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                           ObjectProvider<TenantSalesProcessService> salesProcessServiceProvider) {
         this.planMapperProvider = planMapperProvider;
         this.subscriptionMapperProvider = subscriptionMapperProvider;
         this.customerMapperProvider = customerMapperProvider;
@@ -65,6 +84,7 @@ public class TenantOpportunityCommandService {
         this.tenantMemberMapperProvider = tenantMemberMapperProvider;
         this.userAccountMapperProvider = userAccountMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
+        this.salesProcessServiceProvider = salesProcessServiceProvider;
     }
 
     /**
@@ -79,7 +99,7 @@ public class TenantOpportunityCommandService {
                                            ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
         this(planMapperProvider, subscriptionMapperProvider, customerMapperProvider,
                 (ObjectProvider<OpportunityMapper>) null,
-                tenantMemberMapperProvider, userAccountMapperProvider, auditLogMapperProvider);
+                tenantMemberMapperProvider, userAccountMapperProvider, auditLogMapperProvider, null);
         this.opportunityMapper = opportunityMapper;
     }
 
@@ -100,6 +120,22 @@ public class TenantOpportunityCommandService {
     }
 
     /**
+     * 注入自动化执行服务，用于商机阶段变化后触发租户配置的销售自动化规则。
+     */
+    @Autowired(required = false)
+    public void setAutomationExecutionService(TenantAutomationExecutionService automationExecutionService) {
+        this.automationExecutionService = automationExecutionService;
+    }
+
+    /**
+     * 注入站内通知服务，用于商机阶段变化后通知商机负责人。
+     */
+    @Autowired(required = false)
+    public void setTenantNotificationService(TenantNotificationService tenantNotificationService) {
+        this.tenantNotificationService = tenantNotificationService;
+    }
+
+    /**
      * 创建当前租户销售商机，客户归属、负责人和套餐层级都由服务端校验。
      */
     public Map<String, Object> createTenantOpportunity(Long tenantId, Long actorUserId,
@@ -110,9 +146,16 @@ public class TenantOpportunityCommandService {
                 actorUserId, roleCode);
         String name = stringValue(body.get("name"), "商机名称不能为空");
         Integer amountCent = nonNegativeIntValue(body.get("amountCent"), "预计金额不能为空", "预计金额不能小于 0");
-        String stage = normalizeOpportunityStage(body.get("stage"));
+        String pipelineCode = normalizePipelineCode(body.get("pipelineCode"));
+        if (pipelineCode == null) {
+            pipelineCode = defaultPipelineCode();
+        }
+        SalesStageDefinition stageDefinition = normalizeOpportunityStage(tenantId, pipelineCode, body.get("stage"));
+        String stage = stageDefinition.getStageCode();
         LocalDate expectedCloseDate = optionalLocalDate(body.get("expectedCloseDate"), "预计成交日期格式必须是 yyyy-MM-dd");
         LocalDateTime nextFollowAt = optionalLocalDateTime(body.get("nextFollowAt"), "下次跟进时间格式无效");
+        String lossReason = normalizeOpportunityLossReason(firstPresent(body, "lossReason", "reason"));
+        validateStageRequiredFields(stageDefinition, lossReason, expectedCloseDate, nextFollowAt);
         Long ownerUserId = optionalLongValue(body.get("ownerUserId"), customer.getOwnerUserId());
         if (!canReadAllCrm(roleCode)) {
             // 普通成员只能为自己负责的客户创建本人商机，避免通过 ownerUserId 把商机写给其他成员。
@@ -121,6 +164,8 @@ public class TenantOpportunityCommandService {
         ensureAssignableTenantMember(tenantId, ownerUserId);
         Opportunity opportunity = new Opportunity(null, tenantId, customerId, name, ownerUserId,
                 amountCent, stage, expectedCloseDate, nextFollowAt);
+        opportunity.usePipeline(pipelineCode);
+        opportunity.changeStage(stage, opportunityStatusForStage(stageDefinition), lossReason);
         requireOpportunityMapper().insert(opportunity);
         createOpportunityFollowTaskIfNeeded(opportunity);
         writeTenantAuditLog(tenantId, actorUserId, "opportunity.created",
@@ -137,14 +182,25 @@ public class TenantOpportunityCommandService {
         ensurePaidCrmFeatureEnabled(tenantId);
         Opportunity opportunity = loadTenantOpportunityForRead(requireOpportunityMapper(), tenantId,
                 opportunityId, actorUserId, roleCode);
-        String stage = normalizeOpportunityStage(body.get("stage"));
-        String status = opportunityStatusForStage(stage);
+        String pipelineCode = opportunity.getPipelineCode();
+        SalesStageDefinition stageDefinition = normalizeOpportunityStage(tenantId, pipelineCode, body.get("stage"));
+        String stage = stageDefinition.getStageCode();
+        String status = opportunityStatusForStage(stageDefinition);
         String lossReason = normalizeOpportunityLossReason(firstPresent(body, "lossReason", "reason"));
+        LocalDate expectedCloseDate = body.containsKey("expectedCloseDate")
+                ? optionalLocalDate(body.get("expectedCloseDate"), "预计成交日期格式必须是 yyyy-MM-dd")
+                : opportunity.getExpectedCloseDate();
+        LocalDateTime nextFollowAt = body.containsKey("nextFollowAt")
+                ? optionalLocalDateTime(body.get("nextFollowAt"), "下次跟进时间格式无效")
+                : opportunity.getNextFollowAt();
+        validateStageRequiredFields(stageDefinition, lossReason, expectedCloseDate, nextFollowAt);
         String previousStage = opportunity.getStage();
-        opportunity.changeStage(stage, status, lossReason);
+        opportunity.changeStageWithFields(stage, status, lossReason, expectedCloseDate, nextFollowAt);
         updateTenantOpportunityWithinTenant(requireOpportunityMapper(), tenantId, opportunity);
         recordOpportunityStageHistoryIfChanged(tenantId, actorUserId, opportunity, previousStage, stage);
         syncOpportunityFollowTask(opportunity);
+        executeOpportunityStageAutomation(tenantId, opportunity, previousStage, stage);
+        notifyOpportunityStageChanged(tenantId, actorUserId, opportunity, previousStage, stage);
         writeTenantAuditLog(tenantId, actorUserId, "opportunity.stage_changed",
                 "商机 " + opportunityId + " 阶段更新为 " + stage);
         return opportunityRow(opportunity);
@@ -161,19 +217,48 @@ public class TenantOpportunityCommandService {
                 opportunityId, actorUserId, roleCode);
         String name = stringValue(body.get("name"), "商机名称不能为空");
         Integer amountCent = nonNegativeIntValue(body.get("amountCent"), "预计金额不能为空", "预计金额不能小于 0");
-        String stage = normalizeOpportunityStage(body.get("stage"));
-        String status = opportunityStatusForStage(stage);
+        String pipelineCode = normalizePipelineCode(firstPresent(body, "pipelineCode"));
+        if (pipelineCode == null) {
+            pipelineCode = opportunity.getPipelineCode();
+        }
+        SalesStageDefinition stageDefinition = normalizeOpportunityStage(tenantId, pipelineCode, body.get("stage"));
+        String stage = stageDefinition.getStageCode();
+        String status = opportunityStatusForStage(stageDefinition);
         String lossReason = normalizeOpportunityLossReason(firstPresent(body, "lossReason", "reason"));
         LocalDate expectedCloseDate = optionalLocalDate(body.get("expectedCloseDate"), "预计成交日期格式必须是 yyyy-MM-dd");
         LocalDateTime nextFollowAt = optionalLocalDateTime(body.get("nextFollowAt"), "下次跟进时间格式无效");
+        validateStageRequiredFields(stageDefinition, lossReason, expectedCloseDate, nextFollowAt);
         String previousStage = opportunity.getStage();
+        opportunity.usePipeline(pipelineCode);
         opportunity.updateBasicInfo(name, amountCent, stage, status, expectedCloseDate, nextFollowAt, lossReason);
         updateTenantOpportunityWithinTenant(requireOpportunityMapper(), tenantId, opportunity);
         recordOpportunityStageHistoryIfChanged(tenantId, actorUserId, opportunity, previousStage, stage);
         syncOpportunityFollowTask(opportunity);
+        executeOpportunityStageAutomation(tenantId, opportunity, previousStage, stage);
+        notifyOpportunityStageChanged(tenantId, actorUserId, opportunity, previousStage, stage);
         writeTenantAuditLog(tenantId, actorUserId, "opportunity.updated",
                 "编辑商机 " + opportunityId + "，阶段=" + stage);
         return opportunityRow(opportunity);
+    }
+
+    /**
+     * 商机阶段实际变化后通知负责人，操作者本人推进自己的商机时跳过自通知。
+     */
+    private void notifyOpportunityStageChanged(Long tenantId, Long actorUserId, Opportunity opportunity,
+                                               String fromStage, String toStage) {
+        if (tenantNotificationService == null
+                || (fromStage == null ? toStage == null : fromStage.equals(toStage))
+                || opportunity.getOwnerUserId() == null
+                || opportunity.getOwnerUserId().equals(actorUserId)) {
+            return;
+        }
+        tenantNotificationService.createTenantNotification(tenantId, opportunity.getOwnerUserId(), row(
+                "notificationType", "opportunity_stage_changed",
+                "title", "商机阶段已变化",
+                "content", "商机阶段已更新：" + opportunity.getName() + "，当前阶段=" + toStage,
+                "sourceType", "opportunity",
+                "sourceId", opportunity.getId()
+        ));
     }
 
     /**
@@ -290,6 +375,17 @@ public class TenantOpportunityCommandService {
         OpportunityStageHistory history = new OpportunityStageHistory(null, tenantId, opportunity.getCustomerId(),
                 opportunity.getId(), fromStage, toStage, actorUserId);
         requireOpportunityStageHistoryMapper().insert(history);
+    }
+
+    /**
+     * 阶段实际变化后执行租户自动化规则，组件缺失时不影响商机主流程。
+     */
+    private void executeOpportunityStageAutomation(Long tenantId, Opportunity opportunity,
+                                                   String fromStage, String toStage) {
+        if (automationExecutionService == null) {
+            return;
+        }
+        automationExecutionService.executeOpportunityStageChanged(tenantId, opportunity, fromStage, toStage);
     }
 
     /**
@@ -439,8 +535,9 @@ public class TenantOpportunityCommandService {
                 "ownerUserId", opportunity.getOwnerUserId(),
                 "ownerName", actorName(opportunity.getOwnerUserId()),
                 "amountCent", opportunity.getAmountCent(),
+                "pipelineCode", opportunity.getPipelineCode(),
                 "stage", opportunity.getStage(),
-                "stageName", opportunityStageName(opportunity.getStage()),
+                "stageName", opportunityStageName(opportunity.getTenantId(), opportunity.getPipelineCode(), opportunity.getStage()),
                 "status", opportunity.getStatus(),
                 "lossReason", opportunity.getLossReason(),
                 "expectedCloseDate", opportunity.getExpectedCloseDate(),
@@ -464,9 +561,24 @@ public class TenantOpportunityCommandService {
     }
 
     /**
+     * 根据租户销售阶段定义推导商机状态，自定义 won/lost 阶段与内置阶段保持同一语义。
+     */
+    private String opportunityStatusForStage(SalesStageDefinition definition) {
+        TenantSalesProcessService salesProcessService = currentSalesProcessService();
+        if (salesProcessService != null) {
+            return salesProcessService.stageStatus(definition);
+        }
+        return opportunityStatusForStage(definition.getStageCode());
+    }
+
+    /**
      * 将商机阶段转换为中文名称，前端和导出展示统一复用该口径。
      */
-    private String opportunityStageName(String stage) {
+    private String opportunityStageName(Long tenantId, String pipelineCode, String stage) {
+        TenantSalesProcessService salesProcessService = currentSalesProcessService();
+        if (salesProcessService != null) {
+            return salesProcessService.stageName(tenantId, pipelineCode, stage);
+        }
         if ("qualified".equals(stage)) {
             return "需求确认";
         }
@@ -498,6 +610,66 @@ public class TenantOpportunityCommandService {
             return stage;
         }
         throw new IllegalArgumentException("商机阶段只能是 qualified、proposal、negotiation、won 或 lost");
+    }
+
+    /**
+     * 规范化当前租户销售阶段，优先使用租户自定义流程，未启用配置服务时沿用内置五阶段。
+     */
+    private SalesStageDefinition normalizeOpportunityStage(Long tenantId, String pipelineCode, Object value) {
+        TenantSalesProcessService salesProcessService = currentSalesProcessService();
+        if (salesProcessService != null) {
+            return salesProcessService.normalizeStage(tenantId, pipelineCode, value);
+        }
+        String stage = normalizeOpportunityStage(value);
+        return new SalesStageDefinition(stage, opportunityStageName(tenantId, pipelineCode, stage), opportunityStatusForStage(stage));
+    }
+
+    /**
+     * 按目标阶段配置校验本次商机写入字段，避免前端绕过阶段推进必填规则。
+     */
+    private void validateStageRequiredFields(SalesStageDefinition definition, String lossReason,
+                                             LocalDate expectedCloseDate, LocalDateTime nextFollowAt) {
+        for (String field : definition.getRequiredFields()) {
+            if ("lossReason".equals(field) && optionalString(lossReason) == null) {
+                throw new IllegalArgumentException("推进到该阶段必须填写输单原因");
+            }
+            if ("expectedCloseDate".equals(field) && expectedCloseDate == null) {
+                throw new IllegalArgumentException("推进到该阶段必须填写预计成交日");
+            }
+            if ("nextFollowAt".equals(field) && nextFollowAt == null) {
+                throw new IllegalArgumentException("推进到该阶段必须填写下次跟进时间");
+            }
+        }
+    }
+
+    /**
+     * 获取默认销售管道编码，配置服务缺失时保持旧商机默认值。
+     */
+    private String defaultPipelineCode() {
+        TenantSalesProcessService salesProcessService = currentSalesProcessService();
+        return salesProcessService == null ? "default" : salesProcessService.defaultPipelineCode();
+    }
+
+    /**
+     * 规范化销售管道编码，空值返回 null 供编辑场景沿用原商机管道。
+     */
+    private String normalizePipelineCode(Object value) {
+        String pipelineCode = optionalString(value);
+        if (pipelineCode == null) {
+            return null;
+        }
+        TenantSalesProcessService salesProcessService = currentSalesProcessService();
+        return salesProcessService == null ? pipelineCode : salesProcessService.normalizePipelineCode(pipelineCode);
+    }
+
+    /**
+     * 获取销售流程服务，可选依赖便于单元测试和旧启动场景平滑兼容。
+     */
+    private TenantSalesProcessService currentSalesProcessService() {
+        if (salesProcessServiceProvider == null) {
+            return null;
+        }
+        return salesProcessServiceProvider.getIfAvailable();
     }
 
     /**

@@ -15,6 +15,7 @@ public class TenantMember {
     private Long tenantId;
     private Long userId;
     private String roleCode;
+    private Long departmentId;
     private String status;
     private LocalDateTime joinedAt;
 
@@ -40,6 +41,7 @@ public class TenantMember {
     public Long getTenantId() { return tenantId; }
     public Long getUserId() { return userId; }
     public String getRoleCode() { return roleCode; }
+    public Long getDepartmentId() { return departmentId; }
     public String getStatus() { return status; }
     public LocalDateTime getJoinedAt() { return joinedAt; }
 
@@ -55,5 +57,12 @@ public class TenantMember {
      */
     public void changeRole(String roleCode) {
         this.roleCode = roleCode;
+    }
+
+    /**
+     * 调整成员所属部门，成员归属必须由租户组织服务校验部门边界后调用。
+     */
+    public void assignDepartment(Long departmentId) {
+        this.departmentId = departmentId;
     }
 }

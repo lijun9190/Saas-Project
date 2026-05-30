@@ -34,6 +34,7 @@ public class RbacPermissionService {
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final Map<String, List<String>> fallbackPermissions = new LinkedHashMap<>();
     private final Map<String, Permission> fallbackPermissionDefinitions = new LinkedHashMap<>();
+    private final Map<String, String> fallbackDataScopes = new LinkedHashMap<>();
 
     /**
      * 注入角色权限和权限 Mapper，构造内置租户/平台角色权限作为迁移期兜底。
@@ -54,6 +55,11 @@ public class RbacPermissionService {
                 "crm.opportunity.manage", "customer.export", "dashboard.view");
         registerFallback("tenant", "member", "crm.lead.manage", "crm.customer.manage",
                 "crm.follow.manage", "crm.opportunity.manage", "dashboard.view");
+        registerFallbackDataScope("tenant", "owner", "all");
+        registerFallbackDataScope("tenant", "admin", "all");
+        registerFallbackDataScope("tenant", "tenant_admin", "all");
+        registerFallbackDataScope("tenant", "department_manager", "department_and_children");
+        registerFallbackDataScope("tenant", "member", "self");
         registerFallback("platform", "platform_admin", "platform.tenant.manage", "platform.user.manage",
                 "platform.order.manage", "platform.plan.manage", "platform.audit.view");
         registerFallback("platform", "platform_operator", "platform.tenant.manage", "platform.order.manage",
@@ -308,7 +314,33 @@ public class RbacPermissionService {
         data.put("roleCode", normalize(roleCode, "member"));
         data.put("permissions", permissions);
         data.put("buttonPermissions", deriveButtonPermissions(permissions));
+        data.put("dataScope", dataScope(roleScope, roleCode));
         return data;
+    }
+
+    /**
+     * 查询租户角色的数据范围，真实角色表未初始化或字段为空时使用内置安全兜底。
+     */
+    public String dataScope(String roleScope, String roleCode) {
+        String normalizedScope = normalize(roleScope, "tenant");
+        String normalizedRole = roleCode == null ? "owner" : normalize(roleCode, "member");
+        RoleMapper roleMapper = roleMapperProvider.getIfAvailable();
+        if (roleMapper != null) {
+            try {
+                Role role = roleMapper.selectOne(new QueryWrapper<Role>()
+                        .eq("role_scope", normalizedScope)
+                        .eq("role_code", normalizedRole)
+                        .eq("status", "active"));
+                String persistedDataScope = role == null ? null : normalize(role.getDataScope(), "");
+                if (!persistedDataScope.isEmpty()) {
+                    ensureDataScope(persistedDataScope);
+                    return persistedDataScope;
+                }
+            } catch (RuntimeException ex) {
+                // 旧库可能尚未补齐 data_scope 字段，数据范围按内置角色兜底而不是扩大读取。
+            }
+        }
+        return fallbackDataScopes.getOrDefault(permissionKey(normalizedScope, normalizedRole), "self");
     }
 
     /**
@@ -718,6 +750,23 @@ public class RbacPermissionService {
     private void registerFallbackPermission(String permissionCode, String permissionName, String permissionGroup) {
         fallbackPermissionDefinitions.put(permissionCode,
                 new Permission(null, permissionCode, permissionName, permissionGroup));
+    }
+
+    /**
+     * 注册内置角色数据范围，供真实角色表缺失或旧库未升级时使用。
+     */
+    private void registerFallbackDataScope(String roleScope, String roleCode, String dataScope) {
+        fallbackDataScopes.put(permissionKey(roleScope, roleCode), dataScope);
+    }
+
+    /**
+     * 校验数据范围枚举，避免脏配置扩大 CRM 读取边界。
+     */
+    private void ensureDataScope(String dataScope) {
+        if (!"self".equals(dataScope) && !"department".equals(dataScope)
+                && !"department_and_children".equals(dataScope) && !"all".equals(dataScope)) {
+            throw new IllegalArgumentException("角色数据范围不合法");
+        }
     }
 
     /**

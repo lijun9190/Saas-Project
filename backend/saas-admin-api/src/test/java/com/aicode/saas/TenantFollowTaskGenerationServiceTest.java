@@ -3,10 +3,12 @@ package com.aicode.saas;
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.crm.mapper.AutomationExecutionLogMapper;
+import com.aicode.saas.module.crm.mapper.AutomationRuleMapper;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.model.AutomationExecutionLog;
+import com.aicode.saas.module.crm.model.AutomationRule;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Opportunity;
@@ -26,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -127,6 +130,88 @@ class TenantFollowTaskGenerationServiceTest {
         assertTrue(task.getContent().contains("客户评分="));
         verify(auditLogMapper).insert(any(AuditLog.class));
         verify(executionLogMapper).insert(any(AutomationExecutionLog.class));
+    }
+
+    /**
+     * 验证长期未跟进自动化规则支持试运行，返回预计影响数量但不写入任务或执行日志。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldPreviewConfiguredStaleCustomerAutomationRuleWithoutWritingTasks() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        AutomationRuleMapper automationRuleMapper = mock(AutomationRuleMapper.class);
+        AutomationExecutionLogMapper executionLogMapper = mock(AutomationExecutionLogMapper.class);
+        AutomationRule rule = new AutomationRule(301L, 88L, "15天未跟进提醒",
+                "customer_inactive", null, "{\"staleDays\":15}",
+                "create_follow_task", "{\"title\":\"唤醒沉默客户\",\"dueDays\":3}",
+                true, 20, "stale_customer_15d", 10L);
+        Customer staleCustomer = new Customer(501L, 88L, "沉默客户", 10L, null, "陈总");
+        FollowTask completedTask = new FollowTask(701L, 88L, 10L, "customer", 501L,
+                "历史跟进", "已沟通", LocalDateTime.now().minusDays(20));
+        completedTask.complete(LocalDateTime.now().minusDays(20));
+        when(automationRuleMapper.selectOne(any(QueryWrapper.class))).thenReturn(rule);
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(staleCustomer));
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(completedTask));
+        when(followTaskMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        TenantFollowTaskGenerationService service = new TenantFollowTaskGenerationService(provider(customerMapper),
+                provider(followTaskMapper), missingProvider(), missingProvider());
+        service.setAutomationRuleMapper(automationRuleMapper);
+        service.setAutomationExecutionLogMapper(executionLogMapper);
+
+        Map<String, Object> result = service.previewStaleCustomerAutomationRule(88L, 10L, "admin", 301L);
+
+        assertEquals(1, result.get("affectedCustomerCount"));
+        assertEquals(1, result.get("taskCount"));
+        assertEquals(15, result.get("staleCustomerThresholdDays"));
+        verify(followTaskMapper, never()).insert(any(FollowTask.class));
+        verify(executionLogMapper, never()).insert(any(AutomationExecutionLog.class));
+    }
+
+    /**
+     * 验证长期未跟进自动化规则正式执行时使用规则动作配置创建任务并记录执行日志。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldExecuteConfiguredStaleCustomerAutomationRuleAndSkipDuplicates() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        AutomationRuleMapper automationRuleMapper = mock(AutomationRuleMapper.class);
+        AutomationExecutionLogMapper executionLogMapper = mock(AutomationExecutionLogMapper.class);
+        AutomationRule rule = new AutomationRule(301L, 88L, "15天未跟进提醒",
+                "customer_inactive", null, "{\"staleDays\":15}",
+                "create_follow_task", "{\"title\":\"唤醒沉默客户\",\"content\":\"确认客户近况\",\"dueDays\":3}",
+                true, 20, "stale_customer_15d", 10L);
+        Customer staleCustomer = new Customer(501L, 88L, "沉默客户", 10L, null, "陈总");
+        Customer duplicateCustomer = new Customer(502L, 88L, "已有任务客户", 10L, null, "李总");
+        FollowTask completedTask = new FollowTask(701L, 88L, 10L, "customer", 501L,
+                "历史跟进", "已沟通", LocalDateTime.now().minusDays(20));
+        completedTask.complete(LocalDateTime.now().minusDays(20));
+        FollowTask duplicateCompletedTask = new FollowTask(702L, 88L, 10L, "customer", 502L,
+                "历史跟进", "已沟通", LocalDateTime.now().minusDays(20));
+        duplicateCompletedTask.complete(LocalDateTime.now().minusDays(20));
+        when(automationRuleMapper.selectOne(any(QueryWrapper.class))).thenReturn(rule);
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(staleCustomer, duplicateCustomer));
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(completedTask, duplicateCompletedTask));
+        when(followTaskMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L, 1L);
+        TenantFollowTaskGenerationService service = new TenantFollowTaskGenerationService(provider(customerMapper),
+                provider(followTaskMapper), missingProvider(), missingProvider());
+        service.setAutomationRuleMapper(automationRuleMapper);
+        service.setAutomationExecutionLogMapper(executionLogMapper);
+
+        Map<String, Object> result = service.executeStaleCustomerAutomationRule(88L, 10L, "admin", 301L);
+
+        assertEquals(1, result.get("createdCount"));
+        assertEquals(1, result.get("skippedCount"));
+        ArgumentCaptor<FollowTask> taskCaptor = ArgumentCaptor.forClass(FollowTask.class);
+        verify(followTaskMapper).insert(taskCaptor.capture());
+        assertEquals("唤醒沉默客户：沉默客户", taskCaptor.getValue().getTitle());
+        assertEquals("确认客户近况", taskCaptor.getValue().getContent());
+        ArgumentCaptor<AutomationExecutionLog> logCaptor = ArgumentCaptor.forClass(AutomationExecutionLog.class);
+        verify(executionLogMapper).insert(logCaptor.capture());
+        assertEquals("stale_customer_15d", logCaptor.getValue().getRuleCode());
+        assertEquals(1, logCaptor.getValue().getCreatedCount());
+        assertEquals(1, logCaptor.getValue().getSkippedCount());
     }
 
     /**

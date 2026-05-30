@@ -3,6 +3,7 @@ package com.aicode.saas.security;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.WebSecurityConfigurerAdapter;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -15,6 +16,8 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * Spring Security 配置，定义登录放行、租户后台认证和平台后台角色边界。
@@ -23,13 +26,8 @@ import java.util.Collections;
 public class SecurityConfig extends WebSecurityConfigurerAdapter {
     private final JwtTokenService jwtTokenService;
     private final JwtTokenInvalidationService jwtTokenInvalidationService;
-
-    /**
-     * 注入 JWT 服务和失效登记服务，用于注册认证过滤器。
-     */
-    public SecurityConfig(JwtTokenService jwtTokenService) {
-        this(jwtTokenService, new JwtTokenInvalidationService());
-    }
+    @Value("${saas.security.cors.allowed-origin-patterns:http://localhost:*,http://127.0.0.1:*}")
+    private String allowedOriginPatterns = "http://localhost:*,http://127.0.0.1:*";
 
     /**
      * 注入 JWT 服务和失效登记服务，用于注册认证过滤器。
@@ -52,7 +50,9 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
                 .sessionManagement().sessionCreationPolicy(SessionCreationPolicy.STATELESS)
                 .and()
                 .authorizeRequests()
-                .antMatchers("/api/auth/login", "/api/auth/register", "/api/auth/password/forgot").permitAll()
+                .antMatchers("/api/auth/login", "/api/auth/register",
+                        "/api/auth/password/forgot", "/api/auth/password/reset",
+                        "/api/public/leads/**").permitAll()
                 .antMatchers("/api/auth/logout", "/api/auth/me").authenticated()
                 .antMatchers("/api/platform/**").hasRole("PLATFORM")
                 .antMatchers("/api/tenant/**").hasRole("TENANT")
@@ -80,8 +80,8 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        // 前端开发服务可能因端口占用切换到 8082/8083 等端口，本地开发域名按模式放行，生产环境应收紧为明确域名。
-        configuration.setAllowedOriginPatterns(Arrays.asList("http://localhost:*", "http://127.0.0.1:*"));
+        // 生产环境必须通过配置显式收紧域名，本地默认值仅服务 Vue 开发端口切换。
+        configuration.setAllowedOriginPatterns(parseAllowedOriginPatterns());
         configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(Collections.singletonList("*"));
         configuration.setExposedHeaders(Collections.singletonList("Authorization"));
@@ -90,5 +90,15 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", configuration);
         return source;
+    }
+
+    /**
+     * 解析跨域来源配置，过滤空白项，避免生产环境只能修改代码才能收紧 CORS。
+     */
+    private List<String> parseAllowedOriginPatterns() {
+        return Arrays.stream(allowedOriginPatterns.split(","))
+                .map(String::trim)
+                .filter(item -> !item.isEmpty())
+                .collect(Collectors.toList());
     }
 }

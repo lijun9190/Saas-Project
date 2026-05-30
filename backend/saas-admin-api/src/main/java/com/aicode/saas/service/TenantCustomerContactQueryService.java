@@ -223,6 +223,12 @@ public class TenantCustomerContactQueryService {
                 "title", contact.getTitle(),
                 "phone", contact.getPhone(),
                 "email", contact.getEmail(),
+                "decisionRole", contact.getDecisionRole(),
+                "decisionRelation", contact.getDecisionRelation(),
+                "influenceLevel", contact.getInfluenceLevel(),
+                "keyContact", contact.getKeyContact(),
+                "department", contact.getDepartment(),
+                "remark", contact.getRemark(),
                 "primary", contact.getPrimaryContact()
         );
     }
@@ -231,7 +237,7 @@ public class TenantCustomerContactQueryService {
      * 生成联系人导出 CSV，保持与前端导入模板相同的列顺序。
      */
     private String contactExportCsv(List<Contact> contacts) {
-        StringBuilder content = new StringBuilder("联系人ID,客户ID,姓名,职务,电话,邮箱,主要联系人\n");
+        StringBuilder content = new StringBuilder("联系人ID,客户ID,姓名,职务,电话,邮箱,决策角色,决策关系,影响力,关键联系人,部门,备注,主要联系人\n");
         for (Contact contact : contacts) {
             content.append(csvValue(contact.getId())).append(',')
                     .append(csvValue(contact.getCustomerId())).append(',')
@@ -239,6 +245,12 @@ public class TenantCustomerContactQueryService {
                     .append(csvValue(contact.getTitle())).append(',')
                     .append(csvValue(contact.getPhone())).append(',')
                     .append(csvValue(contact.getEmail())).append(',')
+                    .append(csvValue(contact.getDecisionRole())).append(',')
+                    .append(csvValue(contact.getDecisionRelation())).append(',')
+                    .append(csvValue(contact.getInfluenceLevel())).append(',')
+                    .append(csvValue(Boolean.TRUE.equals(contact.getKeyContact()))).append(',')
+                    .append(csvValue(contact.getDepartment())).append(',')
+                    .append(csvValue(contact.getRemark())).append(',')
                     .append(csvValue(Boolean.TRUE.equals(contact.getPrimaryContact()))).append('\n');
         }
         return content.toString();
@@ -262,7 +274,16 @@ public class TenantCustomerContactQueryService {
             String phone = optionalCsvColumn(columns, headerIndexes.get("phone"));
             String email = optionalCsvColumn(columns, headerIndexes.get("email"));
             Boolean primaryContact = parseCsvBoolean(optionalCsvColumn(columns, headerIndexes.get("primary")));
-            contacts.add(new Contact(null, tenantId, customerId, name, title, phone, email, primaryContact));
+            Contact contact = new Contact(null, tenantId, customerId, name, title, phone, email, primaryContact);
+            contact.updateDecisionInfo(
+                    optionalCsvColumn(columns, headerIndexes.get("decisionRole")),
+                    optionalCsvColumn(columns, headerIndexes.get("decisionRelation")),
+                    optionalCsvColumn(columns, headerIndexes.get("influenceLevel")),
+                    parseCsvBoolean(optionalCsvColumn(columns, headerIndexes.get("keyContact"))),
+                    optionalCsvColumn(columns, headerIndexes.get("department")),
+                    optionalCsvColumn(columns, headerIndexes.get("remark"))
+            );
+            contacts.add(contact);
         }
         return contacts;
     }
@@ -284,6 +305,18 @@ public class TenantCustomerContactQueryService {
                 indexes.put("email", i);
             } else if ("primary".equalsIgnoreCase(header) || "主要联系人".equals(header)) {
                 indexes.put("primary", i);
+            } else if ("decisionRole".equalsIgnoreCase(header) || "决策角色".equals(header)) {
+                indexes.put("decisionRole", i);
+            } else if ("decisionRelation".equalsIgnoreCase(header) || "决策关系".equals(header)) {
+                indexes.put("decisionRelation", i);
+            } else if ("influenceLevel".equalsIgnoreCase(header) || "影响力".equals(header)) {
+                indexes.put("influenceLevel", i);
+            } else if ("keyContact".equalsIgnoreCase(header) || "关键联系人".equals(header)) {
+                indexes.put("keyContact", i);
+            } else if ("department".equalsIgnoreCase(header) || "部门".equals(header)) {
+                indexes.put("department", i);
+            } else if ("remark".equalsIgnoreCase(header) || "备注".equals(header)) {
+                indexes.put("remark", i);
             }
         }
         if (!indexes.containsKey("name")) {
