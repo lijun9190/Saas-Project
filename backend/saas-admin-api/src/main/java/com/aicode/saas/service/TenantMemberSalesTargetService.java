@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 租户成员销售目标服务，负责成员月度目标的查询、保存、权限校验和租户审计。
+ * 租户成员销售目标服务，负责成员月度、季度和年度目标的查询、保存、权限校验和租户审计。
  */
 @Service
 public class TenantMemberSalesTargetService {
@@ -56,15 +56,25 @@ public class TenantMemberSalesTargetService {
      */
     public List<Map<String, Object>> tenantMemberSalesTargets(Long tenantId, Long currentUserId,
                                                               String roleCode, String targetMonth) {
-        String normalizedMonth = normalizeTargetMonth(targetMonth);
+        return tenantMemberSalesTargets(tenantId, currentUserId, roleCode, "month", targetMonth);
+    }
+
+    /**
+     * 查询当前租户成员周期销售目标，主管读取团队 active 成员，普通成员只读取本人目标。
+     */
+    public List<Map<String, Object>> tenantMemberSalesTargets(Long tenantId, Long currentUserId,
+                                                              String roleCode, String targetPeriodType,
+                                                              String targetPeriodKey) {
+        String normalizedType = normalizeTargetPeriodType(targetPeriodType);
+        String normalizedKey = normalizeTargetPeriodKey(normalizedType, targetPeriodKey);
         Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, null);
         Map<Long, TenantMember> activeMembers = activeTenantMembersByUserId(tenantId, ownerScope);
-        Map<Long, MemberSalesTarget> targets = memberSalesTargetsByOwner(tenantId, normalizedMonth, ownerScope);
+        Map<Long, MemberSalesTarget> targets = memberSalesTargetsByOwner(tenantId, normalizedType, normalizedKey, ownerScope);
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Long ownerUserId : activeMembers.keySet()) {
             MemberSalesTarget target = targets.get(ownerUserId);
             rows.add(memberSalesTargetRow(target == null
-                    ? new MemberSalesTarget(null, tenantId, ownerUserId, normalizedMonth, 0L, null)
+                    ? new MemberSalesTarget(null, tenantId, ownerUserId, normalizedType, normalizedKey, 0L, null)
                     : target));
         }
         return rows;
@@ -76,8 +86,19 @@ public class TenantMemberSalesTargetService {
     public List<Map<String, Object>> saveTenantMemberSalesTargets(Long tenantId, Long actorUserId,
                                                                   String roleCode, String targetMonth,
                                                                   List<Map<String, Object>> targetRows) {
+        return saveTenantMemberSalesTargets(tenantId, actorUserId, roleCode, "month", targetMonth, targetRows);
+    }
+
+    /**
+     * 保存当前租户成员周期销售目标，目标成员必须是当前租户 active 成员且普通成员只能保存本人。
+     */
+    public List<Map<String, Object>> saveTenantMemberSalesTargets(Long tenantId, Long actorUserId,
+                                                                  String roleCode, String targetPeriodType,
+                                                                  String targetPeriodKey,
+                                                                  List<Map<String, Object>> targetRows) {
         MemberSalesTargetMapper mapper = requireMemberSalesTargetMapper();
-        String normalizedMonth = normalizeTargetMonth(targetMonth);
+        String normalizedType = normalizeTargetPeriodType(targetPeriodType);
+        String normalizedKey = normalizeTargetPeriodKey(normalizedType, targetPeriodKey);
         if (targetRows == null || targetRows.isEmpty()) {
             throw new IllegalArgumentException("成员销售目标不能为空");
         }
@@ -96,16 +117,19 @@ public class TenantMemberSalesTargetService {
             }
             Long targetAmountCent = normalizeMemberSalesTargetAmountCent(
                     targetRow == null ? null : targetRow.get("targetAmountCent"));
-            MemberSalesTarget target = mapper.selectOne(memberSalesTargetQuery(tenantId, ownerUserId, normalizedMonth));
+            MemberSalesTarget target = mapper.selectOne(memberSalesTargetQuery(tenantId, ownerUserId,
+                    normalizedType, normalizedKey));
             if (target == null) {
-                target = new MemberSalesTarget(null, tenantId, ownerUserId, normalizedMonth, targetAmountCent, actorUserId);
+                target = new MemberSalesTarget(null, tenantId, ownerUserId, normalizedType, normalizedKey,
+                        targetAmountCent, actorUserId);
                 mapper.insert(target);
             } else {
                 target.updateTarget(targetAmountCent, actorUserId);
                 updateTenantMemberSalesTargetWithinTenant(mapper, tenantId, target);
             }
             writeTenantAuditLog(tenantId, actorUserId, "member_sales_target.updated",
-                    "更新成员销售目标，成员=" + ownerUserId + "，月份=" + normalizedMonth + "，目标=" + targetAmountCent);
+                    "更新成员销售目标，成员=" + ownerUserId + "，周期=" + normalizedType + ":" + normalizedKey
+                            + "，目标=" + targetAmountCent);
             rows.add(memberSalesTargetRow(target));
         }
         return rows;
@@ -115,14 +139,25 @@ public class TenantMemberSalesTargetService {
      * 查询指定月份的成员目标，按成员编号索引用于工作台统计和目标维护列表复用。
      */
     public Map<Long, MemberSalesTarget> memberSalesTargetsByOwner(Long tenantId, String targetMonth, Long ownerScope) {
-        String normalizedMonth = normalizeTargetMonth(targetMonth);
+        return memberSalesTargetsByOwner(tenantId, "month", targetMonth, ownerScope);
+    }
+
+    /**
+     * 查询指定周期的成员目标，按成员编号索引用于工作台统计和目标维护列表复用。
+     */
+    public Map<Long, MemberSalesTarget> memberSalesTargetsByOwner(Long tenantId, String targetPeriodType,
+                                                                  String targetPeriodKey, Long ownerScope) {
+        String normalizedType = normalizeTargetPeriodType(targetPeriodType);
+        String normalizedKey = normalizeTargetPeriodKey(normalizedType, targetPeriodKey);
         Map<Long, MemberSalesTarget> targets = new HashMap<>();
         MemberSalesTargetMapper mapper = memberSalesTargetMapper();
         if (mapper == null) {
             return targets;
         }
         QueryWrapper<MemberSalesTarget> query = tenantScope(tenantId).memberSalesTargetQuery()
-                .eq("target_month", normalizedMonth);
+                .eq("target_month", normalizedKey)
+                .eq("target_period_type", normalizedType)
+                .eq("target_period_key", normalizedKey);
         if (ownerScope != null) {
             query.eq("owner_user_id", ownerScope);
         }
@@ -132,7 +167,8 @@ public class TenantMemberSalesTargetService {
         }
         for (MemberSalesTarget target : rows) {
             if (target != null && tenantId.equals(target.getTenantId())
-                    && normalizedMonth.equals(target.getTargetMonth())) {
+                    && normalizedType.equals(target.getTargetPeriodType())
+                    && normalizedKey.equals(target.getTargetPeriodKey())) {
                 targets.put(target.getOwnerUserId(), target);
             }
         }
@@ -208,16 +244,27 @@ public class TenantMemberSalesTargetService {
     private void updateTenantMemberSalesTargetWithinTenant(MemberSalesTargetMapper mapper,
                                                            Long tenantId,
                                                            MemberSalesTarget target) {
-        mapper.update(target, memberSalesTargetQuery(tenantId, target.getOwnerUserId(), target.getTargetMonth()));
+        mapper.update(target, memberSalesTargetQuery(tenantId, target.getOwnerUserId(),
+                target.getTargetPeriodType(), target.getTargetPeriodKey()));
     }
 
     /**
      * 构造成员目标唯一查询条件，保存接口必须以租户、成员和月份定位单条目标。
      */
     private QueryWrapper<MemberSalesTarget> memberSalesTargetQuery(Long tenantId, Long ownerUserId, String targetMonth) {
+        return memberSalesTargetQuery(tenantId, ownerUserId, "month", targetMonth);
+    }
+
+    /**
+     * 构造成员目标唯一查询条件，保存接口必须以租户、成员、周期类型和周期键定位单条目标。
+     */
+    private QueryWrapper<MemberSalesTarget> memberSalesTargetQuery(Long tenantId, Long ownerUserId,
+                                                                  String targetPeriodType, String targetPeriodKey) {
         return tenantScope(tenantId).memberSalesTargetQuery()
                 .eq("owner_user_id", ownerUserId)
-                .eq("target_month", targetMonth);
+                .eq("target_month", targetPeriodKey)
+                .eq("target_period_type", targetPeriodType)
+                .eq("target_period_key", targetPeriodKey);
     }
 
     /**
@@ -228,6 +275,8 @@ public class TenantMemberSalesTargetService {
                 "tenantId", target.getTenantId(),
                 "ownerUserId", target.getOwnerUserId(),
                 "targetMonth", target.getTargetMonth(),
+                "targetPeriodType", target.getTargetPeriodType(),
+                "targetPeriodKey", target.getTargetPeriodKey(),
                 "targetAmountCent", target.getTargetAmountCent(),
                 "updatedBy", target.getUpdatedBy(),
                 "updatedAt", target.getUpdatedAt()
@@ -275,6 +324,47 @@ public class TenantMemberSalesTargetService {
         } catch (DateTimeParseException ex) {
             throw new IllegalArgumentException("目标月份格式必须是 yyyy-MM");
         }
+    }
+
+    /**
+     * 规范化目标周期类型，仅允许月、季、年三种口径，避免前端传入任意维度污染目标表。
+     */
+    private String normalizeTargetPeriodType(Object value) {
+        String type = optionalString(value);
+        if (type == null) {
+            return "month";
+        }
+        if ("month".equals(type) || "quarter".equals(type) || "year".equals(type)) {
+            return type;
+        }
+        throw new IllegalArgumentException("目标周期类型仅支持 month、quarter、year");
+    }
+
+    /**
+     * 规范化目标周期键，月度使用 yyyy-MM，季度使用 yyyy-Qn，年度使用 yyyy。
+     */
+    private String normalizeTargetPeriodKey(String targetPeriodType, Object value) {
+        String key = optionalString(value);
+        if ("month".equals(targetPeriodType)) {
+            return normalizeTargetMonth(key);
+        }
+        if ("quarter".equals(targetPeriodType)) {
+            if (key == null) {
+                YearMonth now = YearMonth.now();
+                return now.getYear() + "-Q" + ((now.getMonthValue() - 1) / 3 + 1);
+            }
+            if (key.matches("\\d{4}-Q[1-4]")) {
+                return key;
+            }
+            throw new IllegalArgumentException("目标季度格式必须是 yyyy-Qn");
+        }
+        if (key == null) {
+            return String.valueOf(YearMonth.now().getYear());
+        }
+        if (key.matches("\\d{4}")) {
+            return key;
+        }
+        throw new IllegalArgumentException("目标年度格式必须是 yyyy");
     }
 
     /**

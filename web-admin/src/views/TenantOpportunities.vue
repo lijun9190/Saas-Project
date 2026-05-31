@@ -55,7 +55,19 @@
           <el-button @click="resetOpportunityFilters">重置</el-button>
         </el-form-item>
       </el-form>
-      <el-table v-loading="loading" :data="opportunities" stripe empty-text="暂无商机">
+      <div class="mobile-opportunity-actions">
+        <el-button size="mini" :disabled="!selectedOpportunities.length" @click="openBulkAssignDialog">批量分配</el-button>
+        <el-button size="mini" :disabled="!selectedOpportunities.length" @click="openBulkStageDialog">批量改阶段</el-button>
+        <el-button size="mini" :disabled="!selectedOpportunities.length" @click="openBulkInvalidDialog">关闭无效</el-button>
+      </div>
+      <el-table
+        v-loading="loading"
+        :data="opportunities"
+        stripe
+        empty-text="暂无商机"
+        @selection-change="selectedOpportunities = $event"
+      >
+        <el-table-column type="selection" width="44" />
         <el-table-column prop="name" label="商机名称" min-width="160" />
         <el-table-column label="管道" width="120">
           <template slot-scope="scope">{{ pipelineName(scope.row.pipelineCode) }}</template>
@@ -69,6 +81,7 @@
         <el-table-column label="操作" width="300">
           <template slot-scope="scope">
             <el-button type="text" size="mini" @click="openEditOpportunityDialog(scope.row)">编辑</el-button>
+            <el-button type="text" size="mini" @click="openQuickFollowDialog(scope.row)">跟进</el-button>
             <el-button type="text" size="mini" @click="openLineItems(scope.row)">产品明细</el-button>
             <el-button type="text" size="mini" @click="openQuotes(scope.row)">报价单</el-button>
             <el-button type="text" size="mini" @click="generateContract(scope.row)">生成合同</el-button>
@@ -167,12 +180,56 @@
         <el-button type="primary" :loading="stageAdvanceDialog.submitting" @click="submitStageAdvance">确认</el-button>
       </span>
     </el-dialog>
+
+    <el-dialog title="批量处理商机" :visible.sync="bulkOperationDialog.visible" width="420px">
+      <el-form label-width="100px">
+        <el-form-item v-if="bulkOperationDialog.mode === 'assign'" label="负责人">
+          <el-select v-model="bulkOperationDialog.form.ownerUserId" class="full-field" filterable placeholder="请选择负责人">
+            <el-option v-for="member in tenantMembers" :key="member.userId" :label="member.name" :value="member.userId" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="bulkOperationDialog.mode === 'stage'" label="阶段">
+          <el-select v-model="bulkOperationDialog.form.stage" class="full-field" placeholder="请选择阶段">
+            <el-option v-for="stage in openStages" :key="stage.value" :label="stage.label" :value="stage.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="bulkOperationDialog.mode === 'invalid'" label="原因">
+          <el-input v-model.trim="bulkOperationDialog.form.lossReason" maxlength="120" placeholder="例如：无效商机" />
+        </el-form-item>
+      </el-form>
+      <span slot="footer">
+        <el-button @click="bulkOperationDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="bulkOperationDialog.submitting" @click="submitBulkOperation">确认</el-button>
+      </span>
+    </el-dialog>
+
+    <el-dialog title="快捷跟进" :visible.sync="quickFollowDialog.visible" width="420px">
+      <el-form ref="quickFollowForm" :model="quickFollowDialog.form" label-width="100px">
+        <el-form-item label="任务标题">
+          <el-input v-model.trim="quickFollowDialog.form.title" maxlength="120" />
+        </el-form-item>
+        <el-form-item label="跟进时间">
+          <el-date-picker v-model="quickFollowDialog.form.dueAt" type="datetime" value-format="yyyy-MM-ddTHH:mm:ss" class="full-field" />
+        </el-form-item>
+        <el-form-item label="说明">
+          <el-input v-model.trim="quickFollowDialog.form.content" type="textarea" maxlength="500" />
+        </el-form-item>
+      </el-form>
+      <span slot="footer">
+        <el-button @click="quickFollowDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="quickFollowDialog.submitting" @click="submitQuickFollow">保存</el-button>
+      </span>
+    </el-dialog>
   </section>
 </template>
 
 <script>
 import {
+  bulkAssignTenantOpportunities,
+  bulkChangeTenantOpportunityStage,
+  bulkCloseInvalidTenantOpportunities,
   createTenantContractFromOpportunity,
+  createTenantFollowTask,
   createTenantOpportunity,
   createTenantQuoteFromOpportunity,
   fetchTenantCustomers,
@@ -180,6 +237,7 @@ import {
   fetchTenantOpportunities,
   fetchTenantQuotes,
   fetchTenantSalesProcess,
+  fetchTenantMembers,
   saveTenantOpportunityLineItems,
   updateTenantOpportunity,
   updateTenantOpportunityStage,
@@ -202,6 +260,8 @@ export default {
       },
       opportunities: [],
       customers: [],
+      tenantMembers: [],
+      selectedOpportunities: [],
       defaultPipelineCode: 'default',
       pipelines: [
         {
@@ -251,6 +311,26 @@ export default {
           stage: 'qualified',
           expectedCloseDate: '',
           nextFollowAt: ''
+        }
+      },
+      bulkOperationDialog: {
+        visible: false,
+        submitting: false,
+        mode: '',
+        form: {
+          ownerUserId: null,
+          stage: '',
+          lossReason: '无效商机'
+        }
+      },
+      quickFollowDialog: {
+        visible: false,
+        submitting: false,
+        row: null,
+        form: {
+          title: '',
+          dueAt: '',
+          content: ''
         }
       },
       rules: {
@@ -332,6 +412,18 @@ export default {
         this.loading = false
       }
     },
+    // 加载租户可用成员，批量分配只展示后端仍会二次校验的候选负责人。
+    async loadTenantMembers() {
+      if (this.tenantMembers.length) {
+        return
+      }
+      try {
+        const response = await fetchTenantMembers()
+        this.tenantMembers = (response.data.data || []).filter(member => member.userId && member.status === 'active')
+      } catch (error) {
+        this.tenantMembers = []
+      }
+    },
     // 组装商机查询参数，只提交实际填写的筛选项，租户和负责人范围由后端决定。
     buildOpportunityParams() {
       const filters = this.opportunityFilters
@@ -370,6 +462,73 @@ export default {
         expectedCloseRange: []
       }
       await this.loadOpportunities()
+    },
+    selectedOpportunityIds() {
+      return this.selectedOpportunities.map(row => row.id).filter(Boolean)
+    },
+    async openBulkAssignDialog() {
+      await this.loadTenantMembers()
+      this.bulkOperationDialog = {
+        visible: true,
+        submitting: false,
+        mode: 'assign',
+        form: {
+          ownerUserId: this.tenantMembers.length ? this.tenantMembers[0].userId : null,
+          stage: '',
+          lossReason: '无效商机'
+        }
+      }
+    },
+    openBulkStageDialog() {
+      this.bulkOperationDialog = {
+        visible: true,
+        submitting: false,
+        mode: 'stage',
+        form: {
+          ownerUserId: null,
+          stage: this.openStages.length ? this.openStages[0].value : '',
+          lossReason: '无效商机'
+        }
+      }
+    },
+    openBulkInvalidDialog() {
+      this.bulkOperationDialog = {
+        visible: true,
+        submitting: false,
+        mode: 'invalid',
+        form: {
+          ownerUserId: null,
+          stage: '',
+          lossReason: '无效商机'
+        }
+      }
+    },
+    // 提交商机批量操作，只提交选中编号和动作参数，租户、权限和数据范围由后端逐条判断。
+    async submitBulkOperation() {
+      const opportunityIds = this.selectedOpportunityIds()
+      if (!opportunityIds.length) {
+        this.$message.error('请选择商机')
+        return
+      }
+      const form = this.bulkOperationDialog.form
+      this.bulkOperationDialog.submitting = true
+      try {
+        if (this.bulkOperationDialog.mode === 'assign') {
+          await bulkAssignTenantOpportunities({ opportunityIds, ownerUserId: form.ownerUserId })
+        } else if (this.bulkOperationDialog.mode === 'stage') {
+          await bulkChangeTenantOpportunityStage({ opportunityIds, stage: form.stage })
+        } else {
+          await bulkCloseInvalidTenantOpportunities({ opportunityIds, lossReason: form.lossReason })
+        }
+        this.$message.success('商机批量操作已提交')
+        this.bulkOperationDialog.visible = false
+        await this.loadOpportunities()
+      } catch (error) {
+        const message = error.response && error.response.data && error.response.data.message
+        this.$message.error(message || '商机批量操作失败')
+      } finally {
+        this.bulkOperationDialog.submitting = false
+      }
     },
     // 切换管道筛选时清空阶段筛选，避免保留另一个管道下的阶段编码。
     onFilterPipelineChange() {
@@ -441,6 +600,44 @@ export default {
           this.$refs.opportunityForm.clearValidate()
         }
       })
+    },
+    // 打开商机快捷跟进任务弹窗，默认把商机作为任务来源写入，便于工作台继续追踪。
+    openQuickFollowDialog(row) {
+      this.quickFollowDialog = {
+        visible: true,
+        submitting: false,
+        row,
+        form: {
+          title: `跟进商机：${row.name}`,
+          dueAt: row.nextFollowAt || '',
+          content: ''
+        }
+      }
+    },
+    // 保存商机快捷跟进任务，任务负责人沿用商机负责人，租户边界由后端登录态确认。
+    async submitQuickFollow() {
+      const row = this.quickFollowDialog.row
+      if (!row) {
+        return
+      }
+      this.quickFollowDialog.submitting = true
+      try {
+        await createTenantFollowTask({
+          ownerUserId: row.ownerUserId,
+          sourceType: 'opportunity',
+          sourceId: row.id,
+          title: this.quickFollowDialog.form.title || `跟进商机：${row.name}`,
+          dueAt: this.quickFollowDialog.form.dueAt || row.nextFollowAt || null,
+          content: this.quickFollowDialog.form.content || null
+        })
+        this.$message.success('跟进任务已创建')
+        this.quickFollowDialog.visible = false
+      } catch (error) {
+        const message = error.response && error.response.data && error.response.data.message
+        this.$message.error(message || '跟进任务创建失败')
+      } finally {
+        this.quickFollowDialog.submitting = false
+      }
     },
     async saveOpportunity() {
       if (this.opportunityDialog.mode === 'edit') {
@@ -681,6 +878,13 @@ export default {
   border-bottom: 1px solid #edf2f7;
 }
 
+.mobile-opportunity-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
 .filter-separator {
   display: inline-block;
   margin: 0 6px;
@@ -689,5 +893,23 @@ export default {
 
 .full-field {
   width: 100%;
+}
+
+@media (max-width: 720px) {
+  .page-head,
+  .page-actions,
+  .opportunity-filters {
+    display: block;
+  }
+
+  .page-actions .el-button,
+  .mobile-opportunity-actions .el-button {
+    width: 100%;
+    margin: 0 0 8px;
+  }
+
+  .opportunity-card {
+    overflow-x: auto;
+  }
 }
 </style>

@@ -11,6 +11,28 @@
       <button class="logout-button" @click="logout">退出登录</button>
     </aside>
     <main :class="isLoginPage ? 'login-workspace' : 'workspace'">
+      <div v-if="showTenantGlobalSearch" class="global-search-bar">
+        <el-input
+          v-model.trim="globalSearchKeyword"
+          size="small"
+          prefix-icon="el-icon-search"
+          placeholder="搜索线索、客户、商机"
+          @keyup.enter.native="loadGlobalSearch"
+        >
+          <el-button slot="append" :loading="globalSearchLoading" @click="loadGlobalSearch">搜索</el-button>
+        </el-input>
+        <div v-if="globalSearchResults.length" class="global-search-results">
+          <button
+            v-for="item in globalSearchResults"
+            :key="`${item.type}-${item.id}`"
+            type="button"
+            @click="openGlobalSearchResult(item)"
+          >
+            <strong>{{ item.title }}</strong>
+            <span>{{ globalSearchTypeText(item.type) }}</span>
+          </button>
+        </div>
+      </div>
       <router-view />
     </main>
   </div>
@@ -18,10 +40,17 @@
 
 <script>
 import { logout as logoutRequest } from './api/auth'
-import { fetchTenantPermissions } from './api/tenant'
+import { fetchTenantGlobalSearch, fetchTenantPermissions } from './api/tenant'
 
 export default {
   name: 'App',
+  data() {
+    return {
+      globalSearchKeyword: '',
+      globalSearchLoading: false,
+      globalSearchResults: []
+    }
+  },
   computed: {
     // 判断当前是否登录页，登录页不展示后台侧边栏。
     isLoginPage() {
@@ -30,6 +59,10 @@ export default {
     // 根据当前路由判断后台空间名称。
     spaceLabel() {
       return this.$route.path.indexOf('/platform') === 0 ? '平台管理后台' : '租户后台'
+    },
+    // 只在租户后台展示 CRM 全局搜索，登录页和平台后台保持原布局。
+    showTenantGlobalSearch() {
+      return !this.isLoginPage && this.$route.path.indexOf('/tenant') === 0
     },
     // 根据后台空间返回对应菜单，避免租户和平台入口混杂。
     menuItems() {
@@ -100,6 +133,48 @@ export default {
         // 权限接口异常不能替代后端鉴权，保留当前菜单并由具体接口继续返回错误。
       }
     },
+    // 执行租户全局搜索，结果由后端按当前登录人的数据范围收敛。
+    async loadGlobalSearch() {
+      if (!this.globalSearchKeyword) {
+        this.globalSearchResults = []
+        return
+      }
+      this.globalSearchLoading = true
+      try {
+        const response = await fetchTenantGlobalSearch({ keyword: this.globalSearchKeyword })
+        const data = response.data.data || {}
+        this.globalSearchResults = data.results || []
+      } catch (error) {
+        this.globalSearchResults = []
+      } finally {
+        this.globalSearchLoading = false
+      }
+    },
+    // 打开搜索结果对应的 CRM 页面，并带上对象编号供页面后续定位。
+    openGlobalSearchResult(item) {
+      if (!item || !item.path) {
+        return
+      }
+      this.globalSearchResults = []
+      this.$router.push({
+        path: item.path,
+        query: {
+          keyword: this.globalSearchKeyword,
+          objectId: item.id,
+          objectType: item.type
+        }
+      })
+    },
+    globalSearchTypeText(type) {
+      const labels = {
+        lead: '线索',
+        customer: '客户',
+        opportunity: '商机',
+        contract: '合同',
+        quote: '报价'
+      }
+      return labels[type] || 'CRM'
+    },
     // 退出登录时先请求服务端写入审计，失败也继续清理本地凭证，避免用户卡在旧会话。
     async logout() {
       try {
@@ -114,3 +189,49 @@ export default {
   }
 }
 </script>
+
+<style scoped>
+.global-search-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  max-width: 520px;
+  margin: 0 0 16px auto;
+  background: #ffffff;
+}
+
+.global-search-results {
+  position: absolute;
+  right: 0;
+  left: 0;
+  margin-top: 6px;
+  padding: 6px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.12);
+}
+
+.global-search-results button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  color: #111827;
+  cursor: pointer;
+  text-align: left;
+}
+
+.global-search-results button:hover {
+  background: #f8fafc;
+}
+
+.global-search-results span {
+  color: #64748b;
+  font-size: 12px;
+}
+</style>

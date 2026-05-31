@@ -439,6 +439,30 @@ export function updateTenantOpportunityStage(opportunityId, data) {
   return request.patch(`/api/tenant/crm/opportunities/${opportunityId}/stage`, data)
 }
 
+// 批量分配当前租户销售商机负责人，后端逐条校验租户和数据范围。
+export function bulkAssignTenantOpportunities(data) {
+  return request.patch('/api/tenant/crm/opportunities/bulk/assign', {
+    opportunityIds: data.opportunityIds || [],
+    ownerUserId: data.ownerUserId
+  })
+}
+
+// 批量调整当前租户销售商机阶段，阶段历史和审计由后端写入。
+export function bulkChangeTenantOpportunityStage(data) {
+  return request.patch('/api/tenant/crm/opportunities/bulk/stage', {
+    opportunityIds: data.opportunityIds || [],
+    stage: data.stage
+  })
+}
+
+// 批量关闭当前租户无效商机，关闭原因只作为内部复盘备注。
+export function bulkCloseInvalidTenantOpportunities(data) {
+  return request.patch('/api/tenant/crm/opportunities/bulk/invalid', {
+    opportunityIds: data.opportunityIds || [],
+    lossReason: data.lossReason || '无效商机'
+  })
+}
+
 // 查询当前租户产品目录，支持按 active/inactive 状态筛选。
 export function fetchTenantProducts(params = {}) {
   return request.get('/api/tenant/crm/products', { params })
@@ -659,7 +683,9 @@ export function updateTenantCrmSettings(data) {
 export function fetchTenantMemberSalesTargets(params = {}) {
   return request.get('/api/tenant/crm/member-sales-targets', {
     params: {
-      targetMonth: params.targetMonth
+      targetMonth: params.targetMonth,
+      targetPeriodType: params.targetPeriodType,
+      targetPeriodKey: params.targetPeriodKey
     }
   })
 }
@@ -668,6 +694,8 @@ export function fetchTenantMemberSalesTargets(params = {}) {
 export function updateTenantMemberSalesTargets(data) {
   return request.patch('/api/tenant/crm/member-sales-targets', {
     targetMonth: data.targetMonth,
+    targetPeriodType: data.targetPeriodType,
+    targetPeriodKey: data.targetPeriodKey,
     targets: data.targets
   })
 }
@@ -755,6 +783,15 @@ export function fetchTenantFollowTasks(params = {}) {
 // 创建当前租户跟进任务，负责人和租户边界由后端登录态与权限校验。
 export function createTenantFollowTask(data) {
   return request.post('/api/tenant/crm/follow-tasks', data)
+}
+
+// 执行当前租户 CRM 全局搜索，后端按登录态数据范围过滤结果。
+export function fetchTenantGlobalSearch(params = {}) {
+  return request.get('/api/tenant/crm/global-search', {
+    params: {
+      keyword: params.keyword
+    }
+  })
 }
 
 // 完成当前租户跟进任务，任务归属和可操作范围由后端校验。

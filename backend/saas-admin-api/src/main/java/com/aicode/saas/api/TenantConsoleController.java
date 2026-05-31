@@ -25,6 +25,7 @@ import com.aicode.saas.service.TenantFollowTaskCommandService;
 import com.aicode.saas.service.TenantFollowTaskGenerationService;
 import com.aicode.saas.service.TenantFollowTaskQueryService;
 import com.aicode.saas.service.TenantFunnelReportService;
+import com.aicode.saas.service.TenantGlobalSearchService;
 import com.aicode.saas.service.TenantHandoverService;
 import com.aicode.saas.service.TenantLeadAssignmentService;
 import com.aicode.saas.service.TenantLeadCommandService;
@@ -40,6 +41,7 @@ import com.aicode.saas.service.TenantMemberSalesTargetService;
 import com.aicode.saas.service.TenantNotificationDigestService;
 import com.aicode.saas.service.TenantNotificationService;
 import com.aicode.saas.service.TenantOpportunityCommandService;
+import com.aicode.saas.service.TenantOpportunityBulkOperationService;
 import com.aicode.saas.service.TenantOpportunityQueryService;
 import com.aicode.saas.service.TenantOrgService;
 import com.aicode.saas.service.TenantProfileService;
@@ -70,6 +72,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -128,6 +131,8 @@ public class TenantConsoleController {
     private TenantRecycleBinService tenantRecycleBinService;
     private TenantProductService tenantProductService;
     private TenantOpportunityLineItemService tenantOpportunityLineItemService;
+    private TenantOpportunityBulkOperationService tenantOpportunityBulkOperationService;
+    private TenantGlobalSearchService tenantGlobalSearchService;
     private TenantQuoteService tenantQuoteService;
     private TenantContractService tenantContractService;
     private TenantContractRenewalService tenantContractRenewalService;
@@ -457,6 +462,22 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantCustomerCommunicationService(TenantCustomerCommunicationService tenantCustomerCommunicationService) {
         this.tenantCustomerCommunicationService = tenantCustomerCommunicationService;
+    }
+
+    /**
+     * 注入商机批量操作服务，用于批量分配、改阶段和关闭无效商机。
+     */
+    @Autowired(required = false)
+    public void setTenantOpportunityBulkOperationService(TenantOpportunityBulkOperationService tenantOpportunityBulkOperationService) {
+        this.tenantOpportunityBulkOperationService = tenantOpportunityBulkOperationService;
+    }
+
+    /**
+     * 注入租户全局搜索服务，用于顶部搜索入口跨对象检索。
+     */
+    @Autowired(required = false)
+    public void setTenantGlobalSearchService(TenantGlobalSearchService tenantGlobalSearchService) {
+        this.tenantGlobalSearchService = tenantGlobalSearchService;
     }
 
     /**
@@ -1338,6 +1359,42 @@ public class TenantConsoleController {
     }
 
     /**
+     * 读取必填长整型参数，批量操作入口用统一错误提示避免空值继续下沉到服务层。
+     */
+    private Long longValue(Object value, String message) {
+        Long parsed = toLong(value);
+        if (parsed == null) {
+            throw new IllegalArgumentException(message);
+        }
+        return parsed;
+    }
+
+    /**
+     * 读取批量编号列表，兼容 JSON 数组和逗号分隔字符串，过滤空白项后交给服务层校验租户边界。
+     */
+    private List<Long> longList(Object value) {
+        List<Long> ids = new ArrayList<>();
+        if (value instanceof Iterable) {
+            for (Object item : (Iterable<?>) value) {
+                Long parsed = toLong(item);
+                if (parsed != null) {
+                    ids.add(parsed);
+                }
+            }
+            return ids;
+        }
+        if (value != null) {
+            for (String item : String.valueOf(value).split(",")) {
+                Long parsed = toLong(item);
+                if (parsed != null) {
+                    ids.add(parsed);
+                }
+            }
+        }
+        return ids;
+    }
+
+    /**
      * 查询当前租户资料，由租户资料服务负责状态和套餐摘要聚合。
      */
     private Map<String, Object> currentTenant(Long tenantId) {
@@ -2167,6 +2224,16 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询成员周期销售目标，生产路径走销售目标服务按角色收敛目标成员范围。
+     */
+    private List<Map<String, Object>> tenantMemberSalesTargets(Long tenantId, Long currentUserId,
+                                                               String roleCode, String targetPeriodType,
+                                                               String targetPeriodKey) {
+        return tenantMemberSalesTargetService.tenantMemberSalesTargets(tenantId, currentUserId, roleCode,
+                targetPeriodType, targetPeriodKey);
+    }
+
+    /**
      * 保存成员销售目标，生产路径走销售目标服务统一校验目标成员归属和可写范围。
      */
     private List<Map<String, Object>> saveTenantMemberSalesTargets(Long tenantId, Long actorUserId,
@@ -2174,6 +2241,17 @@ public class TenantConsoleController {
                                                                    List<Map<String, Object>> targets) {
         return tenantMemberSalesTargetService.saveTenantMemberSalesTargets(tenantId, actorUserId,
                 roleCode, targetMonth, targets);
+    }
+
+    /**
+     * 保存成员周期销售目标，生产路径走销售目标服务统一校验目标成员归属和可写范围。
+     */
+    private List<Map<String, Object>> saveTenantMemberSalesTargets(Long tenantId, Long actorUserId,
+                                                                   String roleCode, String targetPeriodType,
+                                                                   String targetPeriodKey,
+                                                                   List<Map<String, Object>> targets) {
+        return tenantMemberSalesTargetService.saveTenantMemberSalesTargets(tenantId, actorUserId,
+                roleCode, targetPeriodType, targetPeriodKey, targets);
     }
 
     /**
@@ -2919,6 +2997,45 @@ public class TenantConsoleController {
     }
 
     /**
+     * 批量分配当前租户商机负责人，服务层逐条校验租户和数据范围。
+     */
+    @PatchMapping("/crm/opportunities/bulk/assign")
+    public ApiResponse<Map<String, Object>> bulkAssignOpportunities(Authentication authentication,
+                                                                    @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(tenantOpportunityBulkOperationService.bulkAssign(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), longList(body.get("opportunityIds")),
+                longValue(body.get("ownerUserId"), "目标负责人不能为空")));
+    }
+
+    /**
+     * 批量更新当前租户商机阶段，成功项写入阶段历史和审计。
+     */
+    @PatchMapping("/crm/opportunities/bulk/stage")
+    public ApiResponse<Map<String, Object>> bulkChangeOpportunityStage(Authentication authentication,
+                                                                      @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(tenantOpportunityBulkOperationService.bulkChangeStage(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), longList(body.get("opportunityIds")),
+                String.valueOf(body.get("stage"))));
+    }
+
+    /**
+     * 批量关闭无效商机，当前以输单状态承接关闭结果。
+     */
+    @PatchMapping("/crm/opportunities/bulk/invalid")
+    public ApiResponse<Map<String, Object>> bulkCloseInvalidOpportunities(Authentication authentication,
+                                                                         @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(tenantOpportunityBulkOperationService.bulkCloseInvalid(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), longList(body.get("opportunityIds")),
+                body.get("lossReason") == null ? "无效商机" : String.valueOf(body.get("lossReason"))));
+    }
+
+    /**
      * 创建当前租户销售商机，客户、负责人和租户边界都由服务端校验。
      */
     @PostMapping("/crm/opportunities")
@@ -3365,12 +3482,37 @@ public class TenantConsoleController {
     /**
      * 查询当前租户成员月度销售目标，目标范围由登录态角色决定，前端不能传入租户编号。
      */
-    @GetMapping("/crm/member-sales-targets")
+    @GetMapping(value = "/crm/member-sales-targets", params = "!targetPeriodType")
     public ApiResponse<List<Map<String, Object>>> memberSalesTargets(Authentication authentication,
                                                                     @RequestParam(required = false) String targetMonth) {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(tenantMemberSalesTargets(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), targetMonth));
+    }
+
+    /**
+     * 查询当前租户成员周期销售目标，目标范围由登录态角色决定，前端不能传入租户编号。
+     */
+    public ApiResponse<List<Map<String, Object>>> memberSalesTargets(Authentication authentication,
+                                                                    String targetMonth,
+                                                                    String targetPeriodType,
+                                                                    String targetPeriodKey) {
+        TenantContext context = tenantContext(authentication);
+        String effectivePeriodType = targetPeriodType == null ? "month" : targetPeriodType;
+        String effectivePeriodKey = targetPeriodKey == null ? targetMonth : targetPeriodKey;
+        return ApiResponse.success(tenantMemberSalesTargets(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), effectivePeriodType, effectivePeriodKey));
+    }
+
+    /**
+     * 查询当前租户成员周期销售目标，绑定 Spring 查询参数并复用直接调用入口。
+     */
+    @GetMapping(value = "/crm/member-sales-targets", params = "targetPeriodType")
+    public ApiResponse<List<Map<String, Object>>> memberSalesTargetsByPeriod(Authentication authentication,
+                                                                            @RequestParam(required = false) String targetMonth,
+                                                                            @RequestParam(required = false) String targetPeriodType,
+                                                                            @RequestParam(required = false) String targetPeriodKey) {
+        return memberSalesTargets(authentication, targetMonth, targetPeriodType, targetPeriodKey);
     }
 
     /**
@@ -3381,9 +3523,26 @@ public class TenantConsoleController {
                                                                         @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         String targetMonth = body == null || body.get("targetMonth") == null ? null : String.valueOf(body.get("targetMonth"));
+        String targetPeriodType = body == null || body.get("targetPeriodType") == null ? "month" : String.valueOf(body.get("targetPeriodType"));
+        String targetPeriodKey = body == null || body.get("targetPeriodKey") == null ? targetMonth : String.valueOf(body.get("targetPeriodKey"));
         List<Map<String, Object>> targets = body == null ? null : (List<Map<String, Object>>) body.get("targets");
+        if ((body == null || body.get("targetPeriodType") == null) && (body == null || body.get("targetPeriodKey") == null)) {
+            return ApiResponse.success(saveTenantMemberSalesTargets(context.getTenantId(),
+                    context.getUserId(), context.getRoleCode(), targetMonth, targets));
+        }
         return ApiResponse.success(saveTenantMemberSalesTargets(context.getTenantId(),
-                context.getUserId(), context.getRoleCode(), targetMonth, targets));
+                context.getUserId(), context.getRoleCode(), targetPeriodType, targetPeriodKey, targets));
+    }
+
+    /**
+     * 执行租户全局搜索，结果按当前登录人的数据范围收敛。
+     */
+    @GetMapping("/crm/global-search")
+    public ApiResponse<Map<String, Object>> globalSearch(Authentication authentication,
+                                                        @RequestParam String keyword) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantGlobalSearchService.search(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), keyword));
     }
 
     /**

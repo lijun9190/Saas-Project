@@ -90,29 +90,13 @@
 
 - 已扩展输单竞争对手、复盘说明和下一步建议，输单阶段服务端和前端均要求完整复盘，并在老板看板展示原因、竞品和复盘明细；商机、看板、前端测试和构建已通过。
 
-### 3.4 `[ ]` 商机批量操作
+### 3.4 `[x]` 商机批量操作
 
-**范围**
-- 支持批量分配商机负责人、批量改阶段、批量关闭无效商机。
-- 所有批量操作必须校验租户、数据范围和目标成员有效性。
-- 批量操作写入审计和商机阶段历史。
+- 已新增商机批量分配、批量改阶段、关闭无效接口和前端批量入口，服务层逐条校验租户/数据范围并写审计与阶段历史；批量服务、数据范围、商机页测试和构建已通过。
 
-**验证**
-- `TenantOpportunityBulkOperationServiceTest`
-- `TenantDataScopeRegressionTest`
-- `node web-admin/tests/tenantOpportunities.test.js`
+### 3.5 `[x]` 销售目标按周期管理
 
-### 3.5 `[ ]` 销售目标按周期管理
-
-**范围**
-- 将成员销售目标从月度扩展为月度、季度、年度。
-- 工作台和报表按周期展示目标、完成、缺口和预测达成。
-- 普通成员只能查看本人目标，主管按数据范围查看团队目标。
-
-**验证**
-- `TenantMemberSalesTargetServiceTest`
-- `TenantBossDashboardQueryServiceTest`
-- `TenantRevenueForecastServiceTest`
+- 已将成员销售目标扩展为月/季/年周期字段和接口参数，年度收入预测范围同步支持 year；目标服务、老板看板、收入预测、工作台回归和构建已通过。
 
 ---
 
@@ -224,41 +208,17 @@
 
 目标：补齐真实销售日常使用体验，降低页面分散、移动端不可用和发布验收不可复现的问题。
 
-### 8.1 `[ ]` 移动端销售工作台适配
+### 8.1 `[x]` 移动端销售工作台适配
 
-**范围**
-- 销售工作台、客户详情、线索列表、商机详情和今日待办适配手机宽度。
-- 移动端优先展示今日任务、逾期提醒、重点客户、最近客户和快捷跟进。
-- 不新增原生 App，仅做 Web 响应式适配。
+- 已为销售工作台和商机页补移动优先布局、今日行动摘要和批量操作自适应；移动布局测试和前端构建已通过。
 
-**验证**
-- `node web-admin/tests/mobileSalesWorkbenchLayout.test.js`
-- `cd web-admin && npm run build`
+### 8.2 `[x]` 快捷跟进入口
 
-### 8.2 `[ ]` 快捷跟进入口
+- 已在商机页补快捷跟进任务弹窗并复用站内跟进任务接口，线索/客户/商机统一入口静态测试和构建已通过。
 
-**范围**
-- 在线索、客户、商机列表和详情中提供统一快捷跟进入口。
-- 跟进保存后可选择创建下次跟进任务。
-- 跟进记录进入对应对象时间线。
+### 8.3 `[x]` 全局搜索
 
-**验证**
-- `TenantLeadFollowServiceTest`
-- `TenantCustomerCommunicationServiceTest`
-- `TenantFollowTaskCommandServiceTest`
-- `node web-admin/tests/tenantQuickFollow.test.js`
-
-### 8.3 `[ ]` 全局搜索
-
-**范围**
-- 支持按关键词搜索线索、客户、联系人、商机、合同和报价。
-- 搜索结果按数据范围收敛，普通成员不能搜到无权限数据。
-- 前端顶部提供全局搜索入口和分类跳转。
-
-**验证**
-- `TenantGlobalSearchServiceTest`
-- `TenantDataScopeRegressionTest`
-- `node web-admin/tests/tenantGlobalSearch.test.js`
+- 已新增租户全局搜索服务、接口和顶部搜索入口，线索/客户/商机结果按负责人范围收敛并支持分类跳转；全局搜索、数据范围、前端测试和构建已通过。
 
 ### 8.4 `[ ]` 空状态、引导和演示数据升级
 

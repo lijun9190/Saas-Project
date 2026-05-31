@@ -90,6 +90,14 @@ public class Opportunity {
     }
 
     /**
+     * 批量交接或分配商机负责人，租户和目标成员有效性由服务层先校验。
+     */
+    public void assignOwner(Long ownerUserId) {
+        this.ownerUserId = ownerUserId;
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    /**
      * 更新商机阶段、状态和输单原因，非输单阶段会清空原因，避免旧原因污染当前漏斗统计。
      */
     public void changeStage(String stage, String status, String lossReason) {

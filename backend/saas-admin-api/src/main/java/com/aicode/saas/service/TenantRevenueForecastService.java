@@ -93,6 +93,10 @@ public class TenantRevenueForecastService {
             LocalDate start = LocalDate.of(today.getYear(), firstMonth, 1);
             return new LocalDate[] {start, start.plusMonths(3).minusDays(1)};
         }
+        if ("year".equals(type)) {
+            LocalDate start = today.withDayOfYear(1);
+            return new LocalDate[] {start, start.plusYears(1).minusDays(1)};
+        }
         if ("custom".equals(type)) {
             return new LocalDate[] {LocalDate.parse(startDate), LocalDate.parse(endDate)};
         }
@@ -133,7 +137,7 @@ public class TenantRevenueForecastService {
     }
 
     private String normalizeRangeType(String value) {
-        if ("quarter".equals(value) || "custom".equals(value)) {
+        if ("quarter".equals(value) || "year".equals(value) || "custom".equals(value)) {
             return value;
         }
         return "month";

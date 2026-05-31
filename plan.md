@@ -20,24 +20,24 @@
 
 ## 建议当前领取步骤
 
-### 3.4 `[ ]` 商机批量操作
+### 8.4 `[ ]` 空状态、引导和演示数据升级
 
 **目标**
-- 支持批量分配商机负责人、批量改阶段、批量关闭无效商机。
-- 所有批量操作必须校验租户、数据范围和目标成员有效性。
-- 批量操作写入审计和商机阶段历史。
+- 关键页面补真实业务空状态和下一步动作入口。
+- 三类演示租户补产品、报价、合同、生命周期、报表和数据质量样例。
+- 不在文案中承诺真实支付或真实外部消息能力。
 
 **建议改动**
-- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantOpportunityBulkOperationService.java`
-- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantOpportunityCommandService.java`
-- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantScopedQueryFactory.java`
+- `web-admin/src/views/SalesWorkbench.vue`
+- `web-admin/src/views/TenantCustomers.vue`
+- `web-admin/src/views/TenantLeads.vue`
 - `web-admin/src/views/TenantOpportunities.vue`
+- `backend/saas-admin-api/src/main/resources/db/seed.sql`
 
 **建议验证**
 
 ```powershell
-mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantOpportunityBulkOperationServiceTest,TenantDataScopeRegressionTest" test
-node web-admin/tests/tenantOpportunities.test.js
+node web-admin/tests/tenantEmptyStates.test.js
 cd web-admin && npm run build
 ```
 

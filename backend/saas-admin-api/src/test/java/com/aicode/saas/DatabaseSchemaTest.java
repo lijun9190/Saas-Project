@@ -1093,6 +1093,14 @@ class DatabaseSchemaTest {
                         Pattern.CASE_INSENSITIVE)
                 .matcher(targetDefinition)
                 .find());
+        assertTrue(Pattern.compile("target_period_type\\s+VARCHAR\\(16\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'month'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(targetDefinition)
+                .find());
+        assertTrue(Pattern.compile("target_period_key\\s+VARCHAR\\(16\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'目标周期键'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(targetDefinition)
+                .find());
         assertTrue(Pattern.compile("target_amount_cent\\s+BIGINT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'目标成交金额分'",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(targetDefinition)

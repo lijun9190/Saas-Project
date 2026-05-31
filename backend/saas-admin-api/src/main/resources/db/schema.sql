@@ -188,6 +188,8 @@ CREATE TABLE crm_member_sales_target (
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
   owner_user_id BIGINT NOT NULL COMMENT '目标成员用户ID',
   target_month CHAR(7) NOT NULL COMMENT '目标月份yyyy-MM',
+  target_period_type VARCHAR(16) NOT NULL DEFAULT 'month' COMMENT '目标周期类型：month月，quarter季，year年',
+  target_period_key VARCHAR(16) NOT NULL COMMENT '目标周期键',
   target_amount_cent BIGINT NOT NULL DEFAULT 0 COMMENT '目标成交金额分',
   updated_by BIGINT NULL COMMENT '最后更新人用户ID',
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',

@@ -90,6 +90,27 @@ class TenantRevenueForecastServiceTest {
         assertEquals(65, result.get("averageForecastProbability"));
     }
 
+    /**
+     * 验证收入预测支持季度和年度周期，销售目标页可复用同一周期口径。
+     */
+    @Test
+    void shouldReturnQuarterAndYearForecastRanges() {
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Opportunity(907L, 88L, 507L, "年度商机", 20L, 1000000,
+                        "proposal", LocalDate.now().plusMonths(5), null)
+        ));
+        TenantRevenueForecastService service = new TenantRevenueForecastService(provider(opportunityMapper),
+                missingProvider());
+
+        Map<String, Object> result = service.tenantRevenueForecast(88L, 20L, "member",
+                "year", null, null);
+
+        assertEquals("year", result.get("rangeType"));
+        assertEquals(LocalDate.now().withDayOfYear(1), result.get("startDate"));
+        assertEquals(LocalDate.now().withDayOfYear(1).plusYears(1).minusDays(1), result.get("endDate"));
+    }
+
     @SuppressWarnings("unchecked")
     private <T> ObjectProvider<T> provider(T value) {
         ObjectProvider<T> provider = mock(ObjectProvider.class);

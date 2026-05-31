@@ -50,6 +50,21 @@
         </div>
       </div>
 
+      <div class="mobile-priority-strip">
+        <button type="button" @click="followTaskScope = 'today'; loadFollowTasks()">
+          <span>今日跟进</span>
+          <strong>{{ notificationDigest.todayTaskCount || 0 }}</strong>
+        </button>
+        <button type="button" @click="openOpportunitiesPage">
+          <span>推进商机</span>
+          <strong>{{ summary.openCount || 0 }}</strong>
+        </button>
+        <button type="button" @click="openReportsPage">
+          <span>预测金额</span>
+          <strong>{{ formatMoney(summary.openAmountCent) }}</strong>
+        </button>
+      </div>
+
       <div class="digest-strip">
         <div class="digest-title">
           <strong>每日待办摘要</strong>
@@ -449,6 +464,8 @@ export default {
       memberTargetSaving: false,
       memberTargetForm: {
         targetMonth: '',
+        targetPeriodType: 'month',
+        targetPeriodKey: '',
         amounts: {}
       },
       staleCustomerTaskCreating: false,
@@ -463,6 +480,11 @@ export default {
         { label: '已关闭', value: 'closed' }
       ],
       followTasks: [],
+      targetPeriodTypes: [
+        { label: '月度', value: 'month' },
+        { label: '季度', value: 'quarter' },
+        { label: '年度', value: 'year' }
+      ],
       followTaskOwners: [],
       followTaskOwnerFilter: null,
       followTaskDialog: {
@@ -555,6 +577,8 @@ export default {
       })
       this.memberTargetForm = {
         targetMonth: this.memberTargetForm.targetMonth || this.currentTargetMonth(),
+        targetPeriodType: this.memberTargetForm.targetPeriodType || 'month',
+        targetPeriodKey: this.memberTargetForm.targetPeriodKey || this.currentTargetMonth(),
         amounts
       }
     },
@@ -565,6 +589,8 @@ export default {
       try {
         await updateTenantMemberSalesTargets({
           targetMonth: this.memberTargetForm.targetMonth || this.currentTargetMonth(),
+          targetPeriodType: this.memberTargetForm.targetPeriodType || 'month',
+          targetPeriodKey: this.memberTargetPeriodKey(),
           targets: rows.map(row => ({
             ownerUserId: row.ownerUserId,
             targetAmountCent: Math.round(Number(this.memberTargetForm.amounts[row.ownerUserId] || 0) * 100)
@@ -637,7 +663,9 @@ export default {
     // 独立读取成员目标，供后续设置页或月份切换复用。
     async loadMemberSalesTargets() {
       const response = await fetchTenantMemberSalesTargets({
-        targetMonth: this.memberTargetForm.targetMonth || this.currentTargetMonth()
+        targetMonth: this.memberTargetForm.targetMonth || this.currentTargetMonth(),
+        targetPeriodType: this.memberTargetForm.targetPeriodType || 'month',
+        targetPeriodKey: this.memberTargetPeriodKey()
       })
       const targets = response.data.data || []
       const amounts = Object.assign({}, this.memberTargetForm.amounts)
@@ -645,6 +673,13 @@ export default {
         amounts[target.ownerUserId] = Number(target.targetAmountCent || 0) / 100
       })
       this.memberTargetForm.amounts = amounts
+    },
+    // 计算成员目标当前周期键，月度沿用 targetMonth，季度和年度使用服务端约定的周期键。
+    memberTargetPeriodKey() {
+      if (this.memberTargetForm.targetPeriodType === 'quarter' || this.memberTargetForm.targetPeriodType === 'year') {
+        return this.memberTargetForm.targetPeriodKey || this.currentTargetMonth().slice(0, 4)
+      }
+      return this.memberTargetForm.targetMonth || this.currentTargetMonth()
     },
     // 跳转报表中心查看漏斗、收入趋势、目标达成和老板看板，工作台只保留今日行动入口。
     openReportsPage() {
@@ -1520,6 +1555,31 @@ export default {
   font-size: 24px;
 }
 
+.mobile-priority-strip {
+  display: none;
+}
+
+.mobile-priority-strip button {
+  padding: 10px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  text-align: left;
+}
+
+.mobile-priority-strip span {
+  display: block;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.mobile-priority-strip strong {
+  display: block;
+  margin-top: 4px;
+  color: #111827;
+  font-size: 18px;
+}
+
 .setting-inline {
   display: flex;
   flex-wrap: wrap;
@@ -1578,6 +1638,39 @@ export default {
   }
 
   .opportunity-action-card .action-panel {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .page-head,
+  .page-actions,
+  .digest-strip {
+    display: block;
+  }
+
+  .page-actions .el-button {
+    width: 100%;
+    margin: 0 0 8px;
+  }
+
+  .metric-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .mobile-priority-strip {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .digest-metrics,
+  .boss-metrics,
+  .conversion-strip,
+  .expected-revenue-grid,
+  .goal-grid,
+  .action-panel {
     grid-template-columns: 1fr;
   }
 }
