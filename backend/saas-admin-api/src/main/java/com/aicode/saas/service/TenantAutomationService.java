@@ -92,6 +92,48 @@ public class TenantAutomationService {
     }
 
     /**
+     * 查询当前租户自动化规则列表，触发器筛选只能在当前租户规则内收敛。
+     */
+    public List<Map<String, Object>> tenantAutomationRules(Long tenantId, String triggerType) {
+        AutomationRuleMapper mapper = requireAutomationRuleMapper();
+        QueryWrapper<AutomationRule> query = tenantScope(tenantId).automationRuleQuery()
+                .eq("status", "active")
+                .orderByAsc("priority");
+        String normalizedTriggerType = optionalString(triggerType);
+        if (normalizedTriggerType != null) {
+            query.eq("trigger_type", normalizedTriggerType);
+        }
+        List<AutomationRule> rules = mapper.selectList(query);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (rules != null) {
+            for (AutomationRule rule : rules) {
+                if (rule != null && tenantId.equals(rule.getTenantId())) {
+                    rows.add(automationRuleRow(rule));
+                }
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 启用或停用当前租户自动化规则，规则归属由租户和规则编号共同限定。
+     */
+    public Map<String, Object> updateTenantAutomationRuleStatus(Long tenantId, Long actorUserId,
+                                                                Long ruleId, Map<String, Object> body) {
+        AutomationRuleMapper mapper = requireAutomationRuleMapper();
+        AutomationRule rule = mapper.selectOne(tenantScope(tenantId).automationRuleQuery().eq("id", ruleId));
+        if (rule == null) {
+            throw new IllegalArgumentException("自动化规则不存在或不属于当前企业");
+        }
+        Boolean enabled = booleanValue(body == null ? null : body.get("enabled"), true);
+        rule.changeEnabled(enabled);
+        mapper.updateById(rule);
+        writeTenantAuditLog(tenantId, actorUserId, "automation_rule.status_changed",
+                "自动化规则 " + rule.getName() + " 启用状态=" + enabled);
+        return automationRuleRow(rule);
+    }
+
+    /**
      * 查询当前租户自动化执行记录，供销售工作台展示任务生成结果和跳过数量。
      */
     public List<Map<String, Object>> tenantAutomationExecutionLogs(Long tenantId, String ruleCode) {
@@ -114,6 +156,58 @@ public class TenantAutomationService {
             }
         }
         return rows;
+    }
+
+    /**
+     * 试运行已保存的自动化规则，只返回影响预估和跳过原因，不创建任务、通知或修改业务对象。
+     */
+    public Map<String, Object> previewTenantAutomationRule(Long tenantId, Long actorUserId, Long ruleId,
+                                                           Map<String, Object> body) {
+        AutomationRule rule = requireAutomationRuleMapper().selectOne(tenantScope(tenantId).automationRuleQuery()
+                .eq("id", ruleId));
+        if (rule == null) {
+            throw new IllegalArgumentException("自动化规则不存在或不属于当前企业");
+        }
+        return previewRule(tenantId, actorUserId, rule, body);
+    }
+
+    /**
+     * 试运行未保存的自动化规则草稿，保存前即可预估命中对象、动作数量和跳过原因。
+     */
+    public Map<String, Object> previewTenantAutomationDraftRule(Long tenantId, Long actorUserId,
+                                                                Map<String, Object> body) {
+        AutomationRule rule = new AutomationRule(null, tenantId,
+                stringValue(body.get("name"), "自动化规则名称不能为空"),
+                normalizeAutomationTriggerType(body.get("triggerType")),
+                optionalString(body.get("triggerConfig")),
+                optionalString(body.get("conditionConfig")),
+                normalizeAutomationActionType(body.get("actionType")),
+                optionalString(body.get("actionConfig")),
+                true, priorityValue(body.get("priority")),
+                optionalString(body.get("repeatProtectKey")), actorUserId);
+        return previewRule(tenantId, actorUserId, rule, body);
+    }
+
+    /**
+     * 组装自动化试运行结果，命中数量由调用方或后续真实扫描传入，当前不写任何业务数据。
+     */
+    private Map<String, Object> previewRule(Long tenantId, Long actorUserId, AutomationRule rule,
+                                            Map<String, Object> body) {
+        int matchedObjectCount = intValue(body == null ? null : body.get("matchedObjectCount"), 0);
+        int skippedObjectCount = intValue(body == null ? null : body.get("skippedObjectCount"), 0);
+        Object skipReasons = body == null ? null : body.get("skipReasons");
+        writeTenantAuditLog(tenantId, actorUserId, "automation_rule.previewed",
+                "试运行自动化规则 " + rule.getName() + "，触发=" + rule.getTriggerType()
+                        + "，动作=" + rule.getActionType() + "，预计命中=" + matchedObjectCount);
+        return row(
+                "ruleId", rule.getId(),
+                "ruleName", rule.getName(),
+                "mode", "dry_run",
+                "matchedObjectCount", matchedObjectCount,
+                "estimatedActionCount", matchedObjectCount,
+                "skippedObjectCount", skippedObjectCount,
+                "skipReasons", skipReasons == null ? java.util.Collections.emptyList() : skipReasons
+        );
     }
 
     /**
@@ -302,6 +396,21 @@ public class TenantAutomationService {
             return priority;
         } catch (NumberFormatException ex) {
             throw new IllegalArgumentException("自动化规则优先级无效");
+        }
+    }
+
+    /**
+     * 读取试运行预估数量，前端未传时按 0 处理，后续可替换为真实扫描结果。
+     */
+    private int intValue(Object value, int defaultValue) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return defaultValue;
+        }
+        try {
+            int parsed = Integer.parseInt(String.valueOf(value).trim());
+            return Math.max(parsed, 0);
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("自动化试运行数量无效");
         }
     }
 

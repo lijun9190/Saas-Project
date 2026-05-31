@@ -78,4 +78,11 @@ public class AutomationRule {
     public String getStatus() { return status; }
     public Long getCreatedBy() { return createdBy; }
     public LocalDateTime getCreatedAt() { return createdAt; }
+
+    /**
+     * 调整自动化规则启停状态，状态切换只影响后续执行，不删除历史执行日志。
+     */
+    public void changeEnabled(Boolean enabled) {
+        this.enabled = enabled == null ? Boolean.TRUE : enabled;
+    }
 }

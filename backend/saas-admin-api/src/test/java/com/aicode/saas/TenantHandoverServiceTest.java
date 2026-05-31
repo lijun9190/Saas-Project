@@ -81,6 +81,36 @@ class TenantHandoverServiceTest {
         verify(tenantMemberMapper, times(2)).selectOne(any(QueryWrapper.class));
     }
 
+    /**
+     * 验证停用成员前可预检其名下线索、客户、开放商机和待办数量，不写入交接批次。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldPreviewMemberHandoverBeforeDisablingMember() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        HandoverBatchMapper handoverBatchMapper = mock(HandoverBatchMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantMember(1L, 88L, 10L, "member"));
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(2L);
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(3L);
+        when(opportunityMapper.selectCount(any(QueryWrapper.class))).thenReturn(4L);
+        when(followTaskMapper.selectCount(any(QueryWrapper.class))).thenReturn(5L);
+        TenantHandoverService service = new TenantHandoverService(provider(leadMapper), provider(customerMapper),
+                provider(opportunityMapper), provider(followTaskMapper), provider(handoverBatchMapper),
+                provider(tenantMemberMapper), provider(mock(UserAccountMapper.class)));
+
+        Map<String, Object> preview = service.previewMemberHandover(88L, 10L);
+
+        assertEquals(2L, preview.get("leadCount"));
+        assertEquals(3L, preview.get("customerCount"));
+        assertEquals(4L, preview.get("opportunityCount"));
+        assertEquals(5L, preview.get("taskCount"));
+        assertEquals(Boolean.TRUE, preview.get("handoverRequired"));
+    }
+
     @SuppressWarnings("unchecked")
     private <T> ObjectProvider<T> provider(T value) {
         ObjectProvider<T> provider = mock(ObjectProvider.class);

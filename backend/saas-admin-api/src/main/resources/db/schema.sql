@@ -263,6 +263,20 @@ CREATE TABLE crm_customer_lifecycle_history (
   INDEX idx_tenant_customer_changed (tenant_id, customer_id, changed_at)
 ) COMMENT='客户生命周期变更历史表';
 
+CREATE TABLE crm_customer_collaborator (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '协作人ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  customer_id BIGINT NOT NULL COMMENT '客户ID',
+  user_id BIGINT NOT NULL COMMENT '协作成员用户ID',
+  permission VARCHAR(32) NOT NULL DEFAULT 'read' COMMENT '协作权限：read查看，follow跟进',
+  status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态：active有效，inactive停用',
+  created_by BIGINT NOT NULL COMMENT '创建人用户ID',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  UNIQUE KEY uk_customer_collaborator (tenant_id, customer_id, user_id),
+  INDEX idx_tenant_customer_collaborator (tenant_id, customer_id, status),
+  INDEX idx_tenant_collaborator_user (tenant_id, user_id, status)
+) COMMENT='客户协作人表';
+
 CREATE TABLE crm_customer_note (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '备注ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',

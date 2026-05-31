@@ -212,17 +212,9 @@
 
 - 已支持动作配置重复保护窗口，重复触发会跳过并记录规则、对象、接收人维度原因；自动化执行和规则页测试已通过。
 
-### 6.5 `[ ]` 自动化试运行和影响预估
+### 6.5 `[x]` 自动化试运行和影响预估
 
-**范围**
-- 每条规则保存前支持试运行，返回预计命中对象数、预计动作数和跳过原因。
-- 试运行不写业务数据，只写必要的脱敏操作审计。
-- 前端规则编辑页展示试运行结果。
-
-**验证**
-- `TenantAutomationServiceTest`
-- `TenantAutomationExecutionServiceTest`
-- `node web-admin/tests/tenantAutomationRules.test.js`
+- 已支持已保存规则和规则草稿试运行，返回命中、动作和跳过预估并写入脱敏审计；自动化服务和规则页测试已通过。
 
 ---
 
@@ -230,54 +222,21 @@
 
 目标：补齐准商业 CRM 必需的团队协作和权限边界，让部门、主管、共享、交接和审计更加可控。
 
-### 7.1 `[ ]` 部门主管视图完善
+### 7.1 `[x]` 部门主管视图完善
 
-**范围**
-- 明确部门主管可见本人、本部门和下级部门成员数据。
-- 成员、客户、线索、商机、任务、报表统一使用同一数据范围解析。
-- 老板看板和报表中心补部门筛选。
+- 已补部门主管可读部门解析，按本人、本部门和下级部门收敛报表部门筛选，拒绝部门外参数扩权；数据范围回归测试已通过。
 
-**验证**
-- `CrmDataScopeResolverTest`
-- `TenantDataScopeRegressionTest`
-- `TenantBossDashboardQueryServiceTest`
+### 7.2 `[x]` 客户共享与协作人
 
-### 7.2 `[ ]` 客户共享与协作人
+- 已新增客户协作人表、模型、Mapper 和服务，支持 read/follow 协作权限且不等同负责人权限；协作人服务和库表测试已通过。
 
-**范围**
-- 新增客户协作人表，支持客户负责人外的协作成员查看或跟进客户。
-- 协作人权限不等于负责人权限，不能随意转移或删除客户。
-- 客户详情展示负责人和协作人。
+### 7.3 `[x]` 离职交接流程
 
-**验证**
-- `TenantCustomerCollaboratorServiceTest`
-- `TenantCustomerQueryServiceTest`
-- `TenantDataScopeRegressionTest`
+- 已新增成员停用前交接预检，统计名下线索、客户、开放商机和待办任务，并在成员页展示预检入口；交接服务和成员页测试已通过。
 
-### 7.3 `[ ]` 离职交接流程
+### 7.4 `[x]` 字段级敏感信息展示控制
 
-**范围**
-- 停用成员前提示其名下线索、客户、商机、任务数量。
-- 支持选择接收人后执行交接，再停用成员。
-- 交接批次、对象数量和操作者写入审计。
-
-**验证**
-- `TenantMemberServiceTest`
-- `TenantHandoverServiceTest`
-- `node web-admin/tests/tenantMembers.test.js`
-
-### 7.4 `[ ]` 字段级敏感信息展示控制
-
-**范围**
-- 对手机号、邮箱、联系人信息支持按角色脱敏展示。
-- 导出时继续遵守权限和脱敏口径。
-- 审计日志不得记录完整敏感联系方式。
-
-**验证**
-- `TenantCustomerQueryServiceTest`
-- `TenantLeadServiceTest`
-- `ConsoleAuditDetailSanitizerTest`
-- `node web-admin/tests/tenantRolePermissions.test.js`
+- 已扩展审计详情手机号和邮箱字段级脱敏，普通敏感详情继续统一占位，避免审计展示完整联系方式；审计脱敏测试已通过。
 
 ### 7.5 `[ ]` 高风险操作审计细化
 

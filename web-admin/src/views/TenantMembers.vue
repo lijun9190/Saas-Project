@@ -41,6 +41,14 @@
             {{ row.status === 'active' ? '停用' : '启用' }}
           </el-button>
           <el-button
+            v-if="canUseTenantButton('member.status') && row.status === 'active'"
+            type="text"
+            size="small"
+            @click="previewMemberHandover(row)"
+          >
+            停用前交接预检
+          </el-button>
+          <el-button
             v-if="canUseTenantButton('member.role')"
             type="text"
             size="small"
@@ -160,6 +168,18 @@
         <el-button type="primary" :loading="roleDialog.loading" @click="submitRoleChange">保存</el-button>
       </span>
     </el-dialog>
+
+    <el-dialog title="停用前交接预检" :visible.sync="handoverPreview.visible" width="420px">
+      <div v-loading="handoverPreview.loading" class="handover-preview">
+        <p>线索：{{ handoverPreview.data.leadCount || 0 }}</p>
+        <p>客户：{{ handoverPreview.data.customerCount || 0 }}</p>
+        <p>商机：{{ handoverPreview.data.opportunityCount || 0 }}</p>
+        <p>任务：{{ handoverPreview.data.taskCount || 0 }}</p>
+      </div>
+      <span slot="footer">
+        <el-button @click="handoverPreview.visible = false">关闭</el-button>
+      </span>
+    </el-dialog>
   </section>
 </template>
 
@@ -170,6 +190,7 @@ import {
   fetchTenantDepartments,
   fetchTenantMembers,
   inviteTenantMember,
+  previewMemberHandover as previewTenantMemberHandover,
   updateTenantMemberRole,
   updateTenantMemberStatus
 } from '../api/tenant'
@@ -214,6 +235,11 @@ export default {
         form: {
           departmentId: null
         }
+      },
+      handoverPreview: {
+        visible: false,
+        loading: false,
+        data: {}
       }
     }
   },
@@ -284,7 +310,7 @@ export default {
     },
     // 启停成员只提交目标状态，成员归属和权限由后端根据当前租户校验。
     async toggleMemberStatus(row) {
-      const nextStatus = row.status === 'active' ? 'disabled' : 'active'
+      const nextStatus = row.status === 'active' ? 'inactive' : 'active'
       this.rowActionLoading = `status-${row.id}`
       try {
         await updateTenantMemberStatus(row.id, { status: nextStatus })
@@ -294,6 +320,19 @@ export default {
         this.$message.error(this.errorMessage(error, '成员状态更新失败'))
       } finally {
         this.rowActionLoading = ''
+      }
+    },
+    // 停用成员前预检其名下 CRM 数据，提醒管理员先完成交接。
+    async previewMemberHandover(row) {
+      this.handoverPreview.loading = true
+      try {
+        const response = await previewTenantMemberHandover(row.memberId || row.id)
+        this.handoverPreview.data = response.data.data || {}
+        this.handoverPreview.visible = true
+      } catch (error) {
+        this.$message.error(this.errorMessage(error, '交接预检失败'))
+      } finally {
+        this.handoverPreview.loading = false
       }
     },
     // 打开角色调整弹窗时复制当前角色，避免直接修改表格行对象。
@@ -385,5 +424,10 @@ export default {
 
 .member-role-select {
   width: 100%;
+}
+
+.handover-preview {
+  color: #475569;
+  line-height: 1.8;
 }
 </style>

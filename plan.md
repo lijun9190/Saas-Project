@@ -20,23 +20,24 @@
 
 ## 建议当前领取步骤
 
-### 6.5 `[ ]` 自动化试运行和影响预估
+### 7.5 `[ ]` 高风险操作审计细化
 
 **目标**
-- 每条规则保存前支持试运行，返回预计命中对象数、预计动作数和跳过原因。
-- 试运行不写业务数据，只写必要的脱敏操作审计。
-- 前端规则编辑页展示试运行结果。
+- 客户合并、客户删除、批量交接、批量更新、合同作废、报价作废等高风险动作写入结构化审计。
+- 平台和租户审计查询支持对象类型、对象 ID、操作者和时间筛选。
+- 前端展示审计详情时脱敏敏感字段。
 
 **建议改动**
-- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantAutomationService.java`
-- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantAutomationExecutionService.java`
-- `web-admin/src/views/TenantAutomationRules.vue`
+- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/support/PlatformAuditWriter.java`
+- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/PlatformAuditLogQueryService.java`
+- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantAuditLogQueryService.java`
+- `web-admin/src/views/PlatformAuditLogs.vue`
 
 **建议验证**
 
 ```powershell
-mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantAutomationServiceTest,TenantAutomationExecutionServiceTest" test
-node web-admin/tests/tenantAutomationRules.test.js
+mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=PlatformAuditWriterTest,PlatformAuditLogQueryServiceTest,TenantAuditLogQueryServiceTest" test
+node web-admin/tests/tenantRolePermissions.test.js
 cd web-admin && npm run build
 ```
 

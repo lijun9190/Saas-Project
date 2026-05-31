@@ -137,6 +137,37 @@ class TenantAutomationServiceTest {
     }
 
     /**
+     * 验证自动化规则试运行只返回影响预估和跳过原因，并写入脱敏试运行审计。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldPreviewAutomationRuleImpactWithoutWritingBusinessData() {
+        AutomationRuleMapper automationRuleMapper = mock(AutomationRuleMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        AutomationRule rule = new AutomationRule(301L, 88L, "重点客户通知",
+                "customer_score_changed", null, "{\"priority\":\"high\"}", "create_notification",
+                "{\"recipientUserId\":20,\"repeatProtectMinutes\":60}", true, 10,
+                "customer_score_notice", 10L);
+        when(automationRuleMapper.selectOne(any(QueryWrapper.class))).thenReturn(rule);
+        TenantAutomationService service = new TenantAutomationService(provider(automationRuleMapper),
+                missingProvider(), provider(auditLogMapper), missingProvider());
+
+        Map<String, Object> preview = service.previewTenantAutomationRule(88L, 10L, 301L, map(
+                "matchedObjectCount", 5,
+                "skippedObjectCount", 2,
+                "skipReasons", java.util.Arrays.asList("重复保护窗口内已执行")
+        ));
+
+        assertEquals(5, preview.get("matchedObjectCount"));
+        assertEquals(5, preview.get("estimatedActionCount"));
+        assertEquals(2, preview.get("skippedObjectCount"));
+        assertEquals("dry_run", preview.get("mode"));
+        ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditCaptor.capture());
+        assertEquals("automation_rule.previewed", auditCaptor.getValue().getAction());
+    }
+
+    /**
      * 验证自动化规则达到套餐上限时拒绝继续创建，避免租户绕过商业权益限制。
      */
     @Test

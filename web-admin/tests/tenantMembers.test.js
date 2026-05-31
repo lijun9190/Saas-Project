@@ -45,7 +45,7 @@ test('租户成员 API 封装邀请、启停和调整角色接口', () => {
   })
 
   api.inviteTenantMember({ email: 'new-user@example.com', roleCode: 'member' })
-  api.updateTenantMemberStatus(88, { status: 'disabled' })
+  api.updateTenantMemberStatus(88, { status: 'inactive' })
   api.updateTenantMemberRole(88, { roleCode: 'admin' })
   api.fetchTenantDepartments()
   api.createTenantDepartment({ departmentName: '华东销售部', parentId: null })
@@ -60,7 +60,7 @@ test('租户成员 API 封装邀请、启停和调整角色接口', () => {
     {
       method: 'patch',
       url: '/api/tenant/members/88/status',
-      data: { status: 'disabled' }
+      data: { status: 'inactive' }
     },
     {
       method: 'patch',
@@ -107,6 +107,9 @@ test('成员管理页面接入邀请弹窗、成员启停和角色调整动作',
   assert(source.includes('createTenantDepartment'))
   assert(source.includes('assignTenantMemberDepartment'))
   assert(source.includes('departmentDialog.visible'))
+  assert(source.includes('previewMemberHandover'))
+  assert(source.includes('handoverPreview'))
+  assert(source.includes('停用前交接预检'))
   assert(source.includes('部门'))
   assert(source.includes('this.$message.success'))
 })

@@ -31,4 +31,15 @@ class ConsoleAuditDetailSanitizerTest {
         assertEquals("平台租户 88 状态更新为 inactive",
                 ConsoleAuditDetailSanitizer.sanitize("平台租户 88 状态更新为 inactive"));
     }
+
+    /**
+     * 验证手机号和邮箱可按字段级规则脱敏，审计详情不得保留完整联系方式。
+     */
+    @Test
+    void shouldMaskContactFieldsInDisplayAndAuditDetail() {
+        assertEquals("138****5678", ConsoleAuditDetailSanitizer.maskContactField("13812345678"));
+        assertEquals("sa***@example.com", ConsoleAuditDetailSanitizer.maskContactField("sales@example.com"));
+        assertEquals("客户联系方式 手机=138****5678 邮箱=sa***@example.com",
+                ConsoleAuditDetailSanitizer.sanitize("客户联系方式 手机=13812345678 邮箱=sales@example.com"));
+    }
 }

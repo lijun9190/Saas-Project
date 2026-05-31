@@ -149,9 +149,17 @@
         <el-form-item label="启用">
           <el-switch v-model="ruleDialog.form.enabled" />
         </el-form-item>
+        <el-form-item v-if="ruleDialog.previewResult" label="试运行结果">
+          <div class="preview-result">
+            <span>预计命中 {{ ruleDialog.previewResult.matchedObjectCount || 0 }}</span>
+            <span>预计动作 {{ ruleDialog.previewResult.estimatedActionCount || 0 }}</span>
+            <span>跳过 {{ ruleDialog.previewResult.skippedObjectCount || 0 }}</span>
+          </div>
+        </el-form-item>
       </el-form>
       <div slot="footer">
         <el-button @click="ruleDialog.visible = false">取消</el-button>
+        <el-button :loading="ruleDialog.previewing" @click="previewDraftRule">试运行</el-button>
         <el-button type="primary" :loading="ruleDialog.saving" @click="submitRule">保存</el-button>
       </div>
     </el-dialog>
@@ -163,6 +171,7 @@ import {
   createTenantAutomationRule,
   fetchTenantAutomationExecutionLogs,
   fetchTenantAutomationRules,
+  previewTenantAutomationDraftRule,
   previewTenantAutomationRule,
   updateTenantAutomationRuleStatus
 } from '../api/tenant'
@@ -219,6 +228,8 @@ export default {
         visible: false,
         title: '新增自动化规则',
         saving: false,
+        previewing: false,
+        previewResult: null,
         form: this.emptyRuleForm()
       }
     }
@@ -266,6 +277,7 @@ export default {
         repeatProtectKey: isTemplate ? rule.repeatProtectKey : (rule.repeatProtectKey || ''),
         repeatProtectMinutes: ''
       }
+      this.ruleDialog.previewResult = null
       this.ruleDialog.visible = true
     },
     // 将表单条件构建器输出为后端白名单 JSON，避免管理员手写任意字段。
@@ -303,6 +315,29 @@ export default {
         await this.loadAutomationPage()
       } finally {
         this.ruleDialog.saving = false
+      }
+    },
+    // 保存前试运行规则草稿，只展示影响预估，不创建任务或通知。
+    async previewDraftRule() {
+      this.ruleDialog.previewing = true
+      try {
+        const form = this.ruleDialog.form
+        const response = await previewTenantAutomationDraftRule({
+          name: form.name || '未命名规则',
+          triggerType: form.triggerType,
+          triggerConfig: form.triggerConfigText,
+          conditionConfig: form.conditionConfigText,
+          actionType: form.actionType,
+          actionConfig: this.actionConfigWithRepeatWindow(form),
+          priority: form.priority,
+          repeatProtectKey: form.repeatProtectKey,
+          matchedObjectCount: 0,
+          skippedObjectCount: 0,
+          skipReasons: []
+        })
+        this.ruleDialog.previewResult = response.data.data || {}
+      } finally {
+        this.ruleDialog.previewing = false
       }
     },
     // 启停当前租户规则，后端负责校验规则归属。
@@ -448,6 +483,12 @@ export default {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+
+.preview-result {
+  display: flex;
+  gap: 12px;
+  color: #475569;
 }
 
 @media (max-width: 900px) {

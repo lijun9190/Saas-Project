@@ -25,6 +25,17 @@ public final class ConsoleAuditDetailSanitizer {
                 || detail.contains("密钥")) {
             return SENSITIVE_PLACEHOLDER;
         }
-        return detail;
+        return maskContactField(detail);
+    }
+
+    /**
+     * 对文本中的手机号和邮箱做字段级脱敏，供页面展示和审计详情复用。
+     */
+    public static String maskContactField(String text) {
+        if (text == null) {
+            return null;
+        }
+        String masked = text.replaceAll("(\\b\\d{3})\\d{4}(\\d{4}\\b)", "$1****$2");
+        return masked.replaceAll("([A-Za-z0-9._%+-]{2})[A-Za-z0-9._%+-]*(@[A-Za-z0-9.-]+\\.[A-Za-z]{2,})", "$1***$2");
     }
 }

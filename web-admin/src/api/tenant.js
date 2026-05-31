@@ -632,6 +632,11 @@ export function previewTenantAutomationRule(ruleId) {
   return request.post(`/api/tenant/crm/automation-rules/${ruleId}/preview`, {})
 }
 
+// 试运行当前租户自动化规则草稿，保存前只返回影响预估，不写业务数据。
+export function previewTenantAutomationDraftRule(data) {
+  return request.post('/api/tenant/crm/automation-rules/preview', data)
+}
+
 // 查询当前租户 CRM 工作台设置，提醒阈值和月度销售目标由后端租户上下文决定。
 export function fetchTenantCrmSettings() {
   return request.get('/api/tenant/crm/settings')
@@ -815,6 +820,11 @@ export function updateTenantMemberStatus(memberId, data) {
   return request.patch(`/api/tenant/members/${memberId}/status`, {
     status: data.status
   })
+}
+
+// 停用成员前预检其名下 CRM 数据数量，帮助管理员先完成交接。
+export function previewMemberHandover(memberId) {
+  return request.get(`/api/tenant/members/${memberId}/handover-preview`)
 }
 
 // 调整当前租户内成员角色，后端会校验角色白名单并写入审计日志。

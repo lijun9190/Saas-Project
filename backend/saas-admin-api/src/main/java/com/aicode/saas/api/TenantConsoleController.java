@@ -25,6 +25,7 @@ import com.aicode.saas.service.TenantFollowTaskCommandService;
 import com.aicode.saas.service.TenantFollowTaskGenerationService;
 import com.aicode.saas.service.TenantFollowTaskQueryService;
 import com.aicode.saas.service.TenantFunnelReportService;
+import com.aicode.saas.service.TenantHandoverService;
 import com.aicode.saas.service.TenantLeadAssignmentService;
 import com.aicode.saas.service.TenantLeadCommandService;
 import com.aicode.saas.service.TenantLeadConvertService;
@@ -132,6 +133,7 @@ public class TenantConsoleController {
     private TenantContractRenewalService tenantContractRenewalService;
     private TenantCrmImportPreviewService tenantCrmImportPreviewService;
     private TenantImportMappingTemplateService tenantImportMappingTemplateService;
+    private TenantHandoverService tenantHandoverService;
     private final RbacPermissionService rbacPermissionService;
     private final SecurityUsers securityUsers;
 
@@ -559,6 +561,14 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantTeamReportService(TenantTeamReportService tenantTeamReportService) {
         this.tenantTeamReportService = tenantTeamReportService;
+    }
+
+    /**
+     * 注入成员交接服务，用于停用前预检和批量交接。
+     */
+    @Autowired(required = false)
+    public void setTenantHandoverService(TenantHandoverService tenantHandoverService) {
+        this.tenantHandoverService = tenantHandoverService;
     }
 
     /**
@@ -2257,6 +2267,17 @@ public class TenantConsoleController {
     }
 
     /**
+     * 预检成员停用前需要交接的 CRM 数据数量，不执行任何批量更新。
+     */
+    @GetMapping("/members/{memberId}/handover-preview")
+    public ApiResponse<Map<String, Object>> previewMemberHandover(Authentication authentication,
+                                                                 @PathVariable Long memberId) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "member.manage");
+        return ApiResponse.success(tenantHandoverService.previewMemberHandover(context.getTenantId(), memberId));
+    }
+
+    /**
      * 调整成员角色，租户编号来自登录态，后续 RBAC 将基于角色编码计算权限。
      */
     @PatchMapping("/members/{memberId}/role")
@@ -3242,6 +3263,63 @@ public class TenantConsoleController {
                                                                          @RequestParam(required = false) String ruleCode) {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(tenantAutomationExecutionLogs(context.getTenantId(), ruleCode));
+    }
+
+    /**
+     * 查询当前租户自动化规则列表，规则配置只返回当前租户范围内的数据。
+     */
+    @GetMapping("/crm/automation-rules")
+    public ApiResponse<List<Map<String, Object>>> automationRules(Authentication authentication,
+                                                                  @RequestParam(required = false) String triggerType) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantAutomationService.tenantAutomationRules(context.getTenantId(), triggerType));
+    }
+
+    /**
+     * 创建当前租户自动化规则，租户和创建人来自登录态。
+     */
+    @PostMapping("/crm/automation-rules")
+    public ApiResponse<Map<String, Object>> createAutomationRule(Authentication authentication,
+                                                                @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(tenantAutomationService.createTenantAutomationRule(context.getTenantId(),
+                context.getUserId(), body));
+    }
+
+    /**
+     * 启用或停用当前租户自动化规则，规则归属由后端校验。
+     */
+    @PatchMapping("/crm/automation-rules/{ruleId}/status")
+    public ApiResponse<Map<String, Object>> updateAutomationRuleStatus(Authentication authentication,
+                                                                      @PathVariable Long ruleId,
+                                                                      @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(tenantAutomationService.updateTenantAutomationRuleStatus(context.getTenantId(),
+                context.getUserId(), ruleId, body));
+    }
+
+    /**
+     * 试运行已保存自动化规则，只返回影响预估并写入脱敏审计。
+     */
+    @PostMapping("/crm/automation-rules/{ruleId}/preview")
+    public ApiResponse<Map<String, Object>> previewAutomationRule(Authentication authentication,
+                                                                 @PathVariable Long ruleId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantAutomationService.previewTenantAutomationRule(context.getTenantId(),
+                context.getUserId(), ruleId, java.util.Collections.emptyMap()));
+    }
+
+    /**
+     * 试运行自动化规则草稿，保存前不写业务数据。
+     */
+    @PostMapping("/crm/automation-rules/preview")
+    public ApiResponse<Map<String, Object>> previewAutomationDraftRule(Authentication authentication,
+                                                                      @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantAutomationService.previewTenantAutomationDraftRule(context.getTenantId(),
+                context.getUserId(), body));
     }
 
     /**

@@ -60,6 +60,33 @@ public class CrmDataScopeResolver {
     }
 
     /**
+     * 解析当前用户可读部门集合，返回 null 表示全租户部门可读，非空集合必须收敛报表部门筛选。
+     */
+    public List<Long> readableDepartmentIds(Long tenantId, Long currentUserId, String roleCode,
+                                            Long requestedDepartmentId) {
+        String dataScope = dataScope(roleCode);
+        if ("all".equals(dataScope)) {
+            return requestedDepartmentId == null ? null : singleton(requestedDepartmentId);
+        }
+        if (!"department".equals(dataScope) && !"department_and_children".equals(dataScope)) {
+            return new ArrayList<>();
+        }
+        TenantMember member = currentTenantMember(tenantId, currentUserId);
+        if (member == null || member.getDepartmentId() == null) {
+            return new ArrayList<>();
+        }
+        List<Long> allowed = new ArrayList<>();
+        allowed.add(member.getDepartmentId());
+        if ("department_and_children".equals(dataScope)) {
+            allowed.addAll(childDepartmentIds(tenantId, member.getDepartmentId()));
+        }
+        if (requestedDepartmentId == null) {
+            return allowed;
+        }
+        return allowed.contains(requestedDepartmentId) ? singleton(requestedDepartmentId) : new ArrayList<Long>();
+    }
+
+    /**
      * 读取角色配置的数据范围，权限服务缺失时维持 owner/admin 全量、其他本人范围的安全兜底。
      */
     private String dataScope(String roleCode) {
@@ -129,6 +156,21 @@ public class CrmDataScopeResolver {
             ownerIds.add(currentUserId);
         }
         return ownerIds;
+    }
+
+    /**
+     * 读取当前租户成员关系，部门视图必须以服务端成员归属为准。
+     */
+    private TenantMember currentTenantMember(Long tenantId, Long currentUserId) {
+        TenantMemberMapper memberMapper = tenantMemberMapperProvider == null
+                ? null : tenantMemberMapperProvider.getIfAvailable();
+        if (memberMapper == null) {
+            return null;
+        }
+        return memberMapper.selectOne(new QueryWrapper<TenantMember>()
+                .eq("tenant_id", tenantId)
+                .eq("user_id", currentUserId)
+                .eq("status", "active"));
     }
 
     /**

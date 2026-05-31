@@ -93,6 +93,24 @@ public class TenantHandoverService {
     }
 
     /**
+     * 预检成员停用前的 CRM 数据归属数量，只统计不更新，用于提示是否必须先交接。
+     */
+    public Map<String, Object> previewMemberHandover(Long tenantId, Long ownerUserId) {
+        ensureTenantMemberExists(tenantId, ownerUserId, "成员不存在或不属于当前企业");
+        int leadCount = count(requireLeadMapper().selectCount(leadOwnerQuery(tenantId, ownerUserId)));
+        int customerCount = count(requireCustomerMapper().selectCount(customerOwnerQuery(tenantId, ownerUserId)));
+        int opportunityCount = count(requireOpportunityMapper().selectCount(opportunityOwnerQuery(tenantId, ownerUserId)
+                .eq("status", "open")));
+        int taskCount = count(requireFollowTaskMapper().selectCount(followTaskOwnerQuery(tenantId, ownerUserId)
+                .eq("status", "pending")));
+        int total = leadCount + customerCount + opportunityCount + taskCount;
+        return row("tenantId", tenantId, "ownerUserId", ownerUserId,
+                "leadCount", (long) leadCount, "customerCount", (long) customerCount,
+                "opportunityCount", (long) opportunityCount, "taskCount", (long) taskCount,
+                "handoverRequired", total > 0);
+    }
+
+    /**
      * 构造按租户和负责人统计的查询条件，交接前统计必须与后续更新范围一致。
      */
     private QueryWrapper<Lead> leadOwnerQuery(Long tenantId, Long ownerUserId) {

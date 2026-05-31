@@ -57,6 +57,34 @@ class TenantDataScopeRegressionTest {
         assertNull(resolver.readableOwnerUserIds(88L, 20L, "owner", null));
     }
 
+    /**
+     * 验证部门主管报表筛选只能落在本人、本部门和下级部门，不能通过 departmentId 参数扩大范围。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldResolveReadableDepartmentsForDepartmentManagerReports() {
+        TenantMemberMapper memberMapper = mock(TenantMemberMapper.class);
+        TenantDepartmentMapper departmentMapper = mock(TenantDepartmentMapper.class);
+        when(memberMapper.selectOne(any(QueryWrapper.class))).thenReturn(member(1L, 88L, 20L,
+                "department_manager", 100L));
+        when(departmentMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new TenantDepartment(100L, 88L, null, "销售部"),
+                new TenantDepartment(101L, 88L, 100L, "华东组"),
+                new TenantDepartment(200L, 88L, null, "交付部")
+        ));
+        CrmDataScopeResolver resolver = new CrmDataScopeResolver(
+                provider(new RbacPermissionService(missingProvider(), missingProvider(), missingProvider(), missingProvider())),
+                provider(memberMapper), provider(departmentMapper));
+
+        assertEquals(Arrays.asList(100L, 101L), resolver.readableDepartmentIds(88L, 20L,
+                "department_manager", null));
+        assertEquals(Arrays.asList(101L), resolver.readableDepartmentIds(88L, 20L,
+                "department_manager", 101L));
+        assertEquals(Arrays.asList(), resolver.readableDepartmentIds(88L, 20L,
+                "department_manager", 200L));
+        assertNull(resolver.readableDepartmentIds(88L, 20L, "admin", null));
+    }
+
     private TenantMember member(Long id, Long tenantId, Long userId, String roleCode, Long departmentId) {
         TenantMember member = new TenantMember(id, tenantId, userId, roleCode);
         member.assignDepartment(departmentId);
