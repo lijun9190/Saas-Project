@@ -45,6 +45,7 @@ public class TenantRevenueForecastService {
         long wonAmountCent = 0L;
         int openCount = 0;
         int wonCount = 0;
+        int probabilitySum = 0;
         for (Opportunity opportunity : opportunities) {
             if (!isCurrentScopeOpportunity(opportunity, tenantId, ownerScope)) {
                 continue;
@@ -52,7 +53,9 @@ public class TenantRevenueForecastService {
             if ("open".equals(opportunity.getStatus()) && inDateRange(opportunity.getExpectedCloseDate(), range)) {
                 long amount = safeAmountCent(opportunity);
                 openAmountCent += amount;
-                forecastAmountCent += amount * stageWeight(opportunity.getStage(), stageWeights) / 100;
+                int probability = stageWeight(opportunity.getStage(), stageWeights);
+                forecastAmountCent += forecastAmountCent(tenantId, opportunity, amount, probability);
+                probabilitySum += probability;
                 openCount++;
             }
             if ("won".equals(opportunity.getStatus()) && inDateRange(opportunity.getUpdatedAt() == null
@@ -64,7 +67,19 @@ public class TenantRevenueForecastService {
         return row("rangeType", normalizeRangeType(rangeType), "startDate", range[0], "endDate", range[1],
                 "openAmountCent", openAmountCent, "forecastAmountCent", forecastAmountCent,
                 "wonAmountCent", wonAmountCent, "openOpportunityCount", openCount,
-                "wonOpportunityCount", wonCount);
+                "wonOpportunityCount", wonCount,
+                "averageForecastProbability", openCount == 0 ? 0 : Math.round(probabilitySum * 1.0f / openCount));
+    }
+
+    /**
+     * 统一调用销售流程服务计算预测金额，服务缺失时回落到已读取的阶段赢率。
+     */
+    private long forecastAmountCent(Long tenantId, Opportunity opportunity, long amount, int fallbackProbability) {
+        TenantSalesProcessService service = salesProcessServiceProvider == null ? null : salesProcessServiceProvider.getIfAvailable();
+        if (service == null) {
+            return amount * fallbackProbability / 100;
+        }
+        return service.forecastAmountCent(tenantId, opportunity.getPipelineCode(), opportunity.getStage(), amount);
     }
 
     /**

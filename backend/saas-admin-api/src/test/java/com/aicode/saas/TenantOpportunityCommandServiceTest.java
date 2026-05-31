@@ -419,6 +419,44 @@ class TenantOpportunityCommandServiceTest {
     }
 
     /**
+     * 验证进入输单阶段时必须完整提交复盘字段，避免老板看板只能看到单一原因。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectLostStageWhenReviewFieldsMissing() {
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        SalesStageMapper salesStageMapper = mock(SalesStageMapper.class);
+        Opportunity opportunity = new Opportunity(901L, 88L, 501L, "专业版续费", 20L,
+                128000, "proposal", LocalDate.now().plusDays(3), LocalDateTime.now().plusDays(1));
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic"))
+                .thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(opportunityMapper.selectOne(any(QueryWrapper.class))).thenReturn(opportunity);
+        when(salesStageMapper.selectList(any(QueryWrapper.class))).thenReturn(java.util.Arrays.asList(
+                new SalesStage(null, 88L, "default", "proposal", "报价方案", "open", 40, 14, "", 20, "active"),
+                new SalesStage(null, 88L, "default", "lost", "输单", "lost", 0, 0, "lossReason", 30, "active")
+        ));
+        TenantSalesProcessService salesProcessService = new TenantSalesProcessService(missingProvider(),
+                provider(salesStageMapper), missingProvider(), missingProvider());
+        TenantOpportunityCommandService service = new TenantOpportunityCommandService(provider(planMapper),
+                provider(subscriptionMapper), missingProvider(), provider(opportunityMapper),
+                missingProvider(), missingProvider(), missingProvider(), provider(salesProcessService));
+
+        IllegalArgumentException error = org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> service.updateTenantOpportunityStage(88L, 20L, "member", 901L, map(
+                        "stage", "lost",
+                        "lossReason", "价格过高",
+                        "lostCompetitor", "竞品A"
+                )));
+
+        assertEquals("输单复盘说明和下一步建议不能为空", error.getMessage());
+        verify(opportunityMapper, never()).update(any(Opportunity.class), any(QueryWrapper.class));
+    }
+
+    /**
      * 验证编辑商机资料时带租户条件更新，并把已有待办同步到新的下次跟进时间。
      */
     @Test

@@ -155,7 +155,11 @@ public class TenantOpportunityCommandService {
         LocalDate expectedCloseDate = optionalLocalDate(body.get("expectedCloseDate"), "预计成交日期格式必须是 yyyy-MM-dd");
         LocalDateTime nextFollowAt = optionalLocalDateTime(body.get("nextFollowAt"), "下次跟进时间格式无效");
         String lossReason = normalizeOpportunityLossReason(firstPresent(body, "lossReason", "reason"));
+        String lostCompetitor = normalizeLostReviewField(body.get("lostCompetitor"), "竞争对手不能超过 128 个字符", 128);
+        String lostReview = normalizeLostReviewField(body.get("lostReview"), "输单复盘说明不能超过 500 个字符", 500);
+        String lostNextStep = normalizeLostReviewField(body.get("lostNextStep"), "下一步建议不能超过 500 个字符", 500);
         validateStageRequiredFields(stageDefinition, lossReason, expectedCloseDate, nextFollowAt);
+        validateLostReviewFields(opportunityStatusForStage(stageDefinition), lostCompetitor, lostReview, lostNextStep);
         Long ownerUserId = optionalLongValue(body.get("ownerUserId"), customer.getOwnerUserId());
         if (!canReadAllCrm(roleCode)) {
             // 普通成员只能为自己负责的客户创建本人商机，避免通过 ownerUserId 把商机写给其他成员。
@@ -165,7 +169,8 @@ public class TenantOpportunityCommandService {
         Opportunity opportunity = new Opportunity(null, tenantId, customerId, name, ownerUserId,
                 amountCent, stage, expectedCloseDate, nextFollowAt);
         opportunity.usePipeline(pipelineCode);
-        opportunity.changeStage(stage, opportunityStatusForStage(stageDefinition), lossReason);
+        opportunity.changeStage(stage, opportunityStatusForStage(stageDefinition), lossReason,
+                lostCompetitor, lostReview, lostNextStep);
         requireOpportunityMapper().insert(opportunity);
         createOpportunityFollowTaskIfNeeded(opportunity);
         writeTenantAuditLog(tenantId, actorUserId, "opportunity.created",
@@ -187,6 +192,9 @@ public class TenantOpportunityCommandService {
         String stage = stageDefinition.getStageCode();
         String status = opportunityStatusForStage(stageDefinition);
         String lossReason = normalizeOpportunityLossReason(firstPresent(body, "lossReason", "reason"));
+        String lostCompetitor = normalizeLostReviewField(body.get("lostCompetitor"), "竞争对手不能超过 128 个字符", 128);
+        String lostReview = normalizeLostReviewField(body.get("lostReview"), "输单复盘说明不能超过 500 个字符", 500);
+        String lostNextStep = normalizeLostReviewField(body.get("lostNextStep"), "下一步建议不能超过 500 个字符", 500);
         LocalDate expectedCloseDate = body.containsKey("expectedCloseDate")
                 ? optionalLocalDate(body.get("expectedCloseDate"), "预计成交日期格式必须是 yyyy-MM-dd")
                 : opportunity.getExpectedCloseDate();
@@ -194,7 +202,9 @@ public class TenantOpportunityCommandService {
                 ? optionalLocalDateTime(body.get("nextFollowAt"), "下次跟进时间格式无效")
                 : opportunity.getNextFollowAt();
         validateStageRequiredFields(stageDefinition, lossReason, expectedCloseDate, nextFollowAt);
+        validateLostReviewFields(status, lostCompetitor, lostReview, lostNextStep);
         String previousStage = opportunity.getStage();
+        opportunity.changeStage(stage, status, lossReason, lostCompetitor, lostReview, lostNextStep);
         opportunity.changeStageWithFields(stage, status, lossReason, expectedCloseDate, nextFollowAt);
         updateTenantOpportunityWithinTenant(requireOpportunityMapper(), tenantId, opportunity);
         recordOpportunityStageHistoryIfChanged(tenantId, actorUserId, opportunity, previousStage, stage);
@@ -225,12 +235,17 @@ public class TenantOpportunityCommandService {
         String stage = stageDefinition.getStageCode();
         String status = opportunityStatusForStage(stageDefinition);
         String lossReason = normalizeOpportunityLossReason(firstPresent(body, "lossReason", "reason"));
+        String lostCompetitor = normalizeLostReviewField(body.get("lostCompetitor"), "竞争对手不能超过 128 个字符", 128);
+        String lostReview = normalizeLostReviewField(body.get("lostReview"), "输单复盘说明不能超过 500 个字符", 500);
+        String lostNextStep = normalizeLostReviewField(body.get("lostNextStep"), "下一步建议不能超过 500 个字符", 500);
         LocalDate expectedCloseDate = optionalLocalDate(body.get("expectedCloseDate"), "预计成交日期格式必须是 yyyy-MM-dd");
         LocalDateTime nextFollowAt = optionalLocalDateTime(body.get("nextFollowAt"), "下次跟进时间格式无效");
         validateStageRequiredFields(stageDefinition, lossReason, expectedCloseDate, nextFollowAt);
+        validateLostReviewFields(status, lostCompetitor, lostReview, lostNextStep);
         String previousStage = opportunity.getStage();
         opportunity.usePipeline(pipelineCode);
         opportunity.updateBasicInfo(name, amountCent, stage, status, expectedCloseDate, nextFollowAt, lossReason);
+        opportunity.changeStage(stage, status, lossReason, lostCompetitor, lostReview, lostNextStep);
         updateTenantOpportunityWithinTenant(requireOpportunityMapper(), tenantId, opportunity);
         recordOpportunityStageHistoryIfChanged(tenantId, actorUserId, opportunity, previousStage, stage);
         syncOpportunityFollowTask(opportunity);
@@ -540,6 +555,9 @@ public class TenantOpportunityCommandService {
                 "stageName", opportunityStageName(opportunity.getTenantId(), opportunity.getPipelineCode(), opportunity.getStage()),
                 "status", opportunity.getStatus(),
                 "lossReason", opportunity.getLossReason(),
+                "lostCompetitor", opportunity.getLostCompetitor(),
+                "lostReview", opportunity.getLostReview(),
+                "lostNextStep", opportunity.getLostNextStep(),
                 "expectedCloseDate", opportunity.getExpectedCloseDate(),
                 "nextFollowAt", opportunity.getNextFollowAt(),
                 "createdAt", opportunity.getCreatedAt(),
@@ -684,6 +702,35 @@ public class TenantOpportunityCommandService {
             throw new IllegalArgumentException("输单原因不能超过 255 个字符");
         }
         return reason;
+    }
+
+    /**
+     * 校验输单复盘字段，进入输单状态时必须能支撑后续复盘分析。
+     */
+    private void validateLostReviewFields(String status, String lostCompetitor, String lostReview, String lostNextStep) {
+        if (!"lost".equals(status)) {
+            return;
+        }
+        if (optionalString(lostCompetitor) == null) {
+            throw new IllegalArgumentException("竞争对手不能为空");
+        }
+        if (optionalString(lostReview) == null || optionalString(lostNextStep) == null) {
+            throw new IllegalArgumentException("输单复盘说明和下一步建议不能为空");
+        }
+    }
+
+    /**
+     * 规范化输单复盘文本，空白转为空值并限制长度，避免长文本污染列表接口。
+     */
+    private String normalizeLostReviewField(Object value, String message, int maxLength) {
+        String text = optionalString(value);
+        if (text == null) {
+            return null;
+        }
+        if (text.length() > maxLength) {
+            throw new IllegalArgumentException(message);
+        }
+        return text;
     }
 
     /**

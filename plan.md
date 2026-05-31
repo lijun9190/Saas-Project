@@ -20,24 +20,24 @@
 
 ## 建议当前领取步骤
 
-### 7.5 `[ ]` 高风险操作审计细化
+### 3.4 `[ ]` 商机批量操作
 
 **目标**
-- 客户合并、客户删除、批量交接、批量更新、合同作废、报价作废等高风险动作写入结构化审计。
-- 平台和租户审计查询支持对象类型、对象 ID、操作者和时间筛选。
-- 前端展示审计详情时脱敏敏感字段。
+- 支持批量分配商机负责人、批量改阶段、批量关闭无效商机。
+- 所有批量操作必须校验租户、数据范围和目标成员有效性。
+- 批量操作写入审计和商机阶段历史。
 
 **建议改动**
-- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/support/PlatformAuditWriter.java`
-- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/PlatformAuditLogQueryService.java`
-- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantAuditLogQueryService.java`
-- `web-admin/src/views/PlatformAuditLogs.vue`
+- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantOpportunityBulkOperationService.java`
+- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantOpportunityCommandService.java`
+- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantScopedQueryFactory.java`
+- `web-admin/src/views/TenantOpportunities.vue`
 
 **建议验证**
 
 ```powershell
-mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=PlatformAuditWriterTest,PlatformAuditLogQueryServiceTest,TenantAuditLogQueryServiceTest" test
-node web-admin/tests/tenantRolePermissions.test.js
+mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantOpportunityBulkOperationServiceTest,TenantDataScopeRegressionTest" test
+node web-admin/tests/tenantOpportunities.test.js
 cd web-admin && npm run build
 ```
 

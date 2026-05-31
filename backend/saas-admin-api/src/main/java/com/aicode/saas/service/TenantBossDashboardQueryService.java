@@ -200,6 +200,29 @@ public class TenantBossDashboardQueryService {
     }
 
     /**
+     * 查询输单复盘统计，支持按成员、阶段和来源预留筛选，当前商机模型先覆盖成员与阶段维度。
+     */
+    public Map<String, Object> tenantBossDashboardLostReviewStats(Long tenantId, Long currentUserId,
+                                                                  String roleCode, Long ownerUserId,
+                                                                  String stage, String source) {
+        ensureBossDashboardEnabled(tenantId);
+        List<Long> ownerScope = effectiveCrmOwnerScope(tenantId, currentUserId, roleCode);
+        List<Opportunity> opportunities = filterCurrentOwnerOpportunities(requireOpportunityMapper()
+                .selectList(tenantOpportunityQuery(tenantId, "lost", ownerScope)), tenantId, ownerScope);
+        List<Opportunity> filtered = new ArrayList<>();
+        for (Opportunity opportunity : opportunities) {
+            if (ownerUserId != null && !ownerUserId.equals(opportunity.getOwnerUserId())) {
+                continue;
+            }
+            if (stage != null && !stage.trim().isEmpty() && !stage.equals(opportunity.getStage())) {
+                continue;
+            }
+            filtered.add(opportunity);
+        }
+        return row("competitorStats", competitorRows(filtered), "reviews", lostReviewRows(filtered));
+    }
+
+    /**
      * 校验老板看板套餐权益，避免未开通高级报表的租户读取敏感团队统计。
      */
     private Plan ensureBossDashboardEnabled(Long tenantId) {
@@ -589,6 +612,46 @@ public class TenantBossDashboardQueryService {
                     "lostCount", (int) entry.getValue()[0],
                     "amountCent", entry.getValue()[1]
             ));
+        }
+        return rows;
+    }
+
+    /**
+     * 按竞争对手聚合输单数量和金额，空竞品统一归为未标注以暴露复盘缺口。
+     */
+    private List<Map<String, Object>> competitorRows(List<Opportunity> opportunities) {
+        Map<String, long[]> stats = new LinkedHashMap<>();
+        for (Opportunity opportunity : opportunities) {
+            String competitor = normalizeOpportunityLossReason(opportunity.getLostCompetitor());
+            String key = competitor == null ? "未标注" : competitor;
+            long[] counters = stats.computeIfAbsent(key, ignored -> new long[] {0L, 0L});
+            counters[0]++;
+            counters[1] += safeAmountCent(opportunity);
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Map.Entry<String, long[]> entry : stats.entrySet()) {
+            rows.add(row("competitor", entry.getKey(),
+                    "lostCount", (int) entry.getValue()[0],
+                    "amountCent", entry.getValue()[1]));
+        }
+        return rows;
+    }
+
+    /**
+     * 返回输单复盘明细，老板看板可直接展示原因、竞品、复盘说明和下一步建议。
+     */
+    private List<Map<String, Object>> lostReviewRows(List<Opportunity> opportunities) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Opportunity opportunity : opportunities) {
+            rows.add(row("opportunityId", opportunity.getId(),
+                    "name", opportunity.getName(),
+                    "ownerUserId", opportunity.getOwnerUserId(),
+                    "stage", opportunity.getStage(),
+                    "lossReason", opportunity.getLossReason(),
+                    "lostCompetitor", opportunity.getLostCompetitor(),
+                    "lostReview", opportunity.getLostReview(),
+                    "lostNextStep", opportunity.getLostNextStep(),
+                    "amountCent", safeAmountCent(opportunity)));
         }
         return rows;
     }

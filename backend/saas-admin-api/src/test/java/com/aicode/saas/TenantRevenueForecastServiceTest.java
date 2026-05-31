@@ -65,6 +65,31 @@ class TenantRevenueForecastServiceTest {
         assertEquals(1, result.get("wonOpportunityCount"));
     }
 
+    /**
+     * 验证预测金额只使用服务端销售阶段赢率，忽略前端或历史数据可能伪造的预测字段。
+     */
+    @Test
+    void shouldUseServerSalesStageProbabilityAsSingleForecastSource() {
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        SalesStageMapper salesStageMapper = mock(SalesStageMapper.class);
+        Opportunity negotiation = new Opportunity(906L, 88L, 506L, "谈判商机", 20L,
+                1000000, "negotiation", LocalDate.now(), null);
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(negotiation));
+        when(salesStageMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new SalesStage(null, 88L, "default", "negotiation", "商务谈判", "open", 65, 10, "", 10, "active")
+        ));
+        TenantSalesProcessService processService = new TenantSalesProcessService(missingProvider(),
+                provider(salesStageMapper), missingProvider(), missingProvider());
+        TenantRevenueForecastService service = new TenantRevenueForecastService(provider(opportunityMapper),
+                provider(processService));
+
+        Map<String, Object> result = service.tenantRevenueForecast(88L, 20L, "member",
+                "month", null, null);
+
+        assertEquals(650000L, result.get("forecastAmountCent"));
+        assertEquals(65, result.get("averageForecastProbability"));
+    }
+
     @SuppressWarnings("unchecked")
     private <T> ObjectProvider<T> provider(T value) {
         ObjectProvider<T> provider = mock(ObjectProvider.class);

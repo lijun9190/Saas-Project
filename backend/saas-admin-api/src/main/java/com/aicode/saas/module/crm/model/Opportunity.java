@@ -22,6 +22,9 @@ public class Opportunity {
     private String stage;
     private String status;
     private String lossReason;
+    private String lostCompetitor;
+    private String lostReview;
+    private String lostNextStep;
     private LocalDate expectedCloseDate;
     private LocalDateTime nextFollowAt;
     private LocalDateTime createdAt;
@@ -93,7 +96,25 @@ public class Opportunity {
         this.stage = stage;
         this.status = status;
         this.lossReason = "lost".equals(status) ? lossReason : null;
+        if (!"lost".equals(status)) {
+            this.lostCompetitor = null;
+            this.lostReview = null;
+            this.lostNextStep = null;
+        }
         this.updatedAt = LocalDateTime.now();
+    }
+
+    /**
+     * 更新商机阶段和输单复盘字段，输单阶段必须保留原因、竞品、复盘和下一步建议。
+     */
+    public void changeStage(String stage, String status, String lossReason, String lostCompetitor,
+                            String lostReview, String lostNextStep) {
+        changeStage(stage, status, lossReason);
+        if ("lost".equals(status)) {
+            this.lostCompetitor = lostCompetitor;
+            this.lostReview = lostReview;
+            this.lostNextStep = lostNextStep;
+        }
     }
 
     /**
@@ -117,6 +138,9 @@ public class Opportunity {
     public String getStage() { return stage; }
     public String getStatus() { return status; }
     public String getLossReason() { return lossReason; }
+    public String getLostCompetitor() { return lostCompetitor; }
+    public String getLostReview() { return lostReview; }
+    public String getLostNextStep() { return lostNextStep; }
     public LocalDate getExpectedCloseDate() { return expectedCloseDate; }
     public LocalDateTime getNextFollowAt() { return nextFollowAt; }
     public LocalDateTime getCreatedAt() { return createdAt; }

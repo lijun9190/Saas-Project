@@ -496,6 +496,9 @@ CREATE TABLE crm_opportunity (
   stage VARCHAR(32) NOT NULL DEFAULT 'qualified' COMMENT '阶段：qualified需求确认，proposal报价，negotiation谈判，won赢单，lost输单',
   status VARCHAR(32) NOT NULL DEFAULT 'open' COMMENT '状态：open推进中，won赢单，lost输单',
   loss_reason VARCHAR(255) NULL COMMENT '输单原因',
+  lost_competitor VARCHAR(128) NULL COMMENT '输单竞争对手',
+  lost_review VARCHAR(500) NULL COMMENT '输单复盘说明',
+  lost_next_step VARCHAR(500) NULL COMMENT '输单下一步建议',
   expected_close_date DATE NULL COMMENT '预计成交日期',
   next_follow_at DATETIME NULL COMMENT '下次跟进时间',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
@@ -779,9 +782,14 @@ CREATE TABLE audit_log (
   tenant_id BIGINT NULL COMMENT '租户ID',
   actor_user_id BIGINT NULL COMMENT '操作者用户ID',
   action VARCHAR(64) NOT NULL COMMENT '动作',
+  object_type VARCHAR(32) NULL COMMENT '审计对象类型',
+  object_id BIGINT NULL COMMENT '审计对象ID',
+  risk_level VARCHAR(16) NOT NULL DEFAULT 'normal' COMMENT '风险等级：normal普通，high高风险',
   detail VARCHAR(255) NOT NULL COMMENT '详情',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-  INDEX idx_tenant_action (tenant_id, action)
+  INDEX idx_tenant_action (tenant_id, action),
+  INDEX idx_audit_object (tenant_id, object_type, object_id, created_at),
+  INDEX idx_audit_actor_time (tenant_id, actor_user_id, created_at)
 ) COMMENT='审计日志表';
 
 CREATE TABLE auth_login_log (

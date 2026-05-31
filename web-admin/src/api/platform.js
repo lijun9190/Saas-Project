@@ -245,9 +245,9 @@ export function updatePlatformPlan(planCode, data) {
   return request.put(`/api/platform/plans/${planCode}`, data)
 }
 
-// 查询平台审计日志。
-export function fetchPlatformAuditLogs() {
-  return request.get('/api/platform/audit-logs')
+// 查询平台审计日志，支持按对象、操作者和时间范围定位高风险动作。
+export function fetchPlatformAuditLogs(params = {}) {
+  return request.get('/api/platform/audit-logs', { params })
 }
 
 // 查询平台登录日志。

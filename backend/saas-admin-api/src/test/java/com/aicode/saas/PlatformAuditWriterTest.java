@@ -41,6 +41,29 @@ class PlatformAuditWriterTest {
     }
 
     /**
+     * 验证高风险平台动作写入结构化对象字段和风险等级，并在写入前脱敏联系方式。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteStructuredHighRiskAuditWithSanitizedDetail() {
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        PlatformAuditWriter writer = new PlatformAuditWriter(auditLogMapperProvider);
+
+        writer.writeHighRisk(2L, "customer.merged", "customer", 501L,
+                "合并客户，手机号=13812345678，邮箱=contact@example.com");
+
+        ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditLogCaptor.capture());
+        AuditLog auditLog = auditLogCaptor.getValue();
+        assertEquals("customer", auditLog.getObjectType());
+        assertEquals(501L, auditLog.getObjectId());
+        assertEquals("high", auditLog.getRiskLevel());
+        assertEquals("合并客户，手机号=138****5678，邮箱=co***@example.com", auditLog.getDetail());
+    }
+
+    /**
      * 验证无审计 Mapper 的演示或单测场景不会阻断业务主流程。
      */
     @Test

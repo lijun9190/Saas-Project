@@ -15,6 +15,9 @@ public class AuditLog {
     private Long tenantId;
     private Long actorUserId;
     private String action;
+    private String objectType;
+    private Long objectId;
+    private String riskLevel;
     private String detail;
     private LocalDateTime createdAt;
 
@@ -32,14 +35,27 @@ public class AuditLog {
         this.tenantId = tenantId;
         this.actorUserId = actorUserId;
         this.action = action;
+        this.riskLevel = "normal";
         this.detail = detail;
         this.createdAt = LocalDateTime.now();
+    }
+
+    /**
+     * 标记审计对象和风险等级，便于高风险动作按客户、商机、合同等对象筛选追踪。
+     */
+    public void markObject(String objectType, Long objectId, String riskLevel) {
+        this.objectType = objectType;
+        this.objectId = objectId;
+        this.riskLevel = riskLevel == null || riskLevel.trim().isEmpty() ? "normal" : riskLevel.trim();
     }
 
     public Long getId() { return id; }
     public Long getTenantId() { return tenantId; }
     public Long getActorUserId() { return actorUserId; }
     public String getAction() { return action; }
+    public String getObjectType() { return objectType; }
+    public Long getObjectId() { return objectId; }
+    public String getRiskLevel() { return riskLevel == null ? "normal" : riskLevel; }
     public String getDetail() { return detail; }
     public LocalDateTime getCreatedAt() { return createdAt; }
 }

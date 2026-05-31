@@ -153,10 +153,29 @@
             </div>
             <el-table :data="bossDashboard.lossReasonStats" size="small" empty-text="暂无输单原因">
               <el-table-column prop="reason" label="原因" min-width="180" />
-              <el-table-column prop="count" label="数量" width="100" />
+              <el-table-column prop="lostCount" label="数量" width="100" />
               <el-table-column label="金额" min-width="140">
                 <template slot-scope="{ row }">{{ formatMoney(row.amountCent) }}</template>
               </el-table-column>
+            </el-table>
+          </el-card>
+
+          <el-card shadow="never" class="report-card wide-card">
+            <div slot="header" class="report-card-head">
+              <strong>输单复盘</strong>
+              <span>按竞争对手和复盘动作聚合金额，帮助团队沉淀下一步打法。</span>
+            </div>
+            <el-table :data="bossDashboard.lostReviewStats.competitorStats" size="small" empty-text="暂无竞争对手分布">
+              <el-table-column prop="competitor" label="竞争对手" min-width="160" />
+              <el-table-column prop="lostCount" label="数量" width="100" />
+              <el-table-column label="金额" min-width="140">
+                <template slot-scope="{ row }">{{ formatMoney(row.amountCent) }}</template>
+              </el-table-column>
+            </el-table>
+            <el-table :data="bossDashboard.lostReviewStats.reviews" size="small" empty-text="暂无复盘明细">
+              <el-table-column prop="name" label="商机" min-width="160" />
+              <el-table-column prop="lostReview" label="复盘说明" min-width="220" />
+              <el-table-column prop="lostNextStep" label="下一步建议" min-width="220" />
             </el-table>
           </el-card>
         </div>
@@ -167,6 +186,7 @@
 
 <script>
 import {
+  fetchTenantBossDashboardLostReviewStats,
   fetchTenantBossDashboardLossReasonStats,
   fetchTenantBossDashboardMemberRanking,
   fetchTenantBossDashboardSummary,
@@ -187,7 +207,8 @@ export default {
       bossDashboard: {
         summary: {},
         memberRanking: [],
-        lossReasonStats: []
+        lossReasonStats: [],
+        lostReviewStats: { competitorStats: [], reviews: [] }
       },
       memberPerformanceDetail: {}
     }
@@ -231,17 +252,20 @@ export default {
         const responses = await Promise.all([
           fetchTenantBossDashboardSummary(),
           fetchTenantBossDashboardMemberRanking(),
-          fetchTenantBossDashboardLossReasonStats()
+          fetchTenantBossDashboardLossReasonStats(),
+          fetchTenantBossDashboardLostReviewStats()
         ])
         this.bossDashboard.summary = responses[0].data.data || {}
         this.bossDashboard.memberRanking = responses[1].data.data || []
         this.bossDashboard.lossReasonStats = responses[2].data.data || []
+        this.bossDashboard.lostReviewStats = responses[3].data.data || { competitorStats: [], reviews: [] }
       } catch (error) {
         this.professionalLimited = true
         this.bossDashboard = {
           summary: {},
           memberRanking: [],
-          lossReasonStats: []
+          lossReasonStats: [],
+          lostReviewStats: { competitorStats: [], reviews: [] }
         }
       }
     },

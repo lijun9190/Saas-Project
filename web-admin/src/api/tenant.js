@@ -697,6 +697,11 @@ export function fetchTenantBossDashboardLossReasonStats() {
   return request.get('/api/tenant/crm/boss-dashboard/loss-reasons')
 }
 
+// 查询专业版老板看板输单复盘统计，支持按成员、阶段和来源筛选复盘样本。
+export function fetchTenantBossDashboardLostReviewStats(params = {}) {
+  return request.get('/api/tenant/crm/boss-dashboard/lost-reviews', { params })
+}
+
 // 查询当前可见范围内的预计收入预测，支持本月、本季度和自定义范围。
 export function fetchTenantRevenueForecast(params = {}) {
   return request.get('/api/tenant/crm/revenue-forecast', { params })

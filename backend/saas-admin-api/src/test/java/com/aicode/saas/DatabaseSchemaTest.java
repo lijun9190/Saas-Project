@@ -231,6 +231,31 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证审计日志包含结构化对象和风险等级字段，支持高风险动作按对象追踪。
+     */
+    @Test
+    void shouldPersistStructuredAuditObjectFields() throws IOException {
+        String auditLogDefinition = auditLogDefinition();
+
+        assertTrue(Pattern.compile("object_type\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'审计对象类型'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(auditLogDefinition)
+                .find());
+        assertTrue(Pattern.compile("object_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'审计对象ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(auditLogDefinition)
+                .find());
+        assertTrue(Pattern.compile("risk_level\\s+VARCHAR\\(16\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'normal'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(auditLogDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_audit_object\\s+\\(tenant_id,\\s*object_type,\\s*object_id,\\s*created_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(auditLogDefinition)
+                .find());
+    }
+
+    /**
      * 验证 CRM 联系人表在数据库层限制同一租户同一客户只能有一个主联系人，同时允许多个非主联系人。
      */
     @Test
@@ -840,6 +865,15 @@ class DatabaseSchemaTest {
         String opportunityDefinition = tableDefinition("crm_opportunity", "CRM销售商机表");
 
         assertTrue(Pattern.compile("loss_reason\\s+VARCHAR\\(255\\)\\s+NULL\\s+COMMENT\\s+'输单原因'", Pattern.CASE_INSENSITIVE)
+                .matcher(opportunityDefinition)
+                .find());
+        assertTrue(Pattern.compile("lost_competitor\\s+VARCHAR\\(128\\)\\s+NULL\\s+COMMENT\\s+'输单竞争对手'", Pattern.CASE_INSENSITIVE)
+                .matcher(opportunityDefinition)
+                .find());
+        assertTrue(Pattern.compile("lost_review\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'输单复盘说明'", Pattern.CASE_INSENSITIVE)
+                .matcher(opportunityDefinition)
+                .find());
+        assertTrue(Pattern.compile("lost_next_step\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'输单下一步建议'", Pattern.CASE_INSENSITIVE)
                 .matcher(opportunityDefinition)
                 .find());
     }

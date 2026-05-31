@@ -474,6 +474,41 @@ class TenantBossDashboardQueryServiceTest {
         assertEquals(200000L, stats.get(1).get("amountCent"));
     }
 
+    /**
+     * 验证输单统计同时返回竞争对手和复盘字段，支撑按成员、阶段、来源筛选后的复盘分析。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildLostReviewStatsWithCompetitorDistribution() {
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "professional", "payment"));
+        when(planMapper.selectById("professional"))
+                .thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        Opportunity competitorLost = new Opportunity(901L, 88L, 501L, "竞品输单", 20L,
+                100000, "lost", LocalDate.now(), null);
+        competitorLost.changeStage("lost", "lost", "选择竞品", "竞品A",
+                "价格和交付周期落后", "下季度重新触达");
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(competitorLost));
+        TenantBossDashboardQueryService service = new TenantBossDashboardQueryService(
+                provider(planMapper), provider(subscriptionMapper), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), provider(opportunityMapper), missingProvider(),
+                missingProvider(), null);
+
+        Map<String, Object> stats = service.tenantBossDashboardLostReviewStats(88L, 10L, "owner",
+                null, null, null);
+
+        List<Map<String, Object>> competitorStats = (List<Map<String, Object>>) stats.get("competitorStats");
+        assertEquals("竞品A", competitorStats.get(0).get("competitor"));
+        assertEquals(1, competitorStats.get(0).get("lostCount"));
+        assertEquals(100000L, competitorStats.get(0).get("amountCent"));
+        List<Map<String, Object>> reviews = (List<Map<String, Object>>) stats.get("reviews");
+        assertEquals("价格和交付周期落后", reviews.get(0).get("lostReview"));
+        assertEquals("下季度重新触达", reviews.get(0).get("lostNextStep"));
+    }
+
     @SuppressWarnings("unchecked")
     private <T> ObjectProvider<T> provider(T value) {
         ObjectProvider<T> provider = mock(ObjectProvider.class);

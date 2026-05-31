@@ -170,6 +170,33 @@ public class TenantSalesProcessService {
     }
 
     /**
+     * 返回阶段建议停留天数，阶段未配置时按 0 处理表示不参与超期判断。
+     */
+    public int stageStayLimitDays(Long tenantId, String pipelineCode, String stageCode) {
+        String effectivePipelineCode = normalizePipelineCode(pipelineCode);
+        for (SalesStage stage : tenantStages(tenantId, effectivePipelineCode)) {
+            if (stageCode != null && stageCode.equals(stage.getStageCode()) && "active".equals(stage.getStatus())) {
+                return stage.getStayLimitDays() == null ? 0 : stage.getStayLimitDays();
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * 按服务端阶段赢率计算预测金额，报表和工作台共用该口径防止前端伪造预测值。
+     */
+    public long forecastAmountCent(Long tenantId, String pipelineCode, String stageCode, long amountCent) {
+        String effectivePipelineCode = normalizePipelineCode(pipelineCode);
+        for (SalesStage stage : tenantStages(tenantId, effectivePipelineCode)) {
+            if (stageCode != null && stageCode.equals(stage.getStageCode()) && "active".equals(stage.getStatus())) {
+                int probability = stage.getWinProbability() == null ? 0 : stage.getWinProbability();
+                return amountCent * probability / 100;
+            }
+        }
+        return 0L;
+    }
+
+    /**
      * 根据阶段定义推导商机状态，只有赢单和输单阶段会关闭商机。
      */
     public String stageStatus(SalesStageDefinition definition) {

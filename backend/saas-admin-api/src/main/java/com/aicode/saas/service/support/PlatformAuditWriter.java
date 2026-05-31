@@ -25,6 +25,21 @@ public class PlatformAuditWriter {
         if (auditLogMapper == null) {
             return;
         }
-        auditLogMapper.insert(new AuditLog(null, null, actorUserId, action, detail));
+        auditLogMapper.insert(new AuditLog(null, null, actorUserId, action,
+                ConsoleAuditDetailSanitizer.sanitize(detail)));
+    }
+
+    /**
+     * 写入平台高风险结构化审计，记录目标对象和风险等级，详情统一先脱敏再落库。
+     */
+    public void writeHighRisk(Long actorUserId, String action, String objectType, Long objectId, String detail) {
+        AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
+        if (auditLogMapper == null) {
+            return;
+        }
+        AuditLog auditLog = new AuditLog(null, null, actorUserId, action,
+                ConsoleAuditDetailSanitizer.sanitize(detail));
+        auditLog.markObject(objectType, objectId, "high");
+        auditLogMapper.insert(auditLog);
     }
 }

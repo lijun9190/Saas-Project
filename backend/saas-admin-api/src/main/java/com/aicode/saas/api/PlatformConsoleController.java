@@ -705,11 +705,25 @@ public class PlatformConsoleController {
     }
 
     /**
-     * 查询平台审计日志。
+     * 查询平台审计日志，支持按结构化对象、操作者和时间范围筛选高风险动作。
      */
     @GetMapping("/audit-logs")
+    public ApiResponse<List<Map<String, Object>>> auditLogs(@RequestParam(required = false) Long tenantId,
+                                                            @RequestParam(required = false) String action,
+                                                            @RequestParam(required = false) String objectType,
+                                                            @RequestParam(required = false) Long objectId,
+                                                            @RequestParam(required = false) Long actorUserId,
+                                                            @RequestParam(required = false) String startDate,
+                                                            @RequestParam(required = false) String endDate) {
+        return ApiResponse.success(platformAuditLogQueryService.auditLogs(tenantId, action, objectType, objectId,
+                actorUserId, startDate, endDate));
+    }
+
+    /**
+     * 保留测试和旧门面直接调用入口，默认查询最近平台审计。
+     */
     public ApiResponse<List<Map<String, Object>>> auditLogs() {
-        return ApiResponse.success(platformAuditLogQueryService.auditLogs());
+        return auditLogs(null, null, null, null, null, null, null);
     }
 
     /**

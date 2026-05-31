@@ -5,6 +5,7 @@ import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
 import com.aicode.saas.service.support.ConsoleDisplayNameResolver;
+import com.aicode.saas.service.support.ConsoleAuditDetailSanitizer;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -47,11 +48,18 @@ public class PlatformAuditLogQueryService {
      * 查询审计日志列表，平台可按租户和动作追踪关键变更。
      */
     public List<Map<String, Object>> auditLogs() {
+        return auditLogs(null, null, null, null, null, null, null);
+    }
+
+    /**
+     * 按结构化条件查询平台审计，支持平台页按对象、操作者和时间范围定位高风险操作。
+     */
+    public List<Map<String, Object>> auditLogs(Long tenantId, String action, String objectType, Long objectId,
+                                               Long actorUserId, String startDate, String endDate) {
         AuditLogMapper auditLogMapper = auditLogMapperProvider.getIfAvailable();
         if (auditLogMapper != null) {
-            List<AuditLog> persistedLogs = auditLogMapper.selectList(new QueryWrapper<AuditLog>()
-                    .orderByDesc("created_at")
-                    .last("limit 50"));
+            List<AuditLog> persistedLogs = auditLogMapper.selectList(auditLogQuery(tenantId, action, objectType,
+                    objectId, actorUserId, startDate, endDate));
             if (persistedLogs != null && !persistedLogs.isEmpty()) {
                 List<Map<String, Object>> rows = new ArrayList<>();
                 for (AuditLog auditLog : persistedLogs) {
@@ -61,6 +69,36 @@ public class PlatformAuditLogQueryService {
             }
         }
         return demoAuditLogs();
+    }
+
+    /**
+     * 构造审计筛选条件，所有可选条件都由服务端白名单字段拼装，避免前端传入自由 SQL。
+     */
+    private QueryWrapper<AuditLog> auditLogQuery(Long tenantId, String action, String objectType, Long objectId,
+                                                 Long actorUserId, String startDate, String endDate) {
+        QueryWrapper<AuditLog> query = new QueryWrapper<AuditLog>();
+        if (tenantId != null) {
+            query.eq("tenant_id", tenantId);
+        }
+        if (notBlank(action)) {
+            query.eq("action", action.trim());
+        }
+        if (notBlank(objectType)) {
+            query.eq("object_type", objectType.trim());
+        }
+        if (objectId != null) {
+            query.eq("object_id", objectId);
+        }
+        if (actorUserId != null) {
+            query.eq("actor_user_id", actorUserId);
+        }
+        if (notBlank(startDate)) {
+            query.ge("created_at", startDate.trim() + " 00:00:00");
+        }
+        if (notBlank(endDate)) {
+            query.le("created_at", endDate.trim() + " 23:59:59");
+        }
+        return query.orderByDesc("created_at").last("limit 50");
     }
 
     /**
@@ -74,8 +112,15 @@ public class PlatformAuditLogQueryService {
                 "actorUserId", auditLog.getActorUserId(),
                 "actor", displayNameResolver.actorName(auditLog.getActorUserId()),
                 "action", auditLog.getAction(),
-                "detail", auditLog.getDetail()
+                "objectType", auditLog.getObjectType(),
+                "objectId", auditLog.getObjectId(),
+                "riskLevel", auditLog.getRiskLevel(),
+                "detail", ConsoleAuditDetailSanitizer.sanitize(auditLog.getDetail())
         );
+    }
+
+    private boolean notBlank(String value) {
+        return value != null && !value.trim().isEmpty();
     }
 
     /**

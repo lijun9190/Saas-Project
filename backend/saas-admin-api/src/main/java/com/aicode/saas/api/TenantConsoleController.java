@@ -3438,6 +3438,19 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询专业版老板看板输单复盘统计，用于按竞品和复盘动作解释商机流失。
+     */
+    @GetMapping("/crm/boss-dashboard/lost-reviews")
+    public ApiResponse<Map<String, Object>> bossDashboardLostReviews(Authentication authentication,
+                                                                    @RequestParam(required = false) Long ownerUserId,
+                                                                    @RequestParam(required = false) String stage,
+                                                                    @RequestParam(required = false) String source) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantBossDashboardQueryService.tenantBossDashboardLostReviewStats(
+                context.getTenantId(), context.getUserId(), context.getRoleCode(), ownerUserId, stage, source));
+    }
+
+    /**
      * 查询预计收入预测，支持本月、本季度和自定义日期范围。
      */
     @GetMapping("/crm/revenue-forecast")

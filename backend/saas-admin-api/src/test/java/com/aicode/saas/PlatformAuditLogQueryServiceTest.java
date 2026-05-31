@@ -61,4 +61,36 @@ class PlatformAuditLogQueryServiceTest {
         assertEquals("auth.login", first.get("action"));
         assertEquals("用户登录成功", first.get("detail"));
     }
+
+    /**
+     * 验证平台审计查询支持结构化筛选，并对详情中的联系方式做展示脱敏。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldQueryStructuredAuditLogsWithFiltersAndSanitizedDetail() {
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<TenantMapper> tenantMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(tenantMapperProvider.getIfAvailable()).thenReturn(tenantMapper);
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        AuditLog highRisk = new AuditLog(401L, 88L, 10L, "customer.merged",
+                "合并客户，手机号=13812345678");
+        highRisk.markObject("customer", 501L, "high");
+        when(auditLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(highRisk));
+        PlatformAuditLogQueryService service = new PlatformAuditLogQueryService(tenantMapperProvider,
+                userAccountMapperProvider, auditLogMapperProvider);
+
+        List<Map<String, Object>> logs = service.auditLogs(88L, "customer.merged",
+                "customer", 501L, 10L, "2026-05-01", "2026-05-31");
+
+        Map<String, Object> first = logs.get(0);
+        assertEquals("customer", first.get("objectType"));
+        assertEquals(501L, first.get("objectId"));
+        assertEquals("high", first.get("riskLevel"));
+        assertEquals("合并客户，手机号=138****5678", first.get("detail"));
+    }
 }

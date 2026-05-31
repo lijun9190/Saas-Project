@@ -139,6 +139,17 @@
         <el-form-item v-if="requiredStageFields.includes('lossReason')" label="输单原因">
           <el-input v-model.trim="stageAdvanceDialog.form.lossReason" maxlength="255" />
         </el-form-item>
+        <template v-if="isLostStage(stageAdvanceDialog.row && stageAdvanceDialog.row.pipelineCode, stageAdvanceDialog.stage)">
+          <el-form-item label="竞争对手">
+            <el-input v-model.trim="stageAdvanceDialog.form.lostCompetitor" maxlength="128" />
+          </el-form-item>
+          <el-form-item label="复盘说明">
+            <el-input v-model.trim="stageAdvanceDialog.form.lostReview" type="textarea" maxlength="500" />
+          </el-form-item>
+          <el-form-item label="下一步建议">
+            <el-input v-model.trim="stageAdvanceDialog.form.lostNextStep" type="textarea" maxlength="500" />
+          </el-form-item>
+        </template>
         <el-form-item v-if="requiredStageFields.includes('expectedCloseDate')" label="预计成交日">
           <el-date-picker v-model="stageAdvanceDialog.form.expectedCloseDate" value-format="yyyy-MM-dd" class="full-field" />
         </el-form-item>
@@ -220,6 +231,9 @@ export default {
         stageName: '',
         form: {
           lossReason: '',
+          lostCompetitor: '',
+          lostReview: '',
+          lostNextStep: '',
           expectedCloseDate: '',
           nextFollowAt: ''
         }
@@ -491,6 +505,9 @@ export default {
         stageName: definition ? definition.label : stage,
         form: {
           lossReason: row.lossReason || '',
+          lostCompetitor: row.lostCompetitor || '',
+          lostReview: row.lostReview || '',
+          lostNextStep: row.lostNextStep || '',
           expectedCloseDate: row.expectedCloseDate || '',
           nextFollowAt: row.nextFollowAt || ''
         }
@@ -506,6 +523,17 @@ export default {
       if (fields.includes('lossReason') && !form.lossReason) {
         this.$message.error('请填写输单原因')
         return
+      }
+      if (this.isLostStage(this.stageAdvanceDialog.row && this.stageAdvanceDialog.row.pipelineCode,
+        this.stageAdvanceDialog.stage)) {
+        if (!form.lostCompetitor) {
+          this.$message.error('请填写竞争对手')
+          return
+        }
+        if (!form.lostReview || !form.lostNextStep) {
+          this.$message.error('请填写输单复盘说明和下一步建议')
+          return
+        }
       }
       if (fields.includes('expectedCloseDate') && !form.expectedCloseDate) {
         this.$message.error('请选择预计成交日')
@@ -523,6 +551,9 @@ export default {
         await updateTenantOpportunityStage(row.id, {
           stage,
           lossReason: form.lossReason || null,
+          lostCompetitor: form.lostCompetitor || null,
+          lostReview: form.lostReview || null,
+          lostNextStep: form.lostNextStep || null,
           expectedCloseDate: form.expectedCloseDate || null,
           nextFollowAt: form.nextFollowAt || null
         })
@@ -604,6 +635,11 @@ export default {
     // 查找管道内阶段定义，阶段推进弹窗按配置决定需要补充哪些字段。
     stageDefinition(pipelineCode, stageCode) {
       return this.pipelineStages(pipelineCode).find(stage => stage.value === stageCode)
+    },
+    // 判断目标阶段是否为输单语义，前端据此要求补充完整复盘字段。
+    isLostStage(pipelineCode, stageCode) {
+      const definition = this.stageDefinition(pipelineCode, stageCode)
+      return definition && definition.stageType === 'lost'
     },
     // 根据管道编码返回展示名称，旧数据管道为空时使用默认管道名称。
     pipelineName(pipelineCode) {
