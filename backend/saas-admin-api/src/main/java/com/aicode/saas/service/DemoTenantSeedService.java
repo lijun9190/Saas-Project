@@ -9,15 +9,27 @@ import com.aicode.saas.module.billing.model.PaymentCallbackRecord;
 import com.aicode.saas.module.billing.model.RefundRecord;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
+import com.aicode.saas.module.crm.mapper.ContractMapper;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
+import com.aicode.saas.module.crm.mapper.CustomerLifecycleHistoryMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
+import com.aicode.saas.module.crm.mapper.ImportMappingTemplateMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
+import com.aicode.saas.module.crm.mapper.MemberSalesTargetMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
+import com.aicode.saas.module.crm.mapper.ProductMapper;
+import com.aicode.saas.module.crm.mapper.QuoteMapper;
 import com.aicode.saas.module.crm.model.Contact;
+import com.aicode.saas.module.crm.model.Contract;
 import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.CustomerLifecycleHistory;
 import com.aicode.saas.module.crm.model.FollowTask;
+import com.aicode.saas.module.crm.model.ImportMappingTemplate;
 import com.aicode.saas.module.crm.model.Lead;
+import com.aicode.saas.module.crm.model.MemberSalesTarget;
 import com.aicode.saas.module.crm.model.Opportunity;
+import com.aicode.saas.module.crm.model.Product;
+import com.aicode.saas.module.crm.model.Quote;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
@@ -67,6 +79,18 @@ public class DemoTenantSeedService implements ApplicationRunner {
     private PaymentCallbackRecordMapper paymentCallbackRecordMapper;
     @Autowired(required = false)
     private RefundRecordMapper refundRecordMapper;
+    @Autowired(required = false)
+    private ProductMapper productMapper;
+    @Autowired(required = false)
+    private QuoteMapper quoteMapper;
+    @Autowired(required = false)
+    private ContractMapper contractMapper;
+    @Autowired(required = false)
+    private CustomerLifecycleHistoryMapper customerLifecycleHistoryMapper;
+    @Autowired(required = false)
+    private ImportMappingTemplateMapper importMappingTemplateMapper;
+    @Autowired(required = false)
+    private MemberSalesTargetMapper memberSalesTargetMapper;
     private final boolean seedEnabled;
     private final String defaultPassword;
     private final String platformAdminEmail = "platform-admin@example.com";
@@ -137,6 +161,9 @@ public class DemoTenantSeedService implements ApplicationRunner {
             ensureDemoTeamMembers(spec, tenant.getId());
             ensureSubscription(tenant.getId(), spec.planCode);
             ensureProfessionalLeads(spec, tenant.getId(), owner.getId());
+            ensureDemoProducts(spec, tenant.getId());
+            ensureDemoImportTemplates(tenant.getId(), owner.getId());
+            ensureDemoSalesTargets(spec, tenant.getId(), owner.getId());
             ensureDemoCrmSamples(spec, tenant.getId(), owner.getId());
             ensureDemoBillingSamples(spec, tenant.getId());
         }
@@ -405,14 +432,21 @@ public class DemoTenantSeedService implements ApplicationRunner {
      * 为每个演示企业写入客户、联系人、商机和跟进任务样例，确保不同套餐登录后不是空业务页面。
      */
     private void ensureDemoCrmSamples(DemoTenantSpec spec, Long tenantId, Long ownerUserId) {
+        boolean commercialAnchorCreated = false;
         for (DemoCustomerSpec customerSpec : demoCustomerSpecs(spec.planCode)) {
             Customer customer = ensureCustomer(tenantId, ownerUserId, customerSpec);
             if (customer.getId() == null) {
                 continue;
             }
             ensureContact(tenantId, customer.getId(), customerSpec);
-            ensureOpportunity(tenantId, customer.getId(), ownerUserId, customerSpec);
+            Opportunity opportunity = ensureOpportunity(tenantId, customer.getId(), ownerUserId, customerSpec);
             ensureFollowTask(tenantId, customer.getId(), ownerUserId, customerSpec);
+            ensureCustomerLifecycleHistory(tenantId, ownerUserId, customer, customerSpec);
+            if (!commercialAnchorCreated && opportunity != null && opportunity.getId() != null) {
+                ensureDemoQuoteAndContract(tenantId, customer.getId(), opportunity.getId(), ownerUserId,
+                        customerSpec);
+                commercialAnchorCreated = true;
+            }
         }
     }
 
@@ -466,13 +500,16 @@ public class DemoTenantSeedService implements ApplicationRunner {
     /**
      * 为演示客户写入销售商机，专业版包含赢单和输单以支撑老板看板统计。
      */
-    private void ensureOpportunity(Long tenantId, Long customerId, Long ownerUserId, DemoCustomerSpec spec) {
+    private Opportunity ensureOpportunity(Long tenantId, Long customerId, Long ownerUserId, DemoCustomerSpec spec) {
         Long existingCount = opportunityMapper.selectCount(new QueryWrapper<Opportunity>()
                 .eq("tenant_id", tenantId)
                 .eq("customer_id", customerId)
                 .eq("name", spec.opportunityName));
         if (existingCount != null && existingCount > 0) {
-            return;
+            return opportunityMapper.selectOne(new QueryWrapper<Opportunity>()
+                    .eq("tenant_id", tenantId)
+                    .eq("customer_id", customerId)
+                    .eq("name", spec.opportunityName));
         }
         Opportunity opportunity = new Opportunity(null, tenantId, customerId, spec.opportunityName, ownerUserId,
                 spec.amountCent, spec.stage, LocalDate.now().plusDays(spec.expectedCloseDays),
@@ -483,6 +520,7 @@ public class DemoTenantSeedService implements ApplicationRunner {
             opportunity.changeStage("lost", "lost", spec.lossReason);
         }
         opportunityMapper.insert(opportunity);
+        return opportunity;
     }
 
     /**
@@ -514,6 +552,183 @@ public class DemoTenantSeedService implements ApplicationRunner {
         if ("closed".equals(spec.taskStatus)) {
             task.close(LocalDateTime.now().minusDays(1));
         }
+    }
+
+    /**
+     * 为每个演示企业写入产品目录样例，报价和合同演示不依赖真实支付或外部系统。
+     */
+    private void ensureDemoProducts(DemoTenantSpec spec, Long tenantId) {
+        if (productMapper == null) {
+            return;
+        }
+        ensureDemoProduct(tenantId, spec.planCode + "-crm-suite", "CRM 标准实施包", "service", 680000L,
+                "套", "演示用服务目录，支撑报价和商机明细配置");
+        ensureDemoProduct(tenantId, spec.planCode + "-success-retainer", "客户成功顾问包", "service", 180000L,
+                "月", "演示用续约和增购服务，不承诺真实外部沟通集成");
+    }
+
+    /**
+     * 按租户和产品编码幂等写入产品样例，避免重复启动造成产品目录污染。
+     */
+    private void ensureDemoProduct(Long tenantId, String productCode, String name, String productType,
+                                   Long priceCent, String unit, String description) {
+        Long existingCount = productMapper.selectCount(new QueryWrapper<Product>()
+                .eq("tenant_id", tenantId)
+                .eq("product_code", productCode));
+        if (existingCount != null && existingCount > 0) {
+            return;
+        }
+        productMapper.insert(new Product(null, tenantId, name, productCode, productType,
+                priceCent, unit, "active", description));
+    }
+
+    /**
+     * 为演示企业写入导入字段映射模板，支撑数据迁移治理页面的真实样例。
+     */
+    private void ensureDemoImportTemplates(Long tenantId, Long ownerUserId) {
+        if (importMappingTemplateMapper == null) {
+            return;
+        }
+        ensureDemoImportTemplate(tenantId, ownerUserId, "customer", "客户迁移标准模板",
+                "{\"客户名称\":\"name\",\"联系人\":\"contactName\",\"行业\":\"industry\",\"地区\":\"region\"}");
+        ensureDemoImportTemplate(tenantId, ownerUserId, "opportunity", "商机迁移标准模板",
+                "{\"商机名称\":\"name\",\"预计金额\":\"amountCent\",\"阶段\":\"stage\",\"预计成交\":\"expectedCloseDate\"}");
+    }
+
+    /**
+     * 按租户、对象类型和模板名称幂等写入导入模板样例。
+     */
+    private void ensureDemoImportTemplate(Long tenantId, Long ownerUserId, String objectType,
+                                          String templateName, String mappingJson) {
+        Long existingCount = importMappingTemplateMapper.selectCount(new QueryWrapper<ImportMappingTemplate>()
+                .eq("tenant_id", tenantId)
+                .eq("object_type", objectType)
+                .eq("template_name", templateName));
+        if (existingCount != null && existingCount > 0) {
+            return;
+        }
+        importMappingTemplateMapper.insert(new ImportMappingTemplate(null, tenantId, objectType,
+                templateName, mappingJson, ownerUserId));
+    }
+
+    /**
+     * 为演示企业写入月、季、年销售目标样例，支撑工作台和报表目标达成演示。
+     */
+    private void ensureDemoSalesTargets(DemoTenantSpec spec, Long tenantId, Long ownerUserId) {
+        if (memberSalesTargetMapper == null) {
+            return;
+        }
+        String year = String.valueOf(LocalDate.now().getYear());
+        int quarter = (LocalDate.now().getMonthValue() - 1) / 3 + 1;
+        long baseAmount = "professional".equals(spec.planCode) ? 9000000L : ("basic".equals(spec.planCode) ? 1800000L : 200000L);
+        ensureDemoSalesTarget(tenantId, ownerUserId, "month", java.time.YearMonth.now().toString(), baseAmount);
+        ensureDemoSalesTarget(tenantId, ownerUserId, "quarter", year + "-Q" + quarter, baseAmount * 3);
+        ensureDemoSalesTarget(tenantId, ownerUserId, "year", year, baseAmount * 12);
+    }
+
+    /**
+     * 按租户、成员和周期幂等写入目标样例，保留人工维护过的目标。
+     */
+    private void ensureDemoSalesTarget(Long tenantId, Long ownerUserId, String periodType,
+                                       String periodKey, long amountCent) {
+        Long existingCount = memberSalesTargetMapper.selectCount(new QueryWrapper<MemberSalesTarget>()
+                .eq("tenant_id", tenantId)
+                .eq("owner_user_id", ownerUserId)
+                .eq("target_period_type", periodType)
+                .eq("target_period_key", periodKey));
+        if (existingCount != null && existingCount > 0) {
+            return;
+        }
+        memberSalesTargetMapper.insert(new MemberSalesTarget(null, tenantId, ownerUserId,
+                periodType, periodKey, amountCent, ownerUserId));
+    }
+
+    /**
+     * 为演示客户写入生命周期历史，客户 360 页面可以展示真实阶段流转轨迹。
+     */
+    private void ensureCustomerLifecycleHistory(Long tenantId, Long actorUserId, Customer customer,
+                                                DemoCustomerSpec spec) {
+        if (customerLifecycleHistoryMapper == null) {
+            return;
+        }
+        customer.updateProfile("SaaS 软件", "华东", "51-200人", "direct",
+                lifecycleStageForSpec(spec), "demo_seed", LocalDateTime.now().minusDays(30),
+                "lost".equals(spec.status) ? "risk" : "healthy");
+        customerMapper.updateById(customer);
+        Long existingCount = customerLifecycleHistoryMapper.selectCount(new QueryWrapper<CustomerLifecycleHistory>()
+                .eq("tenant_id", tenantId)
+                .eq("customer_id", customer.getId())
+                .eq("to_stage", customer.getLifecycleStage()));
+        if (existingCount != null && existingCount > 0) {
+            return;
+        }
+        customerLifecycleHistoryMapper.insert(new CustomerLifecycleHistory(null, tenantId, customer.getId(),
+                "new", customer.getLifecycleStage(), actorUserId, "演示数据初始化生命周期"));
+    }
+
+    /**
+     * 根据演示商机状态派生客户生命周期阶段，支撑客户 360 和报表筛选样例。
+     */
+    private String lifecycleStageForSpec(DemoCustomerSpec spec) {
+        if ("won".equals(spec.status)) {
+            return "active";
+        }
+        if ("lost".equals(spec.status)) {
+            return "at_risk";
+        }
+        return "prospect";
+    }
+
+    /**
+     * 为每个演示租户生成一组报价和合同样例，合同记录只作为 CRM 对象，不接真实收款。
+     */
+    private void ensureDemoQuoteAndContract(Long tenantId, Long customerId, Long opportunityId,
+                                            Long ownerUserId, DemoCustomerSpec spec) {
+        if (quoteMapper == null || contractMapper == null) {
+            return;
+        }
+        String suffix = String.valueOf(tenantId);
+        Quote quote = ensureDemoQuote(tenantId, opportunityId, ownerUserId, spec, suffix);
+        ensureDemoContract(tenantId, customerId, opportunityId, quote == null ? null : quote.getId(),
+                ownerUserId, spec, suffix);
+    }
+
+    /**
+     * 幂等写入演示报价单，报价编号稳定便于重复启动识别。
+     */
+    private Quote ensureDemoQuote(Long tenantId, Long opportunityId, Long ownerUserId,
+                                  DemoCustomerSpec spec, String suffix) {
+        String quoteNo = "DEMO-CRM-Q-" + suffix;
+        Long existingCount = quoteMapper.selectCount(new QueryWrapper<Quote>()
+                .eq("tenant_id", tenantId)
+                .eq("quote_no", quoteNo));
+        if (existingCount != null && existingCount > 0) {
+            return quoteMapper.selectOne(new QueryWrapper<Quote>()
+                    .eq("tenant_id", tenantId)
+                    .eq("quote_no", quoteNo));
+        }
+        Quote quote = new Quote(null, tenantId, opportunityId, quoteNo,
+                spec.opportunityName + "报价单", "submitted", Long.valueOf(spec.amountCent), ownerUserId);
+        quoteMapper.insert(quote);
+        return quote;
+    }
+
+    /**
+     * 幂等写入演示合同，合同到期时间用于续约和合同提醒演示。
+     */
+    private void ensureDemoContract(Long tenantId, Long customerId, Long opportunityId, Long quoteId,
+                                    Long ownerUserId, DemoCustomerSpec spec, String suffix) {
+        String contractNo = "DEMO-CRM-C-" + suffix;
+        Long existingCount = contractMapper.selectCount(new QueryWrapper<Contract>()
+                .eq("tenant_id", tenantId)
+                .eq("contract_no", contractNo));
+        if (existingCount != null && existingCount > 0) {
+            return;
+        }
+        LocalDate signedDate = LocalDate.now().minusDays(20);
+        contractMapper.insert(new Contract(null, tenantId, customerId, opportunityId, quoteId,
+                contractNo, spec.opportunityName + "合同", Long.valueOf(spec.amountCent), signedDate,
+                signedDate, signedDate.plusMonths(12), "active", ownerUserId));
     }
 
     /**

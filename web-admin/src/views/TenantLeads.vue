@@ -193,6 +193,14 @@
         </template>
       </el-table-column>
     </el-table>
+    <div v-if="!loading && !leads.length" class="lead-empty-state empty-action-panel">
+      <strong>先导入或新增第一批线索</strong>
+      <span>线索池可用于分配、跟进、转客户和来源转化分析。</span>
+      <div>
+        <el-button size="small" icon="el-icon-upload2" @click="openImportDialog">导入线索</el-button>
+        <el-button type="primary" size="small" icon="el-icon-plus" @click="openCreateDialog">新增线索</el-button>
+      </div>
+    </div>
     <el-pagination
       class="pagination"
       background
@@ -1709,6 +1717,22 @@ export default {
 
 .next-follow-picker {
   width: 100%;
+}
+
+.empty-action-panel {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  margin-top: 12px;
+  padding: 14px;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.empty-action-panel span {
+  color: #64748b;
+  font-size: 13px;
 }
 
 ::v-deep .follow-dialog {

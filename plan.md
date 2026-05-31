@@ -20,26 +20,10 @@
 
 ## 建议当前领取步骤
 
-### 8.4 `[ ]` 空状态、引导和演示数据升级
+### 本轮规划已完成
 
-**目标**
-- 关键页面补真实业务空状态和下一步动作入口。
-- 三类演示租户补产品、报价、合同、生命周期、报表和数据质量样例。
-- 不在文案中承诺真实支付或真实外部消息能力。
-
-**建议改动**
-- `web-admin/src/views/SalesWorkbench.vue`
-- `web-admin/src/views/TenantCustomers.vue`
-- `web-admin/src/views/TenantLeads.vue`
-- `web-admin/src/views/TenantOpportunities.vue`
-- `backend/saas-admin-api/src/main/resources/db/seed.sql`
-
-**建议验证**
-
-```powershell
-node web-admin/tests/tenantEmptyStates.test.js
-cd web-admin && npm run build
-```
+- `procedure.md` 中八大目标均已完成，当前没有未领取步骤。
+- 后续如继续迭代，建议先创建新的 `procedure.md` 目标或从准商业验收清单中挑选风险项展开。
 
 ## 后续建议
 

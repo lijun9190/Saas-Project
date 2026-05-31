@@ -9,15 +9,27 @@ import com.aicode.saas.module.billing.model.PaymentCallbackRecord;
 import com.aicode.saas.module.billing.model.RefundRecord;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
+import com.aicode.saas.module.crm.mapper.ContractMapper;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
+import com.aicode.saas.module.crm.mapper.CustomerLifecycleHistoryMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
+import com.aicode.saas.module.crm.mapper.ImportMappingTemplateMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
+import com.aicode.saas.module.crm.mapper.MemberSalesTargetMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
+import com.aicode.saas.module.crm.mapper.ProductMapper;
+import com.aicode.saas.module.crm.mapper.QuoteMapper;
 import com.aicode.saas.module.crm.model.Contact;
+import com.aicode.saas.module.crm.model.Contract;
 import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.CustomerLifecycleHistory;
 import com.aicode.saas.module.crm.model.FollowTask;
+import com.aicode.saas.module.crm.model.ImportMappingTemplate;
 import com.aicode.saas.module.crm.model.Lead;
+import com.aicode.saas.module.crm.model.MemberSalesTarget;
 import com.aicode.saas.module.crm.model.Opportunity;
+import com.aicode.saas.module.crm.model.Product;
+import com.aicode.saas.module.crm.model.Quote;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
@@ -384,6 +396,104 @@ class DemoTenantSeedServiceTest {
         RefundRecord refund = refundCaptor.getValue();
         assertEquals("DEMO-professional-PURCHASE", refund.getOrderNo());
         assertEquals("succeeded", refund.getRefundStatus());
+    }
+
+    /**
+     * 验证演示租户补齐产品、报价、合同、生命周期、导入模板和目标样例，支撑准商业验收演示。
+     */
+    @Test
+    void shouldSeedDemoCommercialReadinessSamplesForAllPlanLevels() throws Exception {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ContactMapper contactMapper = mock(ContactMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        ProductMapper productMapper = mock(ProductMapper.class);
+        QuoteMapper quoteMapper = mock(QuoteMapper.class);
+        ContractMapper contractMapper = mock(ContractMapper.class);
+        CustomerLifecycleHistoryMapper lifecycleHistoryMapper = mock(CustomerLifecycleHistoryMapper.class);
+        ImportMappingTemplateMapper templateMapper = mock(ImportMappingTemplateMapper.class);
+        MemberSalesTargetMapper targetMapper = mock(MemberSalesTargetMapper.class);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new UserAccount(9L, "平台管理员", "platform-admin@example.com", passwordEncoder.encode("Demo@123456")),
+                new UserAccount(11L, "免费版用户", "tenant-free@example.com", passwordEncoder.encode("Demo@123456")),
+                new UserAccount(12L, "基础版用户", "tenant-basic@example.com", passwordEncoder.encode("Demo@123456")),
+                new UserAccount(13L, "专业版用户", "tenant-pro@example.com", passwordEncoder.encode("Demo@123456")));
+        when(tenantMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Tenant(21L, "星河科技"), new Tenant(22L, "北辰咨询"), new Tenant(23L, "云帆贸易"));
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new TenantMember(31L, 21L, 11L, "owner"),
+                new TenantMember(32L, 22L, 12L, "owner"),
+                new TenantMember(33L, 23L, 13L, "owner"));
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Subscription(41L, 21L, "free", "demo_seed"),
+                new Subscription(42L, 22L, "basic", "demo_seed"),
+                new Subscription(43L, 23L, "professional", "demo_seed"));
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(contactMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(opportunityMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(followTaskMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(productMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(quoteMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(contractMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(lifecycleHistoryMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(templateMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(targetMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        long[] customerId = {100L};
+        long[] opportunityId = {900L};
+        long[] quoteId = {1200L};
+        doAnswer(invocation -> {
+            assignId(invocation.getArgument(0), "id", customerId[0]++);
+            return 1;
+        }).when(customerMapper).insert(any(Customer.class));
+        doAnswer(invocation -> {
+            assignId(invocation.getArgument(0), "id", opportunityId[0]++);
+            return 1;
+        }).when(opportunityMapper).insert(any(Opportunity.class));
+        doAnswer(invocation -> {
+            assignId(invocation.getArgument(0), "id", quoteId[0]++);
+            return 1;
+        }).when(quoteMapper).insert(any(Quote.class));
+        DemoTenantSeedService service = new DemoTenantSeedService(passwordEncoder, userAccountMapper,
+                tenantMapper, tenantMemberMapper, subscriptionMapper, leadMapper, customerMapper, contactMapper,
+                opportunityMapper, followTaskMapper, true, "Demo@123456");
+        ReflectionTestUtils.setField(service, "productMapper", productMapper);
+        ReflectionTestUtils.setField(service, "quoteMapper", quoteMapper);
+        ReflectionTestUtils.setField(service, "contractMapper", contractMapper);
+        ReflectionTestUtils.setField(service, "customerLifecycleHistoryMapper", lifecycleHistoryMapper);
+        ReflectionTestUtils.setField(service, "importMappingTemplateMapper", templateMapper);
+        ReflectionTestUtils.setField(service, "memberSalesTargetMapper", targetMapper);
+
+        service.seedDemoTenants();
+
+        ArgumentCaptor<Product> productCaptor = ArgumentCaptor.forClass(Product.class);
+        ArgumentCaptor<Quote> quoteCaptor = ArgumentCaptor.forClass(Quote.class);
+        ArgumentCaptor<Contract> contractCaptor = ArgumentCaptor.forClass(Contract.class);
+        ArgumentCaptor<CustomerLifecycleHistory> lifecycleCaptor = ArgumentCaptor.forClass(CustomerLifecycleHistory.class);
+        ArgumentCaptor<ImportMappingTemplate> templateCaptor = ArgumentCaptor.forClass(ImportMappingTemplate.class);
+        ArgumentCaptor<MemberSalesTarget> targetCaptor = ArgumentCaptor.forClass(MemberSalesTarget.class);
+        verify(productMapper, times(6)).insert(productCaptor.capture());
+        verify(quoteMapper, times(3)).insert(quoteCaptor.capture());
+        verify(contractMapper, times(3)).insert(contractCaptor.capture());
+        verify(lifecycleHistoryMapper, times(10)).insert(lifecycleCaptor.capture());
+        verify(templateMapper, times(6)).insert(templateCaptor.capture());
+        verify(targetMapper, times(9)).insert(targetCaptor.capture());
+        assertEquals("21,21,22,22,23,23", productCaptor.getAllValues().stream()
+                .map(Product::getTenantId).map(String::valueOf).collect(Collectors.joining(",")));
+        assertTrue(quoteCaptor.getAllValues().stream().allMatch(quote -> quote.getOpportunityId() != null));
+        assertTrue(contractCaptor.getAllValues().stream().allMatch(contract -> contract.getCustomerId() != null
+                && contract.getOpportunityId() != null && contract.getContractNo().startsWith("DEMO-CRM-")));
+        assertTrue(lifecycleCaptor.getAllValues().stream().anyMatch(history -> "active".equals(history.getToStage())));
+        assertTrue(templateCaptor.getAllValues().stream().anyMatch(template -> "customer".equals(template.getObjectType())));
+        assertEquals("month,quarter,year", targetCaptor.getAllValues().stream()
+                .filter(target -> Long.valueOf(23L).equals(target.getTenantId()))
+                .map(MemberSalesTarget::getTargetPeriodType).collect(Collectors.joining(",")));
     }
 
     /**

@@ -95,6 +95,11 @@
           </template>
         </el-table-column>
       </el-table>
+      <div v-if="!loading && !opportunities.length" class="opportunity-empty-state empty-action-panel">
+        <strong>先建立第一条销售商机</strong>
+        <span>商机会承载金额、产品明细、报价、合同和阶段推进过程。</span>
+        <el-button type="primary" size="small" icon="el-icon-plus" @click="openOpportunityDialog">新增商机</el-button>
+      </div>
     </el-card>
 
     <el-dialog :title="opportunityDialog.mode === 'edit' ? '编辑商机' : '新增商机'" :visible.sync="opportunityDialog.visible" width="460px">
@@ -893,6 +898,22 @@ export default {
 
 .full-field {
   width: 100%;
+}
+
+.empty-action-panel {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  margin-top: 12px;
+  padding: 14px;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.empty-action-panel span {
+  color: #64748b;
+  font-size: 13px;
 }
 
 @media (max-width: 720px) {

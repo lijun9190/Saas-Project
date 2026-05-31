@@ -100,6 +100,15 @@
         show-icon
       />
 
+      <div v-if="!loading && !(summary.openCount > 0) && !followTasks.length" class="workbench-empty-guide">
+        <strong>从客户和商机开始搭建销售工作台</strong>
+        <span>新增客户、商机和跟进任务后，这里会汇总今日行动、风险提醒和预测达成。</span>
+        <div>
+          <el-button size="small" @click="openCustomersPage">进入客户管理</el-button>
+          <el-button type="primary" size="small" @click="openOpportunitiesPage">新增商机</el-button>
+        </div>
+      </div>
+
       <div class="workbench-grid">
         <el-card shadow="never" class="workbench-card action-card">
           <div slot="header" class="card-head">
@@ -1578,6 +1587,22 @@ export default {
   margin-top: 4px;
   color: #111827;
   font-size: 18px;
+}
+
+.workbench-empty-guide {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  margin-bottom: 12px;
+  padding: 14px;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.workbench-empty-guide span {
+  color: #64748b;
+  font-size: 13px;
 }
 
 .setting-inline {

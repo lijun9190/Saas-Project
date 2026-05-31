@@ -45,6 +45,11 @@
           </template>
         </el-table-column>
       </el-table>
+      <div v-if="!loading && !products.length" class="product-empty-state empty-action-panel">
+        <strong>先建立产品或服务目录</strong>
+        <span>产品目录会被商机明细、报价单和合同记录复用。</span>
+        <el-button type="primary" size="small" icon="el-icon-plus" @click="openCreateDialog">新增产品</el-button>
+      </div>
     </el-card>
 
     <el-dialog title="新增产品" :visible.sync="productDialogVisible" width="460px">
@@ -199,5 +204,21 @@ export default {
 
 .full-field {
   width: 100%;
+}
+
+.empty-action-panel {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  margin-top: 12px;
+  padding: 14px;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.empty-action-panel span {
+  color: #64748b;
+  font-size: 13px;
 }
 </style>

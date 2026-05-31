@@ -139,6 +139,14 @@
         </template>
       </el-table-column>
     </el-table>
+    <div v-if="!loading && !customers.length" class="customer-empty-state empty-action-panel">
+      <strong>先创建可经营的客户池</strong>
+      <span>客户资料会进入 360 详情、生命周期、健康度和数据质量治理。</span>
+      <div>
+        <el-button size="small" icon="el-icon-upload2" @click="openImportGovernanceDialog">导入治理</el-button>
+        <el-button type="primary" size="small" icon="el-icon-plus" @click="openCreateDialog">新增客户</el-button>
+      </div>
+    </div>
     <el-pagination
       class="pagination"
       background
@@ -2089,6 +2097,22 @@ export default {
 
 .danger-action {
   color: #f56c6c;
+}
+
+.empty-action-panel {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  margin-top: 12px;
+  padding: 14px;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.empty-action-panel span {
+  color: #64748b;
+  font-size: 13px;
 }
 
 @media (max-width: 720px) {
