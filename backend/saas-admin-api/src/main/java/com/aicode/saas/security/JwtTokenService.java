@@ -16,7 +16,7 @@ import java.util.Date;
  */
 @Service
 public class JwtTokenService {
-    private static final long EXPIRE_MILLIS = 24L * 60L * 60L * 1000L;
+    private static final long EXPIRE_MILLIS = 4L * 60L * 60L * 1000L;
     private final SecretKey secretKey;
 
     /**

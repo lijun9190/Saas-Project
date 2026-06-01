@@ -100,6 +100,7 @@ test('成员管理页面接入邀请弹窗、成员启停和角色调整动作',
   assert(source.includes('v-model.trim="inviteDialog.form.email"'))
   assert(source.includes('v-model="inviteDialog.form.roleCode"'))
   assert(source.includes('v-model="roleDialog.form.roleCode"'))
+  assert(source.includes(':modal="false"'))
   assert(source.includes('await inviteTenantMember'))
   assert(source.includes('await updateTenantMemberStatus'))
   assert(source.includes('await updateTenantMemberRole'))

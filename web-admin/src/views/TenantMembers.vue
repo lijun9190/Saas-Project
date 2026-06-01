@@ -146,7 +146,7 @@
       </span>
     </el-dialog>
 
-    <el-dialog title="调整角色" :visible.sync="roleDialog.visible" width="380px">
+    <el-dialog title="调整角色" :visible.sync="roleDialog.visible" width="380px" :modal="false">
       <el-form :model="roleDialog.form" label-position="top">
         <el-form-item label="成员">
           <el-input :value="roleDialog.member ? roleDialog.member.email : ''" disabled />

@@ -1,6 +1,8 @@
 package com.aicode.saas.common;
 
 import com.aicode.saas.security.RateLimitExceededException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -12,6 +14,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+    private static final Logger LOGGER = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     /**
      * 处理参数和业务状态异常，避免异常堆栈直接暴露给前端。
@@ -38,5 +41,15 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.FORBIDDEN)
     public ApiResponse<Void> handleAccessDenied(AccessDeniedException exception) {
         return ApiResponse.fail(403, exception.getMessage());
+    }
+
+    /**
+     * 兜底处理未预期异常，服务端记录堆栈但前端只接收脱敏后的统一错误。
+     */
+    @ExceptionHandler(Exception.class)
+    @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+    public ApiResponse<Void> handleUnexpectedException(Exception exception) {
+        LOGGER.error("未处理的系统异常", exception);
+        return ApiResponse.fail(500, "系统内部错误");
     }
 }

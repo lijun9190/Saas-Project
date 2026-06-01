@@ -13,6 +13,7 @@ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -61,6 +62,7 @@ public class PlatformOrderCommandService {
     /**
      * 平台标记失败订单为已处理或忽略，记录人工处理结果并写入平台审计日志。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> updatePlatformOrderHandlingStatus(Long actorUserId, String orderNo, Map<String, Object> body) {
         String handlingStatus = normalizeOrderHandlingStatus(body.get("handlingStatus"));
         String handlingNote = stringValue(body.get("handlingNote"), "处理备注不能为空");
@@ -111,6 +113,7 @@ public class PlatformOrderCommandService {
     /**
      * 平台审核退款记录，复用退款状态承载最小审核流转，并写入审计避免人工退款过程失去追踪。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> reviewPlatformRefund(Long actorUserId, Long refundId, Map<String, Object> body) {
         if (refundId == null) {
             throw new IllegalArgumentException("退款记录编号不能为空");

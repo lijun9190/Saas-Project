@@ -629,10 +629,10 @@ class SecurityUsersTest {
         when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenThrow(new RuntimeException("sys_user missing"));
         SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, emptyProvider(), emptyProvider());
 
-        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
                 () -> securityUsers.login("tenant-admin@example.com", "12345678"));
 
-        assertEquals("账号或密码错误", exception.getMessage());
+        assertEquals("登录服务暂不可用，请稍后重试", exception.getMessage());
     }
 
     /**

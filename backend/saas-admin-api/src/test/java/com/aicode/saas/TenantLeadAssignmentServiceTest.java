@@ -89,6 +89,38 @@ class TenantLeadAssignmentServiceTest {
     }
 
     /**
+     * 验证分配通知属于旁路能力，通知组件失败不能阻断负责人更新和分配历史写入。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldNotBlockLeadAssignmentWhenNotificationFails() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        LeadAssignmentHistoryMapper historyMapper = mock(LeadAssignmentHistoryMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        TenantNotificationService notificationService = mock(TenantNotificationService.class);
+        when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Lead(301L, 88L, "未来科技", "官网", 10L));
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantMember(1L, 88L, 20L, "member"));
+        when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售B", "sales-b@example.com", "hash"));
+        when(notificationService.createTenantNotification(any(Long.class), any(Long.class), any(Map.class)))
+                .thenThrow(new IllegalStateException("通知组件不可用"));
+        TenantLeadAssignmentService service = new TenantLeadAssignmentService(provider(leadMapper),
+                provider(tenantMemberMapper), provider(userAccountMapper), missingProvider());
+        service.setLeadAssignmentHistoryMapper(historyMapper);
+        service.setFollowTaskMapper(followTaskMapper);
+        service.setTenantNotificationService(notificationService);
+
+        Map<String, Object> result = service.assignTenantLead(88L, 10L, 301L, map("ownerUserId", 20L));
+
+        assertEquals(20L, result.get("ownerUserId"));
+        verify(leadMapper).update(any(Lead.class), any(QueryWrapper.class));
+        verify(historyMapper).insert(any(LeadAssignmentHistory.class));
+        verify(followTaskMapper).insert(any(FollowTask.class));
+        verify(notificationService).createTenantNotification(any(Long.class), any(Long.class), any(Map.class));
+    }
+
+    /**
      * 验证主管可从线索池领取未分配线索，领取后负责人变为当前用户并写入分配历史。
      */
     @Test

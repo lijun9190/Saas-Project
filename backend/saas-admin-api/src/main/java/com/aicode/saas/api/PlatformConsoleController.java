@@ -558,9 +558,10 @@ public class PlatformConsoleController {
     public ApiResponse<Map<String, Object>> updateRolePermissions(Authentication authentication,
                                                                   @PathVariable String roleCode,
                                                                   @RequestBody Map<String, Object> body) {
+        Map<String, Object> input = requiredBody(body);
         return ApiResponse.success(rbacPermissionService.updateRolePermissions(CurrentUser.userId(authentication),
-                String.valueOf(body.getOrDefault("roleScope", "platform")), roleCode,
-                (List<String>) body.get("permissionCodes")));
+                String.valueOf(input.getOrDefault("roleScope", "platform")), roleCode,
+                requiredStringList(input.get("permissionCodes"), "权限编码必须是数组")));
     }
 
     /**
@@ -723,7 +724,7 @@ public class PlatformConsoleController {
      * 保留测试和旧门面直接调用入口，默认查询最近平台审计。
      */
     public ApiResponse<List<Map<String, Object>>> auditLogs() {
-        return auditLogs(null, null, null, null, null, null, null);
+        return ApiResponse.success(platformAuditLogQueryService.auditLogs());
     }
 
     /**
@@ -751,6 +752,33 @@ public class PlatformConsoleController {
                                                             @RequestParam(required = false) String keyword) {
         return ApiResponse.success(platformLoginLogQueryService.exportPlatformLoginLogs(CurrentUser.userId(authentication),
                 loginResult, userType, startTime, endTime, keyword));
+    }
+
+    /**
+     * 校验请求体存在，避免控制器空指针穿透到统一异常兜底。
+     */
+    private Map<String, Object> requiredBody(Map<String, Object> body) {
+        if (body == null) {
+            throw new IllegalArgumentException("请求体不能为空");
+        }
+        return body;
+    }
+
+    /**
+     * 读取字符串数组参数，拒绝字符串等错误结构导致的强制类型转换异常。
+     */
+    private List<String> requiredStringList(Object value, String message) {
+        if (!(value instanceof List)) {
+            throw new IllegalArgumentException(message);
+        }
+        List<String> result = new java.util.ArrayList<>();
+        for (Object item : (List<?>) value) {
+            if (item == null || String.valueOf(item).trim().isEmpty()) {
+                throw new IllegalArgumentException(message);
+            }
+            result.add(String.valueOf(item).trim());
+        }
+        return result;
     }
 
     /**

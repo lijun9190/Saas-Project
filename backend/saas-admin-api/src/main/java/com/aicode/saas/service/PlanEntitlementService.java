@@ -15,6 +15,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.time.YearMonth;
@@ -215,6 +216,7 @@ public class PlanEntitlementService {
     /**
      * 批量处理已过期订阅并返回运营统计，平台入口和后续定时任务可用该结果做告警与审计。
      */
+    @Transactional(rollbackFor = Exception.class)
     public SubscriptionDowngradeSummary downgradeExpiredSubscriptionsWithSummary() {
         SubscriptionMapper subscriptionMapper = requireMapper(subscriptionMapperProvider, "订阅查询组件不可用");
         LocalDateTime now = LocalDateTime.now();

@@ -41,6 +41,21 @@ class JwtTokenServiceTest {
     }
 
     /**
+     * 验证管理后台 access token 生命周期不超过 4 小时，降低令牌泄露后的可用窗口。
+     */
+    @Test
+    void shouldLimitAccessTokenLifetimeToFourHours() {
+        JwtTokenService service = new JwtTokenService(TEST_SECRET);
+        String token = service.createToken(new LoginUser(10L, 20L,
+                "tenant-user@example.com", "tenant", "owner"));
+
+        long lifetimeMillis = service.expiration(token).getTime() - System.currentTimeMillis();
+
+        Assertions.assertTrue(lifetimeMillis <= 4L * 60L * 60L * 1000L,
+                "JWT access token 有效期不能超过 4 小时");
+    }
+
+    /**
      * 验证篡改后的 JWT 会被签名校验拒绝，不能还原为登录态。
      */
     @Test

@@ -15,6 +15,8 @@ import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -33,6 +35,8 @@ import java.util.Map;
  */
 @Service
 public class TenantLeadAssignmentService {
+    private static final Logger LOGGER = LoggerFactory.getLogger(TenantLeadAssignmentService.class);
+
     private final ObjectProvider<LeadMapper> leadMapperProvider;
     private final ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
     private final ObjectProvider<UserAccountMapper> userAccountMapperProvider;
@@ -201,13 +205,20 @@ public class TenantLeadAssignmentService {
         if (tenantNotificationService == null || ownerUserId == null || ownerUserId.equals(actorUserId)) {
             return;
         }
-        tenantNotificationService.createTenantNotification(tenantId, ownerUserId, row(
-                "notificationType", "lead_assigned",
-                "title", "新线索分配",
-                "content", "线索已分配给你：" + lead.getName(),
-                "sourceType", "lead",
-                "sourceId", lead.getId()
-        ));
+        try {
+            tenantNotificationService.createTenantNotification(tenantId, ownerUserId, row(
+                    "notificationType", "lead_assigned",
+                    "title", "新线索分配",
+                    "content", "线索已分配给你：" + lead.getName(),
+                    "sourceType", "lead",
+                    "sourceId", lead.getId()
+            ));
+        } catch (RuntimeException exception) {
+            // 分配通知是旁路提醒，不能影响负责人变更、历史和首次跟进任务这些主流程写入。
+            LOGGER.warn("线索分配通知写入失败，已保留主流程结果: tenantId={}, leadId={}, ownerUserId={}, errorType={}",
+                    tenantId, lead == null ? null : lead.getId(), ownerUserId,
+                    exception.getClass().getSimpleName());
+        }
     }
 
     /**

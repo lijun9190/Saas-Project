@@ -33,7 +33,7 @@ function loadRequestApi({ axios, message, router }) {
 }
 
 function createAxiosStub() {
-  const handlers = { request: null, responseError: null }
+  const handlers = { request: null, responseError: null, createConfig: null }
   const request = {
     interceptors: {
       request: {
@@ -51,12 +51,27 @@ function createAxiosStub() {
   return {
     handlers,
     axios: {
-      create() {
+      create(config) {
+        handlers.createConfig = config
         return request
       }
     }
   }
 }
+
+test('未配置接口地址时默认请求本地后端端口', () => {
+  const axiosStub = createAxiosStub()
+  loadRequestApi({
+    axios: axiosStub.axios,
+    message: { error() {} },
+    router: {
+      currentRoute: { path: '/login', query: {} },
+      replace() {}
+    }
+  })
+
+  assert.strictEqual(axiosStub.handlers.createConfig.baseURL, 'http://localhost:8088')
+})
 
 test('登录页收到 401 时不重复跳转登录页', () => {
   const replaceCalls = []

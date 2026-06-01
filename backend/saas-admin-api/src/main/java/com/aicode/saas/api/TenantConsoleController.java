@@ -32,6 +32,7 @@ import com.aicode.saas.service.TenantLeadCommandService;
 import com.aicode.saas.service.TenantLeadConvertService;
 import com.aicode.saas.service.TenantLeadFollowService;
 import com.aicode.saas.service.TenantLeadImportExportService;
+import com.aicode.saas.service.TenantLeadFormService;
 import com.aicode.saas.service.TenantLeadMergeService;
 import com.aicode.saas.service.TenantLeadOwnerLoadService;
 import com.aicode.saas.service.TenantImportMappingTemplateService;
@@ -139,6 +140,7 @@ public class TenantConsoleController {
     private TenantCrmImportPreviewService tenantCrmImportPreviewService;
     private TenantImportMappingTemplateService tenantImportMappingTemplateService;
     private TenantHandoverService tenantHandoverService;
+    private TenantLeadFormService tenantLeadFormService;
     private final RbacPermissionService rbacPermissionService;
     private final SecurityUsers securityUsers;
 
@@ -678,6 +680,14 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantImportMappingTemplateService(TenantImportMappingTemplateService tenantImportMappingTemplateService) {
         this.tenantImportMappingTemplateService = tenantImportMappingTemplateService;
+    }
+
+    /**
+     * 注入公开表单服务，公开获客配置入口不改动历史构造器参数列表。
+     */
+    @Autowired(required = false)
+    public void setTenantLeadFormService(TenantLeadFormService tenantLeadFormService) {
+        this.tenantLeadFormService = tenantLeadFormService;
     }
 
     /**
@@ -1601,6 +1611,16 @@ public class TenantConsoleController {
     }
 
     /**
+     * 获取公开表单服务，缺失时显式报错，便于定位装配问题而不是返回 404。
+     */
+    private TenantLeadFormService requireTenantLeadFormService() {
+        if (tenantLeadFormService == null) {
+            throw new IllegalStateException("公开表单组件不可用");
+        }
+        return tenantLeadFormService;
+    }
+
+    /**
      * 新增租户线索，生产路径走线索命令服务统一处理容量、字段校验和审计。
      */
     private Map<String, Object> createTenantLead(Long tenantId, Long actorUserId, Map<String, Object> body) {
@@ -2415,13 +2435,13 @@ public class TenantConsoleController {
      * 为客户、线索或商机绑定标签，租户编号和操作者来自服务端登录态。
      */
     @PostMapping("/crm/tags/bind")
-    @SuppressWarnings("unchecked")
     public ApiResponse<Map<String, Object>> bindObjectTags(Authentication authentication,
                                                            @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
+        Map<String, Object> input = requiredBody(body);
         return ApiResponse.success(tenantTagService.bindObjectTags(context.getTenantId(), context.getUserId(),
-                String.valueOf(body.get("objectType")), toLong(body.get("objectId")),
-                (List<Long>) body.get("tagIds")));
+                String.valueOf(input.get("objectType")), toLong(input.get("objectId")),
+                requiredLongList(input.get("tagIds"), "标签编号必须是数组")));
     }
 
     /**
@@ -2471,39 +2491,39 @@ public class TenantConsoleController {
      * 批量更新客户负责人，逐条返回成功或失败原因。
      */
     @PostMapping("/crm/customers/batch-assign")
-    @SuppressWarnings("unchecked")
     public ApiResponse<Map<String, Object>> batchAssignCustomers(Authentication authentication,
                                                                  @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.customer.manage");
+        Map<String, Object> input = requiredBody(body);
         return ApiResponse.success(tenantBulkOperationService.batchAssignCustomers(context.getTenantId(),
-                (List<Long>) body.get("customerIds"), toLong(body.get("ownerUserId"))));
+                requiredLongList(input.get("customerIds"), "客户编号必须是数组"), toLong(input.get("ownerUserId"))));
     }
 
     /**
      * 批量更新线索状态，逐条校验当前租户归属。
      */
     @PostMapping("/crm/leads/batch-status")
-    @SuppressWarnings("unchecked")
     public ApiResponse<Map<String, Object>> batchUpdateLeadStatus(Authentication authentication,
                                                                   @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.lead.manage");
+        Map<String, Object> input = requiredBody(body);
         return ApiResponse.success(tenantBulkOperationService.batchUpdateLeadStatus(context.getTenantId(),
-                (List<Long>) body.get("leadIds"), String.valueOf(body.get("status"))));
+                requiredLongList(input.get("leadIds"), "线索编号必须是数组"), String.valueOf(input.get("status"))));
     }
 
     /**
      * 批量清洗客户基础字段，按当前租户逐条处理并返回结果。
      */
     @PostMapping("/crm/customers/batch-clean")
-    @SuppressWarnings("unchecked")
     public ApiResponse<Map<String, Object>> batchCleanCustomers(Authentication authentication,
                                                                 @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.customer.manage");
+        Map<String, Object> input = requiredBody(body);
         return ApiResponse.success(tenantBulkOperationService.batchCleanCustomers(context.getTenantId(),
-                (List<Long>) body.get("customerIds")));
+                requiredLongList(input.get("customerIds"), "客户编号必须是数组")));
     }
 
     /**
@@ -2689,6 +2709,40 @@ public class TenantConsoleController {
         requireTenantPermission(context, "crm.lead.manage");
         return ApiResponse.success(importTenantLeads(context.getTenantId(),
                 context.getUserId(), body));
+    }
+
+    /**
+     * 查询当前租户公开线索表单，表单 key 只按登录态租户范围返回。
+     */
+    @GetMapping("/crm/lead-forms")
+    public ApiResponse<List<Map<String, Object>>> leadForms(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.lead.manage");
+        return ApiResponse.success(requireTenantLeadFormService().tenantLeadForms(context.getTenantId()));
+    }
+
+    /**
+     * 创建当前租户公开线索表单，form key 由服务端生成，避免前端伪造租户归属。
+     */
+    @PostMapping("/crm/lead-forms")
+    public ApiResponse<Map<String, Object>> createLeadForm(Authentication authentication,
+                                                           @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.lead.manage");
+        return ApiResponse.success(requireTenantLeadFormService().createTenantLeadForm(context.getTenantId(), body));
+    }
+
+    /**
+     * 启用或停用当前租户公开线索表单，状态变更范围由登录态租户限定。
+     */
+    @PatchMapping("/crm/lead-forms/{formId}/status")
+    public ApiResponse<Map<String, Object>> updateLeadFormStatus(Authentication authentication,
+                                                                 @PathVariable Long formId,
+                                                                 @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.lead.manage");
+        return ApiResponse.success(requireTenantLeadFormService().updateTenantLeadFormStatus(
+                context.getTenantId(), formId, body));
     }
 
     /**
@@ -3122,13 +3176,12 @@ public class TenantConsoleController {
      * 保存商机产品明细，前端只提交明细数组，金额汇总由服务层计算。
      */
     @PostMapping("/crm/opportunities/{opportunityId}/line-items")
-    @SuppressWarnings("unchecked")
     public ApiResponse<Map<String, Object>> saveOpportunityLineItems(Authentication authentication,
                                                                      @PathVariable Long opportunityId,
                                                                      @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.opportunity.manage");
-        List<Map<String, Object>> items = body == null ? null : (List<Map<String, Object>>) body.get("items");
+        List<Map<String, Object>> items = optionalMapList(body == null ? null : body.get("items"), "产品明细必须是数组");
         return ApiResponse.success(saveOpportunityLineItems(context.getTenantId(), context.getUserId(),
                 context.getRoleCode(), opportunityId, items));
     }
@@ -3525,7 +3578,7 @@ public class TenantConsoleController {
         String targetMonth = body == null || body.get("targetMonth") == null ? null : String.valueOf(body.get("targetMonth"));
         String targetPeriodType = body == null || body.get("targetPeriodType") == null ? "month" : String.valueOf(body.get("targetPeriodType"));
         String targetPeriodKey = body == null || body.get("targetPeriodKey") == null ? targetMonth : String.valueOf(body.get("targetPeriodKey"));
-        List<Map<String, Object>> targets = body == null ? null : (List<Map<String, Object>>) body.get("targets");
+        List<Map<String, Object>> targets = optionalMapList(body == null ? null : body.get("targets"), "销售目标必须是数组");
         if ((body == null || body.get("targetPeriodType") == null) && (body == null || body.get("targetPeriodKey") == null)) {
             return ApiResponse.success(saveTenantMemberSalesTargets(context.getTenantId(),
                     context.getUserId(), context.getRoleCode(), targetMonth, targets));
@@ -3956,6 +4009,55 @@ public class TenantConsoleController {
         }
         return result.isEmpty()
                 ? java.util.Collections.singletonList("导出字段按当前权限和敏感信息脱敏口径生成") : result;
+    }
+
+    /**
+     * 校验请求体存在，避免空请求体在控制器层触发空指针异常。
+     */
+    private Map<String, Object> requiredBody(Map<String, Object> body) {
+        if (body == null) {
+            throw new IllegalArgumentException("请求体不能为空");
+        }
+        return body;
+    }
+
+    /**
+     * 读取必填长整型数组参数，统一拒绝字符串等错误 JSON 结构。
+     */
+    private List<Long> requiredLongList(Object value, String message) {
+        if (value == null) {
+            throw new IllegalArgumentException(message);
+        }
+        try {
+            List<Long> result = longList(value);
+            if (result.isEmpty()) {
+                throw new IllegalArgumentException(message);
+            }
+            return result;
+        } catch (NumberFormatException exception) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+
+    /**
+     * 读取可选对象数组参数，数组元素必须是 JSON 对象，避免服务层收到错误结构。
+     */
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> optionalMapList(Object value, String message) {
+        if (value == null) {
+            return null;
+        }
+        if (!(value instanceof List)) {
+            throw new IllegalArgumentException(message);
+        }
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Object item : (List<?>) value) {
+            if (!(item instanceof Map)) {
+                throw new IllegalArgumentException(message);
+            }
+            result.add((Map<String, Object>) item);
+        }
+        return result;
     }
 
     /**

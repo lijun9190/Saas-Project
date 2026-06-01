@@ -19,6 +19,7 @@ import com.aicode.saas.service.PlatformPlanQueryService;
 import com.aicode.saas.service.TenantBillingService;
 import com.aicode.saas.service.support.ConsoleDisplayNameResolver;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -118,30 +119,33 @@ class TenantBillingServiceTest {
      */
     @Test
     @SuppressWarnings("unchecked")
-    void shouldCloseOnlyExpiredPendingBillingOrders() {
+    void shouldCloseOnlyExpiredPendingBillingOrdersWithDatabaseExpiryCondition() {
         OrderMapper orderMapper = mock(OrderMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
         Order expiredPending = new Order(801L, 88L, "SO-EXPIRED", "professional", "wechat", 29900);
         ReflectionTestUtils.setField(expiredPending, "createdAt", LocalDateTime.of(2026, 5, 20, 10, 0));
-        Order freshPending = new Order(802L, 88L, "SO-FRESH", "professional", "wechat", 29900);
-        ReflectionTestUtils.setField(freshPending, "createdAt", LocalDateTime.of(2026, 5, 20, 10, 45));
-        Order paidOrder = new Order(803L, 88L, "SO-PAID", "professional", "wechat", 29900);
-        ReflectionTestUtils.setField(paidOrder, "createdAt", LocalDateTime.of(2026, 5, 20, 10, 0));
-        paidOrder.markPaid("wx-paid");
-        when(orderMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(expiredPending, freshPending, paidOrder));
+        when(orderMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(expiredPending));
+        when(orderMapper.update(any(Order.class), any(UpdateWrapper.class))).thenReturn(1);
         TenantBillingService service = tenantBillingService(provider(orderMapper), missingProvider(),
                 missingProvider(), missingProvider(), provider(auditLogMapper), null);
 
         Map<String, Object> result = service.closeExpiredPendingBillingOrders(LocalDateTime.of(2026, 5, 20, 10, 31));
 
-        assertEquals(3, result.get("checkedCount"));
+        assertEquals(1, result.get("checkedCount"));
         assertEquals(1, result.get("closedCount"));
         assertEquals("closed", expiredPending.getStatus());
-        assertEquals("pending", freshPending.getStatus());
-        assertEquals("paid", paidOrder.getStatus());
         List<String> closedOrderNos = (List<String>) result.get("closedOrderNos");
         assertEquals(Arrays.asList("SO-EXPIRED"), closedOrderNos);
-        verify(orderMapper).updateById(expiredPending);
+        org.mockito.ArgumentCaptor<QueryWrapper> queryCaptor = org.mockito.ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(orderMapper).selectList(queryCaptor.capture());
+        String sqlSegment = queryCaptor.getValue().getSqlSegment();
+        assertTrue(sqlSegment.contains("status"));
+        assertTrue(sqlSegment.contains("created_at"));
+        org.mockito.ArgumentCaptor<UpdateWrapper> updateCaptor = org.mockito.ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(orderMapper).update(any(Order.class), updateCaptor.capture());
+        String updateSegment = updateCaptor.getValue().getSqlSegment();
+        assertTrue(updateSegment.contains("id"));
+        assertTrue(updateSegment.contains("status"));
         org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
         verify(auditLogMapper).insert(auditLogCaptor.capture());
         assertTrue(auditLogCaptor.getValue().getDetail().contains("SO-EXPIRED"));

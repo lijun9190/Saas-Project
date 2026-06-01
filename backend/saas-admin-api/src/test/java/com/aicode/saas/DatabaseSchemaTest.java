@@ -256,6 +256,59 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证旧库审计日志补丁包含对象和风险字段，避免增量环境缺列导致登录失败审计写入异常。
+     */
+    @Test
+    void shouldPatchStructuredAuditObjectFieldsForExistingDatabase() throws IOException {
+        String patchSql = resourceSql("db/audit_log_structured_schema_patch.sql");
+
+        assertTrue(Pattern.compile("ALTER\\s+TABLE\\s+audit_log", Pattern.CASE_INSENSITIVE)
+                .matcher(patchSql)
+                .find());
+        assertTrue(Pattern.compile("ADD\\s+COLUMN\\s+object_type\\s+VARCHAR\\(32\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(patchSql)
+                .find());
+        assertTrue(Pattern.compile("ADD\\s+COLUMN\\s+object_id\\s+BIGINT", Pattern.CASE_INSENSITIVE)
+                .matcher(patchSql)
+                .find());
+        assertTrue(Pattern.compile("ADD\\s+COLUMN\\s+risk_level\\s+VARCHAR\\(16\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(patchSql)
+                .find());
+        assertTrue(Pattern.compile("ADD\\s+INDEX\\s+idx_audit_object\\s+\\(tenant_id,\\s*object_type,\\s*object_id,\\s*created_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(patchSql)
+                .find());
+    }
+
+    /**
+     * 验证 CRM 扩展治理结构补丁覆盖旧库缺失的表和字段，避免销售后台菜单因实体字段缺失批量报错。
+     */
+    @Test
+    void shouldPatchCrmExtendedGovernanceSchemaForExistingDatabase() throws IOException {
+        String patchSql = resourceSql("db/crm_extended_governance_schema_patch.sql");
+
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_custom_field_definition"));
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_custom_field_value"));
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_customer_collaborator"));
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_object_tag"));
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_recycle_bin_record"));
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_tag"));
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_user_view_preference"));
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS platform_usage_event"));
+        assertTrue(patchSql.contains("'crm_member_sales_target'"));
+        assertTrue(patchSql.contains("'target_period_type'"));
+        assertTrue(patchSql.contains("'target_period_key'"));
+        assertTrue(patchSql.contains("'crm_opportunity'"));
+        assertTrue(patchSql.contains("'lost_competitor'"));
+        assertTrue(patchSql.contains("'lost_review'"));
+        assertTrue(patchSql.contains("'lost_next_step'"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(patchSql)
+                .find());
+    }
+
+    /**
      * 验证 CRM 联系人表在数据库层限制同一租户同一客户只能有一个主联系人，同时允许多个非主联系人。
      */
     @Test

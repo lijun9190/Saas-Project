@@ -23,6 +23,7 @@ import com.aicode.saas.service.TenantLeadCommandService;
 import com.aicode.saas.service.TenantLeadFollowService;
 import com.aicode.saas.service.TenantLeadImportExportService;
 import com.aicode.saas.service.TenantLeadConvertService;
+import com.aicode.saas.service.TenantLeadFormService;
 import com.aicode.saas.service.TenantLeadMergeService;
 import com.aicode.saas.service.TenantLeadOwnerLoadService;
 import com.aicode.saas.service.TenantLeadService;
@@ -32,6 +33,7 @@ import com.aicode.saas.service.TenantOpportunityCommandService;
 import com.aicode.saas.service.TenantOpportunityQueryService;
 import com.aicode.saas.service.TenantProfileService;
 import com.aicode.saas.service.TenantSalesWorkbenchQueryService;
+import com.aicode.saas.service.TenantTagService;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -46,9 +48,12 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -282,6 +287,37 @@ class TenantConsoleControllerTest {
         assertFalse(source.contains("queryService.tenantMemberSalesTargets("));
         assertFalse(source.contains("queryService.saveTenantMemberSalesTargets("));
         assertFalse(source.contains("queryService.tenantAutomationExecutionLogs("));
+    }
+
+    /**
+     * 验证公开表单管理入口直接调用公开表单服务，租户边界和权限校验仍保留在控制器层。
+     */
+    @Test
+    void shouldManageLeadFormsFromDedicatedService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        TenantProfileService tenantProfileService = mock(TenantProfileService.class);
+        TenantLeadFormService tenantLeadFormService = mock(TenantLeadFormService.class);
+        TenantConsoleController controller = new TenantConsoleController(rbacPermissionService,
+                mock(SecurityUsers.class), tenantProfileService);
+        controller.setTenantLeadFormService(tenantLeadFormService);
+        List<Map<String, Object>> forms = Collections.singletonList(map("formKey", "public-form"));
+        Map<String, Object> body = map("defaultSource", "官网表单", "ownerStrategy", "load");
+        Map<String, Object> created = map("formKey", "created-form");
+        Map<String, Object> statusBody = map("status", "inactive");
+        Map<String, Object> updated = map("formKey", "public-form", "status", "inactive");
+        when(tenantLeadFormService.tenantLeadForms(88L)).thenReturn(forms);
+        when(tenantLeadFormService.createTenantLeadForm(88L, body)).thenReturn(created);
+        when(tenantLeadFormService.updateTenantLeadFormStatus(88L, 101L, statusBody)).thenReturn(updated);
+
+        assertEquals(forms, controller.leadForms(tenantAuthentication()).getData());
+        assertEquals(created, controller.createLeadForm(tenantAuthentication(), body).getData());
+        assertEquals(updated, controller.updateLeadFormStatus(tenantAuthentication(), 101L, statusBody).getData());
+
+        verify(tenantProfileService, times(3)).ensureTenantActive(88L);
+        verify(rbacPermissionService, times(3)).requirePermission("tenant", "tenant_admin", "crm.lead.manage");
+        verify(tenantLeadFormService).tenantLeadForms(88L);
+        verify(tenantLeadFormService).createTenantLeadForm(88L, body);
+        verify(tenantLeadFormService).updateTenantLeadFormStatus(88L, 101L, statusBody);
     }
 
     /**
@@ -673,7 +709,7 @@ class TenantConsoleControllerTest {
         TenantProfileService tenantProfileService = mock(TenantProfileService.class);
         TenantLeadService leadService = mock(TenantLeadService.class);
         Map<String, Object> duplicates = map("duplicateGroups", Collections.emptyList());
-        when(leadService.tenantLeadDuplicates(88L, 10L, "tenant_admin")).thenReturn(duplicates);
+        when(leadService.tenantLeadDuplicates(88L, 10L, "tenant_admin", null)).thenReturn(duplicates);
         TenantConsoleController controller = new TenantConsoleController(mock(RbacPermissionService.class), mock(SecurityUsers.class), tenantProfileService,
                 mock(TenantMemberService.class), mock(TenantCrmSettingsService.class),
                 mock(PlatformPlanQueryService.class), mock(TenantBillingService.class),
@@ -683,7 +719,7 @@ class TenantConsoleControllerTest {
 
         assertEquals(duplicates, response.getData());
         verify(tenantProfileService).ensureTenantActive(88L);
-        verify(leadService).tenantLeadDuplicates(88L, 10L, "tenant_admin");
+        verify(leadService).tenantLeadDuplicates(88L, 10L, "tenant_admin", null);
     }
 
     /**
@@ -705,6 +741,26 @@ class TenantConsoleControllerTest {
         assertEquals(loads, response.getData());
         verify(tenantProfileService).ensureTenantActive(88L);
         verify(ownerLoadService).tenantLeadOwnerLoads(88L);
+    }
+
+    /**
+     * 验证标签绑定接口拒绝非数组 tagIds，避免控制器强转异常穿透成 500。
+     */
+    @Test
+    void shouldRejectInvalidTagIdsBeforeBindingTags() {
+        TenantProfileService tenantProfileService = mock(TenantProfileService.class);
+        TenantTagService tenantTagService = mock(TenantTagService.class);
+        TenantConsoleController controller = new TenantConsoleController(mock(RbacPermissionService.class),
+                mock(SecurityUsers.class), tenantProfileService);
+        controller.setTenantTagService(tenantTagService);
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> controller.bindObjectTags(tenantAuthentication(),
+                        map("objectType", "customer", "objectId", 501L, "tagIds", "all")));
+
+        assertEquals("标签编号必须是数组", exception.getMessage());
+        verify(tenantProfileService).ensureTenantActive(88L);
+        verifyNoInteractions(tenantTagService);
     }
 
     /**

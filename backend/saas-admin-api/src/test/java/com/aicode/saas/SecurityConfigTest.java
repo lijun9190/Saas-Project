@@ -44,4 +44,16 @@ class SecurityConfigTest {
         org.junit.jupiter.api.Assertions.assertTrue(source.indexOf("/api/public/leads")
                 < source.indexOf(".antMatchers(\"/api/tenant/**\")"));
     }
+
+    /**
+     * 验证安全配置声明 CSP，降低前端仍使用 localStorage token 阶段的 XSS 放大风险。
+     */
+    @Test
+    void shouldConfigureContentSecurityPolicyHeader() throws Exception {
+        String source = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(
+                "src/main/java/com/aicode/saas/security/SecurityConfig.java")), java.nio.charset.StandardCharsets.UTF_8);
+
+        org.junit.jupiter.api.Assertions.assertTrue(source.contains("contentSecurityPolicy"));
+        org.junit.jupiter.api.Assertions.assertTrue(source.contains("default-src 'self'"));
+    }
 }

@@ -12,9 +12,11 @@ import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -84,6 +86,7 @@ public class TenantBillingService {
     /**
      * 平台手动调整租户订阅，真实写入订阅表并记录租户审计，便于运营处理线下续费或补偿开通。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> manualAdjustTenantSubscription(Long actorUserId, Long tenantId, Map<String, Object> body) {
         String planCode = stringValue(body.get("planCode"), "套餐编码不能为空");
         String reason = stringValue(body.get("reason"), "手动调整原因不能为空");
@@ -152,6 +155,7 @@ public class TenantBillingService {
     /**
      * 创建平台升级差价订单，订单金额复用服务端差价预览结果，避免前端传价影响真实账务。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> createPlatformTenantUpgradeOrder(Long actorUserId, Long tenantId, Map<String, Object> body) {
         Map<String, Object> preview = previewPlatformTenantPlanChange(tenantId, body);
         if (!"upgrade".equals(preview.get("changeType")) || ((Number) preview.get("dueAmountCent")).intValue() <= 0) {
@@ -241,7 +245,10 @@ public class TenantBillingService {
     public Map<String, Object> closeExpiredPendingBillingOrders(LocalDateTime now) {
         LocalDateTime effectiveNow = now == null ? LocalDateTime.now() : now;
         OrderMapper orderMapper = requireOrderMapper();
-        List<Order> orders = orderMapper.selectList(new QueryWrapper<Order>().eq("status", "pending"));
+        LocalDateTime expiredBefore = effectiveNow.minusMinutes(MOCK_PAYMENT_EXPIRE_MINUTES);
+        List<Order> orders = orderMapper.selectList(new QueryWrapper<Order>()
+                .eq("status", "pending")
+                .le("created_at", expiredBefore));
         if (orders == null) {
             orders = new ArrayList<>();
         }
@@ -251,8 +258,13 @@ public class TenantBillingService {
                 continue;
             }
             order.markClosed("支付超时自动关单");
-            orderMapper.updateById(order);
-            closedOrderNos.add(order.getOrderNo());
+            // 条件更新确保并发手动关单或支付回调已改状态时，不重复覆盖终态或写审计。
+            int updated = orderMapper.update(order, new UpdateWrapper<Order>()
+                    .eq("id", order.getId())
+                    .eq("status", "pending"));
+            if (updated > 0) {
+                closedOrderNos.add(order.getOrderNo());
+            }
         }
         if (!closedOrderNos.isEmpty()) {
             writePlatformAuditLog(null, "order.auto_closed",
@@ -269,6 +281,7 @@ public class TenantBillingService {
     /**
      * 模拟订单支付成功，更新订单状态并激活当前租户订阅，作为接入真实支付前的业务闭环。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> markTenantOrderPaid(Long tenantId, Long actorUserId, String orderNo, Map<String, Object> body) {
         OrderMapper orderMapper = requireOrderMapper();
         SubscriptionMapper subscriptionMapper = requireSubscriptionMapper();
@@ -305,6 +318,7 @@ public class TenantBillingService {
     /**
      * 模拟订单支付失败，更新订单失败状态并写入失败支付审计，作为异常订单处理的轻量闭环。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> markTenantOrderFailed(Long tenantId, Long actorUserId, String orderNo, Map<String, Object> body) {
         OrderMapper orderMapper = requireOrderMapper();
         Order order = orderMapper.selectOne(tenantScope(tenantId).orderQuery()

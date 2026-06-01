@@ -30,6 +30,8 @@ import com.aicode.saas.module.crm.model.MemberSalesTarget;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.Product;
 import com.aicode.saas.module.crm.model.Quote;
+import com.aicode.saas.module.notification.mapper.NotificationMapper;
+import com.aicode.saas.module.notification.model.Notification;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
@@ -41,17 +43,24 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceProperties;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.Properties;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 
 /**
@@ -91,6 +100,12 @@ public class DemoTenantSeedService implements ApplicationRunner {
     private ImportMappingTemplateMapper importMappingTemplateMapper;
     @Autowired(required = false)
     private MemberSalesTargetMapper memberSalesTargetMapper;
+    @Autowired(required = false)
+    private NotificationMapper notificationMapper;
+    @Autowired(required = false)
+    private DataSourceProperties dataSourceProperties;
+    private final AtomicBoolean seedCompleted = new AtomicBoolean(false);
+    private final AtomicBoolean seedRunning = new AtomicBoolean(false);
     private final boolean seedEnabled;
     private final String defaultPassword;
     private final String platformAdminEmail = "platform-admin@example.com";
@@ -134,14 +149,73 @@ public class DemoTenantSeedService implements ApplicationRunner {
      */
     @Override
     public void run(ApplicationArguments args) {
+        seedDemoTenantsIfNecessary();
+    }
+
+    /**
+     * 数据库可能晚于后端启动完成，本地演示种子会短周期重试直到成功写入一次。
+     */
+    @Scheduled(fixedDelayString = "${saas.demo.seed.retry-delay-ms:30000}",
+            initialDelayString = "${saas.demo.seed.retry-initial-delay-ms:30000}")
+    public void retryDemoSeed() {
+        seedDemoTenantsIfNecessary();
+    }
+
+    /**
+     * 按配置和运行状态保护演示种子初始化，保证并发调度不会重复执行。
+     */
+    private void seedDemoTenantsIfNecessary() {
         if (!seedEnabled) {
+            return;
+        }
+        if (seedCompleted.get() || !seedRunning.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            seedDemoTenantsWhenDatabaseReady();
+        } finally {
+            seedRunning.set(false);
+        }
+    }
+
+    /**
+     * 数据库连通后才执行真实种子写入，成功后停止后续重试。
+     */
+    private void seedDemoTenantsWhenDatabaseReady() {
+        if (!isDemoSeedDatabaseReachable()) {
             return;
         }
         try {
             seedDemoTenants();
+            seedCompleted.set(true);
         } catch (RuntimeException ex) {
             log.warn("演示租户种子初始化失败: errorType={}, message={}",
                     ex.getClass().getSimpleName(), sanitizeErrorMessage(ex.getMessage()));
+        }
+    }
+
+    /**
+     * 种子数据只服务本地演示，数据库不可用时提前跳过，避免启动阶段输出 Hikari/MyBatis 整段连接栈。
+     */
+    private boolean isDemoSeedDatabaseReachable() {
+        if (dataSourceProperties == null || dataSourceProperties.getUrl() == null
+                || dataSourceProperties.getUrl().trim().isEmpty()) {
+            return true;
+        }
+        Properties properties = new Properties();
+        if (dataSourceProperties.getUsername() != null) {
+            properties.setProperty("user", dataSourceProperties.getUsername());
+        }
+        if (dataSourceProperties.getPassword() != null) {
+            properties.setProperty("password", dataSourceProperties.getPassword());
+        }
+        DriverManager.setLoginTimeout(2);
+        try (Connection ignored = DriverManager.getConnection(dataSourceProperties.getUrl(), properties)) {
+            return true;
+        } catch (SQLException ex) {
+            log.warn("演示租户种子初始化已跳过，数据库暂不可用: errorType={}, message={}",
+                    ex.getClass().getSimpleName(), sanitizeErrorMessage(ex.getMessage()));
+            return false;
         }
     }
 
@@ -440,7 +514,8 @@ public class DemoTenantSeedService implements ApplicationRunner {
             }
             ensureContact(tenantId, customer.getId(), customerSpec);
             Opportunity opportunity = ensureOpportunity(tenantId, customer.getId(), ownerUserId, customerSpec);
-            ensureFollowTask(tenantId, customer.getId(), ownerUserId, customerSpec);
+            FollowTask followTask = ensureFollowTask(tenantId, customer.getId(), ownerUserId, customerSpec);
+            ensureDemoNotifications(tenantId, ownerUserId, customer, opportunity, followTask, customerSpec);
             ensureCustomerLifecycleHistory(tenantId, ownerUserId, customer, customerSpec);
             if (!commercialAnchorCreated && opportunity != null && opportunity.getId() != null) {
                 ensureDemoQuoteAndContract(tenantId, customer.getId(), opportunity.getId(), ownerUserId,
@@ -526,19 +601,77 @@ public class DemoTenantSeedService implements ApplicationRunner {
     /**
      * 为演示客户写入跟进任务，包含待处理和已完成任务以支撑今日待办与老板看板过程指标。
      */
-    private void ensureFollowTask(Long tenantId, Long customerId, Long ownerUserId, DemoCustomerSpec spec) {
+    private FollowTask ensureFollowTask(Long tenantId, Long customerId, Long ownerUserId, DemoCustomerSpec spec) {
         Long existingCount = followTaskMapper.selectCount(new QueryWrapper<FollowTask>()
                 .eq("tenant_id", tenantId)
                 .eq("source_type", "customer")
                 .eq("source_id", customerId)
                 .eq("title", spec.taskTitle));
         if (existingCount != null && existingCount > 0) {
-            return;
+            return followTaskMapper.selectOne(new QueryWrapper<FollowTask>()
+                    .eq("tenant_id", tenantId)
+                    .eq("source_type", "customer")
+                    .eq("source_id", customerId)
+                    .eq("title", spec.taskTitle));
         }
         FollowTask task = new FollowTask(null, tenantId, ownerUserId, "customer", customerId,
                 spec.taskTitle, spec.taskContent, LocalDateTime.now().plusDays(spec.followDueDays));
         applyDemoFollowTaskStatus(task, spec);
         followTaskMapper.insert(task);
+        return task;
+    }
+
+    /**
+     * 为演示 CRM 样例写入站内通知，通知来源必须指向已落库的客户、商机或跟进任务。
+     */
+    private void ensureDemoNotifications(Long tenantId, Long ownerUserId, Customer customer,
+                                         Opportunity opportunity, FollowTask followTask,
+                                         DemoCustomerSpec spec) {
+        if (notificationMapper == null) {
+            return;
+        }
+        if (customer != null && customer.getId() != null
+                && ("vip".equals(spec.priority) || "high".equals(spec.priority))) {
+            ensureDemoNotification(tenantId, ownerUserId, "priority_customer",
+                    "重点客户需要关注", "客户 " + spec.customerName + " 已进入重点客户池",
+                    "customer", customer.getId(), false);
+        }
+        if (followTask != null && followTask.getId() != null && "pending".equals(followTask.getStatus())) {
+            boolean overdue = followTask.getDueAt() != null && followTask.getDueAt().isBefore(LocalDateTime.now());
+            ensureDemoNotification(tenantId, ownerUserId, overdue ? "task_overdue" : "task_due_soon",
+                    overdue ? "跟进任务已逾期" : "跟进任务即将到期",
+                    (overdue ? "逾期任务：" : "即将到期任务：") + followTask.getTitle(),
+                    "follow_task", followTask.getId(), false);
+        }
+        if (opportunity != null && opportunity.getId() != null
+                && ("won".equals(spec.status) || "lost".equals(spec.status))) {
+            ensureDemoNotification(tenantId, ownerUserId, "opportunity_stage_changed",
+                    "商机阶段已更新", "商机 " + spec.opportunityName + " 已更新为 " + spec.stage,
+                    "opportunity", opportunity.getId(), "won".equals(spec.status));
+        }
+    }
+
+    /**
+     * 按租户、接收人、通知类型和来源对象幂等写入演示通知，避免重复启动污染通知中心。
+     */
+    private void ensureDemoNotification(Long tenantId, Long recipientUserId, String notificationType,
+                                        String title, String content, String sourceType, Long sourceId,
+                                        boolean read) {
+        Long existingCount = notificationMapper.selectCount(new QueryWrapper<Notification>()
+                .eq("tenant_id", tenantId)
+                .eq("recipient_user_id", recipientUserId)
+                .eq("notification_type", notificationType)
+                .eq("source_type", sourceType)
+                .eq("source_id", sourceId));
+        if (existingCount != null && existingCount > 0) {
+            return;
+        }
+        Notification notification = new Notification(null, tenantId, recipientUserId,
+                notificationType, title, content, sourceType, sourceId);
+        if (read) {
+            notification.markRead(LocalDateTime.now().minusDays(1));
+        }
+        notificationMapper.insert(notification);
     }
 
     /**
@@ -882,7 +1015,8 @@ public class DemoTenantSeedService implements ApplicationRunner {
         if (message == null || message.trim().isEmpty()) {
             return "无错误摘要";
         }
-        String sanitized = SENSITIVE_PATTERN.matcher(message).replaceAll("$1=[REDACTED]");
+        String singleLineMessage = message.replaceAll("\\s+", " ").trim();
+        String sanitized = SENSITIVE_PATTERN.matcher(singleLineMessage).replaceAll("$1=[REDACTED]");
         return sanitized.length() > 200 ? sanitized.substring(0, 200) + "..." : sanitized;
     }
 

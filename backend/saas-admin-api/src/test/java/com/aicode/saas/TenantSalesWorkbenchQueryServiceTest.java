@@ -97,8 +97,9 @@ class TenantSalesWorkbenchQueryServiceTest {
                         5, 65, 20, 35, 10L));
         Opportunity proposal = new Opportunity(901L, 88L, 501L, "年度采购", 10L,
                 1200000, "proposal", LocalDate.now(), LocalDateTime.now().plusHours(2));
+        LocalDate overdueExpectedCloseDate = LocalDate.now().minusDays(1);
         Opportunity overdue = new Opportunity(902L, 88L, 502L, "逾期预计", 10L,
-                300000, "qualified", LocalDate.now().minusDays(1), LocalDateTime.now().minusDays(1));
+                300000, "qualified", overdueExpectedCloseDate, LocalDateTime.now().minusDays(1));
         Opportunity won = new Opportunity(903L, 88L, 503L, "续费扩容", 10L,
                 800000, "won", LocalDate.now(), null);
         won.changeStage("won", "won");
@@ -162,7 +163,9 @@ class TenantSalesWorkbenchQueryServiceTest {
         assertEquals(1, todayFollows.size());
         assertEquals(801L, todayFollows.get(0).get("id"));
         Map<String, Object> expectedRevenue = (Map<String, Object>) result.get("expectedRevenue");
-        assertEquals(1500000L, expectedRevenue.get("monthExpectedAmountCent"));
+        long expectedMonthAmountCent = overdueExpectedCloseDate.getMonth().equals(LocalDate.now().getMonth())
+                ? 1500000L : 1200000L;
+        assertEquals(expectedMonthAmountCent, expectedRevenue.get("monthExpectedAmountCent"));
         assertEquals(300000L, expectedRevenue.get("overdueExpectedAmountCent"));
         assertEquals(660000L, expectedRevenue.get("weightedExpectedAmountCent"));
         Map<String, Object> salesGoal = (Map<String, Object>) result.get("salesGoal");

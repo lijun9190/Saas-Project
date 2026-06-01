@@ -1,8 +1,6 @@
 server:
-  port: 8080
+  port: 8088
 
 spring:
   application:
     name: saas-admin-api
-  profiles:
-    active: dev

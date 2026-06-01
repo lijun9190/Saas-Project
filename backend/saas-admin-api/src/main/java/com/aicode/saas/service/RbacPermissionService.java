@@ -12,6 +12,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -258,6 +259,7 @@ public class RbacPermissionService {
     /**
      * 更新指定角色的权限编码集合，先校验角色和权限都启用，再重建关系并写入平台审计。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> updateRolePermissions(Long actorUserId, String roleScope, String roleCode,
                                                      List<String> permissionCodes) {
         String normalizedScope = normalize(roleScope, "platform");

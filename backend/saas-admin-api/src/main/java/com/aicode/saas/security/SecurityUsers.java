@@ -252,11 +252,11 @@ public class SecurityUsers {
         try {
             account = userAccountMapper.selectOne(new QueryWrapper<UserAccount>().eq("email", email));
         } catch (RuntimeException ex) {
-            // 真实用户表异常时不能回落内存账号，也不能把数据库细节暴露给前端。
+            // 真实用户表异常表示认证存储不可用，不能伪装成密码错误，也不能把数据库细节暴露给前端。
             log.warn("真实用户登录查询失败，已拒绝登录: errorType={}, message={}",
                     ex.getClass().getSimpleName(), ex.getMessage());
-            writeLoginFailed(email, ip, userAgent, "账号或密码错误");
-            throw new IllegalArgumentException("账号或密码错误");
+            recordLoginFailure(email);
+            throw new IllegalStateException("登录服务暂不可用，请稍后重试");
         }
         if (account == null) {
             writeLoginFailed(email, ip, userAgent, "账号或密码错误");

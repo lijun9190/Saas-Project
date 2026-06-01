@@ -30,6 +30,8 @@ import com.aicode.saas.module.crm.model.MemberSalesTarget;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.Product;
 import com.aicode.saas.module.crm.model.Quote;
+import com.aicode.saas.module.notification.mapper.NotificationMapper;
+import com.aicode.saas.module.notification.model.Notification;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
@@ -40,6 +42,7 @@ import com.aicode.saas.service.DemoTenantSeedService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceProperties;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -63,6 +66,26 @@ import static org.mockito.Mockito.when;
  * 演示租户种子服务测试，验证前端企业后台演示账号真实写入用户、租户、成员和订阅表。
  */
 class DemoTenantSeedServiceTest {
+
+    /**
+     * 验证演示种子在数据库不可用时提前跳过，避免启动阶段输出冗长连接异常栈。
+     */
+    @Test
+    void shouldSkipDemoSeedWhenDatabaseUnavailable() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        DemoTenantSeedService service = new DemoTenantSeedService(passwordEncoder, userAccountMapper,
+                mock(TenantMapper.class), mock(TenantMemberMapper.class), mock(SubscriptionMapper.class),
+                mock(LeadMapper.class), mock(CustomerMapper.class), mock(ContactMapper.class),
+                mock(OpportunityMapper.class), mock(FollowTaskMapper.class), true, "Demo@123456");
+        DataSourceProperties dataSourceProperties = new DataSourceProperties();
+        dataSourceProperties.setUrl("jdbc:invalid://localhost/demo");
+        ReflectionTestUtils.setField(service, "dataSourceProperties", dataSourceProperties);
+
+        service.run(null);
+
+        verify(userAccountMapper, never()).selectOne(any(QueryWrapper.class));
+    }
 
     /**
      * 验证初始化服务会创建平台账号和三个不同套餐级别的演示企业账号，避免继续依赖内存模拟用户。
@@ -334,6 +357,79 @@ class DemoTenantSeedServiceTest {
                 && task.getCompletedAt() != null && task.getCompletedAt().toLocalDate().isBefore(today.minusDays(30))));
         assertTrue(professionalTasks.stream().anyMatch(task -> "closed".equals(task.getStatus())));
         assertTrue(professionalTasks.stream().allMatch(task -> task.getSourceId() != null));
+    }
+
+    /**
+     * 验证专业版演示租户会写入真实站内通知，通知来源必须指向已落库的客户、商机和跟进任务。
+     */
+    @Test
+    void shouldSeedProfessionalTenantNotificationsWithBusinessSources() throws Exception {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ContactMapper contactMapper = mock(ContactMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        NotificationMapper notificationMapper = mock(NotificationMapper.class);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new UserAccount(9L, "平台管理员", "platform-admin@example.com", passwordEncoder.encode("Demo@123456")),
+                new UserAccount(11L, "免费版用户", "tenant-free@example.com", passwordEncoder.encode("Demo@123456")),
+                new UserAccount(12L, "基础版用户", "tenant-basic@example.com", passwordEncoder.encode("Demo@123456")),
+                new UserAccount(13L, "专业版用户", "tenant-pro@example.com", passwordEncoder.encode("Demo@123456")));
+        when(tenantMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Tenant(21L, "星河科技"), new Tenant(22L, "北辰咨询"), new Tenant(23L, "云帆贸易"));
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new TenantMember(31L, 21L, 11L, "owner"),
+                new TenantMember(32L, 22L, 12L, "owner"),
+                new TenantMember(33L, 23L, 13L, "owner"));
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Subscription(41L, 21L, "free", "demo_seed"),
+                new Subscription(42L, 22L, "basic", "demo_seed"),
+                new Subscription(43L, 23L, "professional", "demo_seed"));
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(contactMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(opportunityMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(followTaskMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(notificationMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        long[] customerId = {100L};
+        long[] opportunityId = {900L};
+        long[] taskId = {800L};
+        doAnswer(invocation -> {
+            assignId(invocation.getArgument(0), "id", customerId[0]++);
+            return 1;
+        }).when(customerMapper).insert(any(Customer.class));
+        doAnswer(invocation -> {
+            assignId(invocation.getArgument(0), "id", opportunityId[0]++);
+            return 1;
+        }).when(opportunityMapper).insert(any(Opportunity.class));
+        doAnswer(invocation -> {
+            assignId(invocation.getArgument(0), "id", taskId[0]++);
+            return 1;
+        }).when(followTaskMapper).insert(any(FollowTask.class));
+        DemoTenantSeedService service = new DemoTenantSeedService(passwordEncoder, userAccountMapper,
+                tenantMapper, tenantMemberMapper, subscriptionMapper, leadMapper, customerMapper, contactMapper,
+                opportunityMapper, followTaskMapper, true, "Demo@123456");
+        ReflectionTestUtils.setField(service, "notificationMapper", notificationMapper);
+
+        service.seedDemoTenants();
+
+        ArgumentCaptor<Notification> notificationCaptor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationMapper, times(12)).insert(notificationCaptor.capture());
+        List<Notification> professionalNotifications = notificationCaptor.getAllValues().stream()
+                .filter(notification -> Long.valueOf(23L).equals(notification.getTenantId()))
+                .collect(Collectors.toList());
+        assertTrue(professionalNotifications.stream().allMatch(notification -> Long.valueOf(13L).equals(notification.getRecipientUserId())));
+        assertTrue(professionalNotifications.stream().anyMatch(notification -> "customer".equals(notification.getSourceType())
+                && notification.getSourceId() != null && "priority_customer".equals(notification.getNotificationType())));
+        assertTrue(professionalNotifications.stream().anyMatch(notification -> "follow_task".equals(notification.getSourceType())
+                && notification.getSourceId() != null && "task_overdue".equals(notification.getNotificationType())));
+        assertTrue(professionalNotifications.stream().anyMatch(notification -> "opportunity".equals(notification.getSourceType())
+                && notification.getSourceId() != null && "opportunity_stage_changed".equals(notification.getNotificationType())));
     }
 
     /**

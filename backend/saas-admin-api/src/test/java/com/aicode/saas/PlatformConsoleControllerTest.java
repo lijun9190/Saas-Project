@@ -31,7 +31,9 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -525,6 +527,49 @@ class PlatformConsoleControllerTest {
 
         assertEquals(adjusted, response.getData());
         verify(tenantBillingService).manualAdjustTenantSubscription(2L, 8L, body);
+    }
+
+    /**
+     * 验证角色授权接口拒绝非数组权限编码，避免控制器强转异常变成裸 500。
+     */
+    @Test
+    void shouldRejectInvalidPermissionCodeBodyBeforeCallingService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                mock(TenantBillingService.class), mock(PlatformAuditLogQueryService.class), mock(PlatformLoginLogQueryService.class));
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> controller.updateRolePermissions(platformAuthentication(), "platform_admin",
+                        map("roleScope", "platform", "permissionCodes", "all")));
+
+        assertEquals("权限编码必须是数组", exception.getMessage());
+        verifyNoInteractions(rbacPermissionService);
+    }
+
+    /**
+     * 验证角色授权接口拒绝空请求体，避免 body.get 空指针穿透到默认 500。
+     */
+    @Test
+    void shouldRejectEmptyPermissionBodyBeforeCallingService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformConsoleController controller = new PlatformConsoleController(rbacPermissionService,
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                mock(TenantBillingService.class), mock(PlatformAuditLogQueryService.class), mock(PlatformLoginLogQueryService.class));
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> controller.updateRolePermissions(platformAuthentication(), "platform_admin", null));
+
+        assertEquals("请求体不能为空", exception.getMessage());
+        verifyNoInteractions(rbacPermissionService);
     }
 
     /**

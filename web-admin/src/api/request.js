@@ -3,7 +3,7 @@ import { Message } from 'element-ui'
 import router from '../router'
 
 const request = axios.create({
-  baseURL: process.env.VUE_APP_API_BASE || 'http://localhost:8080',
+  baseURL: process.env.VUE_APP_API_BASE || 'http://localhost:8088',
   timeout: 10000
 })
 

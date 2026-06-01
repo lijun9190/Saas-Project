@@ -10,8 +10,10 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 平台订阅到期命令服务，负责提醒记录和过期订阅降级等平台运营动作。
@@ -149,17 +151,15 @@ public class PlatformSubscriptionExpiryCommandService {
         if (!(value instanceof List)) {
             throw new IllegalArgumentException("提醒租户不能为空");
         }
-        List<Long> tenantIds = new ArrayList<>();
+        Set<Long> tenantIds = new LinkedHashSet<>();
         for (Object item : (List<?>) value) {
             Long tenantId = longValue(item, "提醒租户不能为空");
-            if (!tenantIds.contains(tenantId)) {
-                tenantIds.add(tenantId);
-            }
+            tenantIds.add(tenantId);
         }
         if (tenantIds.isEmpty()) {
             throw new IllegalArgumentException("提醒租户不能为空");
         }
-        return tenantIds;
+        return new ArrayList<>(tenantIds);
     }
 
     /**

@@ -8,29 +8,46 @@
       <el-menu :default-active="$route.path" router background-color="#0f172a" text-color="#cbd5e1" active-text-color="#ffffff">
         <el-menu-item v-for="item in menuItems" :key="item.path" :index="item.path">{{ item.label }}</el-menu-item>
       </el-menu>
-      <button class="logout-button" @click="logout">退出登录</button>
     </aside>
     <main :class="isLoginPage ? 'login-workspace' : 'workspace'">
-      <div v-if="showTenantGlobalSearch" class="global-search-bar">
-        <el-input
-          v-model.trim="globalSearchKeyword"
-          size="small"
-          prefix-icon="el-icon-search"
-          placeholder="搜索线索、客户、商机"
-          @keyup.enter.native="loadGlobalSearch"
-        >
-          <el-button slot="append" :loading="globalSearchLoading" @click="loadGlobalSearch">搜索</el-button>
-        </el-input>
-        <div v-if="globalSearchResults.length" class="global-search-results">
-          <button
-            v-for="item in globalSearchResults"
-            :key="`${item.type}-${item.id}`"
-            type="button"
-            @click="openGlobalSearchResult(item)"
-          >
-            <strong>{{ item.title }}</strong>
-            <span>{{ globalSearchTypeText(item.type) }}</span>
-          </button>
+      <div v-if="!isLoginPage" class="app-topbar">
+        <div class="topbar-search">
+          <div v-if="showTenantGlobalSearch" class="global-search-bar">
+            <el-input
+              v-model.trim="globalSearchKeyword"
+              size="small"
+              prefix-icon="el-icon-search"
+              placeholder="搜索线索、客户、商机"
+              @keyup.enter.native="loadGlobalSearch"
+            >
+              <el-button slot="append" :loading="globalSearchLoading" @click="loadGlobalSearch">搜索</el-button>
+            </el-input>
+            <div v-if="globalSearchResults.length" class="global-search-results">
+              <button
+                v-for="item in globalSearchResults"
+                :key="`${item.type}-${item.id}`"
+                type="button"
+                @click="openGlobalSearchResult(item)"
+              >
+                <strong>{{ item.title }}</strong>
+                <span>{{ globalSearchTypeText(item.type) }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="current-user">
+          <div class="user-identity" tabindex="0">
+            <div class="user-avatar">{{ userInitial }}</div>
+            <div class="user-summary">
+              <strong>{{ currentUserName }}</strong>
+            </div>
+          </div>
+          <div class="user-popover">
+            <div class="popover-avatar">{{ userInitial }}</div>
+            <strong class="popover-name">{{ currentUserName }}</strong>
+            <span class="popover-space">{{ spaceLabel }}</span>
+            <button type="button" class="logout-button" @click="logout">退出登录</button>
+          </div>
         </div>
       </div>
       <router-view />
@@ -63,6 +80,18 @@ export default {
     // 只在租户后台展示 CRM 全局搜索，登录页和平台后台保持原布局。
     showTenantGlobalSearch() {
       return !this.isLoginPage && this.$route.path.indexOf('/tenant') === 0
+    },
+    // 当前用户展示信息只来自登录态缓存，不额外请求接口，避免顶部栏阻塞业务页面。
+    currentUser() {
+      return this.$store.state.user || {}
+    },
+    // 优先展示用户姓名，缺失时回退邮箱，保证演示账号也有可识别入口。
+    currentUserName() {
+      return this.currentUser.name || this.currentUser.email || '未登录用户'
+    },
+    // 用户头像取姓名或邮箱首字符，避免引入额外头像资源。
+    userInitial() {
+      return this.currentUserName.slice(0, 1).toUpperCase()
     },
     // 根据后台空间返回对应菜单，避免租户和平台入口混杂。
     menuItems() {
@@ -183,7 +212,10 @@ export default {
         // 退出接口失败不能阻断本地会话清理，后端认证仍会在后续请求中兜底拦截。
       } finally {
         this.$store.commit('clearUser')
-        this.$router.replace('/login')
+        if (this.$route.path !== '/login') {
+          // 避免当前已经在登录页时重复 replace，Vue Router 3 会将其作为 NavigationDuplicated 抛出。
+          this.$router.replace('/login').catch(() => {})
+        }
       }
     }
   }
@@ -192,12 +224,169 @@ export default {
 
 <style scoped>
 .global-search-bar {
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: 20;
-  max-width: 520px;
-  margin: 0 0 16px auto;
+  width: min(100%, 520px);
   background: #ffffff;
+}
+
+.app-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 48px;
+  margin-bottom: 24px;
+}
+
+.topbar-search {
+  flex: 1;
+  min-width: 0;
+}
+
+.current-user {
+  position: relative;
+  min-width: 0;
+  margin-left: auto;
+  padding-bottom: 10px;
+}
+
+.user-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 7px 10px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.08);
+  cursor: default;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.current-user:hover .user-identity,
+.user-identity:focus {
+  border-color: #bfdbfe;
+  box-shadow: 0 10px 26px rgba(37, 99, 235, 0.14);
+  outline: none;
+  transform: translateY(-1px);
+}
+
+.user-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  color: #ffffff;
+  background: linear-gradient(135deg, #0f172a 0%, #2563eb 100%);
+  border-radius: 50%;
+  font-size: 14px;
+  font-weight: 700;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+}
+
+.user-summary {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.user-summary strong {
+  max-width: 120px;
+  overflow: hidden;
+  color: #111827;
+  font-size: 14px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-popover {
+  position: absolute;
+  top: calc(100% + 2px);
+  right: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 220px;
+  padding: 22px 18px 16px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.16);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(8px);
+  transition: opacity 0.16s ease, transform 0.16s ease, visibility 0.16s ease;
+  visibility: hidden;
+}
+
+.current-user:hover .user-popover,
+.current-user:focus-within .user-popover {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+  visibility: visible;
+}
+
+.popover-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 54px;
+  height: 54px;
+  color: #ffffff;
+  background: linear-gradient(135deg, #0f172a 0%, #2563eb 100%);
+  border: 3px solid #ffffff;
+  border-radius: 50%;
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.2);
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.popover-name {
+  max-width: 100%;
+  margin-top: 10px;
+  overflow: hidden;
+  color: #111827;
+  font-size: 16px;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.popover-space {
+  margin-top: 4px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.logout-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 36px;
+  margin-top: 16px;
+  padding: 0 14px;
+  color: #475569;
+  background: #f8fafc;
+  border: 1px solid #dbe4ee;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.logout-button:hover {
+  color: #1d4ed8;
+  background: #eff6ff;
+  border-color: #93c5fd;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.16);
 }
 
 .global-search-results {
@@ -233,5 +422,16 @@ export default {
 .global-search-results span {
   color: #64748b;
   font-size: 12px;
+}
+
+@media (max-width: 900px) {
+  .app-topbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .current-user {
+    align-items: flex-end;
+  }
 }
 </style>

@@ -298,7 +298,7 @@ class SaasApiSecurityTest {
     }
 
     /**
-     * 验证真实用户表查询异常时不会回落内存演示账号，登录只允许来自数据库。
+     * 验证真实用户表查询异常时不会回落内存演示账号，并返回认证存储不可用的稳定提示。
      */
     @Test
     void shouldRejectDemoUserWhenPersistedUserLookupFails() throws Exception {
@@ -306,10 +306,10 @@ class SaasApiSecurityTest {
 
         mockMvc.perform(post("/api/auth/login")
                         .contentType("application/json")
-                        .content("{\"email\":\"tenant-admin@example.com\",\"password\":\"12345678\"}"))
+                .content("{\"email\":\"tenant-admin@example.com\",\"password\":\"12345678\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(400))
-                .andExpect(jsonPath("$.message").value("账号或密码错误"));
+                .andExpect(jsonPath("$.message").value("登录服务暂不可用，请稍后重试"));
     }
 
     /**
@@ -2230,7 +2230,7 @@ class SaasApiSecurityTest {
         Assertions.assertNull(auditLog.getTenantId());
         Assertions.assertEquals(2L, auditLog.getActorUserId());
         Assertions.assertEquals("user.created", auditLog.getAction());
-        Assertions.assertEquals("平台用户 12 已创建，邮箱=platform-operator@example.com，角色=platform_operator",
+        Assertions.assertEquals("平台用户 12 已创建，邮箱=pl***@example.com，角色=platform_operator",
                 auditLog.getDetail());
     }
 
@@ -4617,8 +4617,8 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.filename").value("customer-901-contacts.csv"))
                 .andExpect(jsonPath("$.data.count").value(1))
-                .andExpect(jsonPath("$.data.content", containsString("联系人ID,客户ID,姓名,职务,电话,邮箱,主要联系人")))
-                .andExpect(jsonPath("$.data.content", containsString("3011,901,陈总,CEO,13800000000,chen@example.com,true")));
+                .andExpect(jsonPath("$.data.content", containsString("联系人ID,客户ID,姓名,职务,电话,邮箱,决策角色,决策关系,影响力,关键联系人,部门,备注,主要联系人")))
+                .andExpect(jsonPath("$.data.content", containsString("3011,901,陈总,CEO,13800000000,chen@example.com,,,,false,,,true")));
 
         org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
         verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
