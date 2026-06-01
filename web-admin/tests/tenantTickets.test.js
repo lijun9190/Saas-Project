@@ -22,6 +22,8 @@ test('租户工单 API 覆盖创建流转和客户工单查询', () => {
   assert(source.includes("request.get(`/api/tenant/crm/customers/${customerId}/tickets`)"))
   assert(source.includes("request.post('/api/tenant/crm/tickets'"))
   assert(source.includes("request.patch(`/api/tenant/crm/tickets/${ticketId}/status`"))
+  assert(source.includes('uploadTenantAttachment'))
+  assert(source.includes('downloadTenantAttachment'))
   assert(!source.includes('tenantId: data.tenantId'))
 })
 

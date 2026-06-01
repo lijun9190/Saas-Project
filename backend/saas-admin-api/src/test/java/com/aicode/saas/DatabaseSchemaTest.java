@@ -835,6 +835,45 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证通用附件表统一保存客户、合同、工单和拜访资料的元数据，不保存本地绝对路径。
+     */
+    @Test
+    void shouldPersistUnifiedCrmAttachmentMetadataTable() throws IOException {
+        String attachmentDefinition = tableDefinition("crm_attachment", "CRM通用附件元数据表");
+
+        assertTrue(attachmentDefinition.contains("tenant_id BIGINT NOT NULL COMMENT '租户ID'"));
+        assertTrue(attachmentDefinition.contains("object_type VARCHAR(32) NOT NULL COMMENT '对象类型：customer客户，contract合同，ticket工单，visit_checkin拜访签到，visit_result拜访结果'"));
+        assertTrue(attachmentDefinition.contains("object_id BIGINT NOT NULL COMMENT '对象ID'"));
+        assertTrue(attachmentDefinition.contains("customer_id BIGINT NULL COMMENT '所属客户ID'"));
+        assertTrue(attachmentDefinition.contains("file_name VARCHAR(255) NOT NULL COMMENT '文件名'"));
+        assertTrue(attachmentDefinition.contains("content_type VARCHAR(128) NULL COMMENT '文件类型'"));
+        assertTrue(attachmentDefinition.contains("file_size BIGINT NOT NULL DEFAULT 0 COMMENT '文件大小字节'"));
+        assertTrue(attachmentDefinition.contains("storage_key VARCHAR(255) NOT NULL COMMENT '相对存储键'"));
+        assertTrue(attachmentDefinition.contains("uploaded_by_user_id BIGINT NOT NULL COMMENT '上传人用户ID'"));
+        assertTrue(attachmentDefinition.contains("deleted TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否软删除'"));
+        assertTrue(attachmentDefinition.contains("deleted_at DATETIME NULL COMMENT '软删除时间'"));
+        assertTrue(attachmentDefinition.contains("INDEX idx_tenant_object_attachment (tenant_id, object_type, object_id, deleted, created_at)"));
+        assertTrue(attachmentDefinition.contains("INDEX idx_tenant_customer_attachment (tenant_id, customer_id, deleted, created_at)"));
+    }
+
+    /**
+     * 验证通用附件补丁只做结构补齐，不包含删除或清空数据的高风险语句。
+     */
+    @Test
+    void shouldPatchUnifiedCrmAttachmentMetadataTableSafely() throws IOException {
+        String patchSql = resourceSql("db/crm_attachment_schema_patch.sql");
+
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_attachment"));
+        assertTrue(patchSql.contains("object_type VARCHAR(32) NOT NULL"));
+        assertTrue(patchSql.contains("storage_key VARCHAR(255) NOT NULL"));
+        assertTrue(patchSql.contains("deleted TINYINT(1) NOT NULL DEFAULT 0"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(patchSql)
+                .find());
+    }
+
+    /**
      * 验证客户业务记录独立成表，合同金额、周期、状态和关联商机都必须绑定当前租户客户。
      */
     @Test

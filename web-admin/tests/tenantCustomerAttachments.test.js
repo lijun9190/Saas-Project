@@ -1,0 +1,40 @@
+const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
+
+function readProjectFile(relativePath) {
+  return fs.readFileSync(path.resolve(__dirname, '..', relativePath), 'utf8')
+}
+
+function test(name, fn) {
+  try {
+    fn()
+    console.log(`PASS ${name}`)
+  } catch (error) {
+    console.error(`FAIL ${name}`)
+    throw error
+  }
+}
+
+test('租户附件 API 覆盖客户合同工单和拜访资料上传下载删除', () => {
+  const source = readProjectFile('src/api/tenant.js')
+
+  assert(source.includes('fetchTenantAttachments'))
+  assert(source.includes('uploadTenantAttachment'))
+  assert(source.includes('downloadTenantAttachment'))
+  assert(source.includes('deleteTenantAttachment'))
+  assert(source.includes('`/api/tenant/crm/${objectType}/${objectId}/attachments`'))
+  assert(source.includes('`/api/tenant/crm/${objectType}/${objectId}/attachments/${attachmentId}/download`'))
+  assert(!source.includes('storageKey: data.storageKey'))
+  assert(!source.includes('rootPath'))
+})
+
+test('客户详情 360 展示附件摘要但不展示本地路径', () => {
+  const source = readProjectFile('src/views/TenantCustomers.vue')
+
+  assert(source.includes('customerDetail.attachments'))
+  assert(source.includes('attachmentCount'))
+  assert(source.includes('资料'))
+  assert(!source.includes('storageKey'))
+  assert(!source.includes('data/uploads'))
+})

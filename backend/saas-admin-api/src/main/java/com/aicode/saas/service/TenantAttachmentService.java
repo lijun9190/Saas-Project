@@ -1,0 +1,316 @@
+package com.aicode.saas.service;
+
+import com.aicode.saas.module.crm.mapper.AttachmentMapper;
+import com.aicode.saas.module.crm.mapper.ContractMapper;
+import com.aicode.saas.module.crm.mapper.CustomerMapper;
+import com.aicode.saas.module.crm.mapper.TicketMapper;
+import com.aicode.saas.module.crm.mapper.VisitPlanMapper;
+import com.aicode.saas.module.crm.model.Attachment;
+import com.aicode.saas.module.crm.model.Contract;
+import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.Ticket;
+import com.aicode.saas.module.crm.model.VisitPlan;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 租户通用附件服务，统一处理客户、合同、工单和拜访资料的真实文件与元数据。
+ */
+@Service
+public class TenantAttachmentService {
+    private final ObjectProvider<AttachmentMapper> attachmentMapperProvider;
+    private final ObjectProvider<CustomerMapper> customerMapperProvider;
+    private final ObjectProvider<ContractMapper> contractMapperProvider;
+    private final ObjectProvider<TicketMapper> ticketMapperProvider;
+    private final ObjectProvider<VisitPlanMapper> visitPlanMapperProvider;
+    private final TenantFileStorageService fileStorageService;
+
+    /**
+     * 注入附件服务依赖，附件读写始终先解析业务对象和客户数据范围。
+     */
+    @Autowired
+    public TenantAttachmentService(ObjectProvider<AttachmentMapper> attachmentMapperProvider,
+                                   ObjectProvider<CustomerMapper> customerMapperProvider,
+                                   ObjectProvider<ContractMapper> contractMapperProvider,
+                                   ObjectProvider<TicketMapper> ticketMapperProvider,
+                                   ObjectProvider<VisitPlanMapper> visitPlanMapperProvider,
+                                   TenantFileStorageService fileStorageService) {
+        this.attachmentMapperProvider = attachmentMapperProvider;
+        this.customerMapperProvider = customerMapperProvider;
+        this.contractMapperProvider = contractMapperProvider;
+        this.ticketMapperProvider = ticketMapperProvider;
+        this.visitPlanMapperProvider = visitPlanMapperProvider;
+        this.fileStorageService = fileStorageService;
+    }
+
+    /**
+     * 上传业务附件，文件路径由存储服务生成，前端只能提交文件名、类型和内容。
+     */
+    public Map<String, Object> upload(Long tenantId, Long actorUserId, String roleCode,
+                                      String objectType, Long objectId, Map<String, Object> body) {
+        ObjectScope scope = resolveScope(tenantId, actorUserId, roleCode, objectType, objectId);
+        String fileName = requiredString(body.get("fileName"), "文件名不能为空");
+        String contentType = requiredString(body.get("contentType"), "文件类型不能为空");
+        byte[] bytes = fileBytes(body.get("content"));
+        TenantFileStorageService.StoredFile storedFile = fileStorageService.store(tenantId, scope.objectType,
+                scope.objectId, fileName, contentType, new ByteArrayInputStream(bytes), bytes.length, LocalDate.now());
+        Attachment attachment = new Attachment(null, tenantId, scope.objectType, scope.objectId, scope.customerId,
+                storedFile.getFileName(), storedFile.getContentType(), storedFile.getFileSize(),
+                storedFile.getStorageKey(), actorUserId);
+        requireAttachmentMapper().insert(attachment);
+        return attachmentRow(attachment);
+    }
+
+    /**
+     * 查询业务对象附件列表，只返回未软删除记录且不暴露 storageKey。
+     */
+    public List<Map<String, Object>> attachments(Long tenantId, Long currentUserId, String roleCode,
+                                                 String objectType, Long objectId) {
+        ObjectScope scope = resolveScope(tenantId, currentUserId, roleCode, objectType, objectId);
+        List<Attachment> attachments = requireAttachmentMapper().selectList(new QueryWrapper<Attachment>()
+                .eq("tenant_id", tenantId)
+                .eq("object_type", scope.objectType)
+                .eq("object_id", scope.objectId)
+                .eq("deleted", false)
+                .orderByDesc("created_at"));
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (attachments == null) {
+            return rows;
+        }
+        for (Attachment attachment : attachments) {
+            if (isCurrentObjectAttachment(attachment, tenantId, scope)) {
+                rows.add(attachmentRow(attachment));
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 下载业务附件，调用前会按对象范围鉴权，再用服务端保存的 storageKey 读取文件。
+     */
+    public Map<String, Object> download(Long tenantId, Long currentUserId, String roleCode,
+                                        String objectType, Long objectId, Long attachmentId) {
+        ObjectScope scope = resolveScope(tenantId, currentUserId, roleCode, objectType, objectId);
+        Attachment attachment = loadAttachment(tenantId, scope, attachmentId);
+        TenantFileStorageService.StoredFileContent content = fileStorageService.read(attachment.getStorageKey());
+        return row("id", attachment.getId(), "fileName", attachment.getFileName(),
+                "contentType", attachment.getContentType(), "fileSize", attachment.getFileSize(),
+                "bytes", content.getBytes());
+    }
+
+    /**
+     * 软删除业务附件元数据，不在业务删除入口直接删除物理文件。
+     */
+    public Map<String, Object> delete(Long tenantId, Long actorUserId, String roleCode,
+                                      String objectType, Long objectId, Long attachmentId) {
+        ObjectScope scope = resolveScope(tenantId, actorUserId, roleCode, objectType, objectId);
+        loadAttachment(tenantId, scope, attachmentId);
+        int updated = requireAttachmentMapper().update(null, new UpdateWrapper<Attachment>()
+                .set("deleted", true)
+                .set("deleted_at", LocalDateTime.now())
+                .eq("tenant_id", tenantId)
+                .eq("object_type", scope.objectType)
+                .eq("object_id", scope.objectId)
+                .eq("id", attachmentId)
+                .eq("deleted", false));
+        if (updated <= 0) {
+            throw new IllegalStateException("附件删除失败，请稍后重试");
+        }
+        return row("attachmentId", attachmentId, "deleted", true);
+    }
+
+    /**
+     * 读取附件元数据并限定租户、对象和未删除状态。
+     */
+    private Attachment loadAttachment(Long tenantId, ObjectScope scope, Long attachmentId) {
+        Attachment attachment = requireAttachmentMapper().selectOne(new QueryWrapper<Attachment>()
+                .eq("tenant_id", tenantId)
+                .eq("object_type", scope.objectType)
+                .eq("object_id", scope.objectId)
+                .eq("id", attachmentId)
+                .eq("deleted", false));
+        if (attachment == null || !isCurrentObjectAttachment(attachment, tenantId, scope)) {
+            throw new IllegalArgumentException("附件不存在或不属于当前对象");
+        }
+        return attachment;
+    }
+
+    /**
+     * 将业务对象解析为可鉴权的客户范围，合同、工单和拜访都沿用客户范围。
+     */
+    private ObjectScope resolveScope(Long tenantId, Long userId, String roleCode, String objectType, Long objectId) {
+        String normalized = normalizeObjectType(objectType);
+        if ("customer".equals(normalized)) {
+            Customer customer = loadCustomer(tenantId, objectId, userId, roleCode);
+            return new ObjectScope(normalized, objectId, customer.getId());
+        }
+        if ("contract".equals(normalized)) {
+            Contract contract = requireContractMapper().selectOne(new QueryWrapper<Contract>()
+                    .eq("tenant_id", tenantId).eq("id", objectId));
+            if (contract == null) {
+                throw new IllegalArgumentException("合同不存在或不属于当前企业");
+            }
+            loadCustomer(tenantId, contract.getCustomerId(), userId, roleCode);
+            return new ObjectScope(normalized, objectId, contract.getCustomerId());
+        }
+        if ("ticket".equals(normalized)) {
+            Ticket ticket = requireTicketMapper().selectOne(new QueryWrapper<Ticket>()
+                    .eq("tenant_id", tenantId).eq("id", objectId));
+            if (ticket == null) {
+                throw new IllegalArgumentException("工单不存在或不属于当前企业");
+            }
+            loadCustomer(tenantId, ticket.getCustomerId(), userId, roleCode);
+            return new ObjectScope(normalized, objectId, ticket.getCustomerId());
+        }
+        VisitPlan plan = requireVisitPlanMapper().selectOne(new QueryWrapper<VisitPlan>()
+                .eq("tenant_id", tenantId).eq("id", objectId));
+        if (plan == null) {
+            throw new IllegalArgumentException("拜访计划不存在或不属于当前企业");
+        }
+        loadCustomer(tenantId, plan.getCustomerId(), userId, roleCode);
+        return new ObjectScope(normalized, objectId, plan.getCustomerId());
+    }
+
+    /**
+     * 按角色读取客户，普通成员只能访问本人负责客户。
+     */
+    private Customer loadCustomer(Long tenantId, Long customerId, Long userId, String roleCode) {
+        QueryWrapper<Customer> query = new QueryWrapper<Customer>().eq("tenant_id", tenantId).eq("id", customerId);
+        if ("member".equals(roleCode)) {
+            query.eq("owner_user_id", userId);
+        }
+        Customer customer = requireCustomerMapper().selectOne(query);
+        if (customer == null || !tenantId.equals(customer.getTenantId())) {
+            throw new IllegalArgumentException("客户不存在或不属于当前企业");
+        }
+        return customer;
+    }
+
+    /**
+     * 规范化允许的附件对象类型，避免任意字符串参与业务分支和路径生成。
+     */
+    private String normalizeObjectType(String objectType) {
+        if ("customer".equals(objectType) || "contract".equals(objectType) || "ticket".equals(objectType)
+                || "visit_checkin".equals(objectType) || "visit_result".equals(objectType)) {
+            return objectType;
+        }
+        throw new IllegalArgumentException("附件对象类型无效");
+    }
+
+    /**
+     * 从 JSON 请求中读取演示文件内容，真实上传入口后续可复用同一服务传入 Multipart 流。
+     */
+    private byte[] fileBytes(Object content) {
+        if (content == null) {
+            throw new IllegalArgumentException("文件内容不能为空");
+        }
+        return String.valueOf(content).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /**
+     * 将附件元数据转换为接口行，刻意不返回 storageKey 或本地路径。
+     */
+    private Map<String, Object> attachmentRow(Attachment attachment) {
+        return row("id", attachment.getId(), "tenantId", attachment.getTenantId(),
+                "objectType", attachment.getObjectType(), "objectId", attachment.getObjectId(),
+                "customerId", attachment.getCustomerId(), "fileName", attachment.getFileName(),
+                "contentType", attachment.getContentType(), "fileSize", attachment.getFileSize(),
+                "uploadedByUserId", attachment.getUploadedByUserId(), "createdAt", attachment.getCreatedAt());
+    }
+
+    /**
+     * 对 Mapper 返回结果做二次对象边界过滤，防御异常桩或错误 SQL 返回越界记录。
+     */
+    private boolean isCurrentObjectAttachment(Attachment attachment, Long tenantId, ObjectScope scope) {
+        return attachment != null
+                && tenantId.equals(attachment.getTenantId())
+                && scope.objectType.equals(attachment.getObjectType())
+                && scope.objectId.equals(attachment.getObjectId())
+                && !Boolean.TRUE.equals(attachment.getDeleted());
+    }
+
+    private String requiredString(Object value, String message) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            throw new IllegalArgumentException(message);
+        }
+        return String.valueOf(value).trim();
+    }
+
+    private AttachmentMapper requireAttachmentMapper() {
+        AttachmentMapper mapper = attachmentMapperProvider == null ? null : attachmentMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("附件组件不可用");
+        }
+        return mapper;
+    }
+
+    private CustomerMapper requireCustomerMapper() {
+        CustomerMapper mapper = customerMapperProvider == null ? null : customerMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("客户组件不可用");
+        }
+        return mapper;
+    }
+
+    private ContractMapper requireContractMapper() {
+        ContractMapper mapper = contractMapperProvider == null ? null : contractMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("合同组件不可用");
+        }
+        return mapper;
+    }
+
+    private TicketMapper requireTicketMapper() {
+        TicketMapper mapper = ticketMapperProvider == null ? null : ticketMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("工单组件不可用");
+        }
+        return mapper;
+    }
+
+    private VisitPlanMapper requireVisitPlanMapper() {
+        VisitPlanMapper mapper = visitPlanMapperProvider == null ? null : visitPlanMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("拜访计划组件不可用");
+        }
+        return mapper;
+    }
+
+    private Map<String, Object> row(Object... values) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        for (int i = 0; i < values.length; i += 2) {
+            data.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return data;
+    }
+
+    /**
+     * 附件对象解析后的业务范围，后续下载鉴权和审计可复用。
+     */
+    private static class ObjectScope {
+        private final String objectType;
+        private final Long objectId;
+        private final Long customerId;
+
+        /**
+         * 保存已解析对象和所属客户，避免后续重复查表。
+         */
+        private ObjectScope(String objectType, Long objectId, Long customerId) {
+            this.objectType = objectType;
+            this.objectId = objectId;
+            this.customerId = customerId;
+        }
+    }
+}

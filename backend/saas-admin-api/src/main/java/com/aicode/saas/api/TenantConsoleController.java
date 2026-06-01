@@ -85,6 +85,7 @@ import com.aicode.saas.service.TenantVisitRouteService;
 import com.aicode.saas.service.TenantApiKeyService;
 import com.aicode.saas.service.TenantApiUsageService;
 import com.aicode.saas.service.TenantWebhookService;
+import com.aicode.saas.service.TenantAttachmentService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.security.core.Authentication;
@@ -188,6 +189,7 @@ public class TenantConsoleController {
     private TenantApiKeyService tenantApiKeyService;
     private TenantApiUsageService tenantApiUsageService;
     private TenantWebhookService tenantWebhookService;
+    private TenantAttachmentService tenantAttachmentService;
     private TenantHandoverService tenantHandoverService;
     private TenantLeadFormService tenantLeadFormService;
     private final RbacPermissionService rbacPermissionService;
@@ -929,6 +931,14 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantLeadFormService(TenantLeadFormService tenantLeadFormService) {
         this.tenantLeadFormService = tenantLeadFormService;
+    }
+
+    /**
+     * 注入通用附件服务，客户、合同、工单和拜访资料都复用统一附件入口。
+     */
+    @Autowired(required = false)
+    public void setTenantAttachmentService(TenantAttachmentService tenantAttachmentService) {
+        this.tenantAttachmentService = tenantAttachmentService;
     }
 
     /**
@@ -3718,6 +3728,59 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询业务对象附件列表，客户、合同、工单和拜访对象统一走服务端鉴权。
+     */
+    @GetMapping("/crm/{objectType}/{objectId}/attachments")
+    public ApiResponse<List<Map<String, Object>>> crmAttachments(Authentication authentication,
+                                                                @PathVariable String objectType,
+                                                                @PathVariable Long objectId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(requireTenantAttachmentService().attachments(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), objectType, objectId));
+    }
+
+    /**
+     * 上传业务对象附件，前端不传本地路径，真实 storageKey 由后端生成。
+     */
+    @PostMapping("/crm/{objectType}/{objectId}/attachments")
+    public ApiResponse<Map<String, Object>> uploadCrmAttachment(Authentication authentication,
+                                                               @PathVariable String objectType,
+                                                               @PathVariable Long objectId,
+                                                               @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        return ApiResponse.success(requireTenantAttachmentService().upload(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), objectType, objectId, body));
+    }
+
+    /**
+     * 下载业务对象附件，下载前先按对象范围鉴权，不提供匿名公开下载地址。
+     */
+    @GetMapping("/crm/{objectType}/{objectId}/attachments/{attachmentId}/download")
+    public ApiResponse<Map<String, Object>> downloadCrmAttachment(Authentication authentication,
+                                                                 @PathVariable String objectType,
+                                                                 @PathVariable Long objectId,
+                                                                 @PathVariable Long attachmentId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(requireTenantAttachmentService().download(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), objectType, objectId, attachmentId));
+    }
+
+    /**
+     * 软删除业务对象附件，物理文件保留给后续受控清理流程处理。
+     */
+    @DeleteMapping("/crm/{objectType}/{objectId}/attachments/{attachmentId}")
+    public ApiResponse<Map<String, Object>> deleteCrmAttachment(Authentication authentication,
+                                                               @PathVariable String objectType,
+                                                               @PathVariable Long objectId,
+                                                               @PathVariable Long attachmentId) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        return ApiResponse.success(requireTenantAttachmentService().delete(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), objectType, objectId, attachmentId));
+    }
+
+    /**
      * 创建当前租户客户成功回访，记录只留存在站内客户 360。
      */
     @PostMapping("/crm/customer-success/visits")
@@ -4918,5 +4981,15 @@ public class TenantConsoleController {
      */
     private void requireTenantPermission(TenantContext context, String permissionCode) {
         rbacPermissionService.requirePermission("tenant", context.getRoleCode(), permissionCode);
+    }
+
+    /**
+     * 获取通用附件服务，避免未装配时控制器空指针并返回稳定错误。
+     */
+    private TenantAttachmentService requireTenantAttachmentService() {
+        if (tenantAttachmentService == null) {
+            throw new IllegalStateException("附件组件不可用");
+        }
+        return tenantAttachmentService;
     }
 }

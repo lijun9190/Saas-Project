@@ -26,6 +26,7 @@ test('租户 API 提供集团汇总、关系导入和拜访签到能力', () => 
   assert(apiSource.includes('createTenantVisitPlan'))
   assert(apiSource.includes('fetchTenantTodayVisitPlans'))
   assert(apiSource.includes('createTenantVisitCheckin'))
+  assert(apiSource.includes('uploadTenantAttachment'))
   assert(apiSource.includes('/group-summary'))
   assert(apiSource.includes('/relationship-import/preview'))
   assert(apiSource.includes('/visit-plans/today'))

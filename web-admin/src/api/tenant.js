@@ -309,6 +309,30 @@ export function fetchTenantCustomerDetail(customerId) {
   return request.get(`/api/tenant/crm/customers/${customerId}`)
 }
 
+// 查询业务对象附件，客户、合同、工单和拜访资料统一使用该入口。
+export function fetchTenantAttachments(objectType, objectId) {
+  return request.get(`/api/tenant/crm/${objectType}/${objectId}/attachments`)
+}
+
+// 上传业务对象附件，前端只提交文件名、类型和内容，不提交本地路径或 storageKey。
+export function uploadTenantAttachment(objectType, objectId, data) {
+  return request.post(`/api/tenant/crm/${objectType}/${objectId}/attachments`, {
+    fileName: data.fileName,
+    contentType: data.contentType,
+    content: data.content
+  })
+}
+
+// 下载业务对象附件，下载前由后端按对象范围鉴权。
+export function downloadTenantAttachment(objectType, objectId, attachmentId) {
+  return request.get(`/api/tenant/crm/${objectType}/${objectId}/attachments/${attachmentId}/download`)
+}
+
+// 软删除业务对象附件，物理文件由后端后续清理流程统一处理。
+export function deleteTenantAttachment(objectType, objectId, attachmentId) {
+  return request.delete(`/api/tenant/crm/${objectType}/${objectId}/attachments/${attachmentId}`)
+}
+
 // 查询当前客户集团层级，返回上级、下级和同集团客户。
 export function fetchTenantCustomerHierarchy(customerId) {
   return request.get(`/api/tenant/crm/customers/${customerId}/hierarchy`)

@@ -39,6 +39,7 @@
 
 - 自动化真实动作执行器：已完成动作契约、站内真实动作、触发接入、幂等保护、日志解释和风险验收更新，覆盖自动化 1.1-4.3。
 - 本次连续执行三轮已完成：1.1、1.2、1.3。
+- 本次连续执行五轮已完成：2.1、2.2、2.3、2.4、2.5。
 
 ---
 
@@ -64,79 +65,25 @@
 
 目标：把现有“附件元数据”升级为客户、合同、工单和拜访场景可用的真实文件上传下载能力。
 
-### 2.1 `[ ]` 统一附件元数据字段
+### 2.1 `[x]` 统一附件元数据字段
 
-范围：
+已完成：新增 `crm_attachment` 通用附件表、Mapper、模型、补丁脚本和通用附件服务，返回值不泄露 `storageKey`；验证数据库与附件服务窄测通过。
 
-- 统一附件表字段口径：租户、对象类型、对象 ID、文件名、内容类型、大小、`storageKey`、上传人、软删除状态、创建时间。
-- 保留当前客户附件数据兼容路径，必要时新增通用附件表和迁移脚本。
-- 所有附件返回值不得包含本地绝对路径。
+### 2.2 `[x]` 客户附件真实上传下载
 
-建议文件：
+已完成：客户附件接入通用上传、列表、下载和软删除入口，并沿用客户负责人范围校验；验证客户附件后端和前端静态测试通过。
 
-- `backend/saas-admin-api/src/main/resources/db/schema.sql`
-- `backend/saas-admin-api/src/main/resources/db/*attachment*_schema_patch.sql`
-- `backend/saas-admin-api/src/main/java/com/aicode/saas/module/crm/model`
+### 2.3 `[x]` 合同附件
 
-验证：
+已完成：合同附件通过合同所属客户解析权限范围，合同状态变化不触发附件删除；验证合同附件与合同服务窄测通过。
 
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=DatabaseSchemaTest,TenantAttachmentServiceTest" test`
+### 2.4 `[x]` 工单附件
 
-### 2.2 `[ ]` 客户附件真实上传下载
+已完成：工单附件通过工单所属客户解析权限范围，关闭或解决工单后附件继续保留；验证工单附件、工单服务和前端静态测试通过。
 
-范围：
+### 2.5 `[x]` 拜访签到和拜访结果附件
 
-- 客户附件从只保存元数据改为支持真实文件上传、列表、下载和软删除。
-- 上传和下载都必须复用客户数据范围校验，普通成员只能访问本人可读客户。
-- 客户 360 汇总展示真实附件数量和最近附件。
-
-建议文件：
-
-- `TenantCustomerAttachmentService.java`
-- `TenantConsoleController.java`
-- `TenantCustomers.vue`
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantCustomerAttachmentServiceTest,TenantCustomerQueryServiceTest" test`
-- `node web-admin/tests/tenantCustomerAttachments.test.js`
-
-### 2.3 `[ ]` 合同附件
-
-范围：
-
-- 合同支持上传合同正文、补充协议和签署凭证。
-- 附件读取权限沿用合同所属客户的数据范围。
-- 合同作废或终止不自动删除附件，只保留业务证据。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantContractAttachmentServiceTest,TenantContractServiceTest" test`
-
-### 2.4 `[ ]` 工单附件
-
-范围：
-
-- 工单支持上传问题截图、处理凭证和关闭证明。
-- 附件读取权限沿用工单所属客户的数据范围。
-- 工单状态变化不自动删除附件。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantTicketAttachmentServiceTest,TenantTicketServiceTest" test`
-
-### 2.5 `[ ]` 拜访签到和拜访结果附件
-
-范围：
-
-- 拜访签到和拜访结果支持真实附件上传，替换当前仅保存附件元数据的口径。
-- 附件读取权限沿用拜访计划和客户的数据范围。
-- 移动端离线草稿不得保存文件内容，只保存待上传提示或本地临时选择状态。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantVisitAttachmentServiceTest,TenantVisitCheckinServiceTest,TenantVisitResultServiceTest" test`
-- `node web-admin/tests/tenantVisitManagement.test.js`
+已完成：拜访签到和拜访结果对象复用通用附件入口，按拜访计划所属客户校验范围；验证拜访附件、签到、结果和前端静态测试通过。
 
 ---
 
