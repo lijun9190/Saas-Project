@@ -799,6 +799,42 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证审批阈值规则表保存报价折扣、合同金额和审批角色。
+     */
+    @Test
+    void shouldPersistCrmApprovalRuleTable() throws IOException {
+        String definition = tableDefinition("crm_approval_rule", "CRM审批阈值规则表");
+
+        assertTrue(Pattern.compile("quote_discount_threshold_rate\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+80", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("contract_amount_threshold_cent\\s+BIGINT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("approver_role_code\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+    }
+
+    /**
+     * 验证客户工单、处理记录和 SLA 规则表具备租户边界与状态字段。
+     */
+    @Test
+    void shouldPersistCrmTicketTables() throws IOException {
+        String ticket = tableDefinition("crm_ticket", "CRM客户工单表");
+        String record = tableDefinition("crm_ticket_record", "CRM工单处理记录表");
+        String sla = tableDefinition("crm_ticket_sla_rule", "CRM工单SLA规则表");
+
+        assertTrue(Pattern.compile("customer_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'客户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(ticket).find());
+        assertTrue(Pattern.compile("ticket_status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'工单状态'", Pattern.CASE_INSENSITIVE)
+                .matcher(ticket).find());
+        assertTrue(Pattern.compile("resolve_due_at\\s+DATETIME\\s+NULL\\s+COMMENT\\s+'解决截止时间'", Pattern.CASE_INSENSITIVE)
+                .matcher(ticket).find());
+        assertTrue(Pattern.compile("action_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'处理动作'", Pattern.CASE_INSENSITIVE)
+                .matcher(record).find());
+        assertTrue(Pattern.compile("priority\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'工单优先级'", Pattern.CASE_INSENSITIVE)
+                .matcher(sla).find());
+    }
+
+    /**
      * 验证导入字段映射模板独立成表，并按租户和对象类型建立查询索引。
      */
     @Test

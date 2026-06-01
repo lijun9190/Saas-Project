@@ -19,12 +19,16 @@ import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
 import com.aicode.saas.module.crm.mapper.CustomerNoteMapper;
 import com.aicode.saas.module.crm.mapper.CustomerOwnerHistoryMapper;
+import com.aicode.saas.module.crm.mapper.ApprovalRuleMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadAssignmentHistoryMapper;
 import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityStageHistoryMapper;
+import com.aicode.saas.module.crm.mapper.TicketMapper;
+import com.aicode.saas.module.crm.mapper.TicketRecordMapper;
+import com.aicode.saas.module.crm.mapper.TicketSlaRuleMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.FollowTask;
@@ -161,6 +165,18 @@ class SaasApiSecurityTest {
 
     @MockBean
     private CustomerNoteMapper customerNoteMapper;
+
+    @MockBean
+    private ApprovalRuleMapper approvalRuleMapper;
+
+    @MockBean
+    private TicketMapper ticketMapper;
+
+    @MockBean
+    private TicketRecordMapper ticketRecordMapper;
+
+    @MockBean
+    private TicketSlaRuleMapper ticketSlaRuleMapper;
 
     @MockBean
     private OpportunityStageHistoryMapper opportunityStageHistoryMapper;

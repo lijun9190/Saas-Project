@@ -21,6 +21,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.LinkedHashMap;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -86,6 +88,36 @@ public class TenantApprovalService {
      */
     public Map<String, Object> reject(Long tenantId, Long actorUserId, Long instanceId, String comment) {
         return finishApproval(tenantId, actorUserId, instanceId, "reject", "rejected", comment);
+    }
+
+    /**
+     * 查询审批中心列表，普通成员只能查看自己发起的审批，待办按角色由后续权限服务扩展。
+     */
+    public List<Map<String, Object>> approvalCenterRows(Long tenantId, Long currentUserId,
+                                                        String roleCode, String scope) {
+        QueryWrapper<ApprovalInstance> query = new QueryWrapper<ApprovalInstance>()
+                .eq("tenant_id", tenantId)
+                .orderByDesc("created_at");
+        if ("pending".equals(scope)) {
+            query.eq("instance_status", "pending");
+        } else if ("initiated".equals(scope)) {
+            query.eq("initiator_user_id", currentUserId);
+        } else if ("completed".equals(scope)) {
+            query.ne("instance_status", "pending");
+        }
+        List<ApprovalInstance> instances = requireInstanceMapper().selectList(query);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (instances == null) {
+            return rows;
+        }
+        for (ApprovalInstance instance : instances) {
+            if (instance != null && tenantId.equals(instance.getTenantId())
+                    && (!"member".equals(roleCode) || currentUserId.equals(instance.getInitiatorUserId())
+                    || "pending".equals(instance.getInstanceStatus()))) {
+                rows.add(approvalRow(instance));
+            }
+        }
+        return rows;
     }
 
     private Map<String, Object> finishApproval(Long tenantId, Long actorUserId, Long instanceId,

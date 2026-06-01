@@ -422,6 +422,14 @@
             <span>合同</span>
             <strong>{{ (customerDetail.customer360Summary || {}).contractCount || 0 }}</strong>
           </div>
+          <div>
+            <span>工单</span>
+            <strong>{{ (customerDetail.customer360Summary || {}).ticketCount || 0 }}</strong>
+          </div>
+          <div>
+            <span>未关闭工单</span>
+            <strong>{{ (customerDetail.customer360Summary || {}).openTicketCount || 0 }}</strong>
+          </div>
         </div>
         <div class="customer-360-sections">
           <div class="customer-360-section">
@@ -492,7 +500,46 @@
             </span>
             <span v-else>暂无合同</span>
           </div>
+          <div class="customer-360-section">
+            <strong>工单</strong>
+            <span v-if="(customerDetail.tickets || []).length">
+              {{ customerDetail.tickets[0].title || '-' }} · {{ ticketStatusText(customerDetail.tickets[0].ticketStatus) }}
+            </span>
+            <span v-else>暂无工单</span>
+          </div>
         </div>
+      </div>
+      <div class="business-record-panel">
+        <div class="panel-title">
+          <span>客户工单</span>
+          <el-button size="mini" icon="el-icon-refresh" :loading="ticketsLoading" @click="loadCustomerTickets">刷新工单</el-button>
+        </div>
+        <el-table :data="customerTickets" size="small" border v-loading="ticketsLoading" empty-text="暂无工单">
+          <el-table-column prop="title" label="标题" min-width="160" />
+          <el-table-column prop="issueType" label="类型" width="100" />
+          <el-table-column label="优先级" width="100">
+            <template slot-scope="{ row }">
+              <el-tag size="mini" :type="ticketPriorityTagType(row.priority)">{{ ticketPriorityText(row.priority) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" width="110">
+            <template slot-scope="{ row }">
+              <el-tag size="mini" :type="ticketStatusTagType(row.ticketStatus)">{{ ticketStatusText(row.ticketStatus) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="resolveDueAt" label="SLA 截止" min-width="150" />
+          <el-table-column label="操作" width="120">
+            <template slot-scope="{ row }">
+              <el-button
+                v-if="row.ticketStatus !== 'closed' && row.ticketStatus !== 'resolved'"
+                type="text"
+                size="small"
+                :loading="ticketStatusUpdatingId === row.id"
+                @click="closeCustomerTicket(row)"
+              >关闭</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
       </div>
       <div class="communication-panel">
         <div class="panel-title">
@@ -796,6 +843,7 @@ import {
   fetchTenantCustomerBusinessRecords,
   fetchTenantCustomerCommunications,
   fetchTenantCustomerDetail,
+  fetchTenantCustomerTickets,
   fetchTenantCustomerTimeline,
   fetchTenantCustomersPage,
   fetchTenantImportMappingTemplates,
@@ -804,6 +852,7 @@ import {
   saveTenantImportMappingTemplate,
   transferTenantCustomer,
   mergeTenantCustomers,
+  updateTenantTicketStatus,
   updateTenantCustomerContact,
   updateTenantCustomer
 } from '../api/tenant'
@@ -862,6 +911,7 @@ export default {
       savingContact: false,
       savingCommunication: false,
       savingBusinessRecord: false,
+      ticketsLoading: false,
       importingContacts: false,
       exportingContacts: false,
       deletingCustomerId: null,
@@ -874,6 +924,7 @@ export default {
       customerContacts: [],
       customerBusinessRecords: [],
       customerCommunications: [],
+      customerTickets: [],
       customerTimeline: [],
       timelineTypeFilter: 'all',
       timelineTypeOptions: [
@@ -942,6 +993,7 @@ export default {
         endDate: '',
         opportunityId: null
       },
+      ticketStatusUpdatingId: null,
       transferForm: {
         toOwnerUserId: null,
         reason: ''
@@ -1311,6 +1363,7 @@ export default {
           this.customerContacts = []
           this.customerBusinessRecords = []
           this.customerCommunications = []
+          this.customerTickets = []
           this.customerTimeline = []
           this.resetContactForm()
         }
@@ -1329,6 +1382,7 @@ export default {
         this.customerContacts = []
         this.customerBusinessRecords = []
         this.customerCommunications = []
+        this.customerTickets = []
         this.customerTimeline = []
         this.timelineTypeFilter = 'all'
         this.resetContactForm()
@@ -1337,6 +1391,7 @@ export default {
           this.loadCustomerContacts(),
           this.loadCustomerBusinessRecords(),
           this.loadCustomerCommunications(),
+          this.loadCustomerTickets(),
           this.loadCustomerTimeline()
         ])
       } catch (error) {
@@ -1505,6 +1560,36 @@ export default {
           this.$refs.contactForm.clearValidate()
         }
       })
+    },
+    // 加载当前客户工单，独立请求便于详情弹窗内刷新服务风险状态。
+    async loadCustomerTickets() {
+      if (!this.customerDetail || !this.customerDetail.id) {
+        return
+      }
+      this.ticketsLoading = true
+      try {
+        const response = await fetchTenantCustomerTickets(this.customerDetail.id)
+        this.customerTickets = response.data.data || []
+        this.$set(this.customerDetail, 'tickets', this.customerTickets)
+      } catch (error) {
+        this.customerTickets = []
+        this.$message.error('工单列表加载失败')
+      } finally {
+        this.ticketsLoading = false
+      }
+    },
+    // 关闭客户工单仅改变站内状态，后端负责校验工单和当前租户的归属关系。
+    async closeCustomerTicket(row) {
+      this.ticketStatusUpdatingId = row.id
+      try {
+        await updateTenantTicketStatus(row.id, { status: 'closed', content: '客户详情关闭工单' })
+        this.$message.success('工单已关闭')
+        await this.loadCustomerTickets()
+      } catch (error) {
+        this.$message.error('工单关闭失败')
+      } finally {
+        this.ticketStatusUpdatingId = null
+      }
     },
     // 重置业务记录表单，避免切换客户后沿用上一位客户的合同输入。
     resetBusinessRecordForm() {
@@ -1876,6 +1961,44 @@ export default {
         other: '其他'
       }
       return labels[type] || '其他'
+    },
+    // 工单状态文案保持与后端枚举一致，便于客户详情快速识别未关闭工单。
+    ticketStatusText(status) {
+      const labels = {
+        open: '待处理',
+        processing: '处理中',
+        resolved: '已解决',
+        closed: '已关闭'
+      }
+      return labels[status] || '待处理'
+    },
+    // 工单状态标签突出待处理和处理中记录，帮助销售优先处理服务风险。
+    ticketStatusTagType(status) {
+      if (status === 'resolved' || status === 'closed') {
+        return 'success'
+      }
+      if (status === 'processing') {
+        return 'warning'
+      }
+      return 'danger'
+    },
+    ticketPriorityText(priority) {
+      const labels = {
+        low: '低',
+        normal: '普通',
+        high: '高',
+        urgent: '紧急'
+      }
+      return labels[priority] || '普通'
+    },
+    ticketPriorityTagType(priority) {
+      if (priority === 'urgent') {
+        return 'danger'
+      }
+      if (priority === 'high') {
+        return 'warning'
+      }
+      return 'info'
     },
     defaultCommunicationTime() {
       return this.formatDateTimeValue(new Date())

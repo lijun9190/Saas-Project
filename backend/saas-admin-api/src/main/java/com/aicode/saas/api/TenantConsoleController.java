@@ -50,6 +50,8 @@ import com.aicode.saas.service.TenantProductService;
 import com.aicode.saas.service.TenantOpportunityLineItemService;
 import com.aicode.saas.service.TenantQuoteService;
 import com.aicode.saas.service.TenantContractService;
+import com.aicode.saas.service.TenantApprovalService;
+import com.aicode.saas.service.TenantTicketService;
 import com.aicode.saas.service.TenantRevenueForecastService;
 import com.aicode.saas.service.TenantRecycleBinService;
 import com.aicode.saas.service.TenantReportExportService;
@@ -136,6 +138,8 @@ public class TenantConsoleController {
     private TenantGlobalSearchService tenantGlobalSearchService;
     private TenantQuoteService tenantQuoteService;
     private TenantContractService tenantContractService;
+    private TenantApprovalService tenantApprovalService;
+    private TenantTicketService tenantTicketService;
     private TenantContractRenewalService tenantContractRenewalService;
     private TenantCrmImportPreviewService tenantCrmImportPreviewService;
     private TenantImportMappingTemplateService tenantImportMappingTemplateService;
@@ -656,6 +660,22 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantContractService(TenantContractService tenantContractService) {
         this.tenantContractService = tenantContractService;
+    }
+
+    /**
+     * 注入审批服务，审批中心和审批动作都限定在当前租户。
+     */
+    @Autowired(required = false)
+    public void setTenantApprovalService(TenantApprovalService tenantApprovalService) {
+        this.tenantApprovalService = tenantApprovalService;
+    }
+
+    /**
+     * 注入工单服务，工单创建和流转不接入外部沟通系统。
+     */
+    @Autowired(required = false)
+    public void setTenantTicketService(TenantTicketService tenantTicketService) {
+        this.tenantTicketService = tenantTicketService;
     }
 
     /**
@@ -2076,6 +2096,57 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询审批中心列表，scope 控制待审、我发起和已完成分组。
+     */
+    private List<Map<String, Object>> tenantApprovalCenterRows(Long tenantId, Long currentUserId,
+                                                               String roleCode, String scope) {
+        return tenantApprovalService.approvalCenterRows(tenantId, currentUserId, roleCode, scope);
+    }
+
+    /**
+     * 审批通过指定实例，审批结果由服务层同步业务对象状态。
+     */
+    private Map<String, Object> approveTenantApproval(Long tenantId, Long actorUserId,
+                                                      Long approvalId, Map<String, Object> body) {
+        return tenantApprovalService.approve(tenantId, actorUserId, approvalId,
+                body == null ? null : String.valueOf(body.get("comment")));
+    }
+
+    /**
+     * 审批拒绝指定实例，拒绝原因进入审批操作记录。
+     */
+    private Map<String, Object> rejectTenantApproval(Long tenantId, Long actorUserId,
+                                                     Long approvalId, Map<String, Object> body) {
+        return tenantApprovalService.reject(tenantId, actorUserId, approvalId,
+                body == null ? null : String.valueOf(body.get("comment")));
+    }
+
+    /**
+     * 创建客户工单，服务层校验客户归属和普通成员数据范围。
+     */
+    private Map<String, Object> createTenantTicket(Long tenantId, Long actorUserId,
+                                                   String roleCode, Map<String, Object> body) {
+        return tenantTicketService.createTicket(tenantId, actorUserId, roleCode, body);
+    }
+
+    /**
+     * 更新工单状态，处理说明只作为站内记录保存。
+     */
+    private Map<String, Object> updateTenantTicketStatus(Long tenantId, Long actorUserId,
+                                                         Long ticketId, Map<String, Object> body) {
+        return tenantTicketService.updateTicketStatus(tenantId, actorUserId, ticketId,
+                body == null ? null : String.valueOf(body.get("status")),
+                body == null ? null : String.valueOf(body.get("content")));
+    }
+
+    /**
+     * 查询客户工单，客户详情页通过该接口展示最近工单。
+     */
+    private List<Map<String, Object>> tenantCustomerTickets(Long tenantId, Long customerId) {
+        return tenantTicketService.customerTickets(tenantId, customerId);
+    }
+
+    /**
      * 查询即将到期合同，服务层按租户提醒窗口聚合。
      */
     private List<Map<String, Object>> expiringContracts(Long tenantId, Long currentUserId, String roleCode) {
@@ -3289,6 +3360,75 @@ public class TenantConsoleController {
         requireTenantPermission(context, "crm.opportunity.manage");
         return ApiResponse.success(createTenantRenewalOpportunity(context.getTenantId(),
                 context.getUserId(), contractId));
+    }
+
+    /**
+     * 查询租户审批中心，普通成员范围由服务端收敛。
+     */
+    @GetMapping("/crm/approvals")
+    public ApiResponse<List<Map<String, Object>>> approvals(Authentication authentication,
+                                                            @RequestParam(required = false) String scope) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantApprovalCenterRows(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), scope));
+    }
+
+    /**
+     * 审批通过当前租户审批实例。
+     */
+    @PostMapping("/crm/approvals/{approvalId}/approve")
+    public ApiResponse<Map<String, Object>> approveApproval(Authentication authentication,
+                                                            @PathVariable Long approvalId,
+                                                            @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(approveTenantApproval(context.getTenantId(), context.getUserId(), approvalId, body));
+    }
+
+    /**
+     * 审批拒绝当前租户审批实例。
+     */
+    @PostMapping("/crm/approvals/{approvalId}/reject")
+    public ApiResponse<Map<String, Object>> rejectApproval(Authentication authentication,
+                                                           @PathVariable Long approvalId,
+                                                           @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(rejectTenantApproval(context.getTenantId(), context.getUserId(), approvalId, body));
+    }
+
+    /**
+     * 创建当前租户客户工单，站内流转不触发外部沟通。
+     */
+    @PostMapping("/crm/tickets")
+    public ApiResponse<Map<String, Object>> createTicket(Authentication authentication,
+                                                         @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        return ApiResponse.success(createTenantTicket(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), body));
+    }
+
+    /**
+     * 更新当前租户工单状态。
+     */
+    @PatchMapping("/crm/tickets/{ticketId}/status")
+    public ApiResponse<Map<String, Object>> updateTicketStatus(Authentication authentication,
+                                                               @PathVariable Long ticketId,
+                                                               @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        return ApiResponse.success(updateTenantTicketStatus(context.getTenantId(), context.getUserId(), ticketId, body));
+    }
+
+    /**
+     * 查询客户工单列表，供客户 360 展示未关闭和最近工单。
+     */
+    @GetMapping("/crm/customers/{customerId}/tickets")
+    public ApiResponse<List<Map<String, Object>>> customerTickets(Authentication authentication,
+                                                                  @PathVariable Long customerId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantCustomerTickets(context.getTenantId(), customerId));
     }
 
     /**

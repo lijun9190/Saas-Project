@@ -33,6 +33,7 @@ public class TenantContractService {
     private final ObjectProvider<ContractMapper> contractMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final ObjectProvider<TenantApprovalService> tenantApprovalServiceProvider;
+    private final ObjectProvider<TenantApprovalRuleService> tenantApprovalRuleServiceProvider;
 
     /**
      * 注入合同服务依赖，合同写入始终绑定当前租户和赢单商机。
@@ -43,13 +44,15 @@ public class TenantContractService {
                                  ObjectProvider<QuoteMapper> quoteMapperProvider,
                                  ObjectProvider<ContractMapper> contractMapperProvider,
                                  ObjectProvider<AuditLogMapper> auditLogMapperProvider,
-                                 ObjectProvider<TenantApprovalService> tenantApprovalServiceProvider) {
+                                 ObjectProvider<TenantApprovalService> tenantApprovalServiceProvider,
+                                 ObjectProvider<TenantApprovalRuleService> tenantApprovalRuleServiceProvider) {
         this.customerMapperProvider = customerMapperProvider;
         this.opportunityMapperProvider = opportunityMapperProvider;
         this.quoteMapperProvider = quoteMapperProvider;
         this.contractMapperProvider = contractMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
         this.tenantApprovalServiceProvider = tenantApprovalServiceProvider;
+        this.tenantApprovalRuleServiceProvider = tenantApprovalRuleServiceProvider;
     }
 
     /**
@@ -61,7 +64,20 @@ public class TenantContractService {
                                  ObjectProvider<ContractMapper> contractMapperProvider,
                                  ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
         this(customerMapperProvider, opportunityMapperProvider, quoteMapperProvider, contractMapperProvider,
-                auditLogMapperProvider, null);
+                auditLogMapperProvider, null, null);
+    }
+
+    /**
+     * 兼容已接入审批服务但尚未接入审批规则的构造入口。
+     */
+    public TenantContractService(ObjectProvider<CustomerMapper> customerMapperProvider,
+                                 ObjectProvider<OpportunityMapper> opportunityMapperProvider,
+                                 ObjectProvider<QuoteMapper> quoteMapperProvider,
+                                 ObjectProvider<ContractMapper> contractMapperProvider,
+                                 ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                 ObjectProvider<TenantApprovalService> tenantApprovalServiceProvider) {
+        this(customerMapperProvider, opportunityMapperProvider, quoteMapperProvider, contractMapperProvider,
+                auditLogMapperProvider, tenantApprovalServiceProvider, null);
     }
 
     /**
@@ -82,6 +98,9 @@ public class TenantContractService {
         Long quoteId = optionalLong(body.get("quoteId"));
         Quote quote = quoteId == null ? null : loadConfirmedQuote(tenantId, opportunityId, quoteId);
         long amountCent = quote == null ? safeLong(opportunity.getAmountCent()) : quote.getTotalAmountCent();
+        Map<String, Object> approvalDecision = contractApprovalDecision(tenantId, amountCent);
+        boolean approvalRequired = optionalApprovalService() != null
+                && Boolean.TRUE.equals(approvalDecision.get("approvalRequired"));
         Contract contract = new Contract(null, tenantId, opportunity.getCustomerId(), opportunityId, quoteId,
                 stringValue(body.get("contractNo"), "合同编号不能为空"),
                 optionalString(body.get("contractName"), opportunity.getName() + "合同"),
@@ -89,17 +108,21 @@ public class TenantContractService {
                 optionalDate(body.get("signedDate")),
                 optionalDate(body.get("effectiveDate")),
                 optionalDate(body.get("expireDate")),
-                optionalApprovalService() == null ? "active" : "pending_approval",
+                approvalRequired ? "pending_approval" : "active",
                 actorUserId);
         requireContractMapper().insert(contract);
         writeAudit(tenantId, actorUserId, "contract.created", "商机 " + opportunityId + " 生成合同 " + contract.getContractNo());
         Map<String, Object> row = contractRow(contract);
+        row.put("approvalRequired", approvalRequired);
+        row.put("approvalTriggerReason", approvalDecision.get("triggerReason"));
         TenantApprovalService approvalService = optionalApprovalService();
-        if (approvalService != null) {
+        if (approvalService != null && approvalRequired) {
             Map<String, Object> approval = approvalService.startApproval(tenantId, actorUserId,
                     "contract", contract.getId(), "合同审批");
             row.put("approvalInstanceId", approval.get("id"));
             row.put("approvalStatus", approval.get("instanceStatus"));
+        } else if (approvalService != null) {
+            row.put("approvalStatus", "auto_approved");
         }
         return row;
     }
@@ -185,6 +208,15 @@ public class TenantContractService {
 
     private TenantApprovalService optionalApprovalService() {
         return tenantApprovalServiceProvider == null ? null : tenantApprovalServiceProvider.getIfAvailable();
+    }
+
+    private Map<String, Object> contractApprovalDecision(Long tenantId, Long amountCent) {
+        TenantApprovalRuleService service = tenantApprovalRuleServiceProvider == null
+                ? null : tenantApprovalRuleServiceProvider.getIfAvailable();
+        if (service == null) {
+            return row("approvalRequired", optionalApprovalService() != null, "triggerReason", "approval_rule_missing");
+        }
+        return service.contractApprovalDecision(tenantId, amountCent);
     }
 
     private Long optionalLong(Object value) {

@@ -51,3 +51,14 @@ CREATE TABLE IF NOT EXISTS crm_approval_action_record (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   INDEX idx_tenant_instance_action (tenant_id, instance_id, created_at)
 ) COMMENT='CRM审批操作记录表';
+
+CREATE TABLE IF NOT EXISTS crm_approval_rule (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '审批规则ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  quote_discount_threshold_rate INT NOT NULL DEFAULT 80 COMMENT '报价折扣审批阈值百分比',
+  contract_amount_threshold_cent BIGINT NOT NULL DEFAULT 0 COMMENT '合同金额审批阈值分',
+  approver_role_code VARCHAR(64) NOT NULL COMMENT '审批角色编码',
+  updated_by BIGINT NULL COMMENT '最后更新人用户ID',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_tenant_approval_rule (tenant_id)
+) COMMENT='CRM审批阈值规则表';

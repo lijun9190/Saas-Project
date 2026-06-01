@@ -533,6 +533,52 @@ export function updateTenantContractStatus(contractId, data) {
   })
 }
 
+// 查询当前租户审批中心，scope 用于切换待我审批、我发起和已完成列表。
+export function fetchTenantApprovals(params = {}) {
+  return request.get('/api/tenant/crm/approvals', { params })
+}
+
+// 通过当前租户审批实例，审批编号和租户范围由后端联合校验。
+export function approveTenantApproval(approvalId, data = {}) {
+  return request.post(`/api/tenant/crm/approvals/${approvalId}/approve`, {
+    comment: data.comment || ''
+  })
+}
+
+// 拒绝当前租户审批实例，拒绝原因只作为内部审批留痕。
+export function rejectTenantApproval(approvalId, data = {}) {
+  return request.post(`/api/tenant/crm/approvals/${approvalId}/reject`, {
+    comment: data.comment || ''
+  })
+}
+
+// 查询当前客户工单列表，后端按登录态租户和客户编号限定范围。
+export function fetchTenantCustomerTickets(customerId) {
+  return request.get(`/api/tenant/crm/customers/${customerId}/tickets`)
+}
+
+// 创建当前租户客户工单，前端不提交租户编号，避免绕过服务端隔离。
+export function createTenantTicket(data) {
+  return request.post('/api/tenant/crm/tickets', {
+    customerId: data.customerId,
+    contactId: data.contactId || null,
+    title: data.title,
+    issueType: data.issueType || 'service',
+    priority: data.priority || 'normal',
+    ownerUserId: data.ownerUserId || null,
+    resolveDueAt: data.resolveDueAt || null,
+    source: data.source || 'manual'
+  })
+}
+
+// 更新当前租户工单状态，服务端负责写入流转记录和审计。
+export function updateTenantTicketStatus(ticketId, data) {
+  return request.patch(`/api/tenant/crm/tickets/${ticketId}/status`, {
+    status: typeof data === 'string' ? data : data.status,
+    content: data.content || ''
+  })
+}
+
 // 查询当前租户即将到期合同，销售工作台用来生成续约提醒和续约商机。
 export function fetchTenantExpiringContracts() {
   return request.get('/api/tenant/crm/contracts/expiring')

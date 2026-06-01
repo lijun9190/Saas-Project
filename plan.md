@@ -3,8 +3,8 @@
 ## 状态
 
 - 来源：`procedure.md`
-- 当前阶段：审批流与关键业务管控继续推进。
-- 本轮目标：在已完成审批数据模型、报价审批和合同审批基础上，补齐折扣与金额阈值审批规则。
+- 当前阶段：售后服务与客户成功继续推进。
+- 本轮目标：在已完成工单、流转和 SLA 风险基础上，补齐客户回访与满意度。
 - 暂缓范围：真实支付、邮件、电话、短信、日历、企微、钉钉、飞书、原生 App、生产部署。
 
 ## 八大目标
@@ -20,28 +20,28 @@
 
 ## 建议当前领取步骤
 
-### 1.4 `[ ]` 折扣和金额阈值审批规则
+### 2.4 `[ ]` 客户回访与满意度
 
 **目标**
-- 租户可配置报价折扣阈值、合同金额阈值和审批人角色。
-- 超出阈值自动要求审批，未超阈值可直接通过。
-- 前端提交报价/合同时展示是否触发审批。
+- 支持对客户、合同或工单创建回访记录。
+- 回访记录包含满意度、问题摘要、下一步动作和回访人。
+- 客户 360 展示满意度趋势和最近回访。
 
 **建议改动**
-- 在现有 `TenantApprovalService` 基础上抽出审批规则读取与阈值判断，优先保持单节点审批。
-- 报价提交时读取报价总额、折扣或后续规则字段，合同创建时读取合同金额。
-- 前端报价和合同交互只展示站内审批触发结果，不承诺外部 OA、邮件或 IM。
+- 新增客户成功回访记录模型、Mapper、建表脚本和服务层测试。
+- 复用客户、合同、工单租户边界校验，避免跨租户创建回访。
+- 前端客户详情只展示站内回访记录和满意度，不承诺外部问卷、短信或 IM 触达。
 
 **建议验证**
 
 ```powershell
-mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantApprovalRuleServiceTest,TenantQuoteServiceTest,TenantContractServiceTest" test
-node web-admin/tests/tenantQuotes.test.js
-node web-admin/tests/tenantContracts.test.js
+mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantCustomerSuccessServiceTest,TenantCustomerQueryServiceTest,DatabaseSchemaTest" test
+node web-admin/tests/tenantCustomerSuccess.test.js
+cd web-admin; npm run build
 ```
 
 ## 后续建议
 
-- 完成 `1.4` 后，继续推进 `1.5` 审批中心页面。
+- 完成 `2.4` 后，继续推进 `2.5` 客户成功看板。
 - 每完成一个步骤后更新 `procedure.md` 对应勾选状态和一行完成摘要。
 - 涉及 Git 提交时提交信息必须使用中文。

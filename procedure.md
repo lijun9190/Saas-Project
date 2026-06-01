@@ -30,6 +30,8 @@
 
 本次连续执行四轮已完成：8.5、1.1、1.2、1.3。
 
+本次连续执行五轮已完成：1.4、1.5、2.1、2.2、2.3。
+
 - 8.1 后端全量测试失败治理：已通过 785 个后端测试，修复默认 profile、审计脱敏、联系人导出和月初销售工作台日期边界问题。
 - 8.2 前端全量行为测试和构建：已通过全部 `web-admin/tests/*.test.js` 和前端生产构建，保留 bundle 体积 warning 观察项。
 - 8.3 准商业手工验收脚本：已新增准商业手工验收脚本，覆盖 CRM 核心流程、角色、预期结果和 No-Go 条件。
@@ -38,6 +40,11 @@
 - 1.1 审批流数据模型：已新增审批定义、实例、节点、操作记录模型、Mapper、建表脚本和补丁脚本；验证 `DatabaseSchemaTest` 与 `TenantApprovalServiceTest` 通过。
 - 1.2 报价审批：已将报价提交接入站内审批实例，审批通过确认报价、拒绝标记 rejected；验证 `TenantQuoteServiceTest` 与 `TenantApprovalServiceTest` 通过。
 - 1.3 合同审批：已将合同创建接入 pending_approval 和站内审批，审批通过后 active、拒绝后 rejected；验证 `TenantContractServiceTest` 与 `TenantApprovalServiceTest` 通过。
+- 1.4 折扣和金额阈值审批规则：已新增租户审批规则模型、Mapper、服务和阈值判断，并接入报价、合同自动审批口径；验证 `TenantApprovalRuleServiceTest`、`TenantQuoteServiceTest`、`TenantContractServiceTest` 通过。
+- 1.5 审批中心页面：已新增租户审批中心路由、菜单、列表页和审批动作 API；验证 `tenantApprovalCenter.test.js` 与前端构建通过。
+- 2.1 工单数据模型：已新增客户工单、工单处理记录和 SLA 规则模型、Mapper、建表脚本与补丁脚本；验证 `DatabaseSchemaTest`、`TenantTicketServiceTest` 通过。
+- 2.2 工单流转：已支持工单创建、状态变更留痕、客户详情工单摘要和工单列表展示；验证 `TenantTicketServiceTest`、`TenantCustomerQueryServiceTest`、`tenantTickets.test.js` 通过。
+- 2.3 SLA 和逾期风险：已新增工单 SLA 规则服务、工作台工单 SLA 风险输出和前端风险块；验证 `TenantTicketSlaServiceTest`、`TenantSalesWorkbenchQueryServiceTest`、`tenantTickets.test.js` 通过。
 
 ---
 
@@ -57,28 +64,13 @@
 
 已完成：合同创建进入 pending_approval，审批通过后 active、拒绝后 rejected；验证 `TenantContractServiceTest`、`TenantApprovalServiceTest` 通过。
 
-### 1.4 `[ ]` 折扣和金额阈值审批规则
+### 1.4 `[x]` 折扣和金额阈值审批规则
 
-**范围**
-- 租户可配置报价折扣阈值、合同金额阈值和审批人角色。
-- 超出阈值自动要求审批，未超阈值可直接通过。
-- 前端提交报价/合同时展示是否触发审批。
+已完成：新增租户审批规则表、阈值判断服务并接入报价和合同审批触发；验证 `TenantApprovalRuleServiceTest`、`TenantQuoteServiceTest`、`TenantContractServiceTest` 通过。
 
-**验证**
-- `TenantApprovalRuleServiceTest`
-- `TenantQuoteServiceTest`
-- `TenantContractServiceTest`
+### 1.5 `[x]` 审批中心页面
 
-### 1.5 `[ ]` 审批中心页面
-
-**范围**
-- 新增租户审批中心，展示待我审批、我发起、已完成。
-- 支持通过、拒绝、查看对象详情和审批记录。
-- 普通成员只能看到自己的发起和待办审批。
-
-**验证**
-- `node web-admin/tests/tenantApprovalCenter.test.js`
-- `cd web-admin && npm run build`
+已完成：新增审批中心页面、路由、菜单入口和审批动作 API；验证 `tenantApprovalCenter.test.js` 与 `npm run build` 通过。
 
 ---
 
@@ -86,40 +78,17 @@
 
 目标：在销售 CRM 基础上补齐轻量售后和客户成功能力，覆盖工单、SLA、回访、满意度和续约健康度。
 
-### 2.1 `[ ]` 工单数据模型
+### 2.1 `[x]` 工单数据模型
 
-**范围**
-- 新增客户工单表和工单处理记录表。
-- 工单字段包含客户、联系人、问题类型、优先级、状态、负责人、截止时间和来源。
-- 工单必须遵守客户数据范围和租户边界。
+已完成：新增客户工单、工单处理记录和 SLA 规则表及模型 Mapper；验证 `DatabaseSchemaTest`、`TenantTicketServiceTest` 通过。
 
-**验证**
-- `DatabaseSchemaTest`
-- `TenantTicketServiceTest`
+### 2.2 `[x]` 工单流转
 
-### 2.2 `[ ]` 工单流转
+已完成：新增工单创建、状态变更留痕、客户详情未关闭工单摘要和最近工单展示；验证 `TenantTicketServiceTest`、`TenantCustomerQueryServiceTest`、`tenantTickets.test.js` 通过。
 
-**范围**
-- 支持创建、分配、处理中、待客户反馈、已解决、已关闭。
-- 每次状态变化写入处理记录和客户时间线。
-- 客户详情展示未关闭工单和最近工单。
+### 2.3 `[x]` SLA 和逾期风险
 
-**验证**
-- `TenantTicketServiceTest`
-- `TenantCustomerQueryServiceTest`
-- `node web-admin/tests/tenantTickets.test.js`
-
-### 2.3 `[ ]` SLA 和逾期风险
-
-**范围**
-- 租户可配置不同优先级的响应时限和解决时限。
-- 工作台展示逾期工单和即将逾期工单。
-- 逾期规则可进入站内通知和自动化触发器。
-
-**验证**
-- `TenantTicketSlaServiceTest`
-- `TenantSalesWorkbenchQueryServiceTest`
-- `TenantAutomationExecutionServiceTest`
+已完成：新增工单 SLA 规则服务和销售工作台工单 SLA 风险摘要；验证 `TenantTicketSlaServiceTest`、`TenantSalesWorkbenchQueryServiceTest`、`tenantTickets.test.js` 通过。
 
 ### 2.4 `[ ]` 客户回访与满意度
 

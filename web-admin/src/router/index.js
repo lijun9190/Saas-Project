@@ -12,6 +12,7 @@ import TenantPriorityCustomers from '../views/TenantPriorityCustomers.vue'
 import TenantOpportunities from '../views/TenantOpportunities.vue'
 import TenantProducts from '../views/TenantProducts.vue'
 import TenantAutomationRules from '../views/TenantAutomationRules.vue'
+import TenantApprovalCenter from '../views/TenantApprovalCenter.vue'
 import TenantNotifications from '../views/TenantNotifications.vue'
 import TenantReports from '../views/TenantReports.vue'
 import TenantRevenueReports from '../views/TenantRevenueReports.vue'
@@ -44,6 +45,7 @@ const router = new Router({
     { path: '/tenant/crm/opportunities', component: TenantOpportunities, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/products', component: TenantProducts, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/automation-rules', component: TenantAutomationRules, meta: { requiresAuth: true, space: 'tenant' } },
+    { path: '/tenant/crm/approvals', component: TenantApprovalCenter, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/notifications', component: TenantNotifications, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/reports', component: TenantReports, meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/reports/revenue', component: TenantRevenueReports, meta: { requiresAuth: true, space: 'tenant' } },

@@ -60,6 +60,7 @@ public class TenantSalesWorkbenchQueryService {
     private final ObjectProvider<OpportunityStageHistoryMapper> opportunityStageHistoryMapperProvider;
     private final ConsoleDisplayNameResolver displayNameResolver;
     private ObjectProvider<TenantContractRenewalService> contractRenewalServiceProvider;
+    private ObjectProvider<TenantTicketSlaService> tenantTicketSlaServiceProvider;
 
     /**
      * 注入销售工作台所需读模型依赖，所有查询都在本服务内按租户和负责人范围收敛。
@@ -161,6 +162,7 @@ public class TenantSalesWorkbenchQueryService {
                 "openAmountCent", sumOpenOpportunityAmount(opportunities),
                 "openCount", countOpenOpportunities(opportunities),
                 "expiringContracts", expiringContracts(tenantId, currentUserId, roleCode),
+                "ticketRiskRows", ticketRiskRows(tenantId, currentUserId, roleCode),
                 "stagnantOpportunityCount", stagnantOpportunities.size(),
                 "stagnantOpportunities", stagnantOpportunities,
                 "crmRiskSummary", crmRiskSummary(expectedRevenue, stagnantOpportunities)
@@ -182,12 +184,29 @@ public class TenantSalesWorkbenchQueryService {
     }
 
     /**
+     * 注入工单 SLA 服务，用于工作台展示逾期和即将逾期工单风险。
+     */
+    @Autowired(required = false)
+    public void setTenantTicketSlaServiceProvider(ObjectProvider<TenantTicketSlaService> tenantTicketSlaServiceProvider) {
+        this.tenantTicketSlaServiceProvider = tenantTicketSlaServiceProvider;
+    }
+
+    /**
      * 查询即将到期合同，组件缺失时返回空列表以兼容旧测试构造器。
      */
     private List<Map<String, Object>> expiringContracts(Long tenantId, Long currentUserId, String roleCode) {
         TenantContractRenewalService service = contractRenewalServiceProvider == null
                 ? null : contractRenewalServiceProvider.getIfAvailable();
         return service == null ? new ArrayList<Map<String, Object>>() : service.expiringContracts(tenantId, currentUserId, roleCode);
+    }
+
+    /**
+     * 查询工单 SLA 风险，组件缺失时返回空列表以兼容未启用工单模块的租户。
+     */
+    private List<Map<String, Object>> ticketRiskRows(Long tenantId, Long currentUserId, String roleCode) {
+        TenantTicketSlaService service = tenantTicketSlaServiceProvider == null
+                ? null : tenantTicketSlaServiceProvider.getIfAvailable();
+        return service == null ? new ArrayList<Map<String, Object>>() : service.ticketRiskRows(tenantId, currentUserId, roleCode);
     }
 
     /**

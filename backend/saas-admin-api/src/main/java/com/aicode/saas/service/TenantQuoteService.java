@@ -34,6 +34,7 @@ public class TenantQuoteService {
     private final ObjectProvider<QuoteLineItemMapper> quoteLineItemMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final ObjectProvider<TenantApprovalService> tenantApprovalServiceProvider;
+    private final ObjectProvider<TenantApprovalRuleService> tenantApprovalRuleServiceProvider;
 
     /**
      * 注入报价依赖，报价只复制当前租户商机和明细快照。
@@ -44,13 +45,15 @@ public class TenantQuoteService {
                               ObjectProvider<QuoteMapper> quoteMapperProvider,
                               ObjectProvider<QuoteLineItemMapper> quoteLineItemMapperProvider,
                               ObjectProvider<AuditLogMapper> auditLogMapperProvider,
-                              ObjectProvider<TenantApprovalService> tenantApprovalServiceProvider) {
+                              ObjectProvider<TenantApprovalService> tenantApprovalServiceProvider,
+                              ObjectProvider<TenantApprovalRuleService> tenantApprovalRuleServiceProvider) {
         this.opportunityMapperProvider = opportunityMapperProvider;
         this.opportunityLineItemMapperProvider = opportunityLineItemMapperProvider;
         this.quoteMapperProvider = quoteMapperProvider;
         this.quoteLineItemMapperProvider = quoteLineItemMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
         this.tenantApprovalServiceProvider = tenantApprovalServiceProvider;
+        this.tenantApprovalRuleServiceProvider = tenantApprovalRuleServiceProvider;
     }
 
     /**
@@ -62,7 +65,20 @@ public class TenantQuoteService {
                               ObjectProvider<QuoteLineItemMapper> quoteLineItemMapperProvider,
                               ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
         this(opportunityMapperProvider, opportunityLineItemMapperProvider, quoteMapperProvider,
-                quoteLineItemMapperProvider, auditLogMapperProvider, null);
+                quoteLineItemMapperProvider, auditLogMapperProvider, null, null);
+    }
+
+    /**
+     * 兼容已接入审批服务但尚未接入审批规则的构造入口。
+     */
+    public TenantQuoteService(ObjectProvider<OpportunityMapper> opportunityMapperProvider,
+                              ObjectProvider<OpportunityLineItemMapper> opportunityLineItemMapperProvider,
+                              ObjectProvider<QuoteMapper> quoteMapperProvider,
+                              ObjectProvider<QuoteLineItemMapper> quoteLineItemMapperProvider,
+                              ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                              ObjectProvider<TenantApprovalService> tenantApprovalServiceProvider) {
+        this(opportunityMapperProvider, opportunityLineItemMapperProvider, quoteMapperProvider,
+                quoteLineItemMapperProvider, auditLogMapperProvider, tenantApprovalServiceProvider, null);
     }
 
     /**
@@ -134,10 +150,22 @@ public class TenantQuoteService {
         Map<String, Object> result = row("id", quoteId, "tenantId", tenantId, "quoteStatus", normalized);
         TenantApprovalService approvalService = optionalApprovalService();
         if ("submitted".equals(normalized) && approvalService != null) {
-            Map<String, Object> approval = approvalService.startApproval(tenantId, actorUserId,
-                    "quote", quoteId, "报价单审批");
-            result.put("approvalInstanceId", approval.get("id"));
-            result.put("approvalStatus", approval.get("instanceStatus"));
+            Map<String, Object> decision = quoteApprovalDecision(tenantId, quoteId);
+            result.put("approvalRequired", decision.get("approvalRequired"));
+            result.put("approvalTriggerReason", decision.get("triggerReason"));
+            if (Boolean.TRUE.equals(decision.get("approvalRequired"))) {
+                Map<String, Object> approval = approvalService.startApproval(tenantId, actorUserId,
+                        "quote", quoteId, "报价单审批");
+                result.put("approvalInstanceId", approval.get("id"));
+                result.put("approvalStatus", approval.get("instanceStatus"));
+            } else {
+                requireQuoteMapper().update(null, new UpdateWrapper<Quote>()
+                        .set("quote_status", "confirmed")
+                        .eq("tenant_id", tenantId)
+                        .eq("id", quoteId));
+                result.put("quoteStatus", "confirmed");
+                result.put("approvalStatus", "auto_approved");
+            }
         }
         return result;
     }
@@ -186,6 +214,15 @@ public class TenantQuoteService {
 
     private TenantApprovalService optionalApprovalService() {
         return tenantApprovalServiceProvider == null ? null : tenantApprovalServiceProvider.getIfAvailable();
+    }
+
+    private Map<String, Object> quoteApprovalDecision(Long tenantId, Long quoteId) {
+        TenantApprovalRuleService service = tenantApprovalRuleServiceProvider == null
+                ? null : tenantApprovalRuleServiceProvider.getIfAvailable();
+        if (service == null) {
+            return row("approvalRequired", true, "triggerReason", "approval_rule_missing");
+        }
+        return service.quoteApprovalDecision(tenantId, quoteId);
     }
 
     private String optionalString(Object value, String fallback) {

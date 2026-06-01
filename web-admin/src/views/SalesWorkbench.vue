@@ -345,6 +345,22 @@
             </button>
             <span v-if="!visibleStagnantOpportunities.length" class="mini-empty">暂无停滞商机</span>
           </div>
+          <div class="ticket-risk-block">
+            <strong>工单 SLA</strong>
+            <div class="mini-list">
+              <button
+                v-for="row in visibleTicketRiskRows"
+                :key="row.id"
+                type="button"
+                class="mini-list-item"
+                @click="openTicketCustomer(row)"
+              >
+                <span>{{ row.title || '未命名工单' }}</span>
+                <em>{{ row.customerName || '-' }} · {{ row.resolveDueAt || '-' }} · {{ ticketRiskText(row) }}</em>
+              </button>
+              <span v-if="!visibleTicketRiskRows.length" class="mini-empty">暂无工单 SLA 风险</span>
+            </div>
+          </div>
           <div class="card-actions">
             <el-button size="mini" icon="el-icon-data-analysis" @click="openReportsPage">进入报表中心</el-button>
             <el-button size="mini" icon="el-icon-s-order" @click="openOpportunitiesPage">进入商机管理</el-button>
@@ -457,7 +473,8 @@ export default {
         priorityCustomerSummary: {},
         crmRiskSummary: {},
         stagnantOpportunities: [],
-        expiringContracts: []
+        expiringContracts: [],
+        ticketRiskRows: []
       },
       notificationDigest: {},
       crmSettingsSaving: false,
@@ -540,6 +557,9 @@ export default {
     },
     visibleExpiringContracts() {
       return (this.summary.expiringContracts || []).slice(0, 3)
+    },
+    visibleTicketRiskRows() {
+      return (this.summary.ticketRiskRows || []).slice(0, 3)
     }
   },
   async created() {
@@ -800,6 +820,26 @@ export default {
       this.$router.push({
         path: '/tenant/crm/customers'
       })
+    },
+    // 从工单 SLA 风险跳转客户页，客户页负责按 query 展示具体客户上下文。
+    openTicketCustomer(row) {
+      this.$router.push({
+        path: '/tenant/crm/customers',
+        query: {
+          customerId: row.customerId,
+          ticketId: row.id
+        }
+      })
+    },
+    // 将工单 SLA 风险映射为工作台短文案，不承诺外部触达或自动同步能力。
+    ticketRiskText(row) {
+      if (row.riskLevel === 'overdue') {
+        return '已超时'
+      }
+      if (row.riskLevel === 'due_soon') {
+        return '临近截止'
+      }
+      return '需关注'
     },
     // 基于服务端长期未跟进客户提醒生成待办，前端不传客户编号，避免绕过租户和负责人范围。
     async createStaleCustomerTasks() {

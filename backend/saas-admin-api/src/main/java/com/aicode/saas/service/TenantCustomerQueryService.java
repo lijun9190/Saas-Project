@@ -83,6 +83,7 @@ public class TenantCustomerQueryService {
     private ObjectProvider<ObjectTagMapper> objectTagMapperProvider;
     private ObjectProvider<TagMapper> tagMapperProvider;
     private ObjectProvider<ContractMapper> contractMapperProvider;
+    private ObjectProvider<TenantTicketService> tenantTicketServiceProvider;
     private ObjectProvider<RbacPermissionService> rbacPermissionServiceProvider;
     private ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
     private ObjectProvider<TenantDepartmentMapper> tenantDepartmentMapperProvider;
@@ -192,6 +193,7 @@ public class TenantCustomerQueryService {
         List<Map<String, Object>> attachments = customer360Attachments(tenantId, customerId);
         List<Map<String, Object>> tags = customer360Tags(tenantId, customerId);
         List<Map<String, Object>> contracts = customer360Contracts(tenantId, customerId);
+        List<Map<String, Object>> tickets = customer360Tickets(tenantId, customerId);
         detail.put("contacts", contacts);
         detail.put("notes", notes);
         detail.put("followTasks", followTasks);
@@ -202,8 +204,9 @@ public class TenantCustomerQueryService {
         detail.put("attachments", attachments);
         detail.put("tags", tags);
         detail.put("contracts", contracts);
+        detail.put("tickets", tickets);
         detail.put("customer360Summary", customer360Summary(contacts, notes, followTasks, opportunities,
-                ownerHistories, attachments, tags, contracts));
+                ownerHistories, attachments, tags, contracts, tickets));
         return detail;
     }
 
@@ -247,6 +250,14 @@ public class TenantCustomerQueryService {
         this.objectTagMapperProvider = objectTagMapperProvider;
         this.tagMapperProvider = tagMapperProvider;
         this.contractMapperProvider = contractMapperProvider;
+    }
+
+    /**
+     * 注入工单服务，用于客户 360 展示未关闭工单和最近工单。
+     */
+    @Autowired(required = false)
+    public void setTenantTicketServiceProvider(ObjectProvider<TenantTicketService> tenantTicketServiceProvider) {
+        this.tenantTicketServiceProvider = tenantTicketServiceProvider;
     }
 
     /**
@@ -508,6 +519,14 @@ public class TenantCustomerQueryService {
     }
 
     /**
+     * 聚合客户工单记录，组件缺失时返回空列表以兼容旧部署。
+     */
+    private List<Map<String, Object>> customer360Tickets(Long tenantId, Long customerId) {
+        TenantTicketService service = tenantTicketServiceProvider == null ? null : tenantTicketServiceProvider.getIfAvailable();
+        return service == null ? new ArrayList<Map<String, Object>>() : service.customerTickets(tenantId, customerId);
+    }
+
+    /**
      * 汇总客户 360 顶部指标，帮助前端快速展示当前客户关系完整度和推进规模。
      */
     private Map<String, Object> customer360Summary(List<Map<String, Object>> contacts,
@@ -517,7 +536,8 @@ public class TenantCustomerQueryService {
                                                    List<Map<String, Object>> ownerHistories,
                                                    List<Map<String, Object>> attachments,
                                                    List<Map<String, Object>> tags,
-                                                   List<Map<String, Object>> contracts) {
+                                                   List<Map<String, Object>> contracts,
+                                                   List<Map<String, Object>> tickets) {
         int openOpportunityCount = 0;
         long openOpportunityAmountCent = 0L;
         for (Map<String, Object> opportunity : opportunities) {
@@ -526,13 +546,20 @@ public class TenantCustomerQueryService {
                 openOpportunityAmountCent += safeLong(opportunity.get("amountCent"));
             }
         }
+        int openTicketCount = 0;
+        for (Map<String, Object> ticket : tickets) {
+            if (!"resolved".equals(ticket.get("ticketStatus")) && !"closed".equals(ticket.get("ticketStatus"))) {
+                openTicketCount++;
+            }
+        }
         return row("contactCount", contacts.size(), "noteCount", notes.size(),
                 "followTaskCount", followTasks.size(), "opportunityCount", opportunities.size(),
                 "openOpportunityCount", openOpportunityCount,
                 "openOpportunityAmountCent", openOpportunityAmountCent,
                 "ownerHistoryCount", ownerHistories.size(),
                 "attachmentCount", attachments.size(), "tagCount", tags.size(),
-                "contractCount", contracts.size());
+                "contractCount", contracts.size(),
+                "ticketCount", tickets.size(), "openTicketCount", openTicketCount);
     }
 
     /**
