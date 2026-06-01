@@ -18,6 +18,9 @@ public class UserViewPreference {
     private String viewName;
     private String filterConfig;
     private String columnConfig;
+    private String sortConfig;
+    private String columnWidthConfig;
+    private Boolean shared;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
@@ -32,6 +35,15 @@ public class UserViewPreference {
      */
     public UserViewPreference(Long id, Long tenantId, Long userId, String objectType, String viewName,
                               String filterConfig, String columnConfig) {
+        this(id, tenantId, userId, objectType, viewName, filterConfig, columnConfig, null, null, false);
+    }
+
+    /**
+     * 创建增强列表视图偏好，保存列宽、排序和团队共享状态。
+     */
+    public UserViewPreference(Long id, Long tenantId, Long userId, String objectType, String viewName,
+                              String filterConfig, String columnConfig, String sortConfig,
+                              String columnWidthConfig, Boolean shared) {
         this.id = id;
         this.tenantId = tenantId;
         this.userId = userId;
@@ -39,6 +51,9 @@ public class UserViewPreference {
         this.viewName = viewName;
         this.filterConfig = filterConfig;
         this.columnConfig = columnConfig;
+        this.sortConfig = sortConfig;
+        this.columnWidthConfig = columnWidthConfig;
+        this.shared = Boolean.TRUE.equals(shared);
         this.createdAt = LocalDateTime.now();
         this.updatedAt = this.createdAt;
     }
@@ -50,6 +65,9 @@ public class UserViewPreference {
     public String getViewName() { return viewName; }
     public String getFilterConfig() { return filterConfig; }
     public String getColumnConfig() { return columnConfig; }
+    public String getSortConfig() { return sortConfig; }
+    public String getColumnWidthConfig() { return columnWidthConfig; }
+    public Boolean getShared() { return shared; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }
 }

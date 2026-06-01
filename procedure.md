@@ -34,6 +34,8 @@
 
 本次连续执行四轮已完成：2.4、2.5、5.1、5.2。
 
+本次连续执行五轮已完成：5.3、5.4、5.5、4.1、4.2。
+
 - 8.1 后端全量测试失败治理：已通过 785 个后端测试，修复默认 profile、审计脱敏、联系人导出和月初销售工作台日期边界问题。
 - 8.2 前端全量行为测试和构建：已通过全部 `web-admin/tests/*.test.js` 和前端生产构建，保留 bundle 体积 warning 观察项。
 - 8.3 准商业手工验收脚本：已新增准商业手工验收脚本，覆盖 CRM 核心流程、角色、预期结果和 No-Go 条件。
@@ -51,6 +53,11 @@
 - 2.5 客户成功看板：已新增续约风险、逾期工单、低满意度和待回访客户看板及菜单入口；验证 `TenantCustomerSuccessDashboardServiceTest`、`tenantCustomerSuccess.test.js`、前端构建通过。
 - 5.1 对象布局配置：已新增对象布局模型、服务、接口、配置页和数据库脚本；验证 `TenantObjectLayoutServiceTest`、`DatabaseSchemaTest`、`tenantObjectLayout.test.js` 通过。
 - 5.2 字段必填和显隐规则：已新增字段规则模型、服务、接口并接入客户和商机写入必填校验；验证 `TenantFieldRuleServiceTest`、`tenantObjectLayout.test.js`、前端构建通过。
+- 5.3 行业模板：已新增四类行业模板、套用审计、后端接口和配置页模板展示；验证 `TenantIndustryTemplateServiceTest`、`DemoTenantSeedServiceTest`、`tenantCrmConfiguration.test.js` 通过。
+- 5.4 列表视图配置增强：已支持列宽、排序、筛选条件和团队共享视图偏好保存；验证 `TenantUserViewPreferenceServiceTest`、`tenantViewPreferences.test.js` 通过。
+- 5.5 表单配置管理页面：已在 CRM 配置页整合布局、字段规则和行业模板套用入口；验证 `tenantCrmConfiguration.test.js` 与前端构建通过。
+- 4.1 报表视图保存：已新增个人/共享报表视图模型、服务、接口和报表中心展示；验证 `TenantReportViewServiceTest`、`tenantReports.test.js` 通过。
+- 4.2 自定义指标配置：已新增自定义指标模型、字段白名单校验、服务接口和报表中心配置展示；验证 `TenantReportMetricServiceTest`、`TenantReportFilterServiceTest` 通过。
 
 ---
 
@@ -174,27 +181,13 @@
 
 目标：把固定报表升级为可保存视图、可自定义指标、可做交叉分析的轻量 BI 能力。
 
-### 4.1 `[ ]` 报表视图保存
+### 4.1 `[x]` 报表视图保存
 
-**范围**
-- 用户可保存报表筛选条件、图表类型、分组字段和排序。
-- 支持个人视图和团队共享视图。
-- 报表中心展示我的视图和共享视图。
+已完成：新增个人/共享报表视图保存、查询接口和报表中心展示；验证 `TenantReportViewServiceTest`、`tenantReports.test.js` 通过。
 
-**验证**
-- `TenantReportViewServiceTest`
-- `node web-admin/tests/tenantReports.test.js`
+### 4.2 `[x]` 自定义指标配置
 
-### 4.2 `[ ]` 自定义指标配置
-
-**范围**
-- 支持配置指标：计数、金额求和、平均值、转化率。
-- 指标对象包含线索、客户、商机、合同、工单。
-- 后端用白名单字段计算，禁止任意 SQL。
-
-**验证**
-- `TenantReportMetricServiceTest`
-- `TenantReportFilterServiceTest`
+已完成：新增自定义指标配置和字段白名单校验，支持报表中心配置展示；验证 `TenantReportMetricServiceTest`、`TenantReportFilterServiceTest` 通过。
 
 ### 4.3 `[ ]` 交叉分析表
 
@@ -243,38 +236,17 @@
 
 已完成：新增字段规则表、服务、接口和客户/商机写入必填校验接入；验证 `TenantFieldRuleServiceTest`、`tenantObjectLayout.test.js` 与前端构建通过。
 
-### 5.3 `[ ]` 行业模板
+### 5.3 `[x]` 行业模板
 
-**范围**
-- 预置通用销售、B2B 服务、渠道销售、售后服务四类模板。
-- 模板包含字段、布局、销售阶段、工单类型、自动化规则示例。
-- 租户可一键套用模板，套用动作写入审计。
+已完成：预置四类行业模板并支持站内套用审计和配置页展示；验证 `TenantIndustryTemplateServiceTest`、`DemoTenantSeedServiceTest`、`tenantCrmConfiguration.test.js` 通过。
 
-**验证**
-- `TenantIndustryTemplateServiceTest`
-- `DemoTenantSeedServiceTest`
+### 5.4 `[x]` 列表视图配置增强
 
-### 5.4 `[ ]` 列表视图配置增强
+已完成：列表视图偏好支持列宽、排序、筛选条件和团队共享保存；验证 `TenantUserViewPreferenceServiceTest`、`tenantViewPreferences.test.js` 通过。
 
-**范围**
-- 用户可保存列表列宽、列顺序、筛选条件和排序。
-- 支持共享给团队。
-- 线索、客户、商机、合同、工单列表统一接入。
+### 5.5 `[x]` 表单配置管理页面
 
-**验证**
-- `TenantUserViewPreferenceServiceTest`
-- `node web-admin/tests/tenantViewPreferences.test.js`
-
-### 5.5 `[ ]` 表单配置管理页面
-
-**范围**
-- 新增 CRM 配置页，管理对象布局、字段规则和模板套用。
-- 普通成员不能修改配置。
-- 页面说明不得承诺外部服务集成能力。
-
-**验证**
-- `node web-admin/tests/tenantCrmConfiguration.test.js`
-- `cd web-admin && npm run build`
+已完成：CRM 配置页整合对象布局、字段规则和行业模板套用入口；验证 `tenantCrmConfiguration.test.js` 与前端构建通过。
 
 ---
 

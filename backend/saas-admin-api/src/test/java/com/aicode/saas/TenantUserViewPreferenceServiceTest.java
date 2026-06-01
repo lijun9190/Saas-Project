@@ -35,34 +35,41 @@ class TenantUserViewPreferenceServiceTest {
                 "objectType", "customer",
                 "viewName", "我的重点客户",
                 "filterConfig", "{\"priority\":\"vip\"}",
-                "columnConfig", "[\"name\",\"ownerUserId\"]"
+                "columnConfig", "[\"name\",\"ownerUserId\"]",
+                "sortConfig", "{\"field\":\"updatedAt\",\"order\":\"desc\"}",
+                "columnWidthConfig", "{\"name\":180}",
+                "shared", true
         ));
 
         assertEquals(88L, result.get("tenantId"));
         assertEquals(20L, result.get("userId"));
+        assertEquals(Boolean.TRUE, result.get("shared"));
+        assertEquals("{\"name\":180}", result.get("columnWidthConfig"));
         ArgumentCaptor<UserViewPreference> captor = ArgumentCaptor.forClass(UserViewPreference.class);
         verify(mapper).insert(captor.capture());
         assertEquals("{\"priority\":\"vip\"}", captor.getValue().getFilterConfig());
         assertEquals("[\"name\",\"ownerUserId\"]", captor.getValue().getColumnConfig());
+        assertEquals("{\"field\":\"updatedAt\",\"order\":\"desc\"}", captor.getValue().getSortConfig());
     }
 
     /**
-     * 验证查询视图偏好时只返回当前用户自己的配置。
+     * 验证查询视图偏好时返回当前用户自己的配置和团队共享配置。
      */
     @Test
     void shouldListOnlyCurrentUserPreferences() {
         UserViewPreferenceMapper mapper = mock(UserViewPreferenceMapper.class);
         when(mapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
-                new UserViewPreference(1L, 88L, 20L, "lead", "我的线索", "{}", "[]"),
-                new UserViewPreference(2L, 88L, 21L, "lead", "他人线索", "{}", "[]"),
-                new UserViewPreference(3L, 89L, 20L, "lead", "其他租户", "{}", "[]")
+                new UserViewPreference(1L, 88L, 20L, "lead", "我的线索", "{}", "[]", "{}", "{}", false),
+                new UserViewPreference(2L, 88L, 21L, "lead", "共享线索", "{}", "[]", "{}", "{}", true),
+                new UserViewPreference(3L, 89L, 20L, "lead", "其他租户", "{}", "[]", "{}", "{}", true)
         ));
         TenantUserViewPreferenceService service = new TenantUserViewPreferenceService(provider(mapper));
 
         List<Map<String, Object>> rows = service.currentUserPreferences(88L, 20L, "lead");
 
-        assertEquals(1, rows.size());
+        assertEquals(2, rows.size());
         assertEquals("我的线索", rows.get(0).get("viewName"));
+        assertEquals("共享线索", rows.get(1).get("viewName"));
     }
 
     @SuppressWarnings("unchecked")

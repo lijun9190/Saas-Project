@@ -567,10 +567,45 @@ class DatabaseSchemaTest {
                         Pattern.CASE_INSENSITIVE)
                 .matcher(definition)
                 .find());
+        assertTrue(Pattern.compile("sort_config\\s+TEXT\\s+NULL\\s+COMMENT\\s+'排序配置JSON'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("column_width_config\\s+TEXT\\s+NULL\\s+COMMENT\\s+'列宽配置JSON'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("shared\\s+TINYINT\\(1\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+0",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
         assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_user_object_view\\s+\\(tenant_id,\\s*user_id,\\s*object_type,\\s*view_name\\)",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(definition)
                 .find());
+    }
+
+    /**
+     * 验证行业模板、报表视图和自定义指标表具备核心配置字段。
+     */
+    @Test
+    void shouldPersistIndustryTemplateAndReportConfigTables() throws IOException {
+        String template = tableDefinition("crm_industry_template", "CRM行业模板表");
+        String view = tableDefinition("crm_report_view", "CRM报表视图表");
+        String metric = tableDefinition("crm_report_metric", "CRM报表指标配置表");
+
+        assertTrue(Pattern.compile("template_code\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'模板编码'",
+                        Pattern.CASE_INSENSITIVE).matcher(template).find());
+        assertTrue(Pattern.compile("sales_stage_config\\s+TEXT\\s+NOT\\s+NULL\\s+COMMENT\\s+'销售阶段配置JSON'",
+                        Pattern.CASE_INSENSITIVE).matcher(template).find());
+        assertTrue(Pattern.compile("filter_config\\s+TEXT\\s+NULL\\s+COMMENT\\s+'筛选配置JSON'",
+                        Pattern.CASE_INSENSITIVE).matcher(view).find());
+        assertTrue(Pattern.compile("group_config\\s+TEXT\\s+NULL\\s+COMMENT\\s+'分组配置JSON'",
+                        Pattern.CASE_INSENSITIVE).matcher(view).find());
+        assertTrue(Pattern.compile("calc_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'计算类型'",
+                        Pattern.CASE_INSENSITIVE).matcher(metric).find());
+        assertTrue(Pattern.compile("field_code\\s+VARCHAR\\(128\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'指标字段编码'",
+                        Pattern.CASE_INSENSITIVE).matcher(metric).find());
     }
 
     /**

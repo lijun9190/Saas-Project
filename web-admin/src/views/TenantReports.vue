@@ -29,6 +29,39 @@
           </div>
         </el-card>
 
+        <el-row :gutter="16">
+          <el-col :xs="24" :lg="12">
+            <el-card shadow="never" class="data-quality-card">
+              <div slot="header" class="entry-content">
+                <div>
+                  <strong>我的视图 / 共享视图</strong>
+                  <span>保存筛选、图表、分组字段和排序。</span>
+                </div>
+              </div>
+              <el-table :data="reportViews" size="small" border>
+                <el-table-column prop="viewName" label="视图" min-width="140" />
+                <el-table-column prop="chartType" label="图表" width="90" />
+                <el-table-column prop="shared" label="共享" width="80" />
+              </el-table>
+            </el-card>
+          </el-col>
+          <el-col :xs="24" :lg="12">
+            <el-card shadow="never" class="data-quality-card">
+              <div slot="header" class="entry-content">
+                <div>
+                  <strong>自定义指标</strong>
+                  <span>计数、金额求和、平均值和转化率指标。</span>
+                </div>
+              </div>
+              <el-table :data="metricRows" size="small" border>
+                <el-table-column prop="metricName" label="指标" min-width="140" />
+                <el-table-column prop="objectType" label="对象" width="90" />
+                <el-table-column prop="calcType" label="计算" width="110" />
+              </el-table>
+            </el-card>
+          </el-col>
+        </el-row>
+
         <div class="report-metrics">
           <div>
             <span>本月目标</span>
@@ -100,6 +133,8 @@ import {
   createTenantDataQualityTasks,
   fetchTenantDataQualityDashboard,
   fetchTenantReportFilters,
+  fetchTenantReportMetrics,
+  fetchTenantReportViews,
   fetchTenantSalesWorkbench
 } from '../api/tenant'
 
@@ -111,7 +146,9 @@ export default {
       featureLocked: false,
       summary: {},
       reportFilters: {},
-      dataQuality: {}
+      dataQuality: {},
+      reportViews: [],
+      metricRows: []
     }
   },
   created() {
@@ -127,7 +164,9 @@ export default {
         this.summary = response.data.data || {}
         await Promise.all([
           this.loadReportFilters(),
-          this.loadDataQualityDashboard()
+          this.loadDataQualityDashboard(),
+          this.loadReportViews(),
+          this.loadReportMetrics()
         ])
       } catch (error) {
         this.featureLocked = true
@@ -145,6 +184,16 @@ export default {
     async loadDataQualityDashboard() {
       const response = await fetchTenantDataQualityDashboard()
       this.dataQuality = response.data.data || {}
+    },
+    // 加载我的视图和共享视图，报表中心入口只展示摘要列表。
+    async loadReportViews() {
+      const response = await fetchTenantReportViews()
+      this.reportViews = response.data.data || []
+    },
+    // 加载自定义指标配置，实际计算由后续报表服务按白名单执行。
+    async loadReportMetrics() {
+      const response = await fetchTenantReportMetrics({})
+      this.metricRows = response.data.data || []
     },
     // 生成治理任务后刷新数据质量指标，让管理员看到本次任务覆盖范围。
     async createDataQualityTasks() {

@@ -239,7 +239,10 @@ export function saveTenantViewPreference(data) {
     objectType: data.objectType,
     viewName: data.viewName,
     filterConfig: data.filterConfig || null,
-    columnConfig: data.columnConfig || null
+    columnConfig: data.columnConfig || null,
+    sortConfig: data.sortConfig || null,
+    columnWidthConfig: data.columnWidthConfig || null,
+    shared: Boolean(data.shared)
   })
 }
 
@@ -623,6 +626,16 @@ export function saveTenantFieldRule(data) {
   return request.post('/api/tenant/crm/field-rules', data)
 }
 
+// 查询预置行业模板，模板只包含站内 CRM 配置示例。
+export function fetchTenantIndustryTemplates() {
+  return request.get('/api/tenant/crm/industry-templates')
+}
+
+// 套用行业模板，套用动作写入租户审计。
+export function applyTenantIndustryTemplate(data) {
+  return request.post('/api/tenant/crm/industry-templates/apply', data)
+}
+
 // 查询当前租户即将到期合同，销售工作台用来生成续约提醒和续约商机。
 export function fetchTenantExpiringContracts() {
   return request.get('/api/tenant/crm/contracts/expiring')
@@ -843,6 +856,26 @@ export function createTenantDataQualityTasks() {
 // 查询服务端规范化后的报表筛选模型，统一报表中心筛选栏口径。
 export function fetchTenantReportFilters(params = {}) {
   return request.get('/api/tenant/crm/reports/filters', { params })
+}
+
+// 查询当前租户可用报表视图，包含我的视图和团队共享视图。
+export function fetchTenantReportViews() {
+  return request.get('/api/tenant/crm/reports/views')
+}
+
+// 保存报表视图，筛选、图表、分组和排序配置均由服务端按租户保存。
+export function saveTenantReportView(data) {
+  return request.post('/api/tenant/crm/reports/views', data)
+}
+
+// 查询当前租户自定义指标配置，可按对象类型过滤。
+export function fetchTenantReportMetrics(params = {}) {
+  return request.get('/api/tenant/crm/reports/metrics', { params })
+}
+
+// 保存自定义指标，后端按对象和字段白名单校验，禁止任意 SQL。
+export function saveTenantReportMetric(data) {
+  return request.post('/api/tenant/crm/reports/metrics', data)
 }
 
 // 钻取销售漏斗阶段商机明细，阶段和筛选范围都由服务端统一处理。

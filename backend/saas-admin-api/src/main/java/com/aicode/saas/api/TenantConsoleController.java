@@ -56,10 +56,13 @@ import com.aicode.saas.service.TenantCustomerSuccessService;
 import com.aicode.saas.service.TenantCustomerSuccessDashboardService;
 import com.aicode.saas.service.TenantObjectLayoutService;
 import com.aicode.saas.service.TenantFieldRuleService;
+import com.aicode.saas.service.TenantIndustryTemplateService;
 import com.aicode.saas.service.TenantRevenueForecastService;
 import com.aicode.saas.service.TenantRecycleBinService;
 import com.aicode.saas.service.TenantReportExportService;
 import com.aicode.saas.service.TenantReportFilterService;
+import com.aicode.saas.service.TenantReportMetricService;
+import com.aicode.saas.service.TenantReportViewService;
 import com.aicode.saas.service.TenantSalesProcessService;
 import com.aicode.saas.service.TenantSalesTrendReportService;
 import com.aicode.saas.service.TenantSalesWorkbenchQueryService;
@@ -129,6 +132,8 @@ public class TenantConsoleController {
     private TenantDataQualityService tenantDataQualityService;
     private TenantReportFilterService tenantReportFilterService;
     private TenantReportExportService tenantReportExportService;
+    private TenantReportViewService tenantReportViewService;
+    private TenantReportMetricService tenantReportMetricService;
     private TenantFunnelReportService tenantFunnelReportService;
     private TenantSalesTrendReportService tenantSalesTrendReportService;
     private TenantTeamReportService tenantTeamReportService;
@@ -148,6 +153,7 @@ public class TenantConsoleController {
     private TenantCustomerSuccessDashboardService tenantCustomerSuccessDashboardService;
     private TenantObjectLayoutService tenantObjectLayoutService;
     private TenantFieldRuleService tenantFieldRuleService;
+    private TenantIndustryTemplateService tenantIndustryTemplateService;
     private TenantContractRenewalService tenantContractRenewalService;
     private TenantCrmImportPreviewService tenantCrmImportPreviewService;
     private TenantImportMappingTemplateService tenantImportMappingTemplateService;
@@ -575,6 +581,22 @@ public class TenantConsoleController {
     }
 
     /**
+     * 注入报表视图服务，用于保存个人和团队共享报表视图。
+     */
+    @Autowired(required = false)
+    public void setTenantReportViewService(TenantReportViewService tenantReportViewService) {
+        this.tenantReportViewService = tenantReportViewService;
+    }
+
+    /**
+     * 注入报表指标服务，用于保存租户自定义指标配置。
+     */
+    @Autowired(required = false)
+    public void setTenantReportMetricService(TenantReportMetricService tenantReportMetricService) {
+        this.tenantReportMetricService = tenantReportMetricService;
+    }
+
+    /**
      * 注入销售漏斗报表服务，用于阶段钻取和明细导出。
      */
     @Autowired(required = false)
@@ -716,6 +738,14 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantFieldRuleService(TenantFieldRuleService tenantFieldRuleService) {
         this.tenantFieldRuleService = tenantFieldRuleService;
+    }
+
+    /**
+     * 注入行业模板服务，用于 CRM 配置页读取和套用站内模板。
+     */
+    @Autowired(required = false)
+    public void setTenantIndustryTemplateService(TenantIndustryTemplateService tenantIndustryTemplateService) {
+        this.tenantIndustryTemplateService = tenantIndustryTemplateService;
     }
 
     /**
@@ -2238,6 +2268,20 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询预置行业模板，模板内容只用于站内 CRM 配置。
+     */
+    private List<Map<String, Object>> industryTemplates() {
+        return tenantIndustryTemplateService.templates();
+    }
+
+    /**
+     * 套用行业模板，服务层写入租户审计。
+     */
+    private Map<String, Object> applyIndustryTemplate(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        return tenantIndustryTemplateService.applyTemplate(tenantId, actorUserId, body);
+    }
+
+    /**
      * 查询即将到期合同，服务层按租户提醒窗口聚合。
      */
     private List<Map<String, Object>> expiringContracts(Long tenantId, Long currentUserId, String roleCode) {
@@ -3603,6 +3647,26 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询预置行业模板。
+     */
+    @GetMapping("/crm/industry-templates")
+    public ApiResponse<List<Map<String, Object>>> industryTemplates(Authentication authentication) {
+        tenantContext(authentication);
+        return ApiResponse.success(industryTemplates());
+    }
+
+    /**
+     * 套用预置行业模板，套用动作写入审计。
+     */
+    @PostMapping("/crm/industry-templates/apply")
+    public ApiResponse<Map<String, Object>> applyIndustryTemplate(Authentication authentication,
+                                                                  @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.settings.manage");
+        return ApiResponse.success(applyIndustryTemplate(context.getTenantId(), context.getUserId(), body));
+    }
+
+    /**
      * 查询当前租户跟进任务，普通销售只能看到本人任务，主管可按负责人查看团队任务。
      */
     @GetMapping("/crm/follow-tasks")
@@ -4026,6 +4090,47 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(tenantReportFilterService.normalizeFilters(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), params));
+    }
+
+    /**
+     * 查询报表视图，返回本人视图和团队共享视图。
+     */
+    @GetMapping("/crm/reports/views")
+    public ApiResponse<List<Map<String, Object>>> reportViews(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantReportViewService.views(context.getTenantId(), context.getUserId()));
+    }
+
+    /**
+     * 保存报表视图配置。
+     */
+    @PostMapping("/crm/reports/views")
+    public ApiResponse<Map<String, Object>> saveReportView(Authentication authentication,
+                                                           @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(tenantReportViewService.saveView(context.getTenantId(), context.getUserId(), body));
+    }
+
+    /**
+     * 查询自定义报表指标。
+     */
+    @GetMapping("/crm/reports/metrics")
+    public ApiResponse<List<Map<String, Object>>> reportMetrics(Authentication authentication,
+                                                                @RequestParam(required = false) String objectType) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantReportMetricService.metrics(context.getTenantId(), objectType));
+    }
+
+    /**
+     * 保存自定义报表指标，指标字段由服务层白名单校验。
+     */
+    @PostMapping("/crm/reports/metrics")
+    public ApiResponse<Map<String, Object>> saveReportMetric(Authentication authentication,
+                                                             @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(tenantReportMetricService.saveMetric(context.getTenantId(), context.getUserId(), body));
     }
 
     /**

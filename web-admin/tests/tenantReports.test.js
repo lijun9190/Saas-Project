@@ -98,3 +98,19 @@ test('经营报表接入收入预测和来源转化报表', () => {
   assert(revenueSource.includes('sourceConversionRows'))
   assert(revenueSource.includes('openSourceLeads'))
 })
+
+test('报表中心支持保存视图和自定义指标配置', () => {
+  const apiSource = readProjectFile('src/api/tenant.js')
+  const reportsSource = readProjectFile('src/views/TenantReports.vue')
+
+  assert(apiSource.includes('fetchTenantReportViews'))
+  assert(apiSource.includes('saveTenantReportView'))
+  assert(apiSource.includes('fetchTenantReportMetrics'))
+  assert(apiSource.includes('saveTenantReportMetric'))
+  assert(apiSource.includes('/api/tenant/crm/reports/views'))
+  assert(apiSource.includes('/api/tenant/crm/reports/metrics'))
+  assert(reportsSource.includes('我的视图'))
+  assert(reportsSource.includes('共享视图'))
+  assert(reportsSource.includes('自定义指标'))
+  assert(reportsSource.includes('metricRows'))
+})
