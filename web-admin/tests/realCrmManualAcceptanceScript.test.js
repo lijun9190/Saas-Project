@@ -43,3 +43,16 @@ test('准商业手工验收脚本不包含敏感凭证或生产连接信息', ()
   assert(!/bearer\s+[a-z0-9._-]+/i.test(source))
   assert(!/(^|[^a-z])sk-[a-z0-9]{8,}/i.test(source))
 })
+
+test('准商业演示数据说明覆盖新增样例且不承诺外部服务', () => {
+  const source = readDoc('docs/real-crm-demo-data-guide.md')
+
+  ;['审批定义', '工单', '客户关系', '拜访', '报表视图'].forEach(keyword => {
+    assert(source.includes(keyword))
+  })
+  ;['不接真实支付', '不接真实邮件', '不调用真实地图服务', '不执行任意 SQL'].forEach(keyword => {
+    assert(source.includes(keyword))
+  })
+  assert(source.includes('不得写成已经完成真实邮件'))
+  assert(source.includes('不得写成已经完成真实支付'))
+})

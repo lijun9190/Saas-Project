@@ -33,6 +33,7 @@ public class TenantQuoteService {
     private final ObjectProvider<QuoteMapper> quoteMapperProvider;
     private final ObjectProvider<QuoteLineItemMapper> quoteLineItemMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private final ObjectProvider<TenantApprovalService> tenantApprovalServiceProvider;
 
     /**
      * 注入报价依赖，报价只复制当前租户商机和明细快照。
@@ -42,12 +43,26 @@ public class TenantQuoteService {
                               ObjectProvider<OpportunityLineItemMapper> opportunityLineItemMapperProvider,
                               ObjectProvider<QuoteMapper> quoteMapperProvider,
                               ObjectProvider<QuoteLineItemMapper> quoteLineItemMapperProvider,
-                              ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
+                              ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                              ObjectProvider<TenantApprovalService> tenantApprovalServiceProvider) {
         this.opportunityMapperProvider = opportunityMapperProvider;
         this.opportunityLineItemMapperProvider = opportunityLineItemMapperProvider;
         this.quoteMapperProvider = quoteMapperProvider;
         this.quoteLineItemMapperProvider = quoteLineItemMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
+        this.tenantApprovalServiceProvider = tenantApprovalServiceProvider;
+    }
+
+    /**
+     * 兼容单元测试和旧调用方的构造入口，未注入审批服务时保留原有报价状态流转。
+     */
+    public TenantQuoteService(ObjectProvider<OpportunityMapper> opportunityMapperProvider,
+                              ObjectProvider<OpportunityLineItemMapper> opportunityLineItemMapperProvider,
+                              ObjectProvider<QuoteMapper> quoteMapperProvider,
+                              ObjectProvider<QuoteLineItemMapper> quoteLineItemMapperProvider,
+                              ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
+        this(opportunityMapperProvider, opportunityLineItemMapperProvider, quoteMapperProvider,
+                quoteLineItemMapperProvider, auditLogMapperProvider, null);
     }
 
     /**
@@ -116,7 +131,15 @@ public class TenantQuoteService {
             throw new IllegalArgumentException("报价单不存在或不属于当前企业");
         }
         writeAudit(tenantId, actorUserId, "quote.status_changed", "报价 " + quoteId + " 状态更新为 " + normalized);
-        return row("id", quoteId, "tenantId", tenantId, "quoteStatus", normalized);
+        Map<String, Object> result = row("id", quoteId, "tenantId", tenantId, "quoteStatus", normalized);
+        TenantApprovalService approvalService = optionalApprovalService();
+        if ("submitted".equals(normalized) && approvalService != null) {
+            Map<String, Object> approval = approvalService.startApproval(tenantId, actorUserId,
+                    "quote", quoteId, "报价单审批");
+            result.put("approvalInstanceId", approval.get("id"));
+            result.put("approvalStatus", approval.get("instanceStatus"));
+        }
+        return result;
     }
 
     private Opportunity loadTenantOpportunity(Long tenantId, Long opportunityId) {
@@ -155,10 +178,14 @@ public class TenantQuoteService {
 
     private String normalizeQuoteStatus(String status) {
         if (!"draft".equals(status) && !"submitted".equals(status) && !"confirmed".equals(status)
-                && !"voided".equals(status)) {
+                && !"rejected".equals(status) && !"voided".equals(status)) {
             throw new IllegalArgumentException("报价状态无效");
         }
         return status;
+    }
+
+    private TenantApprovalService optionalApprovalService() {
+        return tenantApprovalServiceProvider == null ? null : tenantApprovalServiceProvider.getIfAvailable();
     }
 
     private String optionalString(Object value, String fallback) {

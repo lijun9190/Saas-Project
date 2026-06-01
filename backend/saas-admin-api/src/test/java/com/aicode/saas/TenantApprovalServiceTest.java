@@ -1,0 +1,148 @@
+package com.aicode.saas;
+
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.crm.mapper.ApprovalActionRecordMapper;
+import com.aicode.saas.module.crm.mapper.ApprovalDefinitionMapper;
+import com.aicode.saas.module.crm.mapper.ApprovalInstanceMapper;
+import com.aicode.saas.module.crm.mapper.ApprovalNodeMapper;
+import com.aicode.saas.module.crm.mapper.ContractMapper;
+import com.aicode.saas.module.crm.mapper.QuoteMapper;
+import com.aicode.saas.module.crm.model.ApprovalDefinition;
+import com.aicode.saas.module.crm.model.ApprovalInstance;
+import com.aicode.saas.service.TenantApprovalService;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.ObjectProvider;
+
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * 租户审批流服务测试，验证审批定义、实例和对象状态联动的最小闭环。
+ */
+class TenantApprovalServiceTest {
+
+    /**
+     * 验证提交审批时按租户和对象类型创建实例、当前节点和操作记录。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldStartApprovalInstanceForTenantObject() {
+        ApprovalDefinitionMapper definitionMapper = mock(ApprovalDefinitionMapper.class);
+        ApprovalInstanceMapper instanceMapper = mock(ApprovalInstanceMapper.class);
+        ApprovalNodeMapper nodeMapper = mock(ApprovalNodeMapper.class);
+        ApprovalActionRecordMapper recordMapper = mock(ApprovalActionRecordMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        when(definitionMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new ApprovalDefinition(31L, 88L, "quote", "报价审批", "sales_manager", true, 10L));
+        when(instanceMapper.insert(any(ApprovalInstance.class))).thenAnswer(invocation -> {
+            setId(invocation.getArgument(0), 501L);
+            return 1;
+        });
+        TenantApprovalService service = new TenantApprovalService(provider(definitionMapper), provider(instanceMapper),
+                provider(nodeMapper), provider(recordMapper), provider(mock(QuoteMapper.class)),
+                provider(mock(ContractMapper.class)), provider(auditLogMapper));
+
+        Map<String, Object> row = service.startApproval(88L, 10L, "quote", 701L, "年度报价审批");
+
+        assertEquals(501L, row.get("id"));
+        assertEquals("pending", row.get("instanceStatus"));
+        assertEquals("sales_manager", row.get("currentApproverRoleCode"));
+        verify(nodeMapper).insert(any());
+        verify(recordMapper).insert(any());
+        verify(auditLogMapper).insert(any(AuditLog.class));
+    }
+
+    /**
+     * 验证审批通过报价后，审批实例完成并把报价置为 confirmed。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldApproveQuoteAndConfirmObjectStatus() {
+        ApprovalInstanceMapper instanceMapper = mock(ApprovalInstanceMapper.class);
+        QuoteMapper quoteMapper = mock(QuoteMapper.class);
+        ApprovalActionRecordMapper recordMapper = mock(ApprovalActionRecordMapper.class);
+        when(instanceMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new ApprovalInstance(501L, 88L, 31L, "quote", 701L, 10L, "pending", "sales_manager"));
+        when(instanceMapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
+        when(quoteMapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
+        TenantApprovalService service = new TenantApprovalService(missingProvider(), provider(instanceMapper),
+                missingProvider(), provider(recordMapper), provider(quoteMapper), missingProvider(), missingProvider());
+
+        Map<String, Object> row = service.approve(88L, 20L, 501L, "折扣合理");
+
+        assertEquals("approved", row.get("instanceStatus"));
+        verify(quoteMapper).update(isNull(), any(UpdateWrapper.class));
+        verify(recordMapper).insert(any());
+    }
+
+    /**
+     * 验证审批拒绝合同后，审批实例完成并把合同置为 rejected。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectContractAndMarkObjectRejected() {
+        ApprovalInstanceMapper instanceMapper = mock(ApprovalInstanceMapper.class);
+        ContractMapper contractMapper = mock(ContractMapper.class);
+        when(instanceMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new ApprovalInstance(601L, 88L, 32L, "contract", 801L, 10L, "pending", "sales_manager"));
+        when(instanceMapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
+        when(contractMapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
+        TenantApprovalService service = new TenantApprovalService(missingProvider(), provider(instanceMapper),
+                missingProvider(), provider(mock(ApprovalActionRecordMapper.class)), missingProvider(),
+                provider(contractMapper), missingProvider());
+
+        Map<String, Object> row = service.reject(88L, 20L, 601L, "条款需重谈");
+
+        assertEquals("rejected", row.get("instanceStatus"));
+        verify(contractMapper).update(isNull(), any(UpdateWrapper.class));
+    }
+
+    /**
+     * 验证重复处理已结束审批会被拒绝，避免覆盖历史审批结果。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectFinishedApprovalOperation() {
+        ApprovalInstanceMapper instanceMapper = mock(ApprovalInstanceMapper.class);
+        when(instanceMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new ApprovalInstance(501L, 88L, 31L, "quote", 701L, 10L, "approved", "sales_manager"));
+        TenantApprovalService service = new TenantApprovalService(missingProvider(), provider(instanceMapper),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> service.approve(88L, 20L, 501L, "重复审批"));
+
+        assertEquals("审批实例已结束", ex.getMessage());
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> ObjectProvider<T> provider(T value) {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(value);
+        return provider;
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> ObjectProvider<T> missingProvider() {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(null);
+        return provider;
+    }
+
+    private void setId(Object target, Long value) throws Exception {
+        java.lang.reflect.Field field = target.getClass().getDeclaredField("id");
+        field.setAccessible(true);
+        field.set(target, value);
+    }
+}

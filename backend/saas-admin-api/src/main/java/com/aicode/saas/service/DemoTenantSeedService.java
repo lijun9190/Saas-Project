@@ -10,6 +10,7 @@ import com.aicode.saas.module.billing.model.RefundRecord;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
 import com.aicode.saas.module.crm.mapper.ContractMapper;
+import com.aicode.saas.module.crm.mapper.ApprovalDefinitionMapper;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.CustomerLifecycleHistoryMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
@@ -21,6 +22,7 @@ import com.aicode.saas.module.crm.mapper.ProductMapper;
 import com.aicode.saas.module.crm.mapper.QuoteMapper;
 import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.Contract;
+import com.aicode.saas.module.crm.model.ApprovalDefinition;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.CustomerLifecycleHistory;
 import com.aicode.saas.module.crm.model.FollowTask;
@@ -94,6 +96,8 @@ public class DemoTenantSeedService implements ApplicationRunner {
     private QuoteMapper quoteMapper;
     @Autowired(required = false)
     private ContractMapper contractMapper;
+    @Autowired(required = false)
+    private ApprovalDefinitionMapper approvalDefinitionMapper;
     @Autowired(required = false)
     private CustomerLifecycleHistoryMapper customerLifecycleHistoryMapper;
     @Autowired(required = false)
@@ -238,6 +242,7 @@ public class DemoTenantSeedService implements ApplicationRunner {
             ensureDemoProducts(spec, tenant.getId());
             ensureDemoImportTemplates(tenant.getId(), owner.getId());
             ensureDemoSalesTargets(spec, tenant.getId(), owner.getId());
+            ensureDemoApprovalDefinitions(tenant.getId(), owner.getId());
             ensureDemoCrmSamples(spec, tenant.getId(), owner.getId());
             ensureDemoBillingSamples(spec, tenant.getId());
         }
@@ -774,6 +779,35 @@ public class DemoTenantSeedService implements ApplicationRunner {
         }
         memberSalesTargetMapper.insert(new MemberSalesTarget(null, tenantId, ownerUserId,
                 periodType, periodKey, amountCent, ownerUserId));
+    }
+
+    /**
+     * 为演示企业写入审批定义样例，支撑报价、合同、客户转移和批量操作的管控演示。
+     */
+    private void ensureDemoApprovalDefinitions(Long tenantId, Long ownerUserId) {
+        if (approvalDefinitionMapper == null) {
+            return;
+        }
+        ensureDemoApprovalDefinition(tenantId, ownerUserId, "quote", "报价审批", "sales_manager");
+        ensureDemoApprovalDefinition(tenantId, ownerUserId, "contract", "合同审批", "sales_manager");
+        ensureDemoApprovalDefinition(tenantId, ownerUserId, "customer_transfer", "客户转移审批", "tenant_admin");
+        ensureDemoApprovalDefinition(tenantId, ownerUserId, "bulk_operation", "批量操作审批", "tenant_admin");
+    }
+
+    /**
+     * 按租户、对象类型和定义名称幂等写入审批定义，避免演示环境重复启动生成重复规则。
+     */
+    private void ensureDemoApprovalDefinition(Long tenantId, Long ownerUserId, String objectType,
+                                              String definitionName, String approverRoleCode) {
+        Long existingCount = approvalDefinitionMapper.selectCount(new QueryWrapper<ApprovalDefinition>()
+                .eq("tenant_id", tenantId)
+                .eq("object_type", objectType)
+                .eq("definition_name", definitionName));
+        if (existingCount != null && existingCount > 0) {
+            return;
+        }
+        approvalDefinitionMapper.insert(new ApprovalDefinition(null, tenantId, objectType,
+                definitionName, approverRoleCode, true, ownerUserId));
     }
 
     /**

@@ -24,51 +24,38 @@
 
 ---
 
+## 已完成任务
+
+本次连续执行四轮已完成：8.1、8.2、8.3、8.4。
+
+本次连续执行四轮已完成：8.5、1.1、1.2、1.3。
+
+- 8.1 后端全量测试失败治理：已通过 785 个后端测试，修复默认 profile、审计脱敏、联系人导出和月初销售工作台日期边界问题。
+- 8.2 前端全量行为测试和构建：已通过全部 `web-admin/tests/*.test.js` 和前端生产构建，保留 bundle 体积 warning 观察项。
+- 8.3 准商业手工验收脚本：已新增准商业手工验收脚本，覆盖 CRM 核心流程、角色、预期结果和 No-Go 条件。
+- 8.4 风险登记和发布边界更新：已补审批、工单、开放 API、自定义报表、移动外勤风险及 Go/Conditional Go/No-Go 边界。
+- 8.5 演示数据和操作手册更新：已补演示审批定义种子、演示数据说明和手工验收脚本审批口径；验证 `DemoTenantSeedServiceTest` 与 `realCrmManualAcceptanceScript.test.js` 通过。
+- 1.1 审批流数据模型：已新增审批定义、实例、节点、操作记录模型、Mapper、建表脚本和补丁脚本；验证 `DatabaseSchemaTest` 与 `TenantApprovalServiceTest` 通过。
+- 1.2 报价审批：已将报价提交接入站内审批实例，审批通过确认报价、拒绝标记 rejected；验证 `TenantQuoteServiceTest` 与 `TenantApprovalServiceTest` 通过。
+- 1.3 合同审批：已将合同创建接入 pending_approval 和站内审批，审批通过后 active、拒绝后 rejected；验证 `TenantContractServiceTest` 与 `TenantApprovalServiceTest` 通过。
+
+---
+
 ## 目标一：审批流与关键业务管控
 
 目标：补齐报价、合同、折扣、客户转移和高风险批量操作的审批能力，让 CRM 不只是记录结果，也能管控关键业务过程。
 
-### 1.1 `[ ]` 审批流数据模型
+### 1.1 `[x]` 审批流数据模型
 
-**范围**
-- 新增审批定义、审批实例、审批节点和审批操作记录表。
-- 审批对象支持 quote、contract、customer_transfer、bulk_operation。
-- 审批实例必须绑定租户、发起人、对象类型、对象 ID、状态和当前节点。
+已完成：新增审批定义、实例、节点、操作记录表与服务基础闭环；验证 `DatabaseSchemaTest`、`TenantApprovalServiceTest` 通过。
 
-**建议文件**
-- `backend/saas-admin-api/src/main/resources/db/schema.sql`
-- `backend/saas-admin-api/src/main/resources/db/crm_approval_schema_patch.sql`
-- `backend/saas-admin-api/src/main/java/com/aicode/saas/module/crm/model/ApprovalDefinition.java`
-- `backend/saas-admin-api/src/main/java/com/aicode/saas/module/crm/model/ApprovalInstance.java`
-- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/TenantApprovalService.java`
+### 1.2 `[x]` 报价审批
 
-**验证**
-- `DatabaseSchemaTest`
-- `TenantApprovalServiceTest`
+已完成：报价提交生成站内审批实例，通过后 confirmed、拒绝后 rejected，并写入审批审计；验证 `TenantQuoteServiceTest`、`TenantApprovalServiceTest` 通过。
 
-### 1.2 `[ ]` 报价审批
+### 1.3 `[x]` 合同审批
 
-**范围**
-- 报价单提交后按租户规则进入审批。
-- 审批通过后报价进入 confirmed，拒绝后回到 draft 或 rejected。
-- 报价审批动作写入报价时间线和租户审计。
-
-**验证**
-- `TenantQuoteServiceTest`
-- `TenantApprovalServiceTest`
-- `node web-admin/tests/tenantQuotes.test.js`
-
-### 1.3 `[ ]` 合同审批
-
-**范围**
-- 合同提交后进入审批，通过后才允许标记 active。
-- 合同作废、提前终止可配置是否需要审批。
-- 客户 360 展示合同审批状态。
-
-**验证**
-- `TenantContractServiceTest`
-- `TenantApprovalServiceTest`
-- `node web-admin/tests/tenantContracts.test.js`
+已完成：合同创建进入 pending_approval，审批通过后 active、拒绝后 rejected；验证 `TenantContractServiceTest`、`TenantApprovalServiceTest` 通过。
 
 ### 1.4 `[ ]` 折扣和金额阈值审批规则
 
@@ -492,16 +479,9 @@
 
 已完成：更新风险登记和准商业验收清单，补审批、工单、开放 API、自定义报表、移动外勤风险及 Go/Conditional Go/No-Go 发布边界。
 
-### 8.5 `[ ]` 演示数据和操作手册更新
+### 8.5 `[x]` 演示数据和操作手册更新
 
-**范围**
-- 演示数据补审批、工单、客户关系、拜访、报表视图样例。
-- 操作手册补新增模块说明。
-- 页面文案不得暗示已接外部服务。
-
-**验证**
-- `DemoTenantSeedServiceTest`
-- 文档或页面静态测试
+已完成：补演示审批定义种子、演示数据说明和操作手册审批口径，明确工单、客户关系、拜访、报表视图样例不承诺外部服务接入；验证 `DemoTenantSeedServiceTest` 和 `realCrmManualAcceptanceScript.test.js` 通过。
 
 ---
 

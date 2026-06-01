@@ -3,8 +3,8 @@
 ## 状态
 
 - 来源：`procedure.md`
-- 当前阶段：CRM 深水区能力补齐规划已重置。
-- 本轮目标：在不接真实支付、不接外部沟通系统的前提下，继续补齐成熟 CRM 常见能力，并把现有功能推进到准商业可交付状态。
+- 当前阶段：审批流与关键业务管控继续推进。
+- 本轮目标：在已完成审批数据模型、报价审批和合同审批基础上，补齐折扣与金额阈值审批规则。
 - 暂缓范围：真实支付、邮件、电话、短信、日历、企微、钉钉、飞书、原生 App、生产部署。
 
 ## 八大目标
@@ -18,84 +18,30 @@
 7. 移动外勤与拜访管理。
 8. 准商业稳定性与验收收口。
 
-## 当前连续执行范围
+## 建议当前领取步骤
 
-### 8.1 `[x]` 后端全量测试失败治理
+### 1.4 `[ ]` 折扣和金额阈值审批规则
 
 **目标**
-- 执行后端全量测试，定位并修复既有失败。
-- 不通过删除断言、跳过核心测试或降低校验来掩盖问题。
-- 关闭后更新准商业验收清单中的验证状态。
-
-**状态**
-- `[已完成]` 后端全量测试已通过，覆盖 785 个测试、0 失败、6 个跳过。
-- `[已完成]` 默认配置已取消自动激活 dev profile；审计脱敏、联系人导出和销售工作台日期边界测试已对齐当前业务口径。
+- 租户可配置报价折扣阈值、合同金额阈值和审批人角色。
+- 超出阈值自动要求审批，未超阈值可直接通过。
+- 前端提交报价/合同时展示是否触发审批。
 
 **建议改动**
-- 先不预设业务文件，按失败测试定位。
-- 可能涉及 `backend/saas-admin-api/src/test/java/com/aicode/saas/*Test.java`
-- 可能涉及对应生产服务、模型、Mapper 或控制器。
-- 如涉及验收状态，更新 `docs/real-crm-commercial-readiness-checklist.md`。
+- 在现有 `TenantApprovalService` 基础上抽出审批规则读取与阈值判断，优先保持单节点审批。
+- 报价提交时读取报价总额、折扣或后续规则字段，合同创建时读取合同金额。
+- 前端报价和合同交互只展示站内审批触发结果，不承诺外部 OA、邮件或 IM。
 
 **建议验证**
 
 ```powershell
-mvn -f pom.xml -pl backend/saas-admin-api test
+mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantApprovalRuleServiceTest,TenantQuoteServiceTest,TenantContractServiceTest" test
+node web-admin/tests/tenantQuotes.test.js
+node web-admin/tests/tenantContracts.test.js
 ```
-
-### 8.2 `[x]` 前端全量行为测试和构建
-
-**目标**
-- 执行 `web-admin/tests` 下核心行为测试和前端构建。
-- 修复页面入口、API 封装、移动布局和文案问题。
-- 保留 bundle 体积 warning 观察项时需记录。
-
-**状态**
-- `[已完成]` 已逐个运行 `web-admin/tests/*.test.js` 并全部通过。
-- `[已完成]` `npm run build` 成功，保留 webpack 体积 warning 观察项：`app` 入口约 1.57 MiB。
-
-**建议验证**
-
-```powershell
-node web-admin/tests/<name>.test.js
-cd web-admin && npm run build
-```
-
-### 8.3 `[x]` 准商业手工验收脚本
-
-**目标**
-- 编写手工验收脚本，覆盖线索、客户、商机、报价、合同、工单、报表、自动化、权限。
-- 每个脚本列出账号角色、操作步骤、预期结果和 No-Go 条件。
-- 不记录真实账号密码或敏感业务数据。
-
-**建议文件**
-- `docs/real-crm-manual-acceptance-script.md`
-
-**状态**
-- `[已完成]` 新增准商业手工验收脚本，覆盖核心 CRM 流程、账号角色、操作步骤、预期结果和 No-Go 条件。
-
-**建议验证**
-- 文档审阅
-
-### 8.4 `[x]` 风险登记和发布边界更新
-
-**目标**
-- 更新风险登记表，新增审批、工单、开放 API、报表自定义、移动外勤风险。
-- 明确仍暂缓支付和外部沟通集成。
-- 标记 No-Go、Conditional Go 和后续优化项。
-
-**建议文件**
-- `docs/real-crm-risk-register.md`
-- `docs/real-crm-commercial-readiness-checklist.md`
-
-**状态**
-- `[已完成]` 风险登记和验收清单已补审批、工单、开放 API、自定义报表、移动外勤风险和发布边界。
-
-**建议验证**
-- 文档审阅
 
 ## 后续建议
 
-- 下一步建议领取 `8.5` 演示数据和操作手册更新，再进入审批流、工单和配置化能力建设。
+- 完成 `1.4` 后，继续推进 `1.5` 审批中心页面。
 - 每完成一个步骤后更新 `procedure.md` 对应勾选状态和一行完成摘要。
 - 涉及 Git 提交时提交信息必须使用中文。

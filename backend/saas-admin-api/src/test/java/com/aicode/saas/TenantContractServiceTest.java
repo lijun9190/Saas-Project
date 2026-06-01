@@ -11,6 +11,7 @@ import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.Quote;
 import com.aicode.saas.service.TenantContractService;
+import com.aicode.saas.service.TenantApprovalService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.junit.jupiter.api.Test;
@@ -50,8 +51,11 @@ class TenantContractServiceTest {
         when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Customer(501L, 88L, "合同客户", 10L, null, "陈总"));
         when(quoteMapper.selectOne(any(QueryWrapper.class))).thenReturn(
                 new Quote(701L, 88L, 901L, "Q-001", "年度报价", "confirmed", 500000L, 10L));
+        TenantApprovalService approvalService = mock(TenantApprovalService.class);
+        when(approvalService.startApproval(88L, 10L, "contract", null, "合同审批"))
+                .thenReturn(map("id", 601L, "instanceStatus", "pending"));
         TenantContractService service = new TenantContractService(provider(customerMapper), provider(opportunityMapper),
-                provider(quoteMapper), provider(contractMapper), provider(auditLogMapper));
+                provider(quoteMapper), provider(contractMapper), provider(auditLogMapper), provider(approvalService));
 
         Map<String, Object> row = service.createContractFromOpportunity(88L, 10L, "tenant_admin", 901L,
                 map("quoteId", 701L, "contractNo", "HT-2026-001", "contractName", "年度服务合同",
@@ -59,8 +63,10 @@ class TenantContractServiceTest {
 
         assertEquals("HT-2026-001", row.get("contractNo"));
         assertEquals(500000L, row.get("amountCent"));
+        assertEquals("pending_approval", row.get("contractStatus"));
         verify(contractMapper).insert(any(Contract.class));
         verify(auditLogMapper).insert(any(AuditLog.class));
+        verify(approvalService).startApproval(88L, 10L, "contract", null, "合同审批");
     }
 
     /**

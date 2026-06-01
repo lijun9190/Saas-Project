@@ -10,6 +10,7 @@ import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.OpportunityLineItem;
 import com.aicode.saas.module.crm.model.Quote;
 import com.aicode.saas.service.TenantQuoteService;
+import com.aicode.saas.service.TenantApprovalService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.junit.jupiter.api.Test;
@@ -79,6 +80,27 @@ class TenantQuoteServiceTest {
 
         assertEquals("submitted", result.get("quoteStatus"));
         verify(quoteMapper).update(isNull(), any(UpdateWrapper.class));
+    }
+
+    /**
+     * 验证提交报价时创建审批实例，并保持报价处于 submitted 待审批状态。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSubmitQuoteIntoApprovalFlow() {
+        QuoteMapper quoteMapper = mock(QuoteMapper.class);
+        TenantApprovalService approvalService = mock(TenantApprovalService.class);
+        when(quoteMapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
+        when(approvalService.startApproval(88L, 10L, "quote", 701L, "报价单审批"))
+                .thenReturn(map("id", 501L, "instanceStatus", "pending"));
+        TenantQuoteService service = new TenantQuoteService(missingProvider(), missingProvider(),
+                provider(quoteMapper), missingProvider(), missingProvider(), provider(approvalService));
+
+        Map<String, Object> result = service.updateQuoteStatus(88L, 10L, 701L, "submitted");
+
+        assertEquals("submitted", result.get("quoteStatus"));
+        assertEquals(501L, result.get("approvalInstanceId"));
+        verify(approvalService).startApproval(88L, 10L, "quote", 701L, "报价单审批");
     }
 
     /**

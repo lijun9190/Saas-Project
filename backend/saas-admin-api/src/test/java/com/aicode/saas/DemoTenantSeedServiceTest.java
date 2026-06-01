@@ -10,6 +10,7 @@ import com.aicode.saas.module.billing.model.RefundRecord;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
 import com.aicode.saas.module.crm.mapper.ContractMapper;
+import com.aicode.saas.module.crm.mapper.ApprovalDefinitionMapper;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.CustomerLifecycleHistoryMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
@@ -21,6 +22,7 @@ import com.aicode.saas.module.crm.mapper.ProductMapper;
 import com.aicode.saas.module.crm.mapper.QuoteMapper;
 import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.Contract;
+import com.aicode.saas.module.crm.model.ApprovalDefinition;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.CustomerLifecycleHistory;
 import com.aicode.saas.module.crm.model.FollowTask;
@@ -512,6 +514,7 @@ class DemoTenantSeedServiceTest {
         ProductMapper productMapper = mock(ProductMapper.class);
         QuoteMapper quoteMapper = mock(QuoteMapper.class);
         ContractMapper contractMapper = mock(ContractMapper.class);
+        ApprovalDefinitionMapper approvalDefinitionMapper = mock(ApprovalDefinitionMapper.class);
         CustomerLifecycleHistoryMapper lifecycleHistoryMapper = mock(CustomerLifecycleHistoryMapper.class);
         ImportMappingTemplateMapper templateMapper = mock(ImportMappingTemplateMapper.class);
         MemberSalesTargetMapper targetMapper = mock(MemberSalesTargetMapper.class);
@@ -538,6 +541,7 @@ class DemoTenantSeedServiceTest {
         when(productMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
         when(quoteMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
         when(contractMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(approvalDefinitionMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
         when(lifecycleHistoryMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
         when(templateMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
         when(targetMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
@@ -562,6 +566,7 @@ class DemoTenantSeedServiceTest {
         ReflectionTestUtils.setField(service, "productMapper", productMapper);
         ReflectionTestUtils.setField(service, "quoteMapper", quoteMapper);
         ReflectionTestUtils.setField(service, "contractMapper", contractMapper);
+        ReflectionTestUtils.setField(service, "approvalDefinitionMapper", approvalDefinitionMapper);
         ReflectionTestUtils.setField(service, "customerLifecycleHistoryMapper", lifecycleHistoryMapper);
         ReflectionTestUtils.setField(service, "importMappingTemplateMapper", templateMapper);
         ReflectionTestUtils.setField(service, "memberSalesTargetMapper", targetMapper);
@@ -571,12 +576,14 @@ class DemoTenantSeedServiceTest {
         ArgumentCaptor<Product> productCaptor = ArgumentCaptor.forClass(Product.class);
         ArgumentCaptor<Quote> quoteCaptor = ArgumentCaptor.forClass(Quote.class);
         ArgumentCaptor<Contract> contractCaptor = ArgumentCaptor.forClass(Contract.class);
+        ArgumentCaptor<ApprovalDefinition> approvalDefinitionCaptor = ArgumentCaptor.forClass(ApprovalDefinition.class);
         ArgumentCaptor<CustomerLifecycleHistory> lifecycleCaptor = ArgumentCaptor.forClass(CustomerLifecycleHistory.class);
         ArgumentCaptor<ImportMappingTemplate> templateCaptor = ArgumentCaptor.forClass(ImportMappingTemplate.class);
         ArgumentCaptor<MemberSalesTarget> targetCaptor = ArgumentCaptor.forClass(MemberSalesTarget.class);
         verify(productMapper, times(6)).insert(productCaptor.capture());
         verify(quoteMapper, times(3)).insert(quoteCaptor.capture());
         verify(contractMapper, times(3)).insert(contractCaptor.capture());
+        verify(approvalDefinitionMapper, times(12)).insert(approvalDefinitionCaptor.capture());
         verify(lifecycleHistoryMapper, times(10)).insert(lifecycleCaptor.capture());
         verify(templateMapper, times(6)).insert(templateCaptor.capture());
         verify(targetMapper, times(9)).insert(targetCaptor.capture());
@@ -585,6 +592,9 @@ class DemoTenantSeedServiceTest {
         assertTrue(quoteCaptor.getAllValues().stream().allMatch(quote -> quote.getOpportunityId() != null));
         assertTrue(contractCaptor.getAllValues().stream().allMatch(contract -> contract.getCustomerId() != null
                 && contract.getOpportunityId() != null && contract.getContractNo().startsWith("DEMO-CRM-")));
+        assertEquals("quote,contract,customer_transfer,bulk_operation", approvalDefinitionCaptor.getAllValues().stream()
+                .filter(definition -> Long.valueOf(23L).equals(definition.getTenantId()))
+                .map(ApprovalDefinition::getObjectType).collect(Collectors.joining(",")));
         assertTrue(lifecycleCaptor.getAllValues().stream().anyMatch(history -> "active".equals(history.getToStage())));
         assertTrue(templateCaptor.getAllValues().stream().anyMatch(template -> "customer".equals(template.getObjectType())));
         assertEquals("month,quarter,year", targetCaptor.getAllValues().stream()

@@ -1,0 +1,265 @@
+package com.aicode.saas.service;
+
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.crm.mapper.ApprovalActionRecordMapper;
+import com.aicode.saas.module.crm.mapper.ApprovalDefinitionMapper;
+import com.aicode.saas.module.crm.mapper.ApprovalInstanceMapper;
+import com.aicode.saas.module.crm.mapper.ApprovalNodeMapper;
+import com.aicode.saas.module.crm.mapper.ContractMapper;
+import com.aicode.saas.module.crm.mapper.QuoteMapper;
+import com.aicode.saas.module.crm.model.ApprovalActionRecord;
+import com.aicode.saas.module.crm.model.ApprovalDefinition;
+import com.aicode.saas.module.crm.model.ApprovalInstance;
+import com.aicode.saas.module.crm.model.ApprovalNode;
+import com.aicode.saas.module.crm.model.Contract;
+import com.aicode.saas.module.crm.model.Quote;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * 租户审批流服务，负责提交审批、审批处理和关键业务对象状态联动。
+ */
+@Service
+public class TenantApprovalService {
+    private final ObjectProvider<ApprovalDefinitionMapper> definitionMapperProvider;
+    private final ObjectProvider<ApprovalInstanceMapper> instanceMapperProvider;
+    private final ObjectProvider<ApprovalNodeMapper> nodeMapperProvider;
+    private final ObjectProvider<ApprovalActionRecordMapper> actionRecordMapperProvider;
+    private final ObjectProvider<QuoteMapper> quoteMapperProvider;
+    private final ObjectProvider<ContractMapper> contractMapperProvider;
+    private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+
+    /**
+     * 注入审批流依赖，审批服务通过可选业务 Mapper 联动报价和合同状态。
+     */
+    @Autowired
+    public TenantApprovalService(ObjectProvider<ApprovalDefinitionMapper> definitionMapperProvider,
+                                 ObjectProvider<ApprovalInstanceMapper> instanceMapperProvider,
+                                 ObjectProvider<ApprovalNodeMapper> nodeMapperProvider,
+                                 ObjectProvider<ApprovalActionRecordMapper> actionRecordMapperProvider,
+                                 ObjectProvider<QuoteMapper> quoteMapperProvider,
+                                 ObjectProvider<ContractMapper> contractMapperProvider,
+                                 ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
+        this.definitionMapperProvider = definitionMapperProvider;
+        this.instanceMapperProvider = instanceMapperProvider;
+        this.nodeMapperProvider = nodeMapperProvider;
+        this.actionRecordMapperProvider = actionRecordMapperProvider;
+        this.quoteMapperProvider = quoteMapperProvider;
+        this.contractMapperProvider = contractMapperProvider;
+        this.auditLogMapperProvider = auditLogMapperProvider;
+    }
+
+    /**
+     * 为当前租户业务对象发起审批，找不到配置时创建租户默认审批定义。
+     */
+    public Map<String, Object> startApproval(Long tenantId, Long actorUserId, String objectType,
+                                             Long objectId, String title) {
+        String normalizedObjectType = normalizeObjectType(objectType);
+        ApprovalDefinition definition = loadOrCreateDefaultDefinition(tenantId, actorUserId, normalizedObjectType);
+        ApprovalInstance instance = new ApprovalInstance(null, tenantId, definition.getId(), normalizedObjectType,
+                objectId, actorUserId, "pending", definition.getApproverRoleCode());
+        requireInstanceMapper().insert(instance);
+        requireNodeMapper().insert(new ApprovalNode(null, tenantId, instance.getId(), 1,
+                definition.getApproverRoleCode(), "pending"));
+        writeAction(tenantId, instance.getId(), actorUserId, "submit", safeComment(title), null, "pending");
+        writeAudit(tenantId, actorUserId, "approval.submitted",
+                normalizedObjectType + " " + objectId + " 提交审批");
+        return approvalRow(instance);
+    }
+
+    /**
+     * 审批通过当前实例，并根据对象类型同步更新报价或合同终态。
+     */
+    public Map<String, Object> approve(Long tenantId, Long actorUserId, Long instanceId, String comment) {
+        return finishApproval(tenantId, actorUserId, instanceId, "approve", "approved", comment);
+    }
+
+    /**
+     * 审批拒绝当前实例，并根据对象类型同步更新报价或合同为拒绝状态。
+     */
+    public Map<String, Object> reject(Long tenantId, Long actorUserId, Long instanceId, String comment) {
+        return finishApproval(tenantId, actorUserId, instanceId, "reject", "rejected", comment);
+    }
+
+    private Map<String, Object> finishApproval(Long tenantId, Long actorUserId, Long instanceId,
+                                               String actionType, String targetStatus, String comment) {
+        ApprovalInstance instance = loadPendingInstance(tenantId, instanceId);
+        int updated = requireInstanceMapper().update(null, new UpdateWrapper<ApprovalInstance>()
+                .set("instance_status", targetStatus)
+                .eq("tenant_id", tenantId)
+                .eq("id", instanceId)
+                .eq("instance_status", "pending"));
+        if (updated <= 0) {
+            throw new IllegalArgumentException("审批实例已结束");
+        }
+        ApprovalNodeMapper nodeMapper = nodeMapperProvider == null ? null : nodeMapperProvider.getIfAvailable();
+        if (nodeMapper != null) {
+            nodeMapper.update(null, new UpdateWrapper<ApprovalNode>()
+                    .set("node_status", targetStatus)
+                    .eq("tenant_id", tenantId)
+                    .eq("instance_id", instanceId));
+        }
+        applyBusinessStatus(tenantId, instance.getObjectType(), instance.getObjectId(), targetStatus);
+        writeAction(tenantId, instanceId, actorUserId, actionType, safeComment(comment),
+                instance.getInstanceStatus(), targetStatus);
+        writeAudit(tenantId, actorUserId, "approval." + actionType,
+                instance.getObjectType() + " " + instance.getObjectId() + " 审批" + ("approved".equals(targetStatus) ? "通过" : "拒绝"));
+        return row("id", instanceId, "tenantId", tenantId, "objectType", instance.getObjectType(),
+                "objectId", instance.getObjectId(), "instanceStatus", targetStatus);
+    }
+
+    private ApprovalDefinition loadOrCreateDefaultDefinition(Long tenantId, Long actorUserId, String objectType) {
+        ApprovalDefinitionMapper mapper = requireDefinitionMapper();
+        ApprovalDefinition definition = mapper.selectOne(new QueryWrapper<ApprovalDefinition>()
+                .eq("tenant_id", tenantId)
+                .eq("object_type", objectType)
+                .eq("active", true));
+        if (definition != null) {
+            return definition;
+        }
+        ApprovalDefinition created = new ApprovalDefinition(null, tenantId, objectType,
+                defaultDefinitionName(objectType), "sales_manager", true, actorUserId);
+        mapper.insert(created);
+        return created;
+    }
+
+    private ApprovalInstance loadPendingInstance(Long tenantId, Long instanceId) {
+        ApprovalInstance instance = requireInstanceMapper().selectOne(new QueryWrapper<ApprovalInstance>()
+                .eq("tenant_id", tenantId)
+                .eq("id", instanceId));
+        if (instance == null) {
+            throw new IllegalArgumentException("审批实例不存在或不属于当前企业");
+        }
+        if (!"pending".equals(instance.getInstanceStatus())) {
+            throw new IllegalArgumentException("审批实例已结束");
+        }
+        return instance;
+    }
+
+    private void applyBusinessStatus(Long tenantId, String objectType, Long objectId, String approvalStatus) {
+        if ("quote".equals(objectType)) {
+            requireQuoteMapper().update(null, new UpdateWrapper<Quote>()
+                    .set("quote_status", "approved".equals(approvalStatus) ? "confirmed" : "rejected")
+                    .eq("tenant_id", tenantId)
+                    .eq("id", objectId));
+            return;
+        }
+        if ("contract".equals(objectType)) {
+            requireContractMapper().update(null, new UpdateWrapper<Contract>()
+                    .set("contract_status", "approved".equals(approvalStatus) ? "active" : "rejected")
+                    .eq("tenant_id", tenantId)
+                    .eq("id", objectId));
+        }
+    }
+
+    private String normalizeObjectType(String objectType) {
+        if (!"quote".equals(objectType) && !"contract".equals(objectType)
+                && !"customer_transfer".equals(objectType) && !"bulk_operation".equals(objectType)) {
+            throw new IllegalArgumentException("审批对象类型无效");
+        }
+        return objectType;
+    }
+
+    private String defaultDefinitionName(String objectType) {
+        if ("quote".equals(objectType)) {
+            return "报价审批";
+        }
+        if ("contract".equals(objectType)) {
+            return "合同审批";
+        }
+        if ("customer_transfer".equals(objectType)) {
+            return "客户转移审批";
+        }
+        return "批量操作审批";
+    }
+
+    private String safeComment(String comment) {
+        return comment == null || comment.trim().isEmpty() ? "无备注" : comment.trim();
+    }
+
+    private Map<String, Object> approvalRow(ApprovalInstance instance) {
+        return row("id", instance.getId(), "tenantId", instance.getTenantId(),
+                "definitionId", instance.getDefinitionId(), "objectType", instance.getObjectType(),
+                "objectId", instance.getObjectId(), "initiatorUserId", instance.getInitiatorUserId(),
+                "instanceStatus", instance.getInstanceStatus(),
+                "currentApproverRoleCode", instance.getCurrentApproverRoleCode(),
+                "createdAt", instance.getCreatedAt(), "updatedAt", instance.getUpdatedAt());
+    }
+
+    private void writeAction(Long tenantId, Long instanceId, Long actorUserId, String actionType,
+                             String comment, String fromStatus, String toStatus) {
+        ApprovalActionRecordMapper mapper = requireActionRecordMapper();
+        mapper.insert(new ApprovalActionRecord(null, tenantId, instanceId, actorUserId,
+                actionType, comment, fromStatus, toStatus));
+    }
+
+    private void writeAudit(Long tenantId, Long actorUserId, String action, String detail) {
+        AuditLogMapper mapper = auditLogMapperProvider == null ? null : auditLogMapperProvider.getIfAvailable();
+        if (mapper != null) {
+            mapper.insert(new AuditLog(null, tenantId, actorUserId, action, detail));
+        }
+    }
+
+    private ApprovalDefinitionMapper requireDefinitionMapper() {
+        ApprovalDefinitionMapper mapper = definitionMapperProvider == null ? null : definitionMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("审批定义组件不可用");
+        }
+        return mapper;
+    }
+
+    private ApprovalInstanceMapper requireInstanceMapper() {
+        ApprovalInstanceMapper mapper = instanceMapperProvider == null ? null : instanceMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("审批实例组件不可用");
+        }
+        return mapper;
+    }
+
+    private ApprovalNodeMapper requireNodeMapper() {
+        ApprovalNodeMapper mapper = nodeMapperProvider == null ? null : nodeMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("审批节点组件不可用");
+        }
+        return mapper;
+    }
+
+    private ApprovalActionRecordMapper requireActionRecordMapper() {
+        ApprovalActionRecordMapper mapper = actionRecordMapperProvider == null ? null : actionRecordMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("审批操作记录组件不可用");
+        }
+        return mapper;
+    }
+
+    private QuoteMapper requireQuoteMapper() {
+        QuoteMapper mapper = quoteMapperProvider == null ? null : quoteMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("报价单组件不可用");
+        }
+        return mapper;
+    }
+
+    private ContractMapper requireContractMapper() {
+        ContractMapper mapper = contractMapperProvider == null ? null : contractMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("合同组件不可用");
+        }
+        return mapper;
+    }
+
+    private Map<String, Object> row(Object... values) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        for (int i = 0; i < values.length; i += 2) {
+            data.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return data;
+    }
+}

@@ -32,6 +32,7 @@ public class TenantContractService {
     private final ObjectProvider<QuoteMapper> quoteMapperProvider;
     private final ObjectProvider<ContractMapper> contractMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private final ObjectProvider<TenantApprovalService> tenantApprovalServiceProvider;
 
     /**
      * 注入合同服务依赖，合同写入始终绑定当前租户和赢单商机。
@@ -41,12 +42,26 @@ public class TenantContractService {
                                  ObjectProvider<OpportunityMapper> opportunityMapperProvider,
                                  ObjectProvider<QuoteMapper> quoteMapperProvider,
                                  ObjectProvider<ContractMapper> contractMapperProvider,
-                                 ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
+                                 ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                 ObjectProvider<TenantApprovalService> tenantApprovalServiceProvider) {
         this.customerMapperProvider = customerMapperProvider;
         this.opportunityMapperProvider = opportunityMapperProvider;
         this.quoteMapperProvider = quoteMapperProvider;
         this.contractMapperProvider = contractMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
+        this.tenantApprovalServiceProvider = tenantApprovalServiceProvider;
+    }
+
+    /**
+     * 兼容旧调用方的构造入口，未注入审批服务时合同保持原有直接生效逻辑。
+     */
+    public TenantContractService(ObjectProvider<CustomerMapper> customerMapperProvider,
+                                 ObjectProvider<OpportunityMapper> opportunityMapperProvider,
+                                 ObjectProvider<QuoteMapper> quoteMapperProvider,
+                                 ObjectProvider<ContractMapper> contractMapperProvider,
+                                 ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
+        this(customerMapperProvider, opportunityMapperProvider, quoteMapperProvider, contractMapperProvider,
+                auditLogMapperProvider, null);
     }
 
     /**
@@ -74,11 +89,19 @@ public class TenantContractService {
                 optionalDate(body.get("signedDate")),
                 optionalDate(body.get("effectiveDate")),
                 optionalDate(body.get("expireDate")),
-                "active",
+                optionalApprovalService() == null ? "active" : "pending_approval",
                 actorUserId);
         requireContractMapper().insert(contract);
         writeAudit(tenantId, actorUserId, "contract.created", "商机 " + opportunityId + " 生成合同 " + contract.getContractNo());
-        return contractRow(contract);
+        Map<String, Object> row = contractRow(contract);
+        TenantApprovalService approvalService = optionalApprovalService();
+        if (approvalService != null) {
+            Map<String, Object> approval = approvalService.startApproval(tenantId, actorUserId,
+                    "contract", contract.getId(), "合同审批");
+            row.put("approvalInstanceId", approval.get("id"));
+            row.put("approvalStatus", approval.get("instanceStatus"));
+        }
+        return row;
     }
 
     /**
@@ -153,10 +176,15 @@ public class TenantContractService {
 
     private String normalizeContractStatus(String status) {
         if (!"active".equals(status) && !"voided".equals(status) && !"expired".equals(status)
-                && !"terminated".equals(status)) {
+                && !"terminated".equals(status) && !"pending_approval".equals(status)
+                && !"rejected".equals(status)) {
             throw new IllegalArgumentException("合同状态无效");
         }
         return status;
+    }
+
+    private TenantApprovalService optionalApprovalService() {
+        return tenantApprovalServiceProvider == null ? null : tenantApprovalServiceProvider.getIfAvailable();
     }
 
     private Long optionalLong(Object value) {

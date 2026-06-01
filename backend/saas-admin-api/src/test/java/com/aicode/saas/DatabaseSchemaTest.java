@@ -775,6 +775,30 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证 CRM 审批流表覆盖定义、实例、节点和操作记录，关键业务对象审批必须可追溯。
+     */
+    @Test
+    void shouldPersistCrmApprovalWorkflowTables() throws IOException {
+        String definition = tableDefinition("crm_approval_definition", "CRM审批定义表");
+        String instance = tableDefinition("crm_approval_instance", "CRM审批实例表");
+        String node = tableDefinition("crm_approval_node", "CRM审批节点表");
+        String action = tableDefinition("crm_approval_action_record", "CRM审批操作记录表");
+
+        assertTrue(Pattern.compile("object_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'审批对象类型：quote报价，contract合同，customer_transfer客户转移，bulk_operation批量操作'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("approver_role_code\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'审批角色编码'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("current_approver_role_code\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'当前审批角色编码'", Pattern.CASE_INSENSITIVE)
+                .matcher(instance).find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_object_approval\\s+\\(tenant_id,\\s*object_type,\\s*object_id,\\s*instance_status\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(instance).find());
+        assertTrue(Pattern.compile("node_status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'节点状态'", Pattern.CASE_INSENSITIVE)
+                .matcher(node).find());
+        assertTrue(Pattern.compile("action_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'操作类型：submit提交，approve通过，reject拒绝'", Pattern.CASE_INSENSITIVE)
+                .matcher(action).find());
+    }
+
+    /**
      * 验证导入字段映射模板独立成表，并按租户和对象类型建立查询索引。
      */
     @Test
