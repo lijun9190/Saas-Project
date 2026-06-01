@@ -16,6 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,6 +31,12 @@ public class TenantAutomationExecutionService {
     private static final String LEAD_CREATED_TRIGGER = "lead_created";
     private static final String CREATE_FOLLOW_TASK_ACTION = "create_follow_task";
     private static final String ASSIGN_LEAD_ACTION = "assign_lead";
+    private static final String CREATE_NOTIFICATION_ACTION = "create_notification";
+    private static final String NOTIFY_OWNER_ACTION = "notify_owner";
+    private static final String TAG_OBJECT_ACTION = "tag_object";
+    private static final String CHANGE_CUSTOMER_LIFECYCLE_ACTION = "change_customer_lifecycle";
+    private static final String ASSIGN_OWNER_ACTION = "assign_owner";
+    private static final String CREATE_RENEWAL_OPPORTUNITY_ACTION = "create_renewal_opportunity";
     private static final String AUTOMATION_OPPORTUNITY_SOURCE = "opportunity_automation";
     private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
 
@@ -38,6 +45,11 @@ public class TenantAutomationExecutionService {
     private final ObjectProvider<AutomationExecutionLogMapper> automationExecutionLogMapperProvider;
     private TenantAutomationConditionService tenantAutomationConditionService = new TenantAutomationConditionService();
     private TenantLeadAssignmentService tenantLeadAssignmentService;
+    private TenantNotificationService tenantNotificationService;
+    private TenantTagService tenantTagService;
+    private TenantCustomerCommandService tenantCustomerCommandService;
+    private TenantOpportunityBulkOperationService tenantOpportunityBulkOperationService;
+    private TenantContractRenewalService tenantContractRenewalService;
 
     /**
      * 注入自动化规则、跟进任务和执行日志 Mapper，执行过程始终在当前租户边界内读写。
@@ -57,6 +69,47 @@ public class TenantAutomationExecutionService {
     @Autowired(required = false)
     public void setTenantLeadAssignmentService(TenantLeadAssignmentService tenantLeadAssignmentService) {
         this.tenantLeadAssignmentService = tenantLeadAssignmentService;
+    }
+
+    /**
+     * 注入站内通知服务，自动化只创建站内通知，不触发外部消息投递。
+     */
+    @Autowired(required = false)
+    public void setTenantNotificationService(TenantNotificationService tenantNotificationService) {
+        this.tenantNotificationService = tenantNotificationService;
+    }
+
+    /**
+     * 注入对象标签服务，自动化打标复用标签白名单和重复绑定保护。
+     */
+    @Autowired(required = false)
+    public void setTenantTagService(TenantTagService tenantTagService) {
+        this.tenantTagService = tenantTagService;
+    }
+
+    /**
+     * 注入客户命令服务，客户生命周期和负责人变化必须通过客户领域规则留痕。
+     */
+    @Autowired(required = false)
+    public void setTenantCustomerCommandService(TenantCustomerCommandService tenantCustomerCommandService) {
+        this.tenantCustomerCommandService = tenantCustomerCommandService;
+    }
+
+    /**
+     * 注入商机批量操作服务，商机负责人分配沿用成员校验和审计口径。
+     */
+    @Autowired(required = false)
+    public void setTenantOpportunityBulkOperationService(
+            TenantOpportunityBulkOperationService tenantOpportunityBulkOperationService) {
+        this.tenantOpportunityBulkOperationService = tenantOpportunityBulkOperationService;
+    }
+
+    /**
+     * 注入合同续约服务，自动化只复用站内续约商机创建能力。
+     */
+    @Autowired(required = false)
+    public void setTenantContractRenewalService(TenantContractRenewalService tenantContractRenewalService) {
+        this.tenantContractRenewalService = tenantContractRenewalService;
     }
 
     /**
@@ -207,32 +260,240 @@ public class TenantAutomationExecutionService {
     }
 
     /**
-     * 执行对象触发规则，条件不命中时记录跳过，命中后先检查重复保护窗口再写入动作结果。
+     * 执行对象触发规则，条件、重复保护和动作分发都返回统一动作结果便于日志解释。
      */
     private void executeObjectRule(Long tenantId, Long actorUserId, AutomationRule rule, String objectType,
                                    Long objectId, Map<String, Object> facts) {
         try {
             if (!tenantAutomationConditionService.matches(rule.getConditionConfig(), facts)) {
-                writeExecutionLog(tenantId, rule, "skipped", 0, 1, "自动化条件未命中");
+                writeExecutionLog(tenantId, rule,
+                        ActionResult.skipped("自动化条件未命中，动作=" + rule.getActionType()
+                                + "，对象=" + objectType + ":" + objectId));
                 return;
             }
-            Long recipientUserId = recipientUserId(rule, facts);
-            if (repeatProtected(tenantId, rule, objectType, objectId, recipientUserId)) {
-                writeExecutionLog(tenantId, rule, "skipped", 0, 1,
-                        "重复保护窗口内已执行，规则=" + ruleCode(rule) + "，对象=" + objectType + ":" + objectId);
+            Long targetUserId = actionTargetUserId(rule, facts);
+            if (repeatProtected(tenantId, rule, objectType, objectId, targetUserId)) {
+                writeExecutionLog(tenantId, rule, ActionResult.skipped(
+                        "重复保护窗口内已执行，规则=" + ruleCode(rule) + "，动作=" + rule.getActionType()
+                                + "，对象=" + objectType + ":" + objectId
+                                + "，接收人=" + (targetUserId == null ? "-" : targetUserId)));
                 return;
             }
-            String actionType = rule.getActionType();
-            if (!isExpandedAction(actionType)) {
-                throw new IllegalArgumentException("自动化动作类型无效");
-            }
-            writeExecutionLog(tenantId, rule, "success", 1, 0,
-                    "已执行自动化动作 " + actionType + "，对象=" + objectType + ":" + objectId
-                            + "，接收人=" + (recipientUserId == null ? "-" : recipientUserId)
-                            + "，操作者=" + actorUserId);
+            writeExecutionLog(tenantId, rule,
+                    executeObjectAction(tenantId, actorUserId, rule, objectType, objectId, facts, targetUserId));
         } catch (RuntimeException ex) {
-            writeExecutionLog(tenantId, rule, "failed", 0, 0, safeDetail(ex.getMessage()));
+            writeExecutionLog(tenantId, rule, ActionResult.failed(safeDetail(ex.getMessage())));
         }
+    }
+
+    /**
+     * 按动作类型分发到站内领域服务，所有外部通知和支付类动作都不在本执行器内实现。
+     */
+    private ActionResult executeObjectAction(Long tenantId, Long actorUserId, AutomationRule rule, String objectType,
+                                             Long objectId, Map<String, Object> facts, Long targetUserId) {
+        String actionType = rule.getActionType();
+        if (CREATE_FOLLOW_TASK_ACTION.equals(actionType)) {
+            return executeCreateFollowTaskAction(tenantId, rule, objectType, objectId, targetUserId);
+        }
+        if (CREATE_NOTIFICATION_ACTION.equals(actionType) || NOTIFY_OWNER_ACTION.equals(actionType)) {
+            return executeNotificationAction(tenantId, rule, objectType, objectId, targetUserId);
+        }
+        if (TAG_OBJECT_ACTION.equals(actionType)) {
+            return executeTagObjectAction(tenantId, actorUserId, rule, objectType, objectId);
+        }
+        if (CHANGE_CUSTOMER_LIFECYCLE_ACTION.equals(actionType)) {
+            return executeChangeCustomerLifecycleAction(tenantId, actorUserId, rule, objectType, objectId);
+        }
+        if (ASSIGN_OWNER_ACTION.equals(actionType)) {
+            return executeAssignOwnerAction(tenantId, actorUserId, rule, objectType, objectId, targetUserId);
+        }
+        if (ASSIGN_LEAD_ACTION.equals(actionType)) {
+            return executeAssignLeadAction(tenantId, actorUserId, rule, objectType, objectId);
+        }
+        if (CREATE_RENEWAL_OPPORTUNITY_ACTION.equals(actionType)) {
+            return executeCreateRenewalOpportunityAction(tenantId, actorUserId, rule, objectType, objectId);
+        }
+        throw new IllegalArgumentException("自动化动作类型无效");
+    }
+
+    /**
+     * 执行对象触发的跟进任务创建，来源对象直接使用触发对象，避免来源链路丢失。
+     */
+    private ActionResult executeCreateFollowTaskAction(Long tenantId, AutomationRule rule, String objectType,
+                                                       Long objectId, Long ownerUserId) {
+        if (ownerUserId == null) {
+            return ActionResult.skipped("跟进任务负责人缺失，动作=" + rule.getActionType()
+                    + "，对象=" + objectType + ":" + objectId);
+        }
+        String title = actionText(rule, "title", "自动化跟进任务");
+        String content = actionText(rule, "content", "自动化规则触发后创建跟进任务");
+        LocalDateTime dueAt = LocalDateTime.now().plusDays(actionInt(rule, "dueDays", 1));
+        if (duplicateObjectTaskExists(tenantId, objectType, objectId, title)) {
+            return ActionResult.skipped("重复保护命中，动作=" + rule.getActionType()
+                    + "，对象=" + objectType + ":" + objectId + "，标题=" + title);
+        }
+        requireFollowTaskMapper().insert(new FollowTask(null, tenantId, ownerUserId,
+                objectType, objectId, title, content, dueAt));
+        return ActionResult.success(1, "已真实执行动作 create_follow_task，对象=" + objectType + ":" + objectId
+                + "，创建或更新=1，跳过=0，接收人=" + ownerUserId);
+    }
+
+    /**
+     * 执行站内通知创建，create_notification 使用配置接收人，notify_owner 使用对象负责人。
+     */
+    private ActionResult executeNotificationAction(Long tenantId, AutomationRule rule, String objectType,
+                                                   Long objectId, Long recipientUserId) {
+        if (tenantNotificationService == null) {
+            return ActionResult.skipped("通知组件缺失，动作=" + rule.getActionType()
+                    + "，对象=" + objectType + ":" + objectId);
+        }
+        if (recipientUserId == null) {
+            return ActionResult.skipped("通知接收人缺失，动作=" + rule.getActionType()
+                    + "，对象=" + objectType + ":" + objectId);
+        }
+        tenantNotificationService.createTenantNotification(tenantId, recipientUserId, row(
+                "notificationType", actionText(rule, "notificationType", "automation_action"),
+                "title", actionText(rule, "title", "自动化通知"),
+                "content", actionText(rule, "content", "自动化规则触发后创建站内通知"),
+                "sourceType", objectType,
+                "sourceId", objectId
+        ));
+        return ActionResult.success(1, "已真实执行动作 " + rule.getActionType()
+                + "，对象=" + objectType + ":" + objectId + "，创建或更新=1，跳过=0，接收人=" + recipientUserId);
+    }
+
+    /**
+     * 执行对象标签绑定，仅支持标签服务当前开放的客户、线索和商机对象类型。
+     */
+    private ActionResult executeTagObjectAction(Long tenantId, Long actorUserId, AutomationRule rule,
+                                                String objectType, Long objectId) {
+        if (!isTaggableObjectType(objectType)) {
+            return ActionResult.skipped("对象类型不支持打标，动作=" + rule.getActionType()
+                    + "，对象=" + objectType + ":" + objectId);
+        }
+        if (tenantTagService == null) {
+            return ActionResult.skipped("标签组件缺失，动作=" + rule.getActionType()
+                    + "，对象=" + objectType + ":" + objectId);
+        }
+        List<Long> tagIds = tagIds(rule);
+        if (tagIds.isEmpty()) {
+            return ActionResult.skipped("标签配置缺失，动作=" + rule.getActionType()
+                    + "，对象=" + objectType + ":" + objectId);
+        }
+        Map<String, Object> result = tenantTagService.bindObjectTags(tenantId, actorUserId, objectType, objectId, tagIds);
+        int boundCount = intResult(result, "boundCount", 0);
+        if (boundCount <= 0) {
+            return ActionResult.skipped("标签关系已存在或未新增，动作=" + rule.getActionType()
+                    + "，对象=" + objectType + ":" + objectId);
+        }
+        return ActionResult.success(boundCount, "已真实执行动作 tag_object，对象=" + objectType + ":" + objectId
+                + "，创建或更新=" + boundCount + "，跳过=0");
+    }
+
+    /**
+     * 执行客户生命周期调整，非客户对象直接跳过，避免规则配置误改其他对象。
+     */
+    private ActionResult executeChangeCustomerLifecycleAction(Long tenantId, Long actorUserId, AutomationRule rule,
+                                                              String objectType, Long objectId) {
+        if (!"customer".equals(objectType)) {
+            return ActionResult.skipped("对象类型不支持生命周期调整，动作=" + rule.getActionType()
+                    + "，对象=" + objectType + ":" + objectId);
+        }
+        if (tenantCustomerCommandService == null) {
+            return ActionResult.skipped("客户命令组件缺失，动作=" + rule.getActionType()
+                    + "，对象=" + objectType + ":" + objectId);
+        }
+        String lifecycleStage = optionalString(jsonConfig(rule.getActionConfig()).get("lifecycleStage"));
+        if (lifecycleStage == null) {
+            return ActionResult.skipped("生命周期目标阶段缺失，动作=" + rule.getActionType()
+                    + "，对象=" + objectType + ":" + objectId);
+        }
+        Map<String, Object> result = tenantCustomerCommandService.changeCustomerLifecycleByAutomation(tenantId,
+                actorUserId, objectId, lifecycleStage);
+        return actionResultFromCounts(result, "changedCount", "skippedCount", rule.getActionType(), objectType,
+                objectId, null);
+    }
+
+    /**
+     * 执行负责人分配，客户和商机分别复用各自领域服务，其他对象类型跳过。
+     */
+    private ActionResult executeAssignOwnerAction(Long tenantId, Long actorUserId, AutomationRule rule,
+                                                  String objectType, Long objectId, Long ownerUserId) {
+        if (ownerUserId == null) {
+            return ActionResult.skipped("目标负责人缺失，动作=" + rule.getActionType()
+                    + "，对象=" + objectType + ":" + objectId);
+        }
+        if ("customer".equals(objectType)) {
+            if (tenantCustomerCommandService == null) {
+                return ActionResult.skipped("客户命令组件缺失，动作=" + rule.getActionType()
+                        + "，对象=" + objectType + ":" + objectId);
+            }
+            Map<String, Object> result = tenantCustomerCommandService.assignCustomerOwnerByAutomation(tenantId,
+                    actorUserId, objectId, ownerUserId);
+            return actionResultFromCounts(result, "changedCount", "skippedCount", rule.getActionType(), objectType,
+                    objectId, ownerUserId);
+        }
+        if ("opportunity".equals(objectType)) {
+            if (tenantOpportunityBulkOperationService == null) {
+                return ActionResult.skipped("商机批量操作组件缺失，动作=" + rule.getActionType()
+                        + "，对象=" + objectType + ":" + objectId);
+            }
+            Map<String, Object> result = tenantOpportunityBulkOperationService.bulkAssign(tenantId, actorUserId,
+                    "owner", Collections.singletonList(objectId), ownerUserId);
+            return actionResultFromCounts(result, "successCount", "failureCount", rule.getActionType(), objectType,
+                    objectId, ownerUserId);
+        }
+        return ActionResult.skipped("对象类型不支持负责人分配，动作=" + rule.getActionType()
+                + "，对象=" + objectType + ":" + objectId);
+    }
+
+    /**
+     * 执行线索分配动作，继续把负责人写入、历史和首次跟进任务交给线索分配服务。
+     */
+    private ActionResult executeAssignLeadAction(Long tenantId, Long actorUserId, AutomationRule rule,
+                                                 String objectType, Long objectId) {
+        if (!"lead".equals(objectType)) {
+            return ActionResult.skipped("对象类型不支持线索分配，动作=" + rule.getActionType()
+                    + "，对象=" + objectType + ":" + objectId);
+        }
+        if (tenantLeadAssignmentService == null) {
+            return ActionResult.skipped("线索分配组件缺失，动作=" + rule.getActionType()
+                    + "，对象=" + objectType + ":" + objectId);
+        }
+        Map<String, Object> actionConfig = jsonConfig(rule.getActionConfig());
+        String strategy = optionalString(actionConfig.get("strategy"));
+        if ("specified".equals(strategy)) {
+            Long ownerUserId = longConfig(actionConfig.get("ownerUserId"), "指定分配成员不能为空");
+            tenantLeadAssignmentService.assignTenantLead(tenantId, actorUserId, objectId,
+                    row("ownerUserId", ownerUserId));
+        } else if ("load".equals(strategy) || "round_robin".equals(strategy) || strategy == null) {
+            tenantLeadAssignmentService.autoAssignTenantLeads(tenantId, actorUserId,
+                    row("leadIds", Collections.singletonList(objectId)));
+        } else {
+            throw new IllegalArgumentException("线索分配策略无效");
+        }
+        return ActionResult.success(1, "已真实执行动作 assign_lead，对象=" + objectType + ":" + objectId
+                + "，创建或更新=1，跳过=0");
+    }
+
+    /**
+     * 执行合同续约商机创建，非合同对象跳过，续约商机编号来自合同续约服务返回值。
+     */
+    private ActionResult executeCreateRenewalOpportunityAction(Long tenantId, Long actorUserId, AutomationRule rule,
+                                                               String objectType, Long objectId) {
+        if (!"contract".equals(objectType)) {
+            return ActionResult.skipped("对象类型不支持创建续约商机，动作=" + rule.getActionType()
+                    + "，对象=" + objectType + ":" + objectId);
+        }
+        if (tenantContractRenewalService == null) {
+            return ActionResult.skipped("合同续约组件缺失，动作=" + rule.getActionType()
+                    + "，对象=" + objectType + ":" + objectId);
+        }
+        Map<String, Object> result = tenantContractRenewalService.createRenewalOpportunity(tenantId, actorUserId,
+                objectId);
+        Object opportunityId = result == null ? null : result.get("opportunityId");
+        return ActionResult.success(1, "已真实执行动作 create_renewal_opportunity，对象=" + objectType + ":" + objectId
+                + "，创建或更新=1，跳过=0，商机=" + (opportunityId == null ? "-" : opportunityId));
     }
 
     /**
@@ -246,6 +507,19 @@ public class TenantAutomationExecutionService {
         return task != null && tenantId.equals(task.getTenantId())
                 && AUTOMATION_OPPORTUNITY_SOURCE.equals(task.getSourceType())
                 && opportunity.getId().equals(task.getSourceId());
+    }
+
+    /**
+     * 判断对象触发的跟进任务是否已存在，重复任务以触发对象和标题作为幂等边界。
+     */
+    private boolean duplicateObjectTaskExists(Long tenantId, String objectType, Long objectId, String title) {
+        FollowTask task = requireFollowTaskMapper().selectOne(tenantScope(tenantId).followTaskQuery()
+                .eq("source_type", objectType)
+                .eq("source_id", objectId)
+                .eq("title", title));
+        return task != null && tenantId.equals(task.getTenantId())
+                && objectType.equals(task.getSourceType())
+                && objectId.equals(task.getSourceId());
     }
 
     /**
@@ -301,22 +575,78 @@ public class TenantAutomationExecutionService {
      */
     private boolean isExpandedAction(String actionType) {
         return CREATE_FOLLOW_TASK_ACTION.equals(actionType) || ASSIGN_LEAD_ACTION.equals(actionType)
-                || "notify_owner".equals(actionType) || "create_notification".equals(actionType)
-                || "tag_object".equals(actionType) || "change_customer_lifecycle".equals(actionType)
-                || "assign_owner".equals(actionType) || "create_renewal_opportunity".equals(actionType);
+                || NOTIFY_OWNER_ACTION.equals(actionType) || CREATE_NOTIFICATION_ACTION.equals(actionType)
+                || TAG_OBJECT_ACTION.equals(actionType) || CHANGE_CUSTOMER_LIFECYCLE_ACTION.equals(actionType)
+                || ASSIGN_OWNER_ACTION.equals(actionType) || CREATE_RENEWAL_OPPORTUNITY_ACTION.equals(actionType);
     }
 
     /**
-     * 从动作配置或对象事实中解析接收人，重复保护需要同时包含规则、对象和接收人。
+     * 从动作配置或对象事实中解析动作目标用户，重复保护需要同时包含规则、对象和目标用户。
      */
-    private Long recipientUserId(AutomationRule rule, Map<String, Object> facts) {
+    private Long actionTargetUserId(AutomationRule rule, Map<String, Object> facts) {
         Map<String, Object> actionConfig = jsonConfig(rule.getActionConfig());
         Object configured = actionConfig.get("recipientUserId");
+        if (configured == null) {
+            configured = actionConfig.get("ownerUserId");
+        }
         if (configured != null) {
-            return longConfig(configured, "通知接收人不能为空");
+            return longConfig(configured, "动作目标用户不能为空");
         }
         Object owner = facts == null ? null : facts.get("ownerUserId");
         return owner == null ? null : longConfig(owner, "负责人编号无效");
+    }
+
+    /**
+     * 判断标签服务当前支持的业务对象类型，合同和工单暂不写入对象标签。
+     */
+    private boolean isTaggableObjectType(String objectType) {
+        return "customer".equals(objectType) || "lead".equals(objectType) || "opportunity".equals(objectType);
+    }
+
+    /**
+     * 从动作配置读取标签编号数组，支持 JSON 数字和字符串数字两类输入。
+     */
+    private List<Long> tagIds(AutomationRule rule) {
+        Object value = jsonConfig(rule.getActionConfig()).get("tagIds");
+        List<Long> ids = new ArrayList<>();
+        if (!(value instanceof List)) {
+            return ids;
+        }
+        for (Object item : (List<?>) value) {
+            ids.add(longConfig(item, "标签编号无效"));
+        }
+        return ids;
+    }
+
+    /**
+     * 将领域服务返回的数量统一转换为自动化执行结果，零变更按跳过记录。
+     */
+    private ActionResult actionResultFromCounts(Map<String, Object> result, String createdKey, String skippedKey,
+                                                String actionType, String objectType, Long objectId,
+                                                Long targetUserId) {
+        int createdCount = intResult(result, createdKey, result == null ? 1 : 0);
+        int skippedCount = intResult(result, skippedKey, 0);
+        String detail = "已真实执行动作 " + actionType + "，对象=" + objectType + ":" + objectId
+                + "，创建或更新=" + createdCount + "，跳过=" + skippedCount
+                + "，接收人=" + (targetUserId == null ? "-" : targetUserId);
+        if (createdCount <= 0 && skippedCount > 0) {
+            return ActionResult.skipped(detail);
+        }
+        return ActionResult.success(createdCount, detail);
+    }
+
+    /**
+     * 从领域服务结果中读取整型计数，空返回时允许调用方用默认值承接旧服务。
+     */
+    private int intResult(Map<String, Object> result, String key, int defaultValue) {
+        if (result == null || result.get(key) == null) {
+            return defaultValue;
+        }
+        Object value = result.get(key);
+        if (value instanceof Number) {
+            return ((Number) value).intValue();
+        }
+        return Integer.parseInt(String.valueOf(value));
     }
 
     /**
@@ -418,6 +748,13 @@ public class TenantAutomationExecutionService {
     }
 
     /**
+     * 写入统一动作结果，避免各动作自行拼接状态和数量导致日志口径不一致。
+     */
+    private void writeExecutionLog(Long tenantId, AutomationRule rule, ActionResult result) {
+        writeExecutionLog(tenantId, rule, result.status, result.createdCount, result.skippedCount, result.detail);
+    }
+
+    /**
      * 生成稳定规则编码，优先使用重复保护键，否则使用规则编号兜底。
      */
     private String ruleCode(AutomationRule rule) {
@@ -433,7 +770,11 @@ public class TenantAutomationExecutionService {
         if (value == null) {
             return "自动化规则执行失败";
         }
-        return value.length() <= 500 ? value : value.substring(0, 500);
+        String redacted = value
+                .replaceAll("(?i)(token|password|apiKey|api_key|secret)\\s*[:=]\\s*[^\\s,;]+",
+                        "$1=[REDACTED]")
+                .replaceAll("(?i)sk-[a-z0-9]{8,}", "[REDACTED]");
+        return redacted.length() <= 500 ? redacted : redacted.substring(0, 500);
     }
 
     /**
@@ -496,5 +837,46 @@ public class TenantAutomationExecutionService {
             data.put(String.valueOf(values[i]), values[i + 1]);
         }
         return data;
+    }
+
+    /**
+     * 自动化动作执行结果，统一表达成功、跳过、失败三类日志状态和数量。
+     */
+    private static class ActionResult {
+        private final String status;
+        private final int createdCount;
+        private final int skippedCount;
+        private final String detail;
+
+        /**
+         * 创建动作结果，调用方必须传入已脱敏且可解释的日志详情。
+         */
+        private ActionResult(String status, int createdCount, int skippedCount, String detail) {
+            this.status = status;
+            this.createdCount = createdCount;
+            this.skippedCount = skippedCount;
+            this.detail = detail;
+        }
+
+        /**
+         * 构造成功结果，createdCount 表示真实创建或更新的业务记录数。
+         */
+        private static ActionResult success(int createdCount, String detail) {
+            return new ActionResult("success", createdCount, 0, detail);
+        }
+
+        /**
+         * 构造跳过结果，skippedCount 固定计为一条命中的跳过动作。
+         */
+        private static ActionResult skipped(String detail) {
+            return new ActionResult("skipped", 0, 1, detail);
+        }
+
+        /**
+         * 构造失败结果，失败只写脱敏原因，不把配置原文或凭证写入日志。
+         */
+        private static ActionResult failed(String detail) {
+            return new ActionResult("failed", 0, 0, detail);
+        }
     }
 }

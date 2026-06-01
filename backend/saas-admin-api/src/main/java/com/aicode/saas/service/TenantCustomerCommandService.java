@@ -267,6 +267,52 @@ public class TenantCustomerCommandService {
     }
 
     /**
+     * 自动化规则调整客户生命周期，仅允许写入服务端白名单阶段并保留生命周期历史。
+     */
+    public Map<String, Object> changeCustomerLifecycleByAutomation(Long tenantId, Long actorUserId,
+                                                                   Long customerId, String lifecycleStage) {
+        String normalizedStage = normalizeAutomationLifecycleStage(lifecycleStage);
+        CustomerMapper customerMapper = requireCustomerMapper();
+        Customer customer = loadTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
+        String previousStage = customer.getLifecycleStage();
+        if (previousStage == null ? normalizedStage == null : previousStage.equals(normalizedStage)) {
+            return row("changedCount", 0, "skippedCount", 1, "customerId", customerId,
+                    "lifecycleStage", normalizedStage);
+        }
+        customer.updateLifecycleStage(normalizedStage);
+        updateTenantCustomerWithinTenant(customerMapper, tenantId, customer);
+        recordCustomerLifecycleHistoryIfChanged(tenantId, actorUserId, customerId,
+                previousStage, normalizedStage, "自动化规则调整客户生命周期");
+        writeTenantAuditLog(tenantId, actorUserId, "customer.lifecycle_automated",
+                "自动化调整客户 " + customerId + " 生命周期为 " + normalizedStage);
+        return row("changedCount", 1, "skippedCount", 0, "customerId", customerId,
+                "lifecycleStage", normalizedStage);
+    }
+
+    /**
+     * 自动化规则分配客户负责人，负责人必须是当前租户可用成员，变化时写入交接历史。
+     */
+    public Map<String, Object> assignCustomerOwnerByAutomation(Long tenantId, Long actorUserId,
+                                                               Long customerId, Long ownerUserId) {
+        ensureAssignableTenantMember(tenantId, ownerUserId);
+        CustomerMapper customerMapper = requireCustomerMapper();
+        Customer customer = loadTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
+        Long previousOwnerUserId = customer.getOwnerUserId();
+        if (previousOwnerUserId == null ? ownerUserId == null : previousOwnerUserId.equals(ownerUserId)) {
+            return row("changedCount", 0, "skippedCount", 1, "customerId", customerId,
+                    "ownerUserId", ownerUserId);
+        }
+        customer.assignOwner(ownerUserId);
+        updateTenantCustomerWithinTenant(customerMapper, tenantId, customer);
+        requireCustomerOwnerHistoryMapper().insert(new CustomerOwnerHistory(null, tenantId, customerId,
+                previousOwnerUserId, ownerUserId, actorUserId, "自动化规则分配客户负责人"));
+        writeTenantAuditLog(tenantId, actorUserId, "customer.owner_automated",
+                "自动化分配客户 " + customerId + " 负责人=" + ownerUserId);
+        return row("changedCount", 1, "skippedCount", 0, "customerId", customerId,
+                "ownerUserId", ownerUserId);
+    }
+
+    /**
      * 删除当前租户内直接新增客户，来源线索客户保留以避免破坏线索转化追溯链路。
      */
     public Map<String, Object> deleteTenantCustomer(Long tenantId, Long actorUserId, Long customerId) {
@@ -365,6 +411,15 @@ public class TenantCustomerCommandService {
      */
     private void recordCustomerLifecycleHistoryIfChanged(Long tenantId, Long actorUserId, Long customerId,
                                                          String fromStage, String toStage) {
+        recordCustomerLifecycleHistoryIfChanged(tenantId, actorUserId, customerId, fromStage, toStage,
+                "手动调整客户生命周期");
+    }
+
+    /**
+     * 按指定原因记录客户生命周期变化，自动化和手动调整共用同一历史表。
+     */
+    private void recordCustomerLifecycleHistoryIfChanged(Long tenantId, Long actorUserId, Long customerId,
+                                                         String fromStage, String toStage, String changeReason) {
         if (fromStage == null ? toStage == null : fromStage.equals(toStage)) {
             return;
         }
@@ -373,7 +428,7 @@ public class TenantCustomerCommandService {
         }
         customerLifecycleHistoryMapper.insert(new CustomerLifecycleHistory(null, tenantId, customerId,
                 normalizeLifecycleStageForHistory(fromStage), normalizeLifecycleStageForHistory(toStage),
-                actorUserId, "手动调整客户生命周期"));
+                actorUserId, changeReason));
     }
 
     /**
@@ -736,6 +791,18 @@ public class TenantCustomerCommandService {
      */
     private String normalizeLifecycleStageForHistory(String stage) {
         return stage == null ? "unset" : stage;
+    }
+
+    /**
+     * 校验自动化允许写入的客户生命周期阶段，避免规则配置写入任意脏值。
+     */
+    private String normalizeAutomationLifecycleStage(String stage) {
+        String value = optionalString(stage);
+        if ("prospect".equals(value) || "active".equals(value) || "dormant".equals(value)
+                || "risk".equals(value) || "won".equals(value)) {
+            return value;
+        }
+        throw new IllegalArgumentException("客户生命周期阶段无效");
     }
 
     /**

@@ -274,6 +274,72 @@ class TenantCustomerCommandServiceTest {
     }
 
     /**
+     * 验证自动化调整客户生命周期时只更新当前租户客户，并写入自动化来源的生命周期历史。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldChangeCustomerLifecycleByAutomationAndRecordHistory() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        CustomerLifecycleHistoryMapper lifecycleHistoryMapper = mock(CustomerLifecycleHistoryMapper.class);
+        Customer customer = new Customer(501L, 88L, "自动化客户", 20L, null, "陈总");
+        customer.updateProfile(null, null, null, null, "active", null, null, null);
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(customer);
+        TenantCustomerCommandService service = new TenantCustomerCommandService(provider(customerMapper),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+        service.setCustomerLifecycleHistoryMapper(lifecycleHistoryMapper);
+
+        Map<String, Object> result = service.changeCustomerLifecycleByAutomation(88L, 10L, 501L, "risk");
+
+        assertEquals(1, result.get("changedCount"));
+        assertEquals(0, result.get("skippedCount"));
+        ArgumentCaptor<Customer> customerCaptor = ArgumentCaptor.forClass(Customer.class);
+        ArgumentCaptor<QueryWrapper> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(customerMapper).update(customerCaptor.capture(), wrapperCaptor.capture());
+        assertEquals("risk", customerCaptor.getValue().getLifecycleStage());
+        assertTrue(wrapperCaptor.getValue().getSqlSegment().contains("tenant_id"));
+        assertTrue(wrapperCaptor.getValue().getSqlSegment().contains("id"));
+        ArgumentCaptor<CustomerLifecycleHistory> historyCaptor = ArgumentCaptor.forClass(CustomerLifecycleHistory.class);
+        verify(lifecycleHistoryMapper).insert(historyCaptor.capture());
+        assertEquals("active", historyCaptor.getValue().getFromStage());
+        assertEquals("risk", historyCaptor.getValue().getToStage());
+        assertEquals("自动化规则调整客户生命周期", historyCaptor.getValue().getChangeReason());
+    }
+
+    /**
+     * 验证自动化客户负责人分配会复用成员可用性校验，并在负责人变化时写入交接历史。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldAssignCustomerOwnerByAutomationAndRecordHistory() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        CustomerOwnerHistoryMapper ownerHistoryMapper = mock(CustomerOwnerHistoryMapper.class);
+        Customer customer = new Customer(501L, 88L, "自动分配客户", 20L, null, "陈总");
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(customer);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new TenantMember(203L, 88L, 31L, "member"));
+        when(userAccountMapper.selectById(31L))
+                .thenReturn(new UserAccount(31L, "销售C", "sales-c@example.com", "[REDACTED]"));
+        TenantCustomerCommandService service = new TenantCustomerCommandService(provider(customerMapper),
+                provider(tenantMemberMapper), provider(userAccountMapper), missingProvider(), missingProvider());
+        service.setCustomerOwnerHistoryMapper(ownerHistoryMapper);
+
+        Map<String, Object> result = service.assignCustomerOwnerByAutomation(88L, 10L, 501L, 31L);
+
+        assertEquals(1, result.get("changedCount"));
+        assertEquals(0, result.get("skippedCount"));
+        ArgumentCaptor<Customer> customerCaptor = ArgumentCaptor.forClass(Customer.class);
+        verify(customerMapper).update(customerCaptor.capture(), any(QueryWrapper.class));
+        assertEquals(31L, customerCaptor.getValue().getOwnerUserId());
+        ArgumentCaptor<CustomerOwnerHistory> historyCaptor = ArgumentCaptor.forClass(CustomerOwnerHistory.class);
+        verify(ownerHistoryMapper).insert(historyCaptor.capture());
+        assertEquals(20L, historyCaptor.getValue().getFromOwnerUserId());
+        assertEquals(31L, historyCaptor.getValue().getToOwnerUserId());
+        assertEquals("自动化规则分配客户负责人", historyCaptor.getValue().getTransferReason());
+    }
+
+    /**
      * 验证普通成员不能把客户转移给其他负责人，避免成员绕过团队交接流程扩大数据影响面。
      */
     @Test
