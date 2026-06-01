@@ -17,8 +17,10 @@ import com.aicode.saas.service.TenantCustomerCommandService;
 import com.aicode.saas.service.TenantCustomerBusinessRecordService;
 import com.aicode.saas.service.TenantCustomerCommunicationService;
 import com.aicode.saas.service.TenantCustomerMergeService;
+import com.aicode.saas.service.TenantCustomerGroupReportService;
 import com.aicode.saas.service.TenantCustomerHierarchyService;
 import com.aicode.saas.service.TenantCustomerRelationshipService;
+import com.aicode.saas.service.TenantCustomerRelationshipImportService;
 import com.aicode.saas.service.TenantContactRelationshipService;
 import com.aicode.saas.service.TenantCrmImportPreviewService;
 import com.aicode.saas.service.TenantContractRenewalService;
@@ -76,6 +78,8 @@ import com.aicode.saas.service.TenantSourceConversionReportService;
 import com.aicode.saas.service.TenantTagService;
 import com.aicode.saas.service.TenantTeamReportService;
 import com.aicode.saas.service.TenantUserViewPreferenceService;
+import com.aicode.saas.service.TenantVisitCheckinService;
+import com.aicode.saas.service.TenantVisitPlanService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.security.core.Authentication;
@@ -92,6 +96,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.time.LocalDateTime;
 
 /**
  * 租户后台接口，所有数据都以当前登录用户所属租户为边界。
@@ -130,8 +135,10 @@ public class TenantConsoleController {
     private TenantCustomerCommunicationService tenantCustomerCommunicationService;
     private TenantCustomerBusinessRecordService tenantCustomerBusinessRecordService;
     private TenantCustomerMergeService tenantCustomerMergeService;
+    private TenantCustomerGroupReportService tenantCustomerGroupReportService;
     private TenantCustomerHierarchyService tenantCustomerHierarchyService;
     private TenantCustomerRelationshipService tenantCustomerRelationshipService;
+    private TenantCustomerRelationshipImportService tenantCustomerRelationshipImportService;
     private TenantContactRelationshipService tenantContactRelationshipService;
     private TenantOrgService tenantOrgService;
     private TenantNotificationDigestService tenantNotificationDigestService;
@@ -169,6 +176,8 @@ public class TenantConsoleController {
     private TenantContractRenewalService tenantContractRenewalService;
     private TenantCrmImportPreviewService tenantCrmImportPreviewService;
     private TenantImportMappingTemplateService tenantImportMappingTemplateService;
+    private TenantVisitPlanService tenantVisitPlanService;
+    private TenantVisitCheckinService tenantVisitCheckinService;
     private TenantHandoverService tenantHandoverService;
     private TenantLeadFormService tenantLeadFormService;
     private final RbacPermissionService rbacPermissionService;
@@ -657,6 +666,14 @@ public class TenantConsoleController {
     }
 
     /**
+     * 注入集团客户汇总服务，用于客户详情和报表按集团维度聚合经营指标。
+     */
+    @Autowired(required = false)
+    public void setTenantCustomerGroupReportService(TenantCustomerGroupReportService tenantCustomerGroupReportService) {
+        this.tenantCustomerGroupReportService = tenantCustomerGroupReportService;
+    }
+
+    /**
      * 注入客户层级服务，用于客户 360 展示母子公司和集团关系。
      */
     @Autowired(required = false)
@@ -673,11 +690,35 @@ public class TenantConsoleController {
     }
 
     /**
+     * 注入客户关系导入服务，用于 CSV 预览、错误下载和确认导入。
+     */
+    @Autowired(required = false)
+    public void setTenantCustomerRelationshipImportService(TenantCustomerRelationshipImportService tenantCustomerRelationshipImportService) {
+        this.tenantCustomerRelationshipImportService = tenantCustomerRelationshipImportService;
+    }
+
+    /**
      * 注入联系人关系网络服务，用于客户决策链维护。
      */
     @Autowired(required = false)
     public void setTenantContactRelationshipService(TenantContactRelationshipService tenantContactRelationshipService) {
         this.tenantContactRelationshipService = tenantContactRelationshipService;
+    }
+
+    /**
+     * 注入拜访计划服务，用于移动端今日拜访和客户详情创建拜访。
+     */
+    @Autowired(required = false)
+    public void setTenantVisitPlanService(TenantVisitPlanService tenantVisitPlanService) {
+        this.tenantVisitPlanService = tenantVisitPlanService;
+    }
+
+    /**
+     * 注入拜访签到服务，用于移动端签到和客户时间线补充。
+     */
+    @Autowired(required = false)
+    public void setTenantVisitCheckinService(TenantVisitCheckinService tenantVisitCheckinService) {
+        this.tenantVisitCheckinService = tenantVisitCheckinService;
     }
 
     /**
@@ -4260,6 +4301,17 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询集团客户维度汇总，报表中心可复用同一口径展示集团经营指标。
+     */
+    @GetMapping("/crm/reports/customer-groups/{customerId}")
+    public ApiResponse<Map<String, Object>> customerGroupReport(Authentication authentication,
+                                                               @PathVariable Long customerId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantCustomerGroupReportService.groupSummary(context.getTenantId(),
+                customerId, context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
      * 导出核心报表 CSV，导出内容统一包含筛选条件、生成时间、操作者和指标口径并写入审计。
      */
     @PostMapping("/crm/reports/{reportType}/export")
@@ -4301,6 +4353,17 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询客户所在集团的经营汇总，客户详情页用于下钻子客户和风险摘要。
+     */
+    @GetMapping("/crm/customers/{customerId}/group-summary")
+    public ApiResponse<Map<String, Object>> customerGroupSummary(Authentication authentication,
+                                                                @PathVariable Long customerId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantCustomerGroupReportService.groupSummary(context.getTenantId(),
+                customerId, context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
      * 查询客户关系图谱，关系范围由当前租户和客户编号共同限定。
      */
     @GetMapping("/crm/customers/{customerId}/relationships")
@@ -4321,6 +4384,78 @@ public class TenantConsoleController {
         requireTenantPermission(context, "crm.customer.manage");
         return ApiResponse.success(tenantCustomerRelationshipService.createRelationship(context.getTenantId(),
                 context.getUserId(), body));
+    }
+
+    /**
+     * 预览客户层级和关系 CSV，先返回错误行而不直接写入业务表。
+     */
+    @PostMapping("/crm/customers/relationship-import/preview")
+    public ApiResponse<Map<String, Object>> previewCustomerRelationshipImport(Authentication authentication,
+                                                                             @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(tenantCustomerRelationshipImportService.preview(context.getTenantId(),
+                stringValue(body == null ? null : body.get("content"))));
+    }
+
+    /**
+     * 下载客户关系导入错误 CSV，错误内容由预览结果转换，不读取任何敏感配置。
+     */
+    @PostMapping("/crm/customers/relationship-import/errors/download")
+    public ApiResponse<Map<String, Object>> downloadCustomerRelationshipImportErrors(Authentication authentication,
+                                                                                    @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        Map<String, Object> preview = tenantCustomerRelationshipImportService.preview(context.getTenantId(),
+                stringValue(body == null ? null : body.get("content")));
+        return ApiResponse.success(row("fileName", "customer-relationship-import-errors.csv",
+                "content", tenantCustomerRelationshipImportService.errorCsv(preview)));
+    }
+
+    /**
+     * 确认导入客户关系，服务层会复用预览校验并写入审计。
+     */
+    @PostMapping("/crm/customers/relationship-import")
+    public ApiResponse<Map<String, Object>> importCustomerRelationships(Authentication authentication,
+                                                                       @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(tenantCustomerRelationshipImportService.importRelationships(context.getTenantId(),
+                context.getUserId(), stringValue(body == null ? null : body.get("content"))));
+    }
+
+    /**
+     * 新建客户拜访计划，移动外勤入口和客户详情共用该接口。
+     */
+    @PostMapping("/crm/visit-plans")
+    public ApiResponse<Map<String, Object>> createVisitPlan(Authentication authentication,
+                                                           @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        return ApiResponse.success(tenantVisitPlanService.createPlan(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), body));
+    }
+
+    /**
+     * 查询今日拜访计划，普通成员只返回本人负责的拜访。
+     */
+    @GetMapping("/crm/visit-plans/today")
+    public ApiResponse<List<Map<String, Object>>> todayVisitPlans(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantVisitPlanService.todayPlans(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), LocalDateTime.now()));
+    }
+
+    /**
+     * 创建拜访签到，位置和附件元数据只作为站内记录保存。
+     */
+    @PostMapping("/crm/visit-checkins")
+    public ApiResponse<Map<String, Object>> createVisitCheckin(Authentication authentication,
+                                                              @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        return ApiResponse.success(tenantVisitCheckinService.checkin(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), body));
     }
 
     /**
@@ -4633,6 +4768,24 @@ public class TenantConsoleController {
             result.add((Map<String, Object>) item);
         }
         return result;
+    }
+
+    /**
+     * 读取可选字符串参数，空白内容统一转为空字符串，便于导入类接口复用。
+     */
+    private String stringValue(Object value) {
+        return value == null ? "" : String.valueOf(value);
+    }
+
+    /**
+     * 组装控制器内轻量响应对象，避免为简单下载元数据额外创建 DTO。
+     */
+    private Map<String, Object> row(Object... values) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        for (int i = 0; i < values.length; i += 2) {
+            data.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return data;
     }
 
     /**

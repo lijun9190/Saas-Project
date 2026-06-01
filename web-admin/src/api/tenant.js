@@ -314,6 +314,11 @@ export function fetchTenantCustomerHierarchy(customerId) {
   return request.get(`/api/tenant/crm/customers/${customerId}/hierarchy`)
 }
 
+// 查询当前客户所在集团的经营汇总。
+export function fetchTenantCustomerGroupSummary(customerId) {
+  return request.get(`/api/tenant/crm/customers/${customerId}/group-summary`)
+}
+
 // 查询当前客户关系图谱。
 export function fetchTenantCustomerRelationships(customerId) {
   return request.get(`/api/tenant/crm/customers/${customerId}/relationships`)
@@ -322,6 +327,21 @@ export function fetchTenantCustomerRelationships(customerId) {
 // 创建当前租户客户关系，关系两端客户由后端校验。
 export function createTenantCustomerRelationship(data) {
   return request.post('/api/tenant/crm/customers/relationships', data)
+}
+
+// 预览客户层级和关系 CSV 导入，后端返回错误行但不写入。
+export function previewTenantCustomerRelationshipImport(content) {
+  return request.post('/api/tenant/crm/customers/relationship-import/preview', { content })
+}
+
+// 确认导入客户关系 CSV，导入成功后由后端写入审计。
+export function importTenantCustomerRelationships(content) {
+  return request.post('/api/tenant/crm/customers/relationship-import', { content })
+}
+
+// 下载客户关系导入错误 CSV。
+export function downloadTenantCustomerRelationshipImportErrors(content) {
+  return request.post('/api/tenant/crm/customers/relationship-import/errors/download', { content })
 }
 
 // 查询当前客户联系人决策链关系。
@@ -720,6 +740,21 @@ export function updateTenantSalesProcess(data) {
 // 查询销售工作台摘要，基础版返回漏斗和待办，专业版额外返回团队分析。
 export function fetchTenantSalesWorkbench() {
   return request.get('/api/tenant/crm/sales-workbench')
+}
+
+// 查询当前用户今日拜访计划。
+export function fetchTenantTodayVisitPlans() {
+  return request.get('/api/tenant/crm/visit-plans/today')
+}
+
+// 创建当前租户拜访计划，租户和权限由后端登录态决定。
+export function createTenantVisitPlan(data) {
+  return request.post('/api/tenant/crm/visit-plans', data)
+}
+
+// 提交拜访签到，位置和附件元数据仅作为站内记录保存。
+export function createTenantVisitCheckin(data) {
+  return request.post('/api/tenant/crm/visit-checkins', data)
 }
 
 // 查询当前用户每日待办摘要，接口只返回站内展示计数，不触发外部通知。

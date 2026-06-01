@@ -397,10 +397,29 @@ class DatabaseSchemaTest {
         assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_customer_relationship"));
         assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_contact_relationship"));
         assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_report_snapshot"));
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_visit_plan"));
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_visit_checkin"));
         assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(patchSql)
                 .find());
+    }
+
+    /**
+     * 验证移动外勤拜访计划和签到结构存在，支撑移动 Web 外勤销售场景。
+     */
+    @Test
+    void shouldPersistVisitPlanAndCheckinTables() throws IOException {
+        String planDefinition = tableDefinition("crm_visit_plan", "CRM拜访计划表");
+        String checkinDefinition = tableDefinition("crm_visit_checkin", "CRM拜访签到表");
+
+        assertTrue(planDefinition.contains("customer_id BIGINT NOT NULL COMMENT '客户ID'"));
+        assertTrue(planDefinition.contains("planned_at DATETIME NOT NULL COMMENT '计划拜访时间'"));
+        assertTrue(planDefinition.contains("INDEX idx_tenant_visit_owner_day (tenant_id, owner_user_id, planned_at)"));
+        assertTrue(checkinDefinition.contains("visit_plan_id BIGINT NOT NULL COMMENT '拜访计划ID'"));
+        assertTrue(checkinDefinition.contains("location_text VARCHAR(255) NOT NULL COMMENT '位置文本'"));
+        assertTrue(checkinDefinition.contains("attachment_meta TEXT NULL COMMENT '附件元数据JSON'"));
+        assertTrue(checkinDefinition.contains("INDEX idx_tenant_visit_checkin_customer (tenant_id, customer_id, checked_in_at)"));
     }
 
     /**

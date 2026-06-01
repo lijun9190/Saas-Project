@@ -387,6 +387,11 @@
       </el-descriptions>
       <div v-if="customerDetail" class="customer-relationship-grid">
         <div class="customer-360-section">
+          <strong>集团客户汇总</strong>
+          <span>客户 {{ customerGroupSummary.customerCount || 0 }} 个 · 合同 {{ formatMoney(customerGroupSummary.contractAmountCent) }}</span>
+          <span>未关闭工单 {{ customerGroupSummary.openTicketCount || 0 }} 个 · 续约风险 {{ customerGroupSummary.renewalRiskCount || 0 }} 个</span>
+        </div>
+        <div class="customer-360-section">
           <strong>集团层级</strong>
           <span v-if="customerHierarchy.parentCustomer">上级：{{ customerHierarchy.parentCustomer.name }}</span>
           <span v-else>暂无上级客户</span>
@@ -402,6 +407,33 @@
           <span v-if="contactRelationships.length">{{ contactRelationships[0].relationType }} · {{ contactRelationships[0].remark || '-' }}</span>
           <span v-else>暂无联系人关系</span>
         </div>
+      </div>
+      <div v-if="customerDetail" class="customer-relationship-actions">
+        <el-input
+          v-model="relationshipImportForm.content"
+          type="textarea"
+          :rows="2"
+          placeholder="类型,来源客户ID,目标客户ID,关系类型,备注"
+        />
+        <el-button size="mini" :loading="relationshipImportLoading" @click="previewRelationshipImport">关系导入预览</el-button>
+        <el-button size="mini" type="primary" :loading="relationshipImportLoading" @click="submitRelationshipImport">确认导入关系</el-button>
+        <el-button size="mini" :disabled="!relationshipImportErrors.length" @click="downloadRelationshipImportErrors">下载错误</el-button>
+      </div>
+      <div v-if="customerDetail" class="customer-relationship-actions">
+        <el-input v-model.trim="createVisitPlanForm.purpose" size="small" placeholder="拜访目的" />
+        <el-date-picker
+          v-model="createVisitPlanForm.plannedAt"
+          size="small"
+          type="datetime"
+          value-format="yyyy-MM-ddTHH:mm:ss"
+          placeholder="计划拜访时间"
+        />
+        <el-button size="mini" icon="el-icon-date" :loading="visitPlanSaving" @click="submitVisitPlan">创建拜访计划</el-button>
+      </div>
+      <div v-if="customerDetail" class="customer-relationship-actions">
+        <el-input v-model.trim="visitCheckinForm.locationText" size="small" placeholder="签到位置" />
+        <el-input v-model.trim="visitCheckinForm.remark" size="small" placeholder="签到备注" />
+        <el-button size="mini" type="primary" icon="el-icon-location" :loading="visitCheckinSaving" @click="submitVisitCheckin">拜访签到</el-button>
       </div>
       <div v-if="customerDetail" class="customer-360-panel">
         <div class="panel-title">
@@ -885,6 +917,7 @@ import {
   fetchTenantCustomerBusinessRecords,
   fetchTenantCustomerCommunications,
   fetchTenantCustomerDetail,
+  fetchTenantCustomerGroupSummary,
   fetchTenantCustomerHierarchy,
   fetchTenantCustomerRelationships,
   fetchTenantCustomerSuccessVisits,
@@ -893,7 +926,12 @@ import {
   fetchTenantContactRelationships,
   fetchTenantCustomersPage,
   fetchTenantImportMappingTemplates,
+  createTenantVisitPlan,
+  createTenantVisitCheckin,
+  downloadTenantCustomerRelationshipImportErrors,
+  importTenantCustomerRelationships,
   importTenantCustomerContacts,
+  previewTenantCustomerRelationshipImport,
   previewTenantCrmImport,
   saveTenantImportMappingTemplate,
   transferTenantCustomer,
@@ -973,9 +1011,27 @@ export default {
       customerCommunications: [],
       customerTickets: [],
       customerSuccessVisits: [],
+      customerGroupSummary: {},
       customerHierarchy: {},
       customerRelationships: [],
       contactRelationships: [],
+      relationshipImportForm: {
+        content: ''
+      },
+      relationshipImportLoading: false,
+      relationshipImportErrors: [],
+      createVisitPlanForm: {
+        plannedAt: '',
+        purpose: ''
+      },
+      visitPlanSaving: false,
+      visitCheckinForm: {
+        visitPlanId: null,
+        locationText: '',
+        remark: '',
+        attachmentMeta: '[]'
+      },
+      visitCheckinSaving: false,
       customerTimeline: [],
       timelineTypeFilter: 'all',
       timelineTypeOptions: [
@@ -1435,6 +1491,7 @@ export default {
         this.customerCommunications = []
         this.customerTickets = []
         this.customerSuccessVisits = []
+        this.customerGroupSummary = {}
         this.customerHierarchy = {}
         this.customerRelationships = []
         this.contactRelationships = []
@@ -1469,18 +1526,96 @@ export default {
         return
       }
       try {
-        const [hierarchyResponse, relationshipResponse, contactRelationshipResponse] = await Promise.all([
+        const [groupSummaryResponse, hierarchyResponse, relationshipResponse, contactRelationshipResponse] = await Promise.all([
+          fetchTenantCustomerGroupSummary(this.customerDetail.id),
           fetchTenantCustomerHierarchy(this.customerDetail.id),
           fetchTenantCustomerRelationships(this.customerDetail.id),
           fetchTenantContactRelationships(this.customerDetail.id)
         ])
+        this.customerGroupSummary = groupSummaryResponse.data.data || {}
         this.customerHierarchy = hierarchyResponse.data.data || {}
         this.customerRelationships = relationshipResponse.data.data || []
         this.contactRelationships = contactRelationshipResponse.data.data || []
       } catch (error) {
+        this.customerGroupSummary = {}
         this.customerHierarchy = {}
         this.customerRelationships = []
         this.contactRelationships = []
+      }
+    },
+    // 预览客户关系导入内容，错误行先停留在前端便于下载。
+    async previewRelationshipImport() {
+      this.relationshipImportLoading = true
+      try {
+        const response = await previewTenantCustomerRelationshipImport(this.relationshipImportForm.content)
+        const result = response.data.data || {}
+        this.relationshipImportErrors = result.errorRows || []
+        this.$message.info(`可导入 ${result.validCount || 0} 行，错误 ${result.errorCount || 0} 行`)
+      } catch (error) {
+        this.$message.error('关系导入预览失败')
+      } finally {
+        this.relationshipImportLoading = false
+      }
+    },
+    // 确认导入客户关系，成功后刷新集团层级和关系图谱。
+    async submitRelationshipImport() {
+      this.relationshipImportLoading = true
+      try {
+        await importTenantCustomerRelationships(this.relationshipImportForm.content)
+        this.$message.success('客户关系已导入')
+        await this.loadCustomerRelationships()
+      } catch (error) {
+        this.$message.error('客户关系导入失败')
+      } finally {
+        this.relationshipImportLoading = false
+      }
+    },
+    // 下载客户关系导入错误行，错误内容由后端按预览口径重新生成。
+    async downloadRelationshipImportErrors() {
+      const response = await downloadTenantCustomerRelationshipImportErrors(this.relationshipImportForm.content)
+      const data = response.data.data || {}
+      downloadCsvFile(data.fileName || 'customer-relationship-import-errors.csv', data.content || '')
+    },
+    // 从客户详情创建拜访计划，计划归属由后端按当前客户和租户校验。
+    async submitVisitPlan() {
+      if (!this.customerDetail || !this.createVisitPlanForm.plannedAt || !this.createVisitPlanForm.purpose) {
+        this.$message.warning('请填写拜访时间和目的')
+        return
+      }
+      this.visitPlanSaving = true
+      try {
+        await createTenantVisitPlan({
+          customerId: this.customerDetail.id,
+          plannedAt: this.createVisitPlanForm.plannedAt,
+          purpose: this.createVisitPlanForm.purpose
+        })
+        this.$message.success('拜访计划已创建')
+      } catch (error) {
+        this.$message.error('拜访计划创建失败')
+      } finally {
+        this.visitPlanSaving = false
+      }
+    },
+    // 客户详情内快速签到，适合补录已到访记录。
+    async submitVisitCheckin() {
+      if (!this.customerDetail || !this.visitCheckinForm.locationText) {
+        this.$message.warning('请填写签到位置')
+        return
+      }
+      this.visitCheckinSaving = true
+      try {
+        await createTenantVisitCheckin({
+          customerId: this.customerDetail.id,
+          visitPlanId: this.visitCheckinForm.visitPlanId || this.customerDetail.id,
+          locationText: this.visitCheckinForm.locationText,
+          remark: this.visitCheckinForm.remark,
+          attachmentMeta: this.visitCheckinForm.attachmentMeta
+        })
+        this.$message.success('拜访签到已记录')
+      } catch (error) {
+        this.$message.error('拜访签到失败')
+      } finally {
+        this.visitCheckinSaving = false
       }
     },
     // 一键跟进沿用客户沟通表单，避免在客户 360 中重复维护另一套跟进输入。
@@ -2192,6 +2327,13 @@ export default {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   margin-top: 16px;
+}
+
+.customer-relationship-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
 }
 
 .customer-360-section strong {

@@ -18,6 +18,7 @@ import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityStageHistoryMapper;
 import com.aicode.saas.module.crm.mapper.ObjectTagMapper;
 import com.aicode.saas.module.crm.mapper.TagMapper;
+import com.aicode.saas.module.crm.mapper.VisitCheckinMapper;
 import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.Contract;
 import com.aicode.saas.module.crm.model.Customer;
@@ -34,6 +35,7 @@ import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.OpportunityStageHistory;
 import com.aicode.saas.module.crm.model.ObjectTag;
 import com.aicode.saas.module.crm.model.Tag;
+import com.aicode.saas.module.crm.model.VisitCheckin;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantDepartmentMapper;
@@ -88,6 +90,7 @@ public class TenantCustomerQueryService {
     private ObjectProvider<RbacPermissionService> rbacPermissionServiceProvider;
     private ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
     private ObjectProvider<TenantDepartmentMapper> tenantDepartmentMapperProvider;
+    private ObjectProvider<VisitCheckinMapper> visitCheckinMapperProvider;
 
     /**
      * 注入客户查询依赖，所有客户读路径都必须从服务端租户和当前角色范围构造查询条件。
@@ -617,6 +620,7 @@ public class TenantCustomerQueryService {
         addCustomerNoteTimelineEvents(events, tenantId, customerId);
         addCustomerCommunicationTimelineEvents(events, tenantId, customerId);
         addCustomerScoreTimelineEvents(events, tenantId, customerId);
+        addVisitCheckinTimelineEvents(events, tenantId, customerId);
         addOpportunityStageTimelineEvents(events, tenantId, customerId);
         addCustomerMergeTimelineEvents(events, tenantId, customerId);
         events.sort(Comparator.comparing(this::timelineOccurredAtForSort).reversed());
@@ -629,6 +633,14 @@ public class TenantCustomerQueryService {
     @Autowired(required = false)
     public void setCustomerCommunicationMapperProvider(ObjectProvider<CustomerCommunicationMapper> customerCommunicationMapperProvider) {
         this.customerCommunicationMapperProvider = customerCommunicationMapperProvider;
+    }
+
+    /**
+     * 注入拜访签到 Mapper，用于客户时间线展示移动外勤到访记录。
+     */
+    @Autowired(required = false)
+    public void setVisitCheckinMapperProvider(ObjectProvider<VisitCheckinMapper> visitCheckinMapperProvider) {
+        this.visitCheckinMapperProvider = visitCheckinMapperProvider;
     }
 
     /**
@@ -1393,6 +1405,41 @@ public class TenantCustomerQueryService {
         return history != null
                 && tenantId.equals(history.getTenantId())
                 && customerId.equals(history.getCustomerId());
+    }
+
+    /**
+     * 记录拜访签到事件，签到记录进入客户时间线供销售复盘外勤过程。
+     */
+    private void addVisitCheckinTimelineEvents(List<Map<String, Object>> events, Long tenantId, Long customerId) {
+        VisitCheckinMapper mapper = optionalMapper(visitCheckinMapperProvider);
+        if (mapper == null) {
+            return;
+        }
+        List<VisitCheckin> checkins = mapper.selectList(new QueryWrapper<VisitCheckin>()
+                .eq("tenant_id", tenantId)
+                .eq("customer_id", customerId)
+                .orderByDesc("checked_in_at"));
+        if (checkins == null) {
+            return;
+        }
+        for (VisitCheckin checkin : checkins) {
+            if (checkin == null || !tenantId.equals(checkin.getTenantId()) || !customerId.equals(checkin.getCustomerId())) {
+                continue;
+            }
+            events.add(timelineEvent("visit_checkin", "拜访签到",
+                    "位置=" + checkin.getLocationText() + visitCheckinRemarkText(checkin),
+                    checkin.getCheckedInAt(), checkin.getId(), "visit_checkin"));
+        }
+    }
+
+    /**
+     * 将签到备注补充到时间线描述，空备注不展示额外标点。
+     */
+    private String visitCheckinRemarkText(VisitCheckin checkin) {
+        if (checkin.getRemark() == null || checkin.getRemark().trim().isEmpty()) {
+            return "";
+        }
+        return "，备注=" + checkin.getRemark().trim();
     }
 
     /**

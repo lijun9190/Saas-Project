@@ -65,6 +65,26 @@
         </button>
       </div>
 
+      <el-card shadow="never" class="workbench-card visit-card">
+        <div slot="header" class="card-head">
+          <strong>今日拜访</strong>
+          <span>移动外勤计划和签到记录只保存在站内，不接入真实地图服务。</span>
+        </div>
+        <div v-if="todayVisitPlans.length" class="compact-follow-list">
+          <div v-for="plan in todayVisitPlans.slice(0, 3)" :key="plan.id" class="compact-follow-item">
+            <div class="follow-main">
+              <div class="follow-title-row">
+                <strong>{{ plan.purpose }}</strong>
+                <span>{{ plan.plannedAt || '-' }}</span>
+              </div>
+              <em>客户 #{{ plan.customerId }} · {{ plan.visitStatus }}</em>
+            </div>
+            <el-button type="text" size="mini" @click="submitVisitCheckin(plan)">签到</el-button>
+          </div>
+        </div>
+        <el-empty v-else description="暂无今日拜访" :image-size="80" />
+      </el-card>
+
       <div class="digest-strip">
         <div class="digest-title">
           <strong>每日待办摘要</strong>
@@ -441,6 +461,7 @@ import {
   createTenantContractRenewalTasks,
   createStaleCustomerFollowTasks,
   createTenantFollowTask,
+  createTenantVisitCheckin,
   createTenantRenewalOpportunity,
   fetchTenantFollowTasks,
   fetchTenantMemberSalesTargets,
@@ -448,6 +469,7 @@ import {
   fetchTenantNotificationDigest,
   fetchTenantCrmSettings,
   fetchTenantSalesWorkbench,
+  fetchTenantTodayVisitPlans,
   postponeTenantFollowTask,
   reopenTenantFollowTask,
   updateTenantCrmSettings,
@@ -477,6 +499,7 @@ export default {
         ticketRiskRows: []
       },
       notificationDigest: {},
+      todayVisitPlans: [],
       crmSettingsSaving: false,
       crmSettingsForm: {
         staleCustomerDays: 30,
@@ -587,6 +610,7 @@ export default {
         await this.loadFollowTaskOwners()
         await this.loadFollowTasks()
         await this.loadNotificationDigest()
+        await this.loadTodayVisitPlans()
       } catch (error) {
         const message = error.response && error.response.data && error.response.data.message
         if (message === '当前套餐未开通销售工作台') {
@@ -702,6 +726,31 @@ export default {
         amounts[target.ownerUserId] = Number(target.targetAmountCent || 0) / 100
       })
       this.memberTargetForm.amounts = amounts
+    },
+    // 加载今日拜访计划，移动端工作台用来展示外勤行程。
+    async loadTodayVisitPlans() {
+      try {
+        const response = await fetchTenantTodayVisitPlans()
+        this.todayVisitPlans = response.data.data || []
+      } catch (error) {
+        this.todayVisitPlans = []
+      }
+    },
+    // 在工作台快速签到，位置先使用文本占位，完整信息可在客户详情补充。
+    async submitVisitCheckin(plan) {
+      try {
+        await createTenantVisitCheckin({
+          visitPlanId: plan.id,
+          customerId: plan.customerId,
+          locationText: '客户现场',
+          remark: '销售工作台快速签到',
+          attachmentMeta: '[]'
+        })
+        this.$message.success('拜访签到已记录')
+        await this.loadTodayVisitPlans()
+      } catch (error) {
+        this.showPlanLimitError(error, '拜访签到失败')
+      }
     },
     // 计算成员目标当前周期键，月度沿用 targetMonth，季度和年度使用服务端约定的周期键。
     memberTargetPeriodKey() {

@@ -3,8 +3,8 @@
 ## 状态
 
 - 来源：`procedure.md`
-- 当前阶段：客户关系网络与集团客户继续推进。
-- 本轮目标：在已完成客户层级、客户关系图谱和联系人关系网络基础上，补齐集团客户汇总。
+- 当前阶段：移动外勤与拜访管理继续推进。
+- 本轮目标：在已完成拜访计划和签到基础上，补齐拜访结果、客户反馈、下一步动作和后续跟进。
 - 暂缓范围：真实支付、邮件、电话、短信、日历、企微、钉钉、飞书、原生 App、生产部署。
 
 ## 八大目标
@@ -20,29 +20,28 @@
 
 ## 建议当前领取步骤
 
-### 6.4 `[ ]` 集团客户汇总
+### 7.3 `[ ]` 拜访结果和下一步动作
 
 **目标**
-- 集团视图汇总下属客户的商机、合同、工单、回访和续约风险。
-- 支持从集团客户跳转到子客户明细。
-- 报表支持集团维度统计。
+- 拜访完成时填写结果、客户反馈、下一步动作和下次跟进时间。
+- 可自动创建跟进任务或商机。
+- 拜访结果进入客户 360 和成员过程统计。
 
 **建议改动**
-- 新增集团客户汇总服务，复用客户层级关系和现有商机、合同、工单、回访数据源。
-- 客户详情页增加集团汇总卡片，子客户条目可跳转到客户详情。
-- 报表中心增加集团维度入口，避免绕过现有租户和负责人可见范围。
+- 新增拜访结果模型、服务和接口，绑定拜访计划、客户、负责人和结果字段。
+- 拜访完成后可选生成客户跟进任务，避免移动端结果只停留在拜访记录。
+- 客户详情和工作台补充拜访结果摘要，保持租户和负责人可见范围。
 
 **建议验证**
 
 ```powershell
-mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantCustomerGroupReportServiceTest,TenantCustomerQueryServiceTest,TenantPivotReportServiceTest,DatabaseSchemaTest" test
-node web-admin/tests/tenantCustomerRelationships.test.js
-node web-admin/tests/tenantReports.test.js
+mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantVisitResultServiceTest,TenantFollowTaskCommandServiceTest,TenantBossDashboardQueryServiceTest,TenantCustomerQueryServiceTest,DatabaseSchemaTest" test
+node web-admin/tests/tenantVisitManagement.test.js
 cd web-admin; npm run build
 ```
 
 ## 后续建议
 
-- 完成 `6.4` 后，继续推进 `6.5` 客户关系导入导出。
+- 完成 `7.3` 后，继续推进 `7.4` 附近客户和路线清单。
 - 每完成一个步骤后更新 `procedure.md` 对应勾选状态和一行完成摘要。
 - 涉及 Git 提交时提交信息必须使用中文。

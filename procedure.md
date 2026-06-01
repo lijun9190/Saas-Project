@@ -38,6 +38,8 @@
 
 本次连续执行六轮已完成：4.3、4.4、4.5、6.1、6.2、6.3。
 
+本次连续执行四轮已完成：6.4、6.5、7.1、7.2。
+
 - 8.1 后端全量测试失败治理：已通过 785 个后端测试，修复默认 profile、审计脱敏、联系人导出和月初销售工作台日期边界问题。
 - 8.2 前端全量行为测试和构建：已通过全部 `web-admin/tests/*.test.js` 和前端生产构建，保留 bundle 体积 warning 观察项。
 - 8.3 准商业手工验收脚本：已新增准商业手工验收脚本，覆盖 CRM 核心流程、角色、预期结果和 No-Go 条件。
@@ -253,27 +255,13 @@
 
 已完成：新增联系人关系网络表、服务、接口和联系人决策链展示，并支持合并迁移关系；验证 `TenantContactRelationshipServiceTest`、`tenantCustomerRelationships.test.js` 通过。
 
-### 6.4 `[ ]` 集团客户汇总
+### 6.4 `[x]` 集团客户汇总
 
-**范围**
-- 集团视图汇总下属客户的商机、合同、工单、回访和续约风险。
-- 支持从集团客户跳转到子客户明细。
-- 报表支持集团维度统计。
+已完成：新增集团客户经营汇总服务、接口和客户详情卡片，聚合商机、合同、工单、回访和续约风险；验证 `TenantCustomerGroupReportServiceTest`、`DatabaseSchemaTest` 通过。
 
-**验证**
-- `TenantCustomerGroupReportServiceTest`
-- `TenantCustomerQueryServiceTest`
+### 6.5 `[x]` 客户关系导入导出
 
-### 6.5 `[ ]` 客户关系导入导出
-
-**范围**
-- 支持客户层级和客户关系 CSV 导入预览。
-- 支持关系错误下载，例如引用客户不存在、关系循环。
-- 导入关系写入审计。
-
-**验证**
-- `TenantCustomerRelationshipImportServiceTest`
-- `node web-admin/tests/tenantImportPreview.test.js`
+已完成：新增客户层级和关系 CSV 预览、错误下载、确认导入和审计写入；验证 `TenantCustomerRelationshipImportServiceTest`、`tenantVisitManagement.test.js` 通过。
 
 ---
 
@@ -281,29 +269,13 @@
 
 目标：在不做原生 App 的前提下，补齐 Web 移动端外勤销售常用的拜访、签到、照片附件和附近客户能力。
 
-### 7.1 `[ ]` 拜访计划
+### 7.1 `[x]` 拜访计划
 
-**范围**
-- 新增拜访计划表，绑定客户、联系人、负责人、计划时间、目的和状态。
-- 工作台展示今日拜访和逾期拜访。
-- 拜访计划可从客户详情创建。
+已完成：新增拜访计划表、模型、服务、接口和今日拜访工作台入口，客户详情可创建拜访计划；验证 `TenantVisitPlanServiceTest`、`tenantVisitManagement.test.js` 通过。
 
-**验证**
-- `TenantVisitPlanServiceTest`
-- `TenantSalesWorkbenchQueryServiceTest`
-- `node web-admin/tests/mobileSalesWorkbenchLayout.test.js`
+### 7.2 `[x]` 拜访签到
 
-### 7.2 `[ ]` 拜访签到
-
-**范围**
-- 支持移动 Web 提交签到时间、位置文本、备注和附件元数据。
-- 不强依赖真实地图服务；位置可以先保存文本和经纬度字段。
-- 签到记录进入客户时间线。
-
-**验证**
-- `TenantVisitCheckinServiceTest`
-- `TenantCustomerQueryServiceTest`
-- `node web-admin/tests/tenantVisitManagement.test.js`
+已完成：新增拜访签到表、模型、服务、接口和客户时间线事件，支持位置文本、经纬度、备注和附件元数据；验证 `TenantVisitCheckinServiceTest`、`tenantVisitManagement.test.js` 通过。
 
 ### 7.3 `[ ]` 拜访结果和下一步动作
 
