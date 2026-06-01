@@ -1,25 +1,35 @@
-# CRM 自动化真实动作执行器执行步骤
+# CRM 文件资料与本地存储闭环执行步骤
 
-> 本文件覆盖上一轮已完成的真实 CRM 高频能力目标，用于推进自动化从“规则登记和执行日志”升级为“站内真实动作执行器”。本轮仍不接入真实支付，也不接入邮件、电话、短信、日历、企微、钉钉、飞书等外部沟通系统。
+> 本文件覆盖上一轮自动化真实动作执行器目标，用于推进 CRM 文件资料、业务凭证和本地存储能力。本轮先使用本地存储 provider，不接入 MinIO、阿里云 OSS、S3 或其他外部对象存储；代码设计保留 provider 抽象，后续可迁移到 OSS/MinIO。
 
 ## 执行原则
 
 - 每个步骤都必须产出可运行、可测试、可回退的增量能力。
 - 后端能力必须优先补服务层测试，先看到失败测试，再实现生产代码。
 - 新增或修改的类、方法和关键业务逻辑必须添加简洁中文注释，说明业务意图或实现原因。
-- 自动化动作只执行站内能力，包括跟进任务、站内通知、对象标签、客户生命周期、负责人分配和续约商机。
+- 文件路径必须由后端生成，前端不能传入磁盘路径或决定租户目录。
+- 数据库只保存相对 `storageKey`，不得保存绝对磁盘路径。
+- 下载必须先走后端鉴权，再读取文件返回；不得把上传目录作为静态目录直接暴露。
 - 数据库结构改动必须同步更新 `backend/saas-admin-api/src/main/resources/db/schema.sql`，必要时新增受控补丁脚本。
 - 已完成任务必须整体精简为一行高信号结果，可简要保留关键验收状态；不继续保留范围、建议文件、详细验证命令等执行展开内容。
 - 连续执行多轮任务时，必须在本次连续执行范围全部完成并验证后统一提交一次代码；不允许每完成一轮就提交一次。
 - 如只执行单轮任务，则该轮完成并验证后再提交；提交前必须确认 `git status`，提交信息必须使用中文。
 - 不主动读取 `.env`、凭据、密钥、Token 或证书文件。
 - 涉及 Git 提交时，提交信息必须使用中文。
-- 本轮不接入真实支付，也不实现真实外部消息、电话、邮件、日历或企业 IM 集成。
+- 本轮不接入真实支付，不实现外部文件预览服务，不接入 MinIO、阿里云 OSS、S3 或其他公有云对象存储。
+
+## 存储边界
+
+- 默认 provider：`local`。
+- 根目录配置：`SAAS_STORAGE_ROOT`，未配置时使用应用工作目录下的 `data/uploads`。
+- 存储键格式：`tenant/{tenantId}/{objectType}/{objectId}/{yyyy}/{MM}/{uuid}-{safeFileName}`。
+- 本地 provider 必须校验最终路径仍位于根目录下，防止路径穿越。
+- 业务层只通过存储抽象读写文件，不能直接拼接磁盘路径。
 
 ## 通用验证命令
 
-- 自动化后端窄范围测试：`mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantAutomationExecutionServiceTest" test`
-- 相关服务窄范围测试：`mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantAutomationServiceTest,TenantAutomationConditionServiceTest,TenantNotificationServiceTest,TenantTagServiceTest,TenantContractRenewalServiceTest,TenantLeadAssignmentServiceTest" test`
+- 文件存储后端窄范围测试：`mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantFileStorageServiceTest,TenantAttachmentServiceTest" test`
+- 附件相关后端窄范围测试：`mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantCustomerAttachmentServiceTest,TenantContractAttachmentServiceTest,TenantTicketAttachmentServiceTest,TenantVisitAttachmentServiceTest" test`
 - 后端全量测试：`mvn -f pom.xml -pl backend/saas-admin-api test`
 - 前端构建：`cd web-admin && npm run build`
 
@@ -27,101 +37,224 @@
 
 ## 已完成任务
 
-本次连续执行三轮已完成：1.1、1.2、2.1-2.6。
-
-本次连续执行六轮已完成：3.1、3.2、3.3、3.4、4.1、4.2。
-
----
-
-## 目标一：动作执行契约与日志口径
-
-目标：先把自动化执行器的真实动作边界和日志口径锁定，替换“扩展动作只写日志”的旧语义。
-
-### 1.1 `[x]` 动作真实执行测试基线
-
-已完成：真实动作测试覆盖任务、通知、打标、生命周期、负责人、线索分配和续约商机，并保留商机阶段与新线索兼容回归；验证 `TenantAutomationExecutionServiceTest` 通过。
-
-### 1.2 `[x]` 动作结果模型与日志口径
-
-已完成：执行器统一 `ActionResult`、成功/跳过/失败日志数量口径和失败详情脱敏截断；验证自动化执行器与条件服务窄测通过。
+- 自动化真实动作执行器：已完成动作契约、站内真实动作、触发接入、幂等保护、日志解释和风险验收更新，覆盖自动化 1.1-4.3。
+- 本次连续执行三轮已完成：1.1、1.2、1.3。
 
 ---
 
-## 目标二：站内真实动作落地
+## 目标一：文件存储抽象与本地 provider
 
-目标：把自动化支持的动作逐步接到现有站内领域服务，形成真正可运营的 CRM 自动化闭环。
+目标：先建立不绑定云厂商的文件存储抽象，并用本地磁盘 provider 满足当前准商业试用。
 
-### 2.1 `[x]` `create_follow_task` 真实创建跟进任务
+### 1.1 `[x]` 存储配置与目录规范
 
-已完成：对象触发规则真实创建跟进任务，来源绑定触发对象并按标题做重复保护；验证执行器和跟进任务服务窄测通过。
+已完成：新增 local 存储配置、环境变量根目录覆盖、统一 storageKey 生成和默认上传目录 Git 忽略；验证 `TenantFileStorageServiceTest` 通过。
 
-### 2.2 `[x]` `create_notification` 和 `notify_owner` 真实创建站内通知
+### 1.2 `[x]` 本地文件写入、读取和删除服务
 
-已完成：通知动作复用站内通知服务，支持配置接收人与对象负责人通知并保留来源对象；验证执行器和通知服务窄测通过。
+已完成：新增文件存储接口和本地 provider，支持相对 storageKey 写入、读取、存在性检查和受控物理删除；验证 `TenantFileStorageServiceTest` 通过。
 
-### 2.3 `[x]` `tag_object` 真实绑定对象标签
+### 1.3 `[x]` 文件名清洗、路径穿越防护、大小和类型校验
 
-已完成：标签动作复用标签服务绑定客户、线索和商机标签，创建数按实际新增关系统计；验证执行器和标签服务窄测通过。
-
-### 2.4 `[x]` `change_customer_lifecycle` 真实更新客户生命周期
-
-已完成：客户生命周期动作通过客户命令服务更新白名单阶段并写入生命周期历史；验证执行器和客户命令服务窄测通过。
-
-### 2.5 `[x]` `assign_owner` 和 `assign_lead` 真实分配负责人
-
-已完成：客户、商机和线索分配复用对应领域服务，保留成员校验、历史和审计口径；验证执行器、线索分配、客户命令和商机批量操作窄测通过。
-
-### 2.6 `[x]` `create_renewal_opportunity` 真实创建续约商机
-
-已完成：合同对象触发续约商机创建并在成功日志保留来源合同和新商机编号；验证执行器和合同续约服务窄测通过。
+已完成：上传前校验文件名、路径边界、大小、扩展名和 MIME 白名单，错误信息不暴露本机绝对路径；验证 `TenantFileStorageServiceTest` 通过。
 
 ---
 
-## 目标三：触发接入与幂等保护
+## 目标二：附件业务模型升级
 
-目标：让自动化真实动作被现有业务事件稳定触发，并避免重复执行污染数据。
+目标：把现有“附件元数据”升级为客户、合同、工单和拜访场景可用的真实文件上传下载能力。
 
-### 3.1 `[x]` 商机阶段变化触发兼容回归
-
-已完成：商机阶段未变、阶段不匹配、管道不匹配和重复任务跳过均保留兼容行为；验证相关自动化、商机命令和执行器窄测通过。
-
-### 3.2 `[x]` 新线索创建分配规则回归
-
-已完成：新线索创建继续触发指定成员、负载和轮询分配，自动化异常不破坏线索创建主流程；验证线索命令、线索分配和执行器窄测通过。
-
-### 3.3 `[x]` 客户、合同、任务对象触发统一真实执行
-
-已完成：客户沉睡、合同到期、商机临期和任务逾期入口已传入服务端可信 facts 触发站内自动化；验证销售工作台、合同续约、客户成功和执行器窄测通过。
-
-### 3.4 `[x]` 动作级幂等和重复保护
-
-已完成：执行日志新增动作、对象和目标用户结构化字段，重复保护按规则编码、动作、对象和接收人匹配；验证执行器、通知、标签、续约和库表测试通过。
-
----
-
-## 目标四：验收与风险收口
-
-目标：将自动化真实动作执行器纳入准商业风险、验收脚本和回归验证。
-
-### 4.1 `[x]` 自动化执行日志可解释
-
-已完成：执行日志接口和页面展示成功、跳过、失败及动作、对象、数量字段；验证自动化服务、执行器和前端自动化规则测试通过。
-
-### 4.2 `[x]` 风险登记和手工验收脚本更新
-
-已完成：风险登记补充自动化误触发、重复触发、越权分配和敏感日志风险，手工验收覆盖站内动作闭环且不承诺外部集成；验证文档测试通过。
-
-### 4.3 `[ ]` 后端相关测试与前端构建收口
+### 2.1 `[ ]` 统一附件元数据字段
 
 范围：
 
-- 跑自动化执行器相关后端窄测。
+- 统一附件表字段口径：租户、对象类型、对象 ID、文件名、内容类型、大小、`storageKey`、上传人、软删除状态、创建时间。
+- 保留当前客户附件数据兼容路径，必要时新增通用附件表和迁移脚本。
+- 所有附件返回值不得包含本地绝对路径。
+
+建议文件：
+
+- `backend/saas-admin-api/src/main/resources/db/schema.sql`
+- `backend/saas-admin-api/src/main/resources/db/*attachment*_schema_patch.sql`
+- `backend/saas-admin-api/src/main/java/com/aicode/saas/module/crm/model`
+
+验证：
+
+- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=DatabaseSchemaTest,TenantAttachmentServiceTest" test`
+
+### 2.2 `[ ]` 客户附件真实上传下载
+
+范围：
+
+- 客户附件从只保存元数据改为支持真实文件上传、列表、下载和软删除。
+- 上传和下载都必须复用客户数据范围校验，普通成员只能访问本人可读客户。
+- 客户 360 汇总展示真实附件数量和最近附件。
+
+建议文件：
+
+- `TenantCustomerAttachmentService.java`
+- `TenantConsoleController.java`
+- `TenantCustomers.vue`
+
+验证：
+
+- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantCustomerAttachmentServiceTest,TenantCustomerQueryServiceTest" test`
+- `node web-admin/tests/tenantCustomerAttachments.test.js`
+
+### 2.3 `[ ]` 合同附件
+
+范围：
+
+- 合同支持上传合同正文、补充协议和签署凭证。
+- 附件读取权限沿用合同所属客户的数据范围。
+- 合同作废或终止不自动删除附件，只保留业务证据。
+
+验证：
+
+- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantContractAttachmentServiceTest,TenantContractServiceTest" test`
+
+### 2.4 `[ ]` 工单附件
+
+范围：
+
+- 工单支持上传问题截图、处理凭证和关闭证明。
+- 附件读取权限沿用工单所属客户的数据范围。
+- 工单状态变化不自动删除附件。
+
+验证：
+
+- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantTicketAttachmentServiceTest,TenantTicketServiceTest" test`
+
+### 2.5 `[ ]` 拜访签到和拜访结果附件
+
+范围：
+
+- 拜访签到和拜访结果支持真实附件上传，替换当前仅保存附件元数据的口径。
+- 附件读取权限沿用拜访计划和客户的数据范围。
+- 移动端离线草稿不得保存文件内容，只保存待上传提示或本地临时选择状态。
+
+验证：
+
+- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantVisitAttachmentServiceTest,TenantVisitCheckinServiceTest,TenantVisitResultServiceTest" test`
+- `node web-admin/tests/tenantVisitManagement.test.js`
+
+---
+
+## 目标三：权限、审计和清理
+
+目标：补齐真实文件能力必须具备的访问控制、审计和治理能力。
+
+### 3.1 `[ ]` 下载鉴权
+
+范围：
+
+- 下载入口必须根据租户、对象类型、对象 ID 和当前用户角色做服务端鉴权。
+- 文件不存在、无权访问和已删除附件必须返回稳定业务错误。
+- 不提供匿名公开下载 URL。
+
+验证：
+
+- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantAttachmentPermissionServiceTest" test`
+
+### 3.2 `[ ]` 上传、下载和删除审计
+
+范围：
+
+- 上传、下载和删除附件都写入审计日志。
+- 审计详情只记录文件名、大小、对象类型、对象 ID 和附件 ID，不记录绝对路径。
+- 下载失败和越权访问按风险等级记录。
+
+验证：
+
+- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantAttachmentAuditServiceTest,ConsoleAuditDetailSanitizerTest" test`
+
+### 3.3 `[ ]` 软删除与物理文件清理策略
+
+范围：
+
+- 业务删除默认只软删除附件元数据。
+- 新增受控清理服务，清理已软删除且超过保留期的物理文件。
+- 清理服务必须校验路径边界，不能删除根目录外文件。
+
+验证：
+
+- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantAttachmentCleanupServiceTest" test`
+
+### 3.4 `[ ]` 租户容量和单文件限制
+
+范围：
+
+- 单文件大小按配置限制。
+- 租户总容量按已保存且未删除附件统计。
+- 超限时拒绝上传并返回明确错误。
+- 容量统计不读取真实文件内容，只使用数据库元数据。
+
+验证：
+
+- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantAttachmentQuotaServiceTest" test`
+
+---
+
+## 目标四：前端接入与验收
+
+目标：让销售、客服和客户成功可以在页面上真实上传、下载和管理业务资料。
+
+### 4.1 `[ ]` 客户 360 资料区上传下载
+
+范围：
+
+- 客户详情资料区支持选择文件、上传、列表、下载和删除。
+- 上传状态、失败原因和空状态清晰展示。
+- 不展示本地绝对路径或 `storageKey`。
+
+验证：
+
+- `node web-admin/tests/tenantCustomerAttachments.test.js`
+- `cd web-admin && npm run build`
+
+### 4.2 `[ ]` 合同、工单和拜访资料入口
+
+范围：
+
+- 合同详情、工单详情、拜访签到或结果区域接入附件列表和上传入口。
+- 页面复用统一附件组件或统一行为函数，避免重复实现上传下载逻辑。
+- 移动端宽度下按钮和文件名不得遮挡主流程。
+
+验证：
+
+- `node web-admin/tests/tenantTickets.test.js`
+- `node web-admin/tests/tenantVisitManagement.test.js`
+- `cd web-admin && npm run build`
+
+### 4.3 `[ ]` 风险登记和手工验收脚本更新
+
+范围：
+
+- 风险登记新增本地文件路径泄露、路径穿越、越权下载、容量失控和物理删除误删风险。
+- 手工验收脚本覆盖客户、合同、工单和拜访附件上传下载删除。
+- 文档明确本轮只使用本地存储，不承诺 MinIO、OSS、S3 或外部预览服务。
+
+建议文件：
+
+- `docs/real-crm-risk-register.md`
+- `docs/real-crm-manual-acceptance-script.md`
+
+验证：
+
+- `node web-admin/tests/realCrmRiskRegister.test.js`
+- `node web-admin/tests/realCrmManualAcceptanceScript.test.js`
+
+### 4.4 `[ ]` 后端全量测试和前端构建收口
+
+范围：
+
+- 跑文件资料相关后端窄测。
 - 跑后端全量测试。
-- 跑前端构建，确认自动化页面未被接口变更破坏。
+- 跑前端构建。
 - 完成后将本轮完成项精简写入“已完成任务”，并将 `plan.md` 更新到下一轮待领取步骤或全部完成状态。
 
 验证：
 
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantAutomationExecutionServiceTest,TenantAutomationServiceTest,TenantAutomationConditionServiceTest" test`
+- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantFileStorageServiceTest,TenantAttachmentServiceTest,TenantCustomerAttachmentServiceTest" test`
 - `mvn -f pom.xml -pl backend/saas-admin-api test`
 - `cd web-admin && npm run build`

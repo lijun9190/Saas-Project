@@ -3,36 +3,40 @@
 ## 状态
 
 - 来源：`procedure.md`
-- 当前阶段：自动化真实动作执行器。
-- 本轮目标：领取 `4.3 后端相关测试与前端构建收口`。
-- 暂缓范围：真实支付、邮件、电话、短信、日历、企微、钉钉、飞书、原生 App、生产部署。
+- 当前阶段：文件资料与本地存储闭环。
+- 本轮目标：领取 `2.1 统一附件元数据字段`。
+- 暂缓范围：MinIO、阿里云 OSS、S3、公有云对象存储、真实外部文件预览服务、生产部署。
 
 ## 本轮目标
 
-1. 跑自动化执行器相关后端窄测。
-2. 跑后端全量测试。
-3. 跑前端构建，确认自动化页面未被接口变更破坏。
-4. 完成后将 `procedure.md` 和 `plan.md` 更新为下一轮待领取步骤或全部完成状态。
+1. 统一客户、合同、工单和拜访附件元数据字段口径。
+2. 保留当前客户附件兼容路径，必要时补充通用附件表。
+3. 确保附件返回值不包含本地绝对路径。
+4. 为后续真实上传下载、鉴权和审计打好元数据基础。
 
 ## 建议当前领取步骤
 
-### 4.3 后端相关测试与前端构建收口
+### 2.1 统一附件元数据字段
 
 执行入口：
 
-- 先运行自动化执行器、自动化服务和条件服务相关后端窄测。
-- 再运行后端全量测试，若失败需区分本轮改动与既有环境或配置问题。
-- 最后运行前端构建。
+- 统一附件表字段口径：租户、对象类型、对象 ID、文件名、内容类型、大小、`storageKey`、上传人、软删除状态、创建时间。
+- 保留当前客户附件数据兼容路径，必要时新增通用附件表和迁移脚本。
+- 所有附件返回值不得包含本地绝对路径。
 
 验证命令：
 
 ```powershell
-mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantAutomationExecutionServiceTest,TenantAutomationServiceTest,TenantAutomationConditionServiceTest" test
-mvn -f pom.xml -pl backend/saas-admin-api test
-cd web-admin && npm run build
+mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=DatabaseSchemaTest,TenantAttachmentServiceTest" test
 ```
+
+预期结果：
+
+- 测试应证明附件元数据字段完整、兼容客户附件，并且接口返回不泄露绝对路径。
+- 若新增通用附件表，必须同步更新 `schema.sql` 和受控补丁脚本。
 
 ## 后续建议
 
-- 完成 `4.3` 后按 `procedure.md` 判断是否进入全部完成状态。
+- 完成 `2.1` 后推进 `2.2 客户附件真实上传下载`。
+- 之后按 `procedure.md` 顺序推进合同、工单和拜访附件。
 - 涉及 Git 提交时提交信息必须使用中文。
