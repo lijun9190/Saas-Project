@@ -50,6 +50,7 @@ public class TenantOpportunityCommandService {
     private OpportunityStageHistoryMapper opportunityStageHistoryMapper;
     private TenantAutomationExecutionService automationExecutionService;
     private TenantNotificationService tenantNotificationService;
+    private TenantFieldRuleService tenantFieldRuleService;
 
     /**
      * 注入商机命令所需 Mapper，所有商机写操作都基于服务端可信租户和当前登录用户完成。
@@ -136,6 +137,14 @@ public class TenantOpportunityCommandService {
     }
 
     /**
+     * 注入字段规则服务，用于商机写入时执行租户自定义必填规则。
+     */
+    @Autowired(required = false)
+    public void setTenantFieldRuleService(TenantFieldRuleService tenantFieldRuleService) {
+        this.tenantFieldRuleService = tenantFieldRuleService;
+    }
+
+    /**
      * 创建当前租户销售商机，客户归属、负责人和套餐层级都由服务端校验。
      */
     public Map<String, Object> createTenantOpportunity(Long tenantId, Long actorUserId,
@@ -160,6 +169,7 @@ public class TenantOpportunityCommandService {
         String lostNextStep = normalizeLostReviewField(body.get("lostNextStep"), "下一步建议不能超过 500 个字符", 500);
         validateStageRequiredFields(stageDefinition, lossReason, expectedCloseDate, nextFollowAt);
         validateLostReviewFields(opportunityStatusForStage(stageDefinition), lostCompetitor, lostReview, lostNextStep);
+        validateFieldRules(tenantId, opportunityStatusForStage(stageDefinition), stage, roleCode, body);
         Long ownerUserId = optionalLongValue(body.get("ownerUserId"), customer.getOwnerUserId());
         if (!canReadAllCrm(roleCode)) {
             // 普通成员只能为自己负责的客户创建本人商机，避免通过 ownerUserId 把商机写给其他成员。
@@ -203,6 +213,7 @@ public class TenantOpportunityCommandService {
                 : opportunity.getNextFollowAt();
         validateStageRequiredFields(stageDefinition, lossReason, expectedCloseDate, nextFollowAt);
         validateLostReviewFields(status, lostCompetitor, lostReview, lostNextStep);
+        validateFieldRules(tenantId, status, stage, roleCode, body);
         String previousStage = opportunity.getStage();
         opportunity.changeStage(stage, status, lossReason, lostCompetitor, lostReview, lostNextStep);
         opportunity.changeStageWithFields(stage, status, lossReason, expectedCloseDate, nextFollowAt);
@@ -242,6 +253,7 @@ public class TenantOpportunityCommandService {
         LocalDateTime nextFollowAt = optionalLocalDateTime(body.get("nextFollowAt"), "下次跟进时间格式无效");
         validateStageRequiredFields(stageDefinition, lossReason, expectedCloseDate, nextFollowAt);
         validateLostReviewFields(status, lostCompetitor, lostReview, lostNextStep);
+        validateFieldRules(tenantId, status, stage, roleCode, body);
         String previousStage = opportunity.getStage();
         opportunity.usePipeline(pipelineCode);
         opportunity.updateBasicInfo(name, amountCent, stage, status, expectedCloseDate, nextFollowAt, lossReason);
@@ -817,6 +829,15 @@ public class TenantOpportunityCommandService {
             return;
         }
         auditLogMapper.insert(new AuditLog(null, tenantId, actorUserId, action, detail));
+    }
+
+    /**
+     * 执行商机字段规则校验，规则服务未启用时沿用原有阶段规则。
+     */
+    private void validateFieldRules(Long tenantId, String status, String stage, String roleCode, Map<String, Object> body) {
+        if (tenantFieldRuleService != null) {
+            tenantFieldRuleService.validateRequiredFields(tenantId, "opportunity", status, stage, roleCode, body);
+        }
     }
 
     /**

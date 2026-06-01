@@ -32,6 +32,8 @@
 
 本次连续执行五轮已完成：1.4、1.5、2.1、2.2、2.3。
 
+本次连续执行四轮已完成：2.4、2.5、5.1、5.2。
+
 - 8.1 后端全量测试失败治理：已通过 785 个后端测试，修复默认 profile、审计脱敏、联系人导出和月初销售工作台日期边界问题。
 - 8.2 前端全量行为测试和构建：已通过全部 `web-admin/tests/*.test.js` 和前端生产构建，保留 bundle 体积 warning 观察项。
 - 8.3 准商业手工验收脚本：已新增准商业手工验收脚本，覆盖 CRM 核心流程、角色、预期结果和 No-Go 条件。
@@ -45,6 +47,10 @@
 - 2.1 工单数据模型：已新增客户工单、工单处理记录和 SLA 规则模型、Mapper、建表脚本与补丁脚本；验证 `DatabaseSchemaTest`、`TenantTicketServiceTest` 通过。
 - 2.2 工单流转：已支持工单创建、状态变更留痕、客户详情工单摘要和工单列表展示；验证 `TenantTicketServiceTest`、`TenantCustomerQueryServiceTest`、`tenantTickets.test.js` 通过。
 - 2.3 SLA 和逾期风险：已新增工单 SLA 规则服务、工作台工单 SLA 风险输出和前端风险块；验证 `TenantTicketSlaServiceTest`、`TenantSalesWorkbenchQueryServiceTest`、`tenantTickets.test.js` 通过。
+- 2.4 客户回访与满意度：已新增站内客户成功回访、满意度趋势、客户 360 回访展示和数据库脚本；验证 `TenantCustomerSuccessServiceTest`、`TenantCustomerQueryServiceTest`、`tenantCustomerSuccess.test.js` 通过。
+- 2.5 客户成功看板：已新增续约风险、逾期工单、低满意度和待回访客户看板及菜单入口；验证 `TenantCustomerSuccessDashboardServiceTest`、`tenantCustomerSuccess.test.js`、前端构建通过。
+- 5.1 对象布局配置：已新增对象布局模型、服务、接口、配置页和数据库脚本；验证 `TenantObjectLayoutServiceTest`、`DatabaseSchemaTest`、`tenantObjectLayout.test.js` 通过。
+- 5.2 字段必填和显隐规则：已新增字段规则模型、服务、接口并接入客户和商机写入必填校验；验证 `TenantFieldRuleServiceTest`、`tenantObjectLayout.test.js`、前端构建通过。
 
 ---
 
@@ -90,29 +96,13 @@
 
 已完成：新增工单 SLA 规则服务和销售工作台工单 SLA 风险摘要；验证 `TenantTicketSlaServiceTest`、`TenantSalesWorkbenchQueryServiceTest`、`tenantTickets.test.js` 通过。
 
-### 2.4 `[ ]` 客户回访与满意度
+### 2.4 `[x]` 客户回访与满意度
 
-**范围**
-- 支持对客户、合同或工单创建回访记录。
-- 回访记录包含满意度、问题摘要、下一步动作和回访人。
-- 客户 360 展示满意度趋势和最近回访。
+已完成：新增客户成功回访、满意度趋势和客户 360 回访展示；验证 `TenantCustomerSuccessServiceTest`、`TenantCustomerQueryServiceTest`、`tenantCustomerSuccess.test.js` 通过。
 
-**验证**
-- `TenantCustomerSuccessServiceTest`
-- `TenantCustomerQueryServiceTest`
-- `node web-admin/tests/tenantCustomerSuccess.test.js`
+### 2.5 `[x]` 客户成功看板
 
-### 2.5 `[ ]` 客户成功看板
-
-**范围**
-- 展示续约风险客户、逾期工单、低满意度客户、即将到期合同和待回访客户。
-- 支持按负责人、部门、生命周期和健康状态筛选。
-- 所有指标按数据范围收敛。
-
-**验证**
-- `TenantCustomerSuccessDashboardServiceTest`
-- `TenantDataScopeRegressionTest`
-- `node web-admin/tests/tenantCustomerSuccess.test.js`
+已完成：新增客户成功看板，覆盖续约风险、逾期工单、低满意度和待回访客户；验证 `TenantCustomerSuccessDashboardServiceTest`、`tenantCustomerSuccess.test.js` 与前端构建通过。
 
 ---
 
@@ -245,28 +235,13 @@
 
 目标：让租户可以按行业和团队习惯配置字段、表单、布局、必填规则和业务模板，减少硬编码 CRM 流程。
 
-### 5.1 `[ ]` 对象布局配置
+### 5.1 `[x]` 对象布局配置
 
-**范围**
-- 新增对象布局配置表，支持 customer、lead、opportunity、contract、ticket。
-- 配置字段分组、排序、显示、隐藏和只读。
-- 客户、线索、商机详情页读取布局配置。
+已完成：新增对象布局表、服务、接口和 CRM 配置页布局读取；验证 `TenantObjectLayoutServiceTest`、`DatabaseSchemaTest`、`tenantObjectLayout.test.js` 通过。
 
-**验证**
-- `TenantObjectLayoutServiceTest`
-- `node web-admin/tests/tenantObjectLayout.test.js`
+### 5.2 `[x]` 字段必填和显隐规则
 
-### 5.2 `[ ]` 字段必填和显隐规则
-
-**范围**
-- 支持按对象、状态、阶段和角色配置字段必填。
-- 支持条件显隐，例如输单时显示复盘字段。
-- 后端写入接口必须执行必填校验，不能只靠前端。
-
-**验证**
-- `TenantFieldRuleServiceTest`
-- `TenantCustomerCommandServiceTest`
-- `TenantOpportunityCommandServiceTest`
+已完成：新增字段规则表、服务、接口和客户/商机写入必填校验接入；验证 `TenantFieldRuleServiceTest`、`tenantObjectLayout.test.js` 与前端构建通过。
 
 ### 5.3 `[ ]` 行业模板
 

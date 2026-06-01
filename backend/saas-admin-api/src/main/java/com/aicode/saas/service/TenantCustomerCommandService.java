@@ -60,6 +60,7 @@ public class TenantCustomerCommandService {
     private FollowTaskMapper followTaskMapper;
     private TenantCrmSettingMapper tenantCrmSettingMapper;
     private TenantNotificationService tenantNotificationService;
+    private TenantFieldRuleService tenantFieldRuleService;
 
     /**
      * 注入客户命令所需 Mapper 和套餐权益服务，所有客户写操作都在服务端租户边界内完成。
@@ -133,9 +134,19 @@ public class TenantCustomerCommandService {
     }
 
     /**
+     * 注入字段规则服务，用于客户创建和编辑时执行服务端必填校验。
+     */
+    @Autowired(required = false)
+    public void setTenantFieldRuleService(TenantFieldRuleService tenantFieldRuleService) {
+        this.tenantFieldRuleService = tenantFieldRuleService;
+    }
+
+    /**
      * 直接新增当前租户客户，写入前校验套餐客户容量和负责人归属，避免前端伪造租户或负责人。
      */
     public Map<String, Object> createTenantCustomer(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        validateFieldRules(tenantId, "customer", optionalString(body.get("lifecycleStage")), null,
+                "tenant_admin", body);
         String name = stringValue(body.get("name"), "客户名称不能为空");
         String contactName = optionalString(body.get("contactName"));
         String priority = normalizeCustomerPriority(body.get("priority"));
@@ -159,6 +170,8 @@ public class TenantCustomerCommandService {
      */
     public Map<String, Object> updateTenantCustomer(Long tenantId, Long actorUserId,
                                                     Long customerId, Map<String, Object> body) {
+        validateFieldRules(tenantId, "customer", optionalString(body.get("lifecycleStage")), null,
+                "tenant_admin", body);
         String name = stringValue(body.get("name"), "客户名称不能为空");
         String contactName = optionalString(body.get("contactName"));
         String priority = normalizeCustomerPriority(body.get("priority"));
@@ -808,6 +821,16 @@ public class TenantCustomerCommandService {
             return;
         }
         auditLogMapper.insert(new AuditLog(null, tenantId, actorUserId, action, detail));
+    }
+
+    /**
+     * 执行字段必填规则，规则服务缺失时保持旧部署兼容。
+     */
+    private void validateFieldRules(Long tenantId, String objectType, String status, String stage,
+                                    String roleCode, Map<String, Object> body) {
+        if (tenantFieldRuleService != null) {
+            tenantFieldRuleService.validateRequiredFields(tenantId, objectType, status, stage, roleCode, body);
+        }
     }
 
     /**

@@ -579,6 +579,50 @@ export function updateTenantTicketStatus(ticketId, data) {
   })
 }
 
+// 查询当前客户成功回访列表，客户编号和租户范围由后端联合校验。
+export function fetchTenantCustomerSuccessVisits(customerId) {
+  return request.get(`/api/tenant/crm/customers/${customerId}/success-visits`)
+}
+
+// 创建站内客户成功回访记录，前端不提交租户编号且不承诺外部问卷触达。
+export function createTenantCustomerSuccessVisit(data) {
+  return request.post('/api/tenant/crm/customer-success/visits', {
+    customerId: data.customerId,
+    targetType: data.targetType || 'customer',
+    targetId: data.targetId || data.customerId,
+    satisfactionScore: data.satisfactionScore,
+    issueSummary: data.issueSummary,
+    nextAction: data.nextAction,
+    visitorUserId: data.visitorUserId || null,
+    visitedAt: data.visitedAt || null
+  })
+}
+
+// 查询客户成功看板，筛选只用于收敛当前用户可见的站内数据。
+export function fetchTenantCustomerSuccessDashboard(params = {}) {
+  return request.get('/api/tenant/crm/customer-success/dashboard', { params })
+}
+
+// 查询租户 CRM 对象布局配置。
+export function fetchTenantObjectLayouts(params = {}) {
+  return request.get('/api/tenant/crm/object-layouts', { params })
+}
+
+// 保存租户 CRM 对象布局配置，普通成员权限由后端控制。
+export function saveTenantObjectLayout(data) {
+  return request.post('/api/tenant/crm/object-layouts', data)
+}
+
+// 查询租户 CRM 字段必填和显隐规则。
+export function fetchTenantFieldRules(params = {}) {
+  return request.get('/api/tenant/crm/field-rules', { params })
+}
+
+// 保存租户 CRM 字段规则，后端写入接口会执行必填校验。
+export function saveTenantFieldRule(data) {
+  return request.post('/api/tenant/crm/field-rules', data)
+}
+
 // 查询当前租户即将到期合同，销售工作台用来生成续约提醒和续约商机。
 export function fetchTenantExpiringContracts() {
   return request.get('/api/tenant/crm/contracts/expiring')

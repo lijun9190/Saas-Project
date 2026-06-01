@@ -430,6 +430,10 @@
             <span>未关闭工单</span>
             <strong>{{ (customerDetail.customer360Summary || {}).openTicketCount || 0 }}</strong>
           </div>
+          <div>
+            <span>满意度</span>
+            <strong>{{ (customerDetail.customer360Summary || {}).latestSatisfactionScore || '-' }}</strong>
+          </div>
         </div>
         <div class="customer-360-sections">
           <div class="customer-360-section">
@@ -507,7 +511,27 @@
             </span>
             <span v-else>暂无工单</span>
           </div>
+          <div class="customer-360-section">
+            <strong>最近回访</strong>
+            <span v-if="(customerDetail.successVisits || []).length">
+              {{ customerDetail.successVisits[0].issueSummary || '-' }} · 满意度 {{ customerDetail.successVisits[0].satisfactionScore || '-' }}
+            </span>
+            <span v-else>暂无回访</span>
+          </div>
         </div>
+      </div>
+      <div class="business-record-panel">
+        <div class="panel-title">
+          <span>客户回访与满意度</span>
+          <el-button size="mini" icon="el-icon-refresh" :loading="successVisitsLoading" @click="loadCustomerSuccessVisits">刷新回访</el-button>
+        </div>
+        <el-table :data="customerSuccessVisits" size="small" border v-loading="successVisitsLoading" empty-text="暂无回访">
+          <el-table-column prop="visitedAt" label="回访时间" min-width="150" />
+          <el-table-column prop="satisfactionScore" label="满意度" width="90" />
+          <el-table-column prop="issueSummary" label="问题摘要" min-width="180" />
+          <el-table-column prop="nextAction" label="下一步动作" min-width="180" />
+          <el-table-column prop="visitorUserId" label="回访人" width="100" />
+        </el-table>
       </div>
       <div class="business-record-panel">
         <div class="panel-title">
@@ -843,6 +867,7 @@ import {
   fetchTenantCustomerBusinessRecords,
   fetchTenantCustomerCommunications,
   fetchTenantCustomerDetail,
+  fetchTenantCustomerSuccessVisits,
   fetchTenantCustomerTickets,
   fetchTenantCustomerTimeline,
   fetchTenantCustomersPage,
@@ -912,6 +937,7 @@ export default {
       savingCommunication: false,
       savingBusinessRecord: false,
       ticketsLoading: false,
+      successVisitsLoading: false,
       importingContacts: false,
       exportingContacts: false,
       deletingCustomerId: null,
@@ -925,6 +951,7 @@ export default {
       customerBusinessRecords: [],
       customerCommunications: [],
       customerTickets: [],
+      customerSuccessVisits: [],
       customerTimeline: [],
       timelineTypeFilter: 'all',
       timelineTypeOptions: [
@@ -1383,6 +1410,7 @@ export default {
         this.customerBusinessRecords = []
         this.customerCommunications = []
         this.customerTickets = []
+        this.customerSuccessVisits = []
         this.customerTimeline = []
         this.timelineTypeFilter = 'all'
         this.resetContactForm()
@@ -1392,6 +1420,7 @@ export default {
           this.loadCustomerBusinessRecords(),
           this.loadCustomerCommunications(),
           this.loadCustomerTickets(),
+          this.loadCustomerSuccessVisits(),
           this.loadCustomerTimeline()
         ])
       } catch (error) {
@@ -1576,6 +1605,23 @@ export default {
         this.$message.error('工单列表加载失败')
       } finally {
         this.ticketsLoading = false
+      }
+    },
+    // 加载客户成功回访记录，详情页只展示站内回访和满意度趋势。
+    async loadCustomerSuccessVisits() {
+      if (!this.customerDetail || !this.customerDetail.id) {
+        return
+      }
+      this.successVisitsLoading = true
+      try {
+        const response = await fetchTenantCustomerSuccessVisits(this.customerDetail.id)
+        this.customerSuccessVisits = response.data.data || []
+        this.$set(this.customerDetail, 'successVisits', this.customerSuccessVisits)
+      } catch (error) {
+        this.customerSuccessVisits = []
+        this.$message.error('回访列表加载失败')
+      } finally {
+        this.successVisitsLoading = false
       }
     },
     // 关闭客户工单仅改变站内状态，后端负责校验工单和当前租户的归属关系。

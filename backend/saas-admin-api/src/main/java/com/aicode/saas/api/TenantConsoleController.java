@@ -52,6 +52,10 @@ import com.aicode.saas.service.TenantQuoteService;
 import com.aicode.saas.service.TenantContractService;
 import com.aicode.saas.service.TenantApprovalService;
 import com.aicode.saas.service.TenantTicketService;
+import com.aicode.saas.service.TenantCustomerSuccessService;
+import com.aicode.saas.service.TenantCustomerSuccessDashboardService;
+import com.aicode.saas.service.TenantObjectLayoutService;
+import com.aicode.saas.service.TenantFieldRuleService;
 import com.aicode.saas.service.TenantRevenueForecastService;
 import com.aicode.saas.service.TenantRecycleBinService;
 import com.aicode.saas.service.TenantReportExportService;
@@ -140,6 +144,10 @@ public class TenantConsoleController {
     private TenantContractService tenantContractService;
     private TenantApprovalService tenantApprovalService;
     private TenantTicketService tenantTicketService;
+    private TenantCustomerSuccessService tenantCustomerSuccessService;
+    private TenantCustomerSuccessDashboardService tenantCustomerSuccessDashboardService;
+    private TenantObjectLayoutService tenantObjectLayoutService;
+    private TenantFieldRuleService tenantFieldRuleService;
     private TenantContractRenewalService tenantContractRenewalService;
     private TenantCrmImportPreviewService tenantCrmImportPreviewService;
     private TenantImportMappingTemplateService tenantImportMappingTemplateService;
@@ -676,6 +684,38 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantTicketService(TenantTicketService tenantTicketService) {
         this.tenantTicketService = tenantTicketService;
+    }
+
+    /**
+     * 注入客户成功回访服务，回访记录仅保存站内客户成功数据。
+     */
+    @Autowired(required = false)
+    public void setTenantCustomerSuccessService(TenantCustomerSuccessService tenantCustomerSuccessService) {
+        this.tenantCustomerSuccessService = tenantCustomerSuccessService;
+    }
+
+    /**
+     * 注入客户成功看板服务，用于售后和续约风险聚合。
+     */
+    @Autowired(required = false)
+    public void setTenantCustomerSuccessDashboardService(TenantCustomerSuccessDashboardService tenantCustomerSuccessDashboardService) {
+        this.tenantCustomerSuccessDashboardService = tenantCustomerSuccessDashboardService;
+    }
+
+    /**
+     * 注入对象布局服务，用于租户 CRM 配置页读取和保存布局。
+     */
+    @Autowired(required = false)
+    public void setTenantObjectLayoutService(TenantObjectLayoutService tenantObjectLayoutService) {
+        this.tenantObjectLayoutService = tenantObjectLayoutService;
+    }
+
+    /**
+     * 注入字段规则服务，用于租户 CRM 配置页读取和保存字段规则。
+     */
+    @Autowired(required = false)
+    public void setTenantFieldRuleService(TenantFieldRuleService tenantFieldRuleService) {
+        this.tenantFieldRuleService = tenantFieldRuleService;
     }
 
     /**
@@ -2147,6 +2187,57 @@ public class TenantConsoleController {
     }
 
     /**
+     * 创建客户成功回访记录，回访只作为站内客户成功记录保存。
+     */
+    private Map<String, Object> createCustomerSuccessVisit(Long tenantId, Long actorUserId,
+                                                           String roleCode, Map<String, Object> body) {
+        return tenantCustomerSuccessService.createVisit(tenantId, actorUserId, roleCode, body);
+    }
+
+    /**
+     * 查询客户回访记录，客户编号和租户编号共同限定数据范围。
+     */
+    private List<Map<String, Object>> tenantCustomerSuccessVisits(Long tenantId, Long customerId) {
+        return tenantCustomerSuccessService.customerVisits(tenantId, customerId);
+    }
+
+    /**
+     * 查询客户成功看板，筛选条件只用于收敛当前可见数据。
+     */
+    private Map<String, Object> customerSuccessDashboard(Long tenantId, Long currentUserId,
+                                                         String roleCode, Map<String, Object> filters) {
+        return tenantCustomerSuccessDashboardService.dashboard(tenantId, currentUserId, roleCode, filters);
+    }
+
+    /**
+     * 查询对象布局配置，CRM 配置页按对象类型加载。
+     */
+    private List<Map<String, Object>> objectLayouts(Long tenantId, String objectType) {
+        return tenantObjectLayoutService.layouts(tenantId, objectType);
+    }
+
+    /**
+     * 保存对象布局配置，配置只影响站内 CRM 页面展示。
+     */
+    private Map<String, Object> saveObjectLayout(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        return tenantObjectLayoutService.saveLayout(tenantId, actorUserId, body);
+    }
+
+    /**
+     * 查询字段规则配置，前端用来渲染必填和显隐状态。
+     */
+    private List<Map<String, Object>> fieldRules(Long tenantId, String objectType) {
+        return tenantFieldRuleService.rules(tenantId, objectType);
+    }
+
+    /**
+     * 保存字段规则配置，后端写入接口会执行必填规则。
+     */
+    private Map<String, Object> saveFieldRule(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        return tenantFieldRuleService.saveRule(tenantId, actorUserId, body);
+    }
+
+    /**
      * 查询即将到期合同，服务层按租户提醒窗口聚合。
      */
     private List<Map<String, Object>> expiringContracts(Long tenantId, Long currentUserId, String roleCode) {
@@ -3432,6 +3523,86 @@ public class TenantConsoleController {
     }
 
     /**
+     * 创建当前租户客户成功回访，记录只留存在站内客户 360。
+     */
+    @PostMapping("/crm/customer-success/visits")
+    public ApiResponse<Map<String, Object>> createCustomerSuccessVisit(Authentication authentication,
+                                                                       @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        return ApiResponse.success(createCustomerSuccessVisit(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), body));
+    }
+
+    /**
+     * 查询客户成功回访列表，供客户详情展示最近回访。
+     */
+    @GetMapping("/crm/customers/{customerId}/success-visits")
+    public ApiResponse<List<Map<String, Object>>> customerSuccessVisits(Authentication authentication,
+                                                                        @PathVariable Long customerId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantCustomerSuccessVisits(context.getTenantId(), customerId));
+    }
+
+    /**
+     * 查询客户成功看板，所有指标按当前用户数据范围收敛。
+     */
+    @GetMapping("/crm/customer-success/dashboard")
+    public ApiResponse<Map<String, Object>> customerSuccessDashboard(Authentication authentication,
+                                                                     @RequestParam(required = false) Long ownerUserId,
+                                                                     @RequestParam(required = false) String departmentId,
+                                                                     @RequestParam(required = false) String lifecycleStage,
+                                                                     @RequestParam(required = false) String healthStatus) {
+        TenantContext context = tenantContext(authentication);
+        Map<String, Object> filters = mapOf("ownerUserId", ownerUserId, "departmentId", departmentId,
+                "lifecycleStage", lifecycleStage, "healthStatus", healthStatus);
+        return ApiResponse.success(customerSuccessDashboard(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), filters));
+    }
+
+    /**
+     * 查询 CRM 对象布局配置。
+     */
+    @GetMapping("/crm/object-layouts")
+    public ApiResponse<List<Map<String, Object>>> objectLayouts(Authentication authentication,
+                                                                @RequestParam String objectType) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(objectLayouts(context.getTenantId(), objectType));
+    }
+
+    /**
+     * 保存 CRM 对象布局配置，普通成员不能修改配置。
+     */
+    @PostMapping("/crm/object-layouts")
+    public ApiResponse<Map<String, Object>> saveObjectLayout(Authentication authentication,
+                                                             @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.settings.manage");
+        return ApiResponse.success(saveObjectLayout(context.getTenantId(), context.getUserId(), body));
+    }
+
+    /**
+     * 查询 CRM 字段规则配置。
+     */
+    @GetMapping("/crm/field-rules")
+    public ApiResponse<List<Map<String, Object>>> fieldRules(Authentication authentication,
+                                                             @RequestParam String objectType) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(fieldRules(context.getTenantId(), objectType));
+    }
+
+    /**
+     * 保存 CRM 字段规则配置，后端会在写入接口执行必填校验。
+     */
+    @PostMapping("/crm/field-rules")
+    public ApiResponse<Map<String, Object>> saveFieldRule(Authentication authentication,
+                                                          @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.settings.manage");
+        return ApiResponse.success(saveFieldRule(context.getTenantId(), context.getUserId(), body));
+    }
+
+    /**
      * 查询当前租户跟进任务，普通销售只能看到本人任务，主管可按负责人查看团队任务。
      */
     @GetMapping("/crm/follow-tasks")
@@ -4056,6 +4227,17 @@ public class TenantConsoleController {
         data.put("planName", "免费版");
         data.put("status", "active");
         return ApiResponse.success(data);
+    }
+
+    /**
+     * 构造简单接口参数 Map，控制器少量聚合筛选条件复用该工具。
+     */
+    private Map<String, Object> mapOf(Object... values) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        for (int i = 0; i < values.length; i += 2) {
+            data.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return data;
     }
 
     /**

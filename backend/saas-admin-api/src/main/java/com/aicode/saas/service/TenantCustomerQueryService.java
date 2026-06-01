@@ -84,6 +84,7 @@ public class TenantCustomerQueryService {
     private ObjectProvider<TagMapper> tagMapperProvider;
     private ObjectProvider<ContractMapper> contractMapperProvider;
     private ObjectProvider<TenantTicketService> tenantTicketServiceProvider;
+    private ObjectProvider<TenantCustomerSuccessService> tenantCustomerSuccessServiceProvider;
     private ObjectProvider<RbacPermissionService> rbacPermissionServiceProvider;
     private ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
     private ObjectProvider<TenantDepartmentMapper> tenantDepartmentMapperProvider;
@@ -194,6 +195,8 @@ public class TenantCustomerQueryService {
         List<Map<String, Object>> tags = customer360Tags(tenantId, customerId);
         List<Map<String, Object>> contracts = customer360Contracts(tenantId, customerId);
         List<Map<String, Object>> tickets = customer360Tickets(tenantId, customerId);
+        List<Map<String, Object>> successVisits = customer360SuccessVisits(tenantId, customerId);
+        Map<String, Object> satisfactionTrend = customer360SatisfactionTrend(tenantId, customerId);
         detail.put("contacts", contacts);
         detail.put("notes", notes);
         detail.put("followTasks", followTasks);
@@ -205,8 +208,10 @@ public class TenantCustomerQueryService {
         detail.put("tags", tags);
         detail.put("contracts", contracts);
         detail.put("tickets", tickets);
+        detail.put("successVisits", successVisits);
+        detail.put("satisfactionTrend", satisfactionTrend);
         detail.put("customer360Summary", customer360Summary(contacts, notes, followTasks, opportunities,
-                ownerHistories, attachments, tags, contracts, tickets));
+                ownerHistories, attachments, tags, contracts, tickets, successVisits, satisfactionTrend));
         return detail;
     }
 
@@ -258,6 +263,14 @@ public class TenantCustomerQueryService {
     @Autowired(required = false)
     public void setTenantTicketServiceProvider(ObjectProvider<TenantTicketService> tenantTicketServiceProvider) {
         this.tenantTicketServiceProvider = tenantTicketServiceProvider;
+    }
+
+    /**
+     * 注入客户成功回访服务，用于客户 360 展示满意度趋势和最近回访。
+     */
+    @Autowired(required = false)
+    public void setTenantCustomerSuccessServiceProvider(ObjectProvider<TenantCustomerSuccessService> tenantCustomerSuccessServiceProvider) {
+        this.tenantCustomerSuccessServiceProvider = tenantCustomerSuccessServiceProvider;
     }
 
     /**
@@ -527,6 +540,25 @@ public class TenantCustomerQueryService {
     }
 
     /**
+     * 聚合客户成功回访记录，组件缺失时返回空列表以兼容未启用客户成功模块的租户。
+     */
+    private List<Map<String, Object>> customer360SuccessVisits(Long tenantId, Long customerId) {
+        TenantCustomerSuccessService service = tenantCustomerSuccessServiceProvider == null
+                ? null : tenantCustomerSuccessServiceProvider.getIfAvailable();
+        return service == null ? new ArrayList<Map<String, Object>>() : service.customerVisits(tenantId, customerId);
+    }
+
+    /**
+     * 聚合客户满意度趋势，组件缺失时返回空指标避免详情接口中断。
+     */
+    private Map<String, Object> customer360SatisfactionTrend(Long tenantId, Long customerId) {
+        TenantCustomerSuccessService service = tenantCustomerSuccessServiceProvider == null
+                ? null : tenantCustomerSuccessServiceProvider.getIfAvailable();
+        return service == null ? row("latestScore", null, "averageScore", null, "visitCount", 0)
+                : service.satisfactionTrend(tenantId, customerId);
+    }
+
+    /**
      * 汇总客户 360 顶部指标，帮助前端快速展示当前客户关系完整度和推进规模。
      */
     private Map<String, Object> customer360Summary(List<Map<String, Object>> contacts,
@@ -537,7 +569,9 @@ public class TenantCustomerQueryService {
                                                    List<Map<String, Object>> attachments,
                                                    List<Map<String, Object>> tags,
                                                    List<Map<String, Object>> contracts,
-                                                   List<Map<String, Object>> tickets) {
+                                                   List<Map<String, Object>> tickets,
+                                                   List<Map<String, Object>> successVisits,
+                                                   Map<String, Object> satisfactionTrend) {
         int openOpportunityCount = 0;
         long openOpportunityAmountCent = 0L;
         for (Map<String, Object> opportunity : opportunities) {
@@ -559,7 +593,10 @@ public class TenantCustomerQueryService {
                 "ownerHistoryCount", ownerHistories.size(),
                 "attachmentCount", attachments.size(), "tagCount", tags.size(),
                 "contractCount", contracts.size(),
-                "ticketCount", tickets.size(), "openTicketCount", openTicketCount);
+                "ticketCount", tickets.size(), "openTicketCount", openTicketCount,
+                "successVisitCount", successVisits.size(),
+                "latestSatisfactionScore", satisfactionTrend.get("latestScore"),
+                "averageSatisfactionScore", satisfactionTrend.get("averageScore"));
     }
 
     /**

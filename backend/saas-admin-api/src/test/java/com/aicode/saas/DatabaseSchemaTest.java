@@ -835,6 +835,27 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证客户成功回访、对象布局和字段规则表具备租户边界和核心配置字段。
+     */
+    @Test
+    void shouldPersistCustomerSuccessLayoutAndFieldRuleTables() throws IOException {
+        String visit = tableDefinition("crm_customer_success_visit", "CRM客户成功回访记录表");
+        String layout = tableDefinition("crm_object_layout", "CRM对象布局配置表");
+        String rule = tableDefinition("crm_field_rule", "CRM字段规则配置表");
+
+        assertTrue(Pattern.compile("satisfaction_score\\s+INT\\s+NOT\\s+NULL\\s+COMMENT\\s+'满意度评分1到5'", Pattern.CASE_INSENSITIVE)
+                .matcher(visit).find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_customer_visit\\s+\\(tenant_id,\\s*customer_id,\\s*visited_at\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(visit).find());
+        assertTrue(Pattern.compile("field_groups\\s+TEXT\\s+NOT\\s+NULL\\s+COMMENT\\s+'字段分组配置JSON'", Pattern.CASE_INSENSITIVE)
+                .matcher(layout).find());
+        assertTrue(Pattern.compile("rule_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'规则类型'", Pattern.CASE_INSENSITIVE)
+                .matcher(rule).find());
+        assertTrue(Pattern.compile("condition_stage\\s+VARCHAR\\(64\\)\\s+NULL\\s+COMMENT\\s+'生效阶段条件'", Pattern.CASE_INSENSITIVE)
+                .matcher(rule).find());
+    }
+
+    /**
      * 验证导入字段映射模板独立成表，并按租户和对象类型建立查询索引。
      */
     @Test
