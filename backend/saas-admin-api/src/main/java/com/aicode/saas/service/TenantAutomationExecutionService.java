@@ -266,23 +266,24 @@ public class TenantAutomationExecutionService {
                                    Long objectId, Map<String, Object> facts) {
         try {
             if (!tenantAutomationConditionService.matches(rule.getConditionConfig(), facts)) {
-                writeExecutionLog(tenantId, rule,
+                writeExecutionLog(tenantId, rule, objectType, objectId, null,
                         ActionResult.skipped("自动化条件未命中，动作=" + rule.getActionType()
                                 + "，对象=" + objectType + ":" + objectId));
                 return;
             }
             Long targetUserId = actionTargetUserId(rule, facts);
             if (repeatProtected(tenantId, rule, objectType, objectId, targetUserId)) {
-                writeExecutionLog(tenantId, rule, ActionResult.skipped(
+                writeExecutionLog(tenantId, rule, objectType, objectId, targetUserId, ActionResult.skipped(
                         "重复保护窗口内已执行，规则=" + ruleCode(rule) + "，动作=" + rule.getActionType()
                                 + "，对象=" + objectType + ":" + objectId
                                 + "，接收人=" + (targetUserId == null ? "-" : targetUserId)));
                 return;
             }
-            writeExecutionLog(tenantId, rule,
+            writeExecutionLog(tenantId, rule, objectType, objectId, targetUserId,
                     executeObjectAction(tenantId, actorUserId, rule, objectType, objectId, facts, targetUserId));
         } catch (RuntimeException ex) {
-            writeExecutionLog(tenantId, rule, ActionResult.failed(safeDetail(ex.getMessage())));
+            writeExecutionLog(tenantId, rule, objectType, objectId, null,
+                    ActionResult.failed(safeDetail(ex.getMessage())));
         }
     }
 
@@ -650,7 +651,7 @@ public class TenantAutomationExecutionService {
     }
 
     /**
-     * 检查重复保护窗口，当前基于执行日志判断同一规则编码近期是否已有成功或跳过记录。
+     * 检查重复保护窗口，按规则、动作、对象和目标用户做结构化匹配，不依赖日志说明文本。
      */
     private boolean repeatProtected(Long tenantId, AutomationRule rule, String objectType, Long objectId,
                                     Long recipientUserId) {
@@ -665,10 +666,12 @@ public class TenantAutomationExecutionService {
         }
         QueryWrapper<AutomationExecutionLog> query = tenantScope(tenantId).automationExecutionLogQuery()
                 .eq("rule_code", ruleCode(rule))
-                .like("detail", "对象=" + objectType + ":" + objectId)
+                .eq("action_type", rule.getActionType())
+                .eq("object_type", objectType)
+                .eq("object_id", objectId)
                 .ge("executed_at", LocalDateTime.now().minusMinutes(minutes));
         if (recipientUserId != null) {
-            query.like("detail", "接收人=" + recipientUserId);
+            query.eq("target_user_id", recipientUserId);
         }
         Long count = mapper.selectCount(query);
         return count != null && count > 0;
@@ -739,12 +742,22 @@ public class TenantAutomationExecutionService {
      */
     private void writeExecutionLog(Long tenantId, AutomationRule rule, String status,
                                    int createdCount, int skippedCount, String detail) {
+        writeExecutionLog(tenantId, rule, null, null, null, status, createdCount, skippedCount, detail);
+    }
+
+    /**
+     * 写入带对象维度的自动化执行日志，结构化字段用于动作级重复保护。
+     */
+    private void writeExecutionLog(Long tenantId, AutomationRule rule, String objectType, Long objectId,
+                                   Long targetUserId, String status, int createdCount, int skippedCount,
+                                   String detail) {
         AutomationExecutionLogMapper mapper = automationExecutionLogMapper();
         if (mapper == null) {
             return;
         }
         mapper.insert(new AutomationExecutionLog(null, tenantId, ruleCode(rule), rule.getName(),
-                rule.getTriggerType(), status, createdCount, skippedCount, detail, LocalDateTime.now()));
+                rule.getTriggerType(), rule.getActionType(), objectType, objectId, targetUserId,
+                status, createdCount, skippedCount, detail, LocalDateTime.now()));
     }
 
     /**
@@ -752,6 +765,15 @@ public class TenantAutomationExecutionService {
      */
     private void writeExecutionLog(Long tenantId, AutomationRule rule, ActionResult result) {
         writeExecutionLog(tenantId, rule, result.status, result.createdCount, result.skippedCount, result.detail);
+    }
+
+    /**
+     * 写入对象触发动作结果，保留动作、对象和目标用户用于后续幂等判断。
+     */
+    private void writeExecutionLog(Long tenantId, AutomationRule rule, String objectType, Long objectId,
+                                   Long targetUserId, ActionResult result) {
+        writeExecutionLog(tenantId, rule, objectType, objectId, targetUserId,
+                result.status, result.createdCount, result.skippedCount, result.detail);
     }
 
     /**

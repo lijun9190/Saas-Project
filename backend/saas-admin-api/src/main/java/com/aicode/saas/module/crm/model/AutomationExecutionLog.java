@@ -16,6 +16,10 @@ public class AutomationExecutionLog {
     private String ruleCode;
     private String ruleName;
     private String triggerType;
+    private String actionType;
+    private String objectType;
+    private Long objectId;
+    private Long targetUserId;
     private String status;
     private Integer createdCount;
     private Integer skippedCount;
@@ -34,11 +38,26 @@ public class AutomationExecutionLog {
     public AutomationExecutionLog(Long id, Long tenantId, String ruleCode, String ruleName, String triggerType,
                                   String status, Integer createdCount, Integer skippedCount, String detail,
                                   LocalDateTime executedAt) {
+        this(id, tenantId, ruleCode, ruleName, triggerType, null, null, null, null,
+                status, createdCount, skippedCount, detail, executedAt);
+    }
+
+    /**
+     * 创建带动作和对象维度的自动化执行日志，供动作级幂等保护做结构化匹配。
+     */
+    public AutomationExecutionLog(Long id, Long tenantId, String ruleCode, String ruleName, String triggerType,
+                                  String actionType, String objectType, Long objectId, Long targetUserId,
+                                  String status, Integer createdCount, Integer skippedCount, String detail,
+                                  LocalDateTime executedAt) {
         this.id = id;
         this.tenantId = tenantId;
         this.ruleCode = ruleCode;
         this.ruleName = ruleName;
         this.triggerType = triggerType;
+        this.actionType = actionType;
+        this.objectType = objectType;
+        this.objectId = objectId;
+        this.targetUserId = targetUserId;
         this.status = status;
         this.createdCount = createdCount;
         this.skippedCount = skippedCount;
@@ -51,6 +70,10 @@ public class AutomationExecutionLog {
     public String getRuleCode() { return ruleCode; }
     public String getRuleName() { return ruleName; }
     public String getTriggerType() { return triggerType; }
+    public String getActionType() { return actionType; }
+    public String getObjectType() { return objectType; }
+    public Long getObjectId() { return objectId; }
+    public Long getTargetUserId() { return targetUserId; }
     public String getStatus() { return status; }
     public Integer getCreatedCount() { return createdCount; }
     public Integer getSkippedCount() { return skippedCount; }

@@ -22,6 +22,7 @@ import com.aicode.saas.module.crm.model.SalesStage;
 import com.aicode.saas.module.crm.model.TenantCrmSetting;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
+import com.aicode.saas.service.TenantAutomationExecutionService;
 import com.aicode.saas.service.TenantSalesWorkbenchQueryService;
 import com.aicode.saas.service.TenantSalesProcessService;
 import com.aicode.saas.service.support.ConsoleDisplayNameResolver;
@@ -42,7 +43,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -298,6 +302,47 @@ class TenantSalesWorkbenchQueryServiceTest {
         assertEquals("合同确认", stagnantOpportunities.get(0).get("stageName"));
         assertEquals(5L, stagnantOpportunities.get(0).get("stayDays"));
         assertEquals(2, stagnantOpportunities.get(0).get("stayLimitDays"));
+    }
+
+    /**
+     * 验证销售工作台识别商机临期和任务逾期时，会用服务端读模型事实触发对象自动化。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldTriggerObjectAutomationForSalesWorkbenchRisks() {
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        TenantCrmSettingMapper tenantCrmSettingMapper = mock(TenantCrmSettingMapper.class);
+        TenantAutomationExecutionService automationExecutionService = mock(TenantAutomationExecutionService.class);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "professional", "payment"));
+        when(planMapper.selectById("professional"))
+                .thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        when(tenantCrmSettingMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new TenantCrmSetting(701L, 88L, 30, 0L, 12,
+                        5, 65, 20, 35, 10L));
+        Opportunity overdue = new Opportunity(901L, 88L, 501L, "逾期预计", 10L,
+                300000, "qualified", LocalDate.now().minusDays(1), null);
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(overdue));
+        FollowTask overdueTask = new FollowTask(801L, 88L, 10L, "customer", 501L,
+                "客户回访", "确认推进", LocalDate.now().minusDays(1).atTime(9, 0));
+        when(followTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(overdueTask));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        TenantSalesWorkbenchQueryService service = new TenantSalesWorkbenchQueryService(
+                provider(planMapper), provider(subscriptionMapper), missingProvider(), provider(customerMapper),
+                missingProvider(), provider(followTaskMapper), provider(opportunityMapper),
+                missingProvider(), provider(tenantCrmSettingMapper), null);
+        service.setAutomationExecutionService(automationExecutionService);
+
+        service.tenantSalesWorkbench(88L, 10L, "owner");
+
+        verify(automationExecutionService).executeObjectTriggeredRules(eq(88L), eq(10L),
+                eq("opportunity_close_due"), eq("opportunity"), eq(901L), anyMap());
+        verify(automationExecutionService).executeObjectTriggeredRules(eq(88L), eq(10L),
+                eq("task_overdue"), eq("task"), eq(801L), anyMap());
     }
 
     /**

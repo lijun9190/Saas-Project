@@ -9,6 +9,8 @@ import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -25,6 +27,7 @@ import java.util.Map;
  */
 @Service
 public class TenantLeadCommandService {
+    private static final Logger log = LoggerFactory.getLogger(TenantLeadCommandService.class);
     private final ObjectProvider<LeadMapper> leadMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final ObjectProvider<PlanEntitlementService> planEntitlementServiceProvider;
@@ -101,7 +104,12 @@ public class TenantLeadCommandService {
         if (automationExecutionService == null || lead.getId() == null) {
             return;
         }
-        automationExecutionService.executeLeadCreated(tenantId, actorUserId, lead);
+        try {
+            automationExecutionService.executeLeadCreated(tenantId, actorUserId, lead);
+        } catch (RuntimeException ex) {
+            // 线索已完成落库，自动化执行失败不能反向破坏主流程，详细失败由自动化执行日志负责承接。
+            log.warn("线索创建后自动化执行失败，tenantId={}, leadId={}", tenantId, lead.getId());
+        }
     }
 
     /**

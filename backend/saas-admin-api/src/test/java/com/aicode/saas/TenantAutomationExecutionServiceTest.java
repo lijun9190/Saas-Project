@@ -32,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -108,6 +109,57 @@ class TenantAutomationExecutionServiceTest {
     }
 
     /**
+     * 验证商机阶段未实际变化时不读取规则也不创建任务，避免重复保存触发自动化。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldIgnoreOpportunityStageAutomationWhenStageDoesNotChange() {
+        AutomationRuleMapper ruleMapper = mock(AutomationRuleMapper.class);
+        FollowTaskMapper taskMapper = mock(FollowTaskMapper.class);
+        AutomationExecutionLogMapper logMapper = mock(AutomationExecutionLogMapper.class);
+        TenantAutomationExecutionService service = new TenantAutomationExecutionService(provider(ruleMapper),
+                provider(taskMapper), provider(logMapper));
+        Opportunity opportunity = new Opportunity(901L, 88L, 501L, "专业版续费", 20L,
+                128000, "proposal", LocalDate.now().plusDays(10), null);
+
+        service.executeOpportunityStageChanged(88L, opportunity, "proposal", "proposal");
+
+        verify(ruleMapper, never()).selectList(any(QueryWrapper.class));
+        verify(taskMapper, never()).insert(any(FollowTask.class));
+        verify(logMapper, never()).insert(any(AutomationExecutionLog.class));
+    }
+
+    /**
+     * 验证阶段或管道配置不匹配时不执行动作，避免跨销售流程误建跟进任务。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldIgnoreOpportunityStageRuleWhenStageOrPipelineDoesNotMatch() {
+        AutomationRuleMapper ruleMapper = mock(AutomationRuleMapper.class);
+        FollowTaskMapper taskMapper = mock(FollowTaskMapper.class);
+        AutomationExecutionLogMapper logMapper = mock(AutomationExecutionLogMapper.class);
+        AutomationRule stageMismatch = new AutomationRule(302L, 88L, "谈判后回访",
+                "opportunity_stage_changed", "{\"stageCode\":\"negotiation\"}", null,
+                "create_follow_task", "{\"title\":\"谈判后回访\"}",
+                true, 10, "negotiation_follow_task", 20L);
+        AutomationRule pipelineMismatch = new AutomationRule(303L, 88L, "续约报价回访",
+                "opportunity_stage_changed", "{\"stageCode\":\"proposal\",\"pipelineCode\":\"renewal\"}", null,
+                "create_follow_task", "{\"title\":\"续约报价回访\"}",
+                true, 20, "renewal_proposal_follow_task", 20L);
+        when(ruleMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(stageMismatch, pipelineMismatch));
+        TenantAutomationExecutionService service = new TenantAutomationExecutionService(provider(ruleMapper),
+                provider(taskMapper), provider(logMapper));
+        Opportunity opportunity = new Opportunity(901L, 88L, 501L, "专业版续费", 20L,
+                128000, "proposal", LocalDate.now().plusDays(10), null);
+        opportunity.usePipeline("default");
+
+        service.executeOpportunityStageChanged(88L, opportunity, "qualified", "proposal");
+
+        verify(taskMapper, never()).insert(any(FollowTask.class));
+        verify(logMapper, never()).insert(any(AutomationExecutionLog.class));
+    }
+
+    /**
      * 验证对象触发规则会把 create_follow_task 真正落到跟进任务表，并使用触发对象作为来源。
      */
     @Test
@@ -171,7 +223,12 @@ class TenantAutomationExecutionServiceTest {
         assertEquals("客户评分变化", bodyCaptor.getValue().get("title"));
         assertEquals("customer", bodyCaptor.getValue().get("sourceType"));
         assertEquals(501L, bodyCaptor.getValue().get("sourceId"));
-        assertEquals("success", capturedLog(logMapper).getStatus());
+        AutomationExecutionLog log = capturedLog(logMapper);
+        assertEquals("success", log.getStatus());
+        assertEquals("create_notification", log.getActionType());
+        assertEquals("customer", log.getObjectType());
+        assertEquals(501L, log.getObjectId());
+        assertEquals(20L, log.getTargetUserId());
     }
 
     /**
@@ -441,6 +498,13 @@ class TenantAutomationExecutionServiceTest {
         service.executeObjectTriggeredRules(88L, 10L, "customer_score_changed", "customer", 901L,
                 map("priority", "high", "ownerUserId", 20L));
 
+        ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(logMapper).selectCount(queryCaptor.capture());
+        assertTrue(queryCaptor.getValue().getSqlSegment().contains("action_type"));
+        assertTrue(queryCaptor.getValue().getSqlSegment().contains("object_type"));
+        assertTrue(queryCaptor.getValue().getSqlSegment().contains("object_id"));
+        assertTrue(queryCaptor.getValue().getSqlSegment().contains("target_user_id"));
+        assertFalse(queryCaptor.getValue().getSqlSegment().contains("detail"));
         AutomationExecutionLog log = capturedLog(logMapper);
         assertEquals("skipped", log.getStatus());
         assertEquals(1, log.getSkippedCount());

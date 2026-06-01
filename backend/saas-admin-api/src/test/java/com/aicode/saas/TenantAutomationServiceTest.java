@@ -204,7 +204,8 @@ class TenantAutomationServiceTest {
                 "长期未跟进客户跟进任务", "manual", "success", 2, 1, "长期未跟进阈值=30天",
                 LocalDateTime.now().minusHours(1));
         AutomationExecutionLog priorityLog = new AutomationExecutionLog(702L, 88L, "priority_customer_follow_task",
-                "重点客户跟进任务", "manual", "success", 1, 0, "重点客户=2",
+                "重点客户跟进任务", "manual", "create_follow_task", "customer", 501L, 20L,
+                "success", 1, 0, "重点客户=2",
                 LocalDateTime.now());
         AutomationExecutionLog otherTenantLog = new AutomationExecutionLog(703L, 99L, "priority_customer_follow_task",
                 "其他租户重点客户跟进任务", "manual", "success", 9, 0, "其他租户",
@@ -219,6 +220,10 @@ class TenantAutomationServiceTest {
         assertEquals(1, rows.size());
         assertEquals("priority_customer_follow_task", rows.get(0).get("ruleCode"));
         assertEquals("重点客户跟进任务", rows.get(0).get("ruleName"));
+        assertEquals("create_follow_task", rows.get(0).get("actionType"));
+        assertEquals("customer", rows.get(0).get("objectType"));
+        assertEquals(501L, rows.get(0).get("objectId"));
+        assertEquals(20L, rows.get(0).get("targetUserId"));
         assertEquals(1, rows.get(0).get("createdCount"));
         assertNotNull(rows.get(0).get("executedAt"));
         ArgumentCaptor<QueryWrapper> logQueryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);

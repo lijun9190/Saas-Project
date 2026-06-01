@@ -33,6 +33,8 @@ public class TenantContractRenewalService {
     private final ObjectProvider<OpportunityMapper> opportunityMapperProvider;
     private final ObjectProvider<TenantCrmSettingMapper> tenantCrmSettingMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private ObjectProvider<TenantAutomationExecutionService> automationExecutionServiceProvider;
+    private TenantAutomationExecutionService automationExecutionService;
 
     /**
      * 注入续约依赖，合同、任务和续约商机都必须限定当前租户。
@@ -48,6 +50,22 @@ public class TenantContractRenewalService {
         this.opportunityMapperProvider = opportunityMapperProvider;
         this.tenantCrmSettingMapperProvider = tenantCrmSettingMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
+    }
+
+    /**
+     * 注入自动化执行器，合同到期只触发站内规则动作，不触发外部消息系统。
+     */
+    @Autowired(required = false)
+    public void setAutomationExecutionServiceProvider(
+            ObjectProvider<TenantAutomationExecutionService> automationExecutionServiceProvider) {
+        this.automationExecutionServiceProvider = automationExecutionServiceProvider;
+    }
+
+    /**
+     * 测试入口直接注入执行器，生产环境通过 ObjectProvider 延迟获取以避免 Bean 循环依赖。
+     */
+    public void setAutomationExecutionService(TenantAutomationExecutionService automationExecutionService) {
+        this.automationExecutionService = automationExecutionService;
     }
 
     /**
@@ -84,6 +102,7 @@ public class TenantContractRenewalService {
                     "合同 " + row.get("contractNo") + " 即将到期，请推进续约",
                     LocalDate.now().atTime(18, 0));
             requireFollowTaskMapper().insert(task);
+            triggerContractExpiringAutomation(tenantId, actorUserId, row);
             createdCount++;
         }
         writeAudit(tenantId, actorUserId, "contract.renewal_tasks_created", "生成续约提醒 " + createdCount + " 条");
@@ -126,6 +145,32 @@ public class TenantContractRenewalService {
                 "amountCent", contract.getAmountCent(), "expireDate", contract.getExpireDate(),
                 "daysToExpire", java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), contract.getExpireDate()),
                 "reminderDays", reminderDays);
+    }
+
+    /**
+     * 合同临期事实来自合同表和当前操作人，避免把合同正文或外部沟通信息写入自动化日志。
+     */
+    private void triggerContractExpiringAutomation(Long tenantId, Long actorUserId, Map<String, Object> contractRow) {
+        TenantAutomationExecutionService executionService = automationExecutionService();
+        if (executionService == null) {
+            return;
+        }
+        Long contractId = (Long) contractRow.get("id");
+        executionService.executeObjectTriggeredRules(tenantId, actorUserId,
+                "contract_expiring", "contract", contractId, row(
+                        "ownerUserId", actorUserId,
+                        "amountCent", contractRow.get("amountCent")
+                ));
+    }
+
+    /**
+     * 延迟获取自动化执行器，避免合同续约服务和自动化执行器互相提前创建。
+     */
+    private TenantAutomationExecutionService automationExecutionService() {
+        if (automationExecutionService != null) {
+            return automationExecutionService;
+        }
+        return automationExecutionServiceProvider == null ? null : automationExecutionServiceProvider.getIfAvailable();
     }
 
     private int contractRenewalReminderDays(Long tenantId) {

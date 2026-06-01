@@ -867,13 +867,18 @@ CREATE TABLE crm_automation_execution_log (
   rule_code VARCHAR(64) NOT NULL COMMENT '规则编码',
   rule_name VARCHAR(128) NOT NULL COMMENT '规则名称',
   trigger_type VARCHAR(64) NOT NULL COMMENT '触发类型',
-  status VARCHAR(32) NOT NULL COMMENT '执行状态：success成功，failed失败',
+  action_type VARCHAR(64) NULL COMMENT '动作类型',
+  object_type VARCHAR(32) NULL COMMENT '对象类型',
+  object_id BIGINT NULL COMMENT '对象ID',
+  target_user_id BIGINT NULL COMMENT '动作目标用户ID',
+  status VARCHAR(32) NOT NULL COMMENT '执行状态：success成功，skipped跳过，failed失败',
   created_count INT NOT NULL DEFAULT 0 COMMENT '创建数量',
   skipped_count INT NOT NULL DEFAULT 0 COMMENT '跳过数量',
   detail VARCHAR(500) NULL COMMENT '执行说明',
   executed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '执行时间',
   INDEX idx_tenant_executed_at (tenant_id, executed_at),
-  INDEX idx_tenant_rule (tenant_id, rule_code)
+  INDEX idx_tenant_rule (tenant_id, rule_code),
+  INDEX idx_tenant_action_object (tenant_id, rule_code, action_type, object_type, object_id, target_user_id, executed_at)
 ) COMMENT='CRM自动化执行日志表';
 
 CREATE TABLE crm_custom_field_definition (

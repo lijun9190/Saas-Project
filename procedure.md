@@ -29,6 +29,8 @@
 
 本次连续执行三轮已完成：1.1、1.2、2.1-2.6。
 
+本次连续执行六轮已完成：3.1、3.2、3.3、3.4、4.1、4.2。
+
 ---
 
 ## 目标一：动作执行契约与日志口径
@@ -79,53 +81,21 @@
 
 目标：让自动化真实动作被现有业务事件稳定触发，并避免重复执行污染数据。
 
-### 3.1 `[ ]` 商机阶段变化触发兼容回归
+### 3.1 `[x]` 商机阶段变化触发兼容回归
 
-范围：
+已完成：商机阶段未变、阶段不匹配、管道不匹配和重复任务跳过均保留兼容行为；验证相关自动化、商机命令和执行器窄测通过。
 
-- 保留当前 `opportunity_stage_changed` 对 `create_follow_task` 的兼容行为。
-- 阶段未变化、规则阶段不匹配、管道不匹配时不执行动作。
-- 既有任务重复时只写跳过日志。
+### 3.2 `[x]` 新线索创建分配规则回归
 
-验证：
+已完成：新线索创建继续触发指定成员、负载和轮询分配，自动化异常不破坏线索创建主流程；验证线索命令、线索分配和执行器窄测通过。
 
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantAutomationExecutionServiceTest,TenantOpportunityCommandServiceTest" test`
+### 3.3 `[x]` 客户、合同、任务对象触发统一真实执行
 
-### 3.2 `[ ]` 新线索创建分配规则回归
+已完成：客户沉睡、合同到期、商机临期和任务逾期入口已传入服务端可信 facts 触发站内自动化；验证销售工作台、合同续约、客户成功和执行器窄测通过。
 
-范围：
+### 3.4 `[x]` 动作级幂等和重复保护
 
-- 保留当前 `lead_created` 对 `assign_lead` 的兼容行为。
-- 指定成员、按负载和轮询策略继续由线索分配服务统一写负责人、历史和首次跟进任务。
-- 自动化执行失败不得破坏线索创建主流程。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantAutomationExecutionServiceTest,TenantLeadAssignmentServiceTest,TenantLeadCommandServiceTest" test`
-
-### 3.3 `[ ]` 客户、合同、任务对象触发统一真实执行
-
-范围：
-
-- 梳理现有调用 `executeObjectTriggeredRules` 的入口，补齐客户沉睡、生命周期变化、合同到期、商机临期、任务逾期等站内触发点。
-- 每个触发点传入最小必要 facts，不传敏感内容。
-- 对象类型、对象 ID、负责人、金额、阶段、优先级等 facts 必须由服务端可信数据构造。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantAutomationExecutionServiceTest,TenantSalesWorkbenchQueryServiceTest,TenantContractRenewalServiceTest,TenantCustomerSuccessDashboardServiceTest" test`
-
-### 3.4 `[ ]` 动作级幂等和重复保护
-
-范围：
-
-- 重复保护不再只依赖日志文本模糊匹配，优先使用规则编码、对象类型、对象 ID、动作类型和接收人或负责人组合判断。
-- 任务、通知、标签和续约商机必须各自有可验证的幂等路径。
-- 重复保护命中后写跳过日志，并返回 `skippedCount`。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantAutomationExecutionServiceTest,TenantNotificationServiceTest,TenantTagServiceTest,TenantContractRenewalServiceTest" test`
+已完成：执行日志新增动作、对象和目标用户结构化字段，重复保护按规则编码、动作、对象和接收人匹配；验证执行器、通知、标签、续约和库表测试通过。
 
 ---
 
@@ -133,36 +103,13 @@
 
 目标：将自动化真实动作执行器纳入准商业风险、验收脚本和回归验证。
 
-### 4.1 `[ ]` 自动化执行日志可解释
+### 4.1 `[x]` 自动化执行日志可解释
 
-范围：
+已完成：执行日志接口和页面展示成功、跳过、失败及动作、对象、数量字段；验证自动化服务、执行器和前端自动化规则测试通过。
 
-- 自动化执行日志列表能区分成功、跳过和失败。
-- 日志详情展示动作类型、对象类型、对象 ID 和数量，不展示敏感内容。
-- 前端自动化规则页保留执行日志入口，不要求新增外部通知或外部投递能力。
+### 4.2 `[x]` 风险登记和手工验收脚本更新
 
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantAutomationServiceTest,TenantAutomationExecutionServiceTest" test`
-- `node web-admin/tests/tenantAutomationRules.test.js`
-
-### 4.2 `[ ]` 风险登记和手工验收脚本更新
-
-范围：
-
-- 更新真实 CRM 风险登记，新增自动化误触发、重复触发、越权分配和敏感日志风险。
-- 更新手工验收脚本，加入创建规则、触发动作、检查任务/通知/标签/生命周期/续约商机的步骤。
-- 文档不得承诺外部邮件、电话、短信、日历或企业 IM 集成。
-
-建议文件：
-
-- `docs/real-crm-risk-register.md`
-- `docs/real-crm-manual-acceptance-script.md`
-
-验证：
-
-- `node web-admin/tests/realCrmRiskRegister.test.js`
-- `node web-admin/tests/realCrmManualAcceptanceScript.test.js`
+已完成：风险登记补充自动化误触发、重复触发、越权分配和敏感日志风险，手工验收覆盖站内动作闭环且不承诺外部集成；验证文档测试通过。
 
 ### 4.3 `[ ]` 后端相关测试与前端构建收口
 

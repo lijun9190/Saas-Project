@@ -9,6 +9,7 @@ import com.aicode.saas.module.crm.model.Contract;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.TenantCrmSetting;
+import com.aicode.saas.service.TenantAutomationExecutionService;
 import com.aicode.saas.service.TenantContractRenewalService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -21,6 +22,8 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -58,6 +61,28 @@ class TenantContractRenewalServiceTest {
         verify(followTaskMapper).insert(captor.capture());
         assertEquals("contract", captor.getValue().getSourceType());
         assertEquals(301L, captor.getValue().getSourceId());
+    }
+
+    /**
+     * 验证合同到期提醒入口会把到期合同作为可信对象事实触发自动化真实动作。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldTriggerContractExpiringAutomationForExpiringContracts() {
+        ContractMapper contractMapper = mock(ContractMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        TenantAutomationExecutionService automationExecutionService = mock(TenantAutomationExecutionService.class);
+        Contract dueSoon = new Contract(301L, 88L, 501L, 901L, null, "HT-001", "年度服务合同",
+                100000L, null, null, LocalDate.now().plusDays(6), "active", 10L);
+        when(contractMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(dueSoon));
+        TenantContractRenewalService service = new TenantContractRenewalService(provider(contractMapper),
+                provider(followTaskMapper), missingProvider(), missingProvider(), missingProvider());
+        service.setAutomationExecutionService(automationExecutionService);
+
+        service.createRenewalFollowTasks(88L, 10L);
+
+        verify(automationExecutionService).executeObjectTriggeredRules(eq(88L), eq(10L),
+                eq("contract_expiring"), eq("contract"), eq(301L), anyMap());
     }
 
     /**

@@ -6,6 +6,7 @@ import com.aicode.saas.module.crm.mapper.CustomerSuccessVisitMapper;
 import com.aicode.saas.module.crm.model.Contract;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.CustomerSuccessVisit;
+import com.aicode.saas.service.TenantAutomationExecutionService;
 import com.aicode.saas.service.TenantCustomerSuccessDashboardService;
 import com.aicode.saas.service.TenantTicketSlaService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -20,7 +21,10 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -87,6 +91,33 @@ class TenantCustomerSuccessDashboardServiceTest {
         List<?> pendingVisitCustomers = (List<?>) dashboard.get("pendingVisitCustomers");
         assertEquals(1, pendingVisitCustomers.size());
         assertEquals(501L, ((Map<?, ?>) pendingVisitCustomers.get(0)).get("customerId"));
+    }
+
+    /**
+     * 验证客户成功看板识别待回访客户时，会用客户编号和负责人事实触发客户沉睡自动化。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldTriggerCustomerStaleAutomationForPendingVisitCustomers() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        CustomerSuccessVisitMapper visitMapper = mock(CustomerSuccessVisitMapper.class);
+        TenantAutomationExecutionService automationExecutionService = mock(TenantAutomationExecutionService.class);
+        Customer staleCustomer = new Customer(501L, 88L, "待回访客户", 10L, null, "陈总");
+        staleCustomer.updateProfile(null, null, null, null, "active", "manual",
+                LocalDateTime.now().minusMonths(2), "risk");
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(staleCustomer));
+        when(visitMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new CustomerSuccessVisit(1L, 88L, 501L, "customer", 501L, 4,
+                        "稳定", "继续跟进", 10L, LocalDateTime.now().minusDays(40))
+        ));
+        TenantCustomerSuccessDashboardService service = new TenantCustomerSuccessDashboardService(
+                provider(customerMapper), missingProvider(), provider(visitMapper), missingProvider());
+        service.setAutomationExecutionService(automationExecutionService);
+
+        service.dashboard(88L, 10L, "tenant_admin", map());
+
+        verify(automationExecutionService).executeObjectTriggeredRules(eq(88L), eq(10L),
+                eq("customer_stale"), eq("customer"), eq(501L), anyMap());
     }
 
     @SuppressWarnings("unchecked")

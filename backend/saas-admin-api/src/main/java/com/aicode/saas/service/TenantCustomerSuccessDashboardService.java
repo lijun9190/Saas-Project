@@ -32,6 +32,7 @@ public class TenantCustomerSuccessDashboardService {
     private final ObjectProvider<ContractMapper> contractMapperProvider;
     private final ObjectProvider<CustomerSuccessVisitMapper> visitMapperProvider;
     private final ObjectProvider<TenantTicketSlaService> ticketSlaServiceProvider;
+    private TenantAutomationExecutionService automationExecutionService;
 
     /**
      * 注入客户成功看板读模型依赖，所有指标都在当前租户和可见负责人范围内聚合。
@@ -48,6 +49,14 @@ public class TenantCustomerSuccessDashboardService {
     }
 
     /**
+     * 注入自动化执行器，客户成功风险只触发站内动作并复用自动化重复保护。
+     */
+    @Autowired(required = false)
+    public void setAutomationExecutionService(TenantAutomationExecutionService automationExecutionService) {
+        this.automationExecutionService = automationExecutionService;
+    }
+
+    /**
      * 查询客户成功看板，支持按负责人、生命周期和健康状态收敛指标。
      */
     public Map<String, Object> dashboard(Long tenantId, Long currentUserId, String roleCode, Map<String, Object> filters) {
@@ -57,11 +66,37 @@ public class TenantCustomerSuccessDashboardService {
         List<Customer> customers = currentCustomers(tenantId, ownerScope, lifecycleStage, healthStatus);
         List<Contract> contracts = currentContracts(tenantId, customers);
         List<CustomerSuccessVisit> visits = currentVisits(tenantId, customers);
+        List<Map<String, Object>> pendingVisitCustomers = pendingVisitCustomers(customers, visits);
+        triggerCustomerSuccessAutomation(tenantId, currentUserId, customers, visits);
         return row("renewalRiskCustomers", renewalRiskCustomers(customers, contracts),
                 "overdueTickets", ticketRisks(tenantId, currentUserId, roleCode),
                 "lowSatisfactionCustomers", lowSatisfactionCustomers(customers, visits),
                 "expiringContracts", expiringContracts(contracts),
-                "pendingVisitCustomers", pendingVisitCustomers(customers, visits));
+                "pendingVisitCustomers", pendingVisitCustomers);
+    }
+
+    /**
+     * 对待回访客户触发客户沉睡自动化，facts 只包含负责人、生命周期、健康状态和未回访天数。
+     */
+    private void triggerCustomerSuccessAutomation(Long tenantId, Long currentUserId, List<Customer> customers,
+                                                  List<CustomerSuccessVisit> visits) {
+        if (automationExecutionService == null) {
+            return;
+        }
+        for (Customer customer : customers) {
+            CustomerSuccessVisit latest = latestVisit(customer.getId(), visits);
+            Long unfollowedDays = latest == null || latest.getVisitedAt() == null
+                    ? PENDING_VISIT_DAYS : ChronoUnit.DAYS.between(latest.getVisitedAt().toLocalDate(), LocalDate.now());
+            if (unfollowedDays >= PENDING_VISIT_DAYS) {
+                automationExecutionService.executeObjectTriggeredRules(tenantId, currentUserId,
+                        "customer_stale", "customer", customer.getId(), row(
+                                "ownerUserId", customer.getOwnerUserId(),
+                                "lifecycle", customer.getLifecycleStage(),
+                                "priority", customer.getPriority(),
+                                "unfollowedDays", unfollowedDays
+                        ));
+            }
+        }
     }
 
     private List<Customer> currentCustomers(Long tenantId, Long ownerScope, String lifecycleStage, String healthStatus) {

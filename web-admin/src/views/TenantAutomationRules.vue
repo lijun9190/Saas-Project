@@ -76,7 +76,17 @@
         </div>
         <el-table :data="automationExecutionLogs" size="small" empty-text="暂无执行结果">
           <el-table-column prop="ruleName" label="规则" min-width="150" />
-          <el-table-column prop="status" label="状态" width="90" />
+          <el-table-column label="状态" width="90">
+            <template slot-scope="{ row }">
+              <el-tag size="mini" :type="executionStatusTagType(row.status)">
+                {{ executionStatusName(row.status) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="actionType" label="动作" min-width="130" />
+          <el-table-column label="对象" min-width="130">
+            <template slot-scope="{ row }">{{ row.objectType || '-' }}:{{ row.objectId || '-' }}</template>
+          </el-table-column>
           <el-table-column prop="createdCount" label="创建" width="80" />
           <el-table-column prop="skippedCount" label="跳过" width="80" />
           <el-table-column prop="detail" label="说明" min-width="180" />
@@ -375,6 +385,22 @@ export default {
         return labels[triggerType]
       }
       return triggerType || '-'
+    },
+    executionStatusName(status) {
+      const labels = {
+        success: '成功',
+        skipped: '跳过',
+        failed: '失败'
+      }
+      return labels[status] || status || '-'
+    },
+    executionStatusTagType(status) {
+      const types = {
+        success: 'success',
+        skipped: 'info',
+        failed: 'danger'
+      }
+      return types[status] || 'info'
     },
     // 合并重复保护窗口到动作配置，后端按规则、对象和接收人控制频率。
     actionConfigWithRepeatWindow(form) {

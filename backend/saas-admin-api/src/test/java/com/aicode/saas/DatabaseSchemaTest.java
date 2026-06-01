@@ -1381,7 +1381,23 @@ class DatabaseSchemaTest {
                         Pattern.CASE_INSENSITIVE)
                 .matcher(logDefinition)
                 .find());
-        assertTrue(Pattern.compile("status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'执行状态：success成功，failed失败'",
+        assertTrue(Pattern.compile("action_type\\s+VARCHAR\\(64\\)\\s+NULL\\s+COMMENT\\s+'动作类型'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(logDefinition)
+                .find());
+        assertTrue(Pattern.compile("object_type\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'对象类型'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(logDefinition)
+                .find());
+        assertTrue(Pattern.compile("object_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'对象ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(logDefinition)
+                .find());
+        assertTrue(Pattern.compile("target_user_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'动作目标用户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(logDefinition)
+                .find());
+        assertTrue(Pattern.compile("status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'执行状态：success成功，skipped跳过，failed失败'",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(logDefinition)
                 .find());
@@ -1398,6 +1414,10 @@ class DatabaseSchemaTest {
                 .matcher(logDefinition)
                 .find());
         assertTrue(Pattern.compile("INDEX\\s+idx_tenant_rule\\s+\\(tenant_id,\\s*rule_code\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(logDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_action_object\\s+\\(tenant_id,\\s*rule_code,\\s*action_type,\\s*object_type,\\s*object_id,\\s*target_user_id,\\s*executed_at\\)",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(logDefinition)
                 .find());

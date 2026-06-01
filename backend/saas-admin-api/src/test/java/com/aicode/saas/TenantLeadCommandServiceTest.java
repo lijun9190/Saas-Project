@@ -130,6 +130,36 @@ class TenantLeadCommandServiceTest {
     }
 
     /**
+     * 验证新线索自动化执行异常不会破坏线索创建主流程，异常只应在自动化侧留痕。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldKeepLeadCreationWhenLeadCreatedAutomationFails() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantAutomationExecutionService automationExecutionService = mock(TenantAutomationExecutionService.class);
+        org.mockito.Mockito.doAnswer(invocation -> {
+            Lead inserted = invocation.getArgument(0);
+            org.springframework.test.util.ReflectionTestUtils.setField(inserted, "id", 302L);
+            return 1;
+        }).when(leadMapper).insert(any(Lead.class));
+        org.mockito.Mockito.doThrow(new IllegalStateException("自动化规则组件暂不可用"))
+                .when(automationExecutionService).executeLeadCreated(anyLong(), anyLong(), any(Lead.class));
+        TenantLeadCommandService service = new TenantLeadCommandService(provider(leadMapper),
+                provider(auditLogMapper), missingProvider());
+        service.setAutomationExecutionService(automationExecutionService);
+
+        Map<String, Object> result = service.createTenantLead(88L, 10L, map(
+                "name", "官网线索",
+                "source", "官网"
+        ));
+
+        assertEquals(302L, result.get("id"));
+        verify(leadMapper).insert(any(Lead.class));
+        verify(auditLogMapper, never()).insert(any(AuditLog.class));
+    }
+
+    /**
      * 验证线索编辑最终更新必须携带租户和线索编号条件，并在线索进入跟进中时创建下一步待办。
      */
     @Test
