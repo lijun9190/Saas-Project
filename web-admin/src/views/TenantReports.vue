@@ -62,6 +62,42 @@
           </el-col>
         </el-row>
 
+        <el-row :gutter="16">
+          <el-col :xs="24" :lg="12">
+            <el-card shadow="never" class="data-quality-card">
+              <div slot="header" class="entry-content">
+                <div>
+                  <strong>交叉分析表</strong>
+                  <span>按两个维度生成矩阵、合计行列，并支持 CSV 导出。</span>
+                </div>
+                <el-button icon="el-icon-download" @click="exportPivotCsv">CSV 导出</el-button>
+              </div>
+              <el-table :data="pivotRows" size="small" border>
+                <el-table-column prop="row" label="行维度" min-width="120" />
+                <el-table-column prop="column" label="列维度" min-width="120" />
+                <el-table-column prop="value" label="数量" width="90" />
+              </el-table>
+            </el-card>
+          </el-col>
+          <el-col :xs="24" :lg="12">
+            <el-card shadow="never" class="data-quality-card">
+              <div slot="header" class="entry-content">
+                <div>
+                  <strong>目标偏差</strong>
+                  <span>对比目标、实际、预测和缺口。</span>
+                </div>
+                <el-button icon="el-icon-camera" @click="createSnapshot">报表快照</el-button>
+              </div>
+              <el-table :data="goalVarianceRows" size="small" border>
+                <el-table-column prop="dimensionValue" label="维度" min-width="100" />
+                <el-table-column prop="targetAmountCent" label="目标" width="110" :formatter="moneyColumn" />
+                <el-table-column prop="actualAmountCent" label="实际" width="110" :formatter="moneyColumn" />
+                <el-table-column prop="gapAmountCent" label="缺口" width="110" :formatter="moneyColumn" />
+              </el-table>
+            </el-card>
+          </el-col>
+        </el-row>
+
         <div class="report-metrics">
           <div>
             <span>本月目标</span>
@@ -131,7 +167,10 @@
 <script>
 import {
   createTenantDataQualityTasks,
+  createTenantReportSnapshot,
   fetchTenantDataQualityDashboard,
+  fetchTenantGoalVarianceReport,
+  fetchTenantPivotReport,
   fetchTenantReportFilters,
   fetchTenantReportMetrics,
   fetchTenantReportViews,
@@ -148,7 +187,9 @@ export default {
       reportFilters: {},
       dataQuality: {},
       reportViews: [],
-      metricRows: []
+      metricRows: [],
+      pivotRows: [],
+      goalVarianceRows: []
     }
   },
   created() {
@@ -166,7 +207,9 @@ export default {
           this.loadReportFilters(),
           this.loadDataQualityDashboard(),
           this.loadReportViews(),
-          this.loadReportMetrics()
+          this.loadReportMetrics(),
+          this.loadPivotReport(),
+          this.loadGoalVariance()
         ])
       } catch (error) {
         this.featureLocked = true
@@ -194,6 +237,45 @@ export default {
     async loadReportMetrics() {
       const response = await fetchTenantReportMetrics({})
       this.metricRows = response.data.data || []
+    },
+    // 加载默认交叉分析表，用客户来源和生命周期快速识别结构性差异。
+    async loadPivotReport() {
+      const response = await fetchTenantPivotReport({
+        objectType: 'customer',
+        rowDimension: 'source',
+        columnDimension: 'lifecycleStage'
+      })
+      this.pivotRows = (response.data.data || {}).cells || []
+    },
+    // 加载成员目标偏差分析，用于快速发现目标、实际和预测缺口。
+    async loadGoalVariance() {
+      const response = await fetchTenantGoalVarianceReport({ dimension: 'member' })
+      this.goalVarianceRows = (response.data.data || {}).rows || []
+    },
+    // 生成当前报表入口摘要快照，指标结果只记录站内汇总数据。
+    async createSnapshot() {
+      await createTenantReportSnapshot({
+        snapshotName: '报表中心快照',
+        reportType: 'sales',
+        filterConfig: JSON.stringify(this.reportFilters || {}),
+        metricResultJson: JSON.stringify({
+          summary: this.summary,
+          pivotRows: this.pivotRows,
+          goalVarianceRows: this.goalVarianceRows
+        })
+      })
+      this.$message.success('报表快照已生成')
+    },
+    // 导出当前交叉分析结果为 CSV 文本，前端只导出已展示的站内汇总。
+    exportPivotCsv() {
+      const header = '行维度,列维度,数量'
+      const rows = this.pivotRows.map((item) => `${item.row || ''},${item.column || ''},${item.value || 0}`)
+      const blob = new Blob([[header].concat(rows).join('\n')], { type: 'text/csv;charset=utf-8;' })
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(blob)
+      link.download = 'tenant-pivot-report.csv'
+      link.click()
+      URL.revokeObjectURL(link.href)
     },
     // 生成治理任务后刷新数据质量指标，让管理员看到本次任务覆盖范围。
     async createDataQualityTasks() {
@@ -226,6 +308,9 @@ export default {
     formatMoney(amountCent) {
       const amount = Number(amountCent || 0) / 100
       return `${amount.toLocaleString('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} 元`
+    },
+    moneyColumn(row, column, value) {
+      return this.formatMoney(value)
     }
   },
   computed: {

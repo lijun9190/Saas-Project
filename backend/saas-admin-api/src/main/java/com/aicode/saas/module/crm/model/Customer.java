@@ -15,6 +15,7 @@ public class Customer {
     private Long tenantId;
     private String name;
     private Long ownerUserId;
+    private Long parentCustomerId;
     private Long sourceLeadId;
     private String contactName;
     private String priority;
@@ -93,10 +94,18 @@ public class Customer {
         this.ownerUserId = ownerUserId;
     }
 
+    /**
+     * 调整客户上级客户，用于表达母子公司或集团客户层级。
+     */
+    public void assignParentCustomer(Long parentCustomerId) {
+        this.parentCustomerId = parentCustomerId;
+    }
+
     public Long getId() { return id; }
     public Long getTenantId() { return tenantId; }
     public String getName() { return name; }
     public Long getOwnerUserId() { return ownerUserId; }
+    public Long getParentCustomerId() { return parentCustomerId; }
     public Long getSourceLeadId() { return sourceLeadId; }
     public String getContactName() { return contactName; }
     public String getPriority() { return priority; }

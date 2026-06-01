@@ -385,6 +385,24 @@
         <el-descriptions-item label="负责人ID">{{ customerDetail.ownerUserId || '-' }}</el-descriptions-item>
         <el-descriptions-item label="来源线索ID">{{ customerDetail.sourceLeadId || '-' }}</el-descriptions-item>
       </el-descriptions>
+      <div v-if="customerDetail" class="customer-relationship-grid">
+        <div class="customer-360-section">
+          <strong>集团层级</strong>
+          <span v-if="customerHierarchy.parentCustomer">上级：{{ customerHierarchy.parentCustomer.name }}</span>
+          <span v-else>暂无上级客户</span>
+          <span>下级 {{ (customerHierarchy.childCustomers || []).length }} 个 · 同集团 {{ (customerHierarchy.groupCustomers || []).length }} 个</span>
+        </div>
+        <div class="customer-360-section">
+          <strong>关系图谱</strong>
+          <span v-if="customerRelationships.length">{{ customerRelationships[0].relationType }} · {{ customerRelationships[0].direction }}</span>
+          <span v-else>暂无客户关系</span>
+        </div>
+        <div class="customer-360-section">
+          <strong>联系人决策链</strong>
+          <span v-if="contactRelationships.length">{{ contactRelationships[0].relationType }} · {{ contactRelationships[0].remark || '-' }}</span>
+          <span v-else>暂无联系人关系</span>
+        </div>
+      </div>
       <div v-if="customerDetail" class="customer-360-panel">
         <div class="panel-title">
           <span>客户 360</span>
@@ -867,9 +885,12 @@ import {
   fetchTenantCustomerBusinessRecords,
   fetchTenantCustomerCommunications,
   fetchTenantCustomerDetail,
+  fetchTenantCustomerHierarchy,
+  fetchTenantCustomerRelationships,
   fetchTenantCustomerSuccessVisits,
   fetchTenantCustomerTickets,
   fetchTenantCustomerTimeline,
+  fetchTenantContactRelationships,
   fetchTenantCustomersPage,
   fetchTenantImportMappingTemplates,
   importTenantCustomerContacts,
@@ -952,6 +973,9 @@ export default {
       customerCommunications: [],
       customerTickets: [],
       customerSuccessVisits: [],
+      customerHierarchy: {},
+      customerRelationships: [],
+      contactRelationships: [],
       customerTimeline: [],
       timelineTypeFilter: 'all',
       timelineTypeOptions: [
@@ -1411,6 +1435,9 @@ export default {
         this.customerCommunications = []
         this.customerTickets = []
         this.customerSuccessVisits = []
+        this.customerHierarchy = {}
+        this.customerRelationships = []
+        this.contactRelationships = []
         this.customerTimeline = []
         this.timelineTypeFilter = 'all'
         this.resetContactForm()
@@ -1421,7 +1448,8 @@ export default {
           this.loadCustomerCommunications(),
           this.loadCustomerTickets(),
           this.loadCustomerSuccessVisits(),
-          this.loadCustomerTimeline()
+          this.loadCustomerTimeline(),
+          this.loadCustomerRelationships()
         ])
       } catch (error) {
         this.$message.error('客户详情加载失败')
@@ -1434,6 +1462,26 @@ export default {
         return
       }
       await this.showCustomerDetail({ id: customerId })
+    },
+    // 加载客户集团层级、关系图谱和联系人决策链，详情页只展示当前客户范围内的站内关系。
+    async loadCustomerRelationships() {
+      if (!this.customerDetail || !this.customerDetail.id) {
+        return
+      }
+      try {
+        const [hierarchyResponse, relationshipResponse, contactRelationshipResponse] = await Promise.all([
+          fetchTenantCustomerHierarchy(this.customerDetail.id),
+          fetchTenantCustomerRelationships(this.customerDetail.id),
+          fetchTenantContactRelationships(this.customerDetail.id)
+        ])
+        this.customerHierarchy = hierarchyResponse.data.data || {}
+        this.customerRelationships = relationshipResponse.data.data || []
+        this.contactRelationships = contactRelationshipResponse.data.data || []
+      } catch (error) {
+        this.customerHierarchy = {}
+        this.customerRelationships = []
+        this.contactRelationships = []
+      }
     },
     // 一键跟进沿用客户沟通表单，避免在客户 360 中重复维护另一套跟进输入。
     openQuickFollowDialog() {
@@ -2137,6 +2185,13 @@ export default {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+
+.customer-relationship-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 16px;
 }
 
 .customer-360-section strong {

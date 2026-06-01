@@ -17,6 +17,9 @@ import com.aicode.saas.service.TenantCustomerCommandService;
 import com.aicode.saas.service.TenantCustomerBusinessRecordService;
 import com.aicode.saas.service.TenantCustomerCommunicationService;
 import com.aicode.saas.service.TenantCustomerMergeService;
+import com.aicode.saas.service.TenantCustomerHierarchyService;
+import com.aicode.saas.service.TenantCustomerRelationshipService;
+import com.aicode.saas.service.TenantContactRelationshipService;
 import com.aicode.saas.service.TenantCrmImportPreviewService;
 import com.aicode.saas.service.TenantContractRenewalService;
 import com.aicode.saas.service.TenantCustomerNoteCommandService;
@@ -62,6 +65,9 @@ import com.aicode.saas.service.TenantRecycleBinService;
 import com.aicode.saas.service.TenantReportExportService;
 import com.aicode.saas.service.TenantReportFilterService;
 import com.aicode.saas.service.TenantReportMetricService;
+import com.aicode.saas.service.TenantPivotReportService;
+import com.aicode.saas.service.TenantReportSnapshotService;
+import com.aicode.saas.service.TenantGoalVarianceReportService;
 import com.aicode.saas.service.TenantReportViewService;
 import com.aicode.saas.service.TenantSalesProcessService;
 import com.aicode.saas.service.TenantSalesTrendReportService;
@@ -124,6 +130,9 @@ public class TenantConsoleController {
     private TenantCustomerCommunicationService tenantCustomerCommunicationService;
     private TenantCustomerBusinessRecordService tenantCustomerBusinessRecordService;
     private TenantCustomerMergeService tenantCustomerMergeService;
+    private TenantCustomerHierarchyService tenantCustomerHierarchyService;
+    private TenantCustomerRelationshipService tenantCustomerRelationshipService;
+    private TenantContactRelationshipService tenantContactRelationshipService;
     private TenantOrgService tenantOrgService;
     private TenantNotificationDigestService tenantNotificationDigestService;
     private TenantNotificationService tenantNotificationService;
@@ -134,6 +143,9 @@ public class TenantConsoleController {
     private TenantReportExportService tenantReportExportService;
     private TenantReportViewService tenantReportViewService;
     private TenantReportMetricService tenantReportMetricService;
+    private TenantPivotReportService tenantPivotReportService;
+    private TenantReportSnapshotService tenantReportSnapshotService;
+    private TenantGoalVarianceReportService tenantGoalVarianceReportService;
     private TenantFunnelReportService tenantFunnelReportService;
     private TenantSalesTrendReportService tenantSalesTrendReportService;
     private TenantTeamReportService tenantTeamReportService;
@@ -597,6 +609,30 @@ public class TenantConsoleController {
     }
 
     /**
+     * 注入交叉分析报表服务，用于生成行列维度矩阵。
+     */
+    @Autowired(required = false)
+    public void setTenantPivotReportService(TenantPivotReportService tenantPivotReportService) {
+        this.tenantPivotReportService = tenantPivotReportService;
+    }
+
+    /**
+     * 注入报表快照服务，用于固化经营复盘数据。
+     */
+    @Autowired(required = false)
+    public void setTenantReportSnapshotService(TenantReportSnapshotService tenantReportSnapshotService) {
+        this.tenantReportSnapshotService = tenantReportSnapshotService;
+    }
+
+    /**
+     * 注入目标偏差分析服务，用于对比目标、实际、预测和缺口。
+     */
+    @Autowired(required = false)
+    public void setTenantGoalVarianceReportService(TenantGoalVarianceReportService tenantGoalVarianceReportService) {
+        this.tenantGoalVarianceReportService = tenantGoalVarianceReportService;
+    }
+
+    /**
      * 注入销售漏斗报表服务，用于阶段钻取和明细导出。
      */
     @Autowired(required = false)
@@ -618,6 +654,30 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantTeamReportService(TenantTeamReportService tenantTeamReportService) {
         this.tenantTeamReportService = tenantTeamReportService;
+    }
+
+    /**
+     * 注入客户层级服务，用于客户 360 展示母子公司和集团关系。
+     */
+    @Autowired(required = false)
+    public void setTenantCustomerHierarchyService(TenantCustomerHierarchyService tenantCustomerHierarchyService) {
+        this.tenantCustomerHierarchyService = tenantCustomerHierarchyService;
+    }
+
+    /**
+     * 注入客户关系图谱服务，用于客户之间关系维护。
+     */
+    @Autowired(required = false)
+    public void setTenantCustomerRelationshipService(TenantCustomerRelationshipService tenantCustomerRelationshipService) {
+        this.tenantCustomerRelationshipService = tenantCustomerRelationshipService;
+    }
+
+    /**
+     * 注入联系人关系网络服务，用于客户决策链维护。
+     */
+    @Autowired(required = false)
+    public void setTenantContactRelationshipService(TenantContactRelationshipService tenantContactRelationshipService) {
+        this.tenantContactRelationshipService = tenantContactRelationshipService;
     }
 
     /**
@@ -4134,6 +4194,37 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询交叉分析表，行列维度由服务层白名单校验。
+     */
+    @GetMapping("/crm/reports/pivot")
+    public ApiResponse<Map<String, Object>> pivotReport(Authentication authentication,
+                                                       @RequestParam Map<String, Object> params) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantPivotReportService.pivot(context.getTenantId(), params));
+    }
+
+    /**
+     * 生成报表快照，快照固定保存当前筛选和指标结果。
+     */
+    @PostMapping("/crm/reports/snapshots")
+    public ApiResponse<Map<String, Object>> createReportSnapshot(Authentication authentication,
+                                                                 @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(tenantReportSnapshotService.createSnapshot(context.getTenantId(), context.getUserId(), body));
+    }
+
+    /**
+     * 查询目标偏差分析，返回目标、实际、预测和缺口摘要。
+     */
+    @GetMapping("/crm/reports/goal-variance")
+    public ApiResponse<Map<String, Object>> goalVarianceReport(Authentication authentication,
+                                                              @RequestParam Map<String, Object> params) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantGoalVarianceReportService.variance(context.getTenantId(), params));
+    }
+
+    /**
      * 钻取销售漏斗阶段商机明细，阶段和筛选条件由服务端统一校验。
      */
     @GetMapping("/crm/reports/funnel/stages/{stage}/opportunities")
@@ -4196,6 +4287,63 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(tenantCustomerContacts(context.getTenantId(), customerId,
                 context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
+     * 查询客户集团层级，返回上级客户、下级客户和同集团客户。
+     */
+    @GetMapping("/crm/customers/{customerId}/hierarchy")
+    public ApiResponse<Map<String, Object>> customerHierarchy(Authentication authentication,
+                                                             @PathVariable Long customerId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantCustomerHierarchyService.hierarchy(context.getTenantId(),
+                customerId, context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
+     * 查询客户关系图谱，关系范围由当前租户和客户编号共同限定。
+     */
+    @GetMapping("/crm/customers/{customerId}/relationships")
+    public ApiResponse<List<Map<String, Object>>> customerRelationships(Authentication authentication,
+                                                                       @PathVariable Long customerId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantCustomerRelationshipService.relationships(context.getTenantId(),
+                customerId, context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
+     * 新增客户关系，关系两端客户由服务层校验属于当前租户。
+     */
+    @PostMapping("/crm/customers/relationships")
+    public ApiResponse<Map<String, Object>> createCustomerRelationship(Authentication authentication,
+                                                                      @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(tenantCustomerRelationshipService.createRelationship(context.getTenantId(),
+                context.getUserId(), body));
+    }
+
+    /**
+     * 查询客户联系人决策链关系。
+     */
+    @GetMapping("/crm/customers/{customerId}/contact-relationships")
+    public ApiResponse<List<Map<String, Object>>> contactRelationships(Authentication authentication,
+                                                                      @PathVariable Long customerId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantContactRelationshipService.relationships(context.getTenantId(), customerId));
+    }
+
+    /**
+     * 新增联系人决策链关系，联系人两端都必须属于路径客户。
+     */
+    @PostMapping("/crm/customers/{customerId}/contact-relationships")
+    public ApiResponse<Map<String, Object>> createContactRelationship(Authentication authentication,
+                                                                     @PathVariable Long customerId,
+                                                                     @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "contact.manage");
+        return ApiResponse.success(tenantContactRelationshipService.createRelationship(context.getTenantId(),
+                context.getUserId(), customerId, body));
     }
 
     /**

@@ -332,6 +332,9 @@ class DatabaseSchemaTest {
     void shouldPersistCustomerProfileFields() throws IOException {
         String customerDefinition = tableDefinition("crm_customer", "CRM客户表");
 
+        assertTrue(Pattern.compile("parent_customer_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'上级客户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
         assertTrue(Pattern.compile("industry\\s+VARCHAR\\(64\\)\\s+NULL\\s+COMMENT\\s+'客户行业'", Pattern.CASE_INSENSITIVE)
                 .matcher(customerDefinition)
                 .find());
@@ -358,6 +361,45 @@ class DatabaseSchemaTest {
                 .find());
         assertTrue(Pattern.compile("INDEX\\s+idx_tenant_lifecycle\\s+\\(tenant_id,\\s*lifecycle_stage\\)", Pattern.CASE_INSENSITIVE)
                 .matcher(customerDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_parent_customer\\s+\\(tenant_id,\\s*parent_customer_id\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
+    }
+
+    /**
+     * 验证高级报表和客户关系网络结构存在，支撑交叉分析、快照、集团客户和决策链。
+     */
+    @Test
+    void shouldPersistAdvancedReportAndRelationshipTables() throws IOException {
+        String customerRelationshipDefinition = tableDefinition("crm_customer_relationship", "CRM客户关系表");
+        String contactRelationshipDefinition = tableDefinition("crm_contact_relationship", "CRM联系人关系表");
+        String reportSnapshotDefinition = tableDefinition("crm_report_snapshot", "CRM报表快照表");
+
+        assertTrue(customerRelationshipDefinition.contains("from_customer_id BIGINT NOT NULL COMMENT '来源客户ID'"));
+        assertTrue(customerRelationshipDefinition.contains("to_customer_id BIGINT NOT NULL COMMENT '目标客户ID'"));
+        assertTrue(customerRelationshipDefinition.contains("relation_type VARCHAR(32) NOT NULL COMMENT '关系类型"));
+        assertTrue(contactRelationshipDefinition.contains("from_contact_id BIGINT NOT NULL COMMENT '来源联系人ID'"));
+        assertTrue(contactRelationshipDefinition.contains("to_contact_id BIGINT NOT NULL COMMENT '目标联系人ID'"));
+        assertTrue(contactRelationshipDefinition.contains("relation_type VARCHAR(32) NOT NULL COMMENT '关系类型"));
+        assertTrue(reportSnapshotDefinition.contains("metric_result_json TEXT NULL COMMENT '指标结果JSON'"));
+        assertTrue(reportSnapshotDefinition.contains("INDEX idx_tenant_snapshot_generated (tenant_id, report_type, generated_at)"));
+    }
+
+    /**
+     * 验证高级报表和客户关系补丁只做结构增补，不包含高风险清空或删除语句。
+     */
+    @Test
+    void shouldKeepAdvancedReportRelationshipPatchDataSafe() throws IOException {
+        String patchSql = resourceSql("db/crm_advanced_report_relationship_schema_patch.sql");
+
+        assertTrue(patchSql.contains("ALTER TABLE crm_customer"));
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_customer_relationship"));
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_contact_relationship"));
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_report_snapshot"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(patchSql)
                 .find());
     }
 

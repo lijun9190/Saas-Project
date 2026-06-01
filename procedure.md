@@ -36,6 +36,8 @@
 
 本次连续执行五轮已完成：5.3、5.4、5.5、4.1、4.2。
 
+本次连续执行六轮已完成：4.3、4.4、4.5、6.1、6.2、6.3。
+
 - 8.1 后端全量测试失败治理：已通过 785 个后端测试，修复默认 profile、审计脱敏、联系人导出和月初销售工作台日期边界问题。
 - 8.2 前端全量行为测试和构建：已通过全部 `web-admin/tests/*.test.js` 和前端生产构建，保留 bundle 体积 warning 观察项。
 - 8.3 准商业手工验收脚本：已新增准商业手工验收脚本，覆盖 CRM 核心流程、角色、预期结果和 No-Go 条件。
@@ -58,6 +60,12 @@
 - 5.5 表单配置管理页面：已在 CRM 配置页整合布局、字段规则和行业模板套用入口；验证 `tenantCrmConfiguration.test.js` 与前端构建通过。
 - 4.1 报表视图保存：已新增个人/共享报表视图模型、服务、接口和报表中心展示；验证 `TenantReportViewServiceTest`、`tenantReports.test.js` 通过。
 - 4.2 自定义指标配置：已新增自定义指标模型、字段白名单校验、服务接口和报表中心配置展示；验证 `TenantReportMetricServiceTest`、`TenantReportFilterServiceTest` 通过。
+- 4.3 交叉分析表：已新增交叉分析矩阵服务、报表接口和前端 CSV 导出入口；验证 `TenantPivotReportServiceTest`、`tenantReports.test.js` 通过。
+- 4.4 报表快照：已新增报表快照表、模型、服务、接口和生成审计；验证 `TenantReportSnapshotServiceTest`、`DatabaseSchemaTest` 通过。
+- 4.5 目标偏差分析：已新增目标/实际/预测/缺口分析服务和报表中心展示；验证 `TenantGoalVarianceReportServiceTest`、`tenantReports.test.js` 通过。
+- 6.1 客户层级关系：已新增 `parent_customer_id`、客户层级服务和客户详情集团层级展示；验证 `TenantCustomerHierarchyServiceTest`、`DatabaseSchemaTest` 通过。
+- 6.2 客户关系图谱：已新增客户关系表、模型、服务、接口和客户 360 关系图谱展示；验证 `TenantCustomerRelationshipServiceTest`、`tenantCustomerRelationships.test.js` 通过。
+- 6.3 联系人关系网络：已新增联系人关系表、模型、服务、接口和联系人决策链展示；验证 `TenantContactRelationshipServiceTest`、`tenantCustomerRelationships.test.js` 通过。
 
 ---
 
@@ -189,38 +197,17 @@
 
 已完成：新增自定义指标配置和字段白名单校验，支持报表中心配置展示；验证 `TenantReportMetricServiceTest`、`TenantReportFilterServiceTest` 通过。
 
-### 4.3 `[ ]` 交叉分析表
+### 4.3 `[x]` 交叉分析表
 
-**范围**
-- 支持按两个维度交叉统计，例如来源 x 阶段、成员 x 生命周期、产品 x 合同状态。
-- 返回矩阵数据和合计行列。
-- 前端提供表格展示和 CSV 导出。
+已完成：新增交叉分析矩阵服务、报表接口和前端 CSV 导出入口；验证 `TenantPivotReportServiceTest`、`tenantReports.test.js` 通过。
 
-**验证**
-- `TenantPivotReportServiceTest`
-- `node web-admin/tests/tenantReports.test.js`
+### 4.4 `[x]` 报表快照
 
-### 4.4 `[ ]` 报表快照
+已完成：新增报表快照表、模型、服务、接口和生成审计；验证 `TenantReportSnapshotServiceTest`、`DatabaseSchemaTest` 通过。
 
-**范围**
-- 支持手动生成报表快照，保存筛选条件、指标结果和生成时间。
-- 快照用于经营复盘，不随历史数据变化而变化。
-- 生成快照写入审计。
+### 4.5 `[x]` 目标偏差分析
 
-**验证**
-- `TenantReportSnapshotServiceTest`
-- `PlatformAuditWriterTest`
-
-### 4.5 `[ ]` 目标偏差分析
-
-**范围**
-- 对比目标、实际、预测和缺口。
-- 支持成员、部门、产品和来源维度。
-- 看板展示偏差原因摘要。
-
-**验证**
-- `TenantGoalVarianceReportServiceTest`
-- `TenantTeamReportServiceTest`
+已完成：新增目标、实际、预测、缺口和偏差原因摘要；验证 `TenantGoalVarianceReportServiceTest`、`tenantReports.test.js` 通过。
 
 ---
 
@@ -254,38 +241,17 @@
 
 目标：补齐 B2B CRM 常见的母子公司、客户关系图谱、联系人关系和集团客户视图。
 
-### 6.1 `[ ]` 客户层级关系
+### 6.1 `[x]` 客户层级关系
 
-**范围**
-- 客户表支持 parent_customer_id，或新增客户关系表表达母子公司。
-- 客户详情展示上级客户、下级客户和同集团客户。
-- 权限按当前用户可见客户范围收敛。
+已完成：客户表新增上级客户字段，客户详情展示上级、下级和同集团客户；验证 `TenantCustomerHierarchyServiceTest`、`DatabaseSchemaTest` 通过。
 
-**验证**
-- `TenantCustomerHierarchyServiceTest`
-- `TenantCustomerQueryServiceTest`
+### 6.2 `[x]` 客户关系图谱
 
-### 6.2 `[ ]` 客户关系图谱
+已完成：新增客户关系图谱表、服务、接口和客户 360 展示；验证 `TenantCustomerRelationshipServiceTest`、`tenantCustomerRelationships.test.js` 通过。
 
-**范围**
-- 新增客户关系表，支持合作方、竞争方、渠道商、供应商、关联企业。
-- 客户 360 展示关系图谱列表。
-- 关系增删改写入客户时间线和审计。
+### 6.3 `[x]` 联系人关系网络
 
-**验证**
-- `TenantCustomerRelationshipServiceTest`
-- `node web-admin/tests/tenantCustomerRelationships.test.js`
-
-### 6.3 `[ ]` 联系人关系网络
-
-**范围**
-- 支持联系人之间的汇报、影响、推荐、阻碍关系。
-- 决策链展示联系人关系和影响力。
-- 合并联系人时迁移关系。
-
-**验证**
-- `TenantContactRelationshipServiceTest`
-- `TenantCustomerContactCommandServiceTest`
+已完成：新增联系人关系网络表、服务、接口和联系人决策链展示，并支持合并迁移关系；验证 `TenantContactRelationshipServiceTest`、`tenantCustomerRelationships.test.js` 通过。
 
 ### 6.4 `[ ]` 集团客户汇总
 

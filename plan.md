@@ -3,8 +3,8 @@
 ## 状态
 
 - 来源：`procedure.md`
-- 当前阶段：高级报表与自定义分析继续推进。
-- 本轮目标：在已完成报表视图保存和自定义指标配置基础上，补齐交叉分析表。
+- 当前阶段：客户关系网络与集团客户继续推进。
+- 本轮目标：在已完成客户层级、客户关系图谱和联系人关系网络基础上，补齐集团客户汇总。
 - 暂缓范围：真实支付、邮件、电话、短信、日历、企微、钉钉、飞书、原生 App、生产部署。
 
 ## 八大目标
@@ -20,28 +20,29 @@
 
 ## 建议当前领取步骤
 
-### 4.3 `[ ]` 交叉分析表
+### 6.4 `[ ]` 集团客户汇总
 
 **目标**
-- 支持按两个维度交叉统计，例如来源 x 阶段、成员 x 生命周期、产品 x 合同状态。
-- 返回矩阵数据和合计行列。
-- 前端提供表格展示和 CSV 导出。
+- 集团视图汇总下属客户的商机、合同、工单、回访和续约风险。
+- 支持从集团客户跳转到子客户明细。
+- 报表支持集团维度统计。
 
 **建议改动**
-- 新增交叉分析服务和测试，复用现有报表筛选与字段白名单边界。
-- 提供租户报表中心接口，返回行维度、列维度、单元格值、行合计和列合计。
-- 在报表中心增加交叉分析表展示和 CSV 导出入口。
+- 新增集团客户汇总服务，复用客户层级关系和现有商机、合同、工单、回访数据源。
+- 客户详情页增加集团汇总卡片，子客户条目可跳转到客户详情。
+- 报表中心增加集团维度入口，避免绕过现有租户和负责人可见范围。
 
 **建议验证**
 
 ```powershell
-mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantPivotReportServiceTest,TenantReportFilterServiceTest,DatabaseSchemaTest" test
+mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantCustomerGroupReportServiceTest,TenantCustomerQueryServiceTest,TenantPivotReportServiceTest,DatabaseSchemaTest" test
+node web-admin/tests/tenantCustomerRelationships.test.js
 node web-admin/tests/tenantReports.test.js
 cd web-admin; npm run build
 ```
 
 ## 后续建议
 
-- 完成 `4.3` 后，继续推进 `4.4` 报表快照。
+- 完成 `6.4` 后，继续推进 `6.5` 客户关系导入导出。
 - 每完成一个步骤后更新 `procedure.md` 对应勾选状态和一行完成摘要。
 - 涉及 Git 提交时提交信息必须使用中文。

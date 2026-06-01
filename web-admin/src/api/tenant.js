@@ -309,6 +309,31 @@ export function fetchTenantCustomerDetail(customerId) {
   return request.get(`/api/tenant/crm/customers/${customerId}`)
 }
 
+// 查询当前客户集团层级，返回上级、下级和同集团客户。
+export function fetchTenantCustomerHierarchy(customerId) {
+  return request.get(`/api/tenant/crm/customers/${customerId}/hierarchy`)
+}
+
+// 查询当前客户关系图谱。
+export function fetchTenantCustomerRelationships(customerId) {
+  return request.get(`/api/tenant/crm/customers/${customerId}/relationships`)
+}
+
+// 创建当前租户客户关系，关系两端客户由后端校验。
+export function createTenantCustomerRelationship(data) {
+  return request.post('/api/tenant/crm/customers/relationships', data)
+}
+
+// 查询当前客户联系人决策链关系。
+export function fetchTenantContactRelationships(customerId) {
+  return request.get(`/api/tenant/crm/customers/${customerId}/contact-relationships`)
+}
+
+// 创建当前客户联系人决策链关系。
+export function createTenantContactRelationship(customerId, data) {
+  return request.post(`/api/tenant/crm/customers/${customerId}/contact-relationships`, data)
+}
+
 // 查询当前租户内客户时间线，客户可见范围和事件聚合由后端登录态控制。
 export function fetchTenantCustomerTimeline(customerId) {
   return request.get(`/api/tenant/crm/customers/${customerId}/timeline`)
@@ -876,6 +901,21 @@ export function fetchTenantReportMetrics(params = {}) {
 // 保存自定义指标，后端按对象和字段白名单校验，禁止任意 SQL。
 export function saveTenantReportMetric(data) {
   return request.post('/api/tenant/crm/reports/metrics', data)
+}
+
+// 查询交叉分析表，行列维度由后端白名单校验。
+export function fetchTenantPivotReport(params = {}) {
+  return request.get('/api/tenant/crm/reports/pivot', { params })
+}
+
+// 生成报表快照，指标结果固定保存用于经营复盘。
+export function createTenantReportSnapshot(data) {
+  return request.post('/api/tenant/crm/reports/snapshots', data)
+}
+
+// 查询目标偏差分析，返回目标、实际、预测和缺口。
+export function fetchTenantGoalVarianceReport(params = {}) {
+  return request.get('/api/tenant/crm/reports/goal-variance', { params })
 }
 
 // 钻取销售漏斗阶段商机明细，阶段和筛选范围都由服务端统一处理。

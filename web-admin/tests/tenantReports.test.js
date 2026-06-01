@@ -114,3 +114,21 @@ test('报表中心支持保存视图和自定义指标配置', () => {
   assert(reportsSource.includes('自定义指标'))
   assert(reportsSource.includes('metricRows'))
 })
+
+test('报表中心支持交叉分析、快照和目标偏差分析入口', () => {
+  const apiSource = readProjectFile('src/api/tenant.js')
+  const reportsSource = readProjectFile('src/views/TenantReports.vue')
+
+  assert(apiSource.includes('fetchTenantPivotReport'))
+  assert(apiSource.includes('createTenantReportSnapshot'))
+  assert(apiSource.includes('fetchTenantGoalVarianceReport'))
+  assert(apiSource.includes('/api/tenant/crm/reports/pivot'))
+  assert(apiSource.includes('/api/tenant/crm/reports/snapshots'))
+  assert(apiSource.includes('/api/tenant/crm/reports/goal-variance'))
+  assert(reportsSource.includes('交叉分析表'))
+  assert(reportsSource.includes('CSV 导出'))
+  assert(reportsSource.includes('报表快照'))
+  assert(reportsSource.includes('目标偏差'))
+  assert(reportsSource.includes('pivotRows'))
+  assert(reportsSource.includes('goalVarianceRows'))
+})
