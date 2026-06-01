@@ -58,6 +58,14 @@ public class Attachment {
         this.id = id;
     }
 
+    /**
+     * 测试中模拟软删除状态，生产路径由服务层更新 deleted 和 deleted_at 字段。
+     */
+    public void markDeletedForTest(LocalDateTime deletedAt) {
+        this.deleted = true;
+        this.deletedAt = deletedAt;
+    }
+
     public Long getId() { return id; }
     public Long getTenantId() { return tenantId; }
     public String getObjectType() { return objectType; }

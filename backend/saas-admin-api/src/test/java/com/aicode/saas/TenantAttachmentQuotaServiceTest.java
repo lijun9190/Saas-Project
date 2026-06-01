@@ -1,0 +1,51 @@
+package com.aicode.saas;
+
+import com.aicode.saas.module.crm.mapper.AttachmentMapper;
+import com.aicode.saas.module.crm.model.Attachment;
+import com.aicode.saas.service.StorageProperties;
+import com.aicode.saas.service.TenantAttachmentQuotaService;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import org.junit.jupiter.api.Test;
+
+import java.util.Arrays;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * 租户附件容量服务测试，验证容量统计只基于未删除附件元数据。
+ */
+class TenantAttachmentQuotaServiceTest {
+
+    /**
+     * 验证租户容量按未删除附件元数据汇总，超限上传会被拒绝。
+     */
+    @Test
+    void shouldRejectUploadWhenTenantQuotaExceededByMetadataUsage() {
+        AttachmentMapper attachmentMapper = mock(AttachmentMapper.class);
+        StorageProperties properties = new StorageProperties();
+        properties.setTenantQuotaBytes(10L);
+        when(attachmentMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Attachment(7001L, 88L, "customer", 501L, 501L,
+                        "a.pdf", "application/pdf", 6L, "tenant/88/customer/501/a.pdf", 10L),
+                new Attachment(7002L, 88L, "customer", 501L, 501L,
+                        "b.pdf", "application/pdf", 3L, "tenant/88/customer/501/b.pdf", 10L)
+        ));
+        TenantAttachmentQuotaService service = new TenantAttachmentQuotaService(provider(attachmentMapper), properties);
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.assertTenantQuotaAvailable(88L, 2L));
+
+        assertEquals("租户附件容量已超限", exception.getMessage());
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> org.springframework.beans.factory.ObjectProvider<T> provider(T value) {
+        org.springframework.beans.factory.ObjectProvider<T> provider = mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(value);
+        return provider;
+    }
+}

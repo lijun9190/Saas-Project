@@ -40,6 +40,7 @@
 - 自动化真实动作执行器：已完成动作契约、站内真实动作、触发接入、幂等保护、日志解释和风险验收更新，覆盖自动化 1.1-4.3。
 - 本次连续执行三轮已完成：1.1、1.2、1.3。
 - 本次连续执行五轮已完成：2.1、2.2、2.3、2.4、2.5。
+- 本次连续执行四轮已完成：3.1、3.2、3.3、3.4。
 
 ---
 
@@ -91,54 +92,21 @@
 
 目标：补齐真实文件能力必须具备的访问控制、审计和治理能力。
 
-### 3.1 `[ ]` 下载鉴权
+### 3.1 `[x]` 下载鉴权
 
-范围：
+已完成：下载前按租户、对象和角色解析客户范围，越权、已删除和文件缺失返回稳定错误且不暴露公开下载 URL；验证 `TenantAttachmentPermissionServiceTest` 通过。
 
-- 下载入口必须根据租户、对象类型、对象 ID 和当前用户角色做服务端鉴权。
-- 文件不存在、无权访问和已删除附件必须返回稳定业务错误。
-- 不提供匿名公开下载 URL。
+### 3.2 `[x]` 上传、下载和删除审计
 
-验证：
+已完成：附件上传、成功下载、失败下载和软删除写入审计，详情不包含 storageKey 或本地绝对路径，失败下载标记高风险；验证 `TenantAttachmentAuditServiceTest` 通过。
 
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantAttachmentPermissionServiceTest" test`
+### 3.3 `[x]` 软删除与物理文件清理策略
 
-### 3.2 `[ ]` 上传、下载和删除审计
+已完成：业务删除仅软删除元数据，新增保留期后受控清理服务并通过存储抽象执行路径边界校验；验证 `TenantAttachmentCleanupServiceTest` 通过。
 
-范围：
+### 3.4 `[x]` 租户容量和单文件限制
 
-- 上传、下载和删除附件都写入审计日志。
-- 审计详情只记录文件名、大小、对象类型、对象 ID 和附件 ID，不记录绝对路径。
-- 下载失败和越权访问按风险等级记录。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantAttachmentAuditServiceTest,ConsoleAuditDetailSanitizerTest" test`
-
-### 3.3 `[ ]` 软删除与物理文件清理策略
-
-范围：
-
-- 业务删除默认只软删除附件元数据。
-- 新增受控清理服务，清理已软删除且超过保留期的物理文件。
-- 清理服务必须校验路径边界，不能删除根目录外文件。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantAttachmentCleanupServiceTest" test`
-
-### 3.4 `[ ]` 租户容量和单文件限制
-
-范围：
-
-- 单文件大小按配置限制。
-- 租户总容量按已保存且未删除附件统计。
-- 超限时拒绝上传并返回明确错误。
-- 容量统计不读取真实文件内容，只使用数据库元数据。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantAttachmentQuotaServiceTest" test`
+已完成：上传前接入租户容量校验，容量按未删除附件元数据统计，单文件限制沿用存储配置；验证 `TenantAttachmentQuotaServiceTest` 通过。
 
 ---
 

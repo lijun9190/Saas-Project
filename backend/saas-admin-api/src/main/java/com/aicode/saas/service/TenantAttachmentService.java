@@ -1,5 +1,7 @@
 package com.aicode.saas.service;
 
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.crm.mapper.AttachmentMapper;
 import com.aicode.saas.module.crm.mapper.ContractMapper;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
@@ -36,9 +38,24 @@ public class TenantAttachmentService {
     private final ObjectProvider<TicketMapper> ticketMapperProvider;
     private final ObjectProvider<VisitPlanMapper> visitPlanMapperProvider;
     private final TenantFileStorageService fileStorageService;
+    private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private final ObjectProvider<TenantAttachmentQuotaService> quotaServiceProvider;
 
     /**
      * 注入附件服务依赖，附件读写始终先解析业务对象和客户数据范围。
+     */
+    public TenantAttachmentService(ObjectProvider<AttachmentMapper> attachmentMapperProvider,
+                                   ObjectProvider<CustomerMapper> customerMapperProvider,
+                                   ObjectProvider<ContractMapper> contractMapperProvider,
+                                   ObjectProvider<TicketMapper> ticketMapperProvider,
+                                   ObjectProvider<VisitPlanMapper> visitPlanMapperProvider,
+                                   TenantFileStorageService fileStorageService) {
+        this(attachmentMapperProvider, customerMapperProvider, contractMapperProvider, ticketMapperProvider,
+                visitPlanMapperProvider, fileStorageService, null, null);
+    }
+
+    /**
+     * 注入带审计和容量治理的附件服务依赖，上传、下载和删除均可留痕。
      */
     @Autowired
     public TenantAttachmentService(ObjectProvider<AttachmentMapper> attachmentMapperProvider,
@@ -46,13 +63,17 @@ public class TenantAttachmentService {
                                    ObjectProvider<ContractMapper> contractMapperProvider,
                                    ObjectProvider<TicketMapper> ticketMapperProvider,
                                    ObjectProvider<VisitPlanMapper> visitPlanMapperProvider,
-                                   TenantFileStorageService fileStorageService) {
+                                   TenantFileStorageService fileStorageService,
+                                   ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                   ObjectProvider<TenantAttachmentQuotaService> quotaServiceProvider) {
         this.attachmentMapperProvider = attachmentMapperProvider;
         this.customerMapperProvider = customerMapperProvider;
         this.contractMapperProvider = contractMapperProvider;
         this.ticketMapperProvider = ticketMapperProvider;
         this.visitPlanMapperProvider = visitPlanMapperProvider;
         this.fileStorageService = fileStorageService;
+        this.auditLogMapperProvider = auditLogMapperProvider;
+        this.quotaServiceProvider = quotaServiceProvider;
     }
 
     /**
@@ -64,12 +85,18 @@ public class TenantAttachmentService {
         String fileName = requiredString(body.get("fileName"), "文件名不能为空");
         String contentType = requiredString(body.get("contentType"), "文件类型不能为空");
         byte[] bytes = fileBytes(body.get("content"));
+        TenantAttachmentQuotaService quotaService = optionalQuotaService();
+        if (quotaService != null) {
+            quotaService.assertTenantQuotaAvailable(tenantId, bytes.length);
+        }
         TenantFileStorageService.StoredFile storedFile = fileStorageService.store(tenantId, scope.objectType,
                 scope.objectId, fileName, contentType, new ByteArrayInputStream(bytes), bytes.length, LocalDate.now());
         Attachment attachment = new Attachment(null, tenantId, scope.objectType, scope.objectId, scope.customerId,
                 storedFile.getFileName(), storedFile.getContentType(), storedFile.getFileSize(),
                 storedFile.getStorageKey(), actorUserId);
         requireAttachmentMapper().insert(attachment);
+        writeAudit(tenantId, actorUserId, "attachment.uploaded", scope.objectType, scope.objectId, "normal",
+                auditDetail(attachment));
         return attachmentRow(attachment);
     }
 
@@ -104,10 +131,18 @@ public class TenantAttachmentService {
                                         String objectType, Long objectId, Long attachmentId) {
         ObjectScope scope = resolveScope(tenantId, currentUserId, roleCode, objectType, objectId);
         Attachment attachment = loadAttachment(tenantId, scope, attachmentId);
-        TenantFileStorageService.StoredFileContent content = fileStorageService.read(attachment.getStorageKey());
-        return row("id", attachment.getId(), "fileName", attachment.getFileName(),
-                "contentType", attachment.getContentType(), "fileSize", attachment.getFileSize(),
-                "bytes", content.getBytes());
+        try {
+            TenantFileStorageService.StoredFileContent content = fileStorageService.read(attachment.getStorageKey());
+            writeAudit(tenantId, currentUserId, "attachment.downloaded", scope.objectType, scope.objectId, "normal",
+                    auditDetail(attachment));
+            return row("id", attachment.getId(), "fileName", attachment.getFileName(),
+                    "contentType", attachment.getContentType(), "fileSize", attachment.getFileSize(),
+                    "bytes", content.getBytes());
+        } catch (RuntimeException exception) {
+            writeAudit(tenantId, currentUserId, "attachment.download_failed", scope.objectType, scope.objectId, "high",
+                    auditDetail(attachment));
+            throw exception;
+        }
     }
 
     /**
@@ -116,7 +151,7 @@ public class TenantAttachmentService {
     public Map<String, Object> delete(Long tenantId, Long actorUserId, String roleCode,
                                       String objectType, Long objectId, Long attachmentId) {
         ObjectScope scope = resolveScope(tenantId, actorUserId, roleCode, objectType, objectId);
-        loadAttachment(tenantId, scope, attachmentId);
+        Attachment attachment = loadAttachment(tenantId, scope, attachmentId);
         int updated = requireAttachmentMapper().update(null, new UpdateWrapper<Attachment>()
                 .set("deleted", true)
                 .set("deleted_at", LocalDateTime.now())
@@ -128,6 +163,8 @@ public class TenantAttachmentService {
         if (updated <= 0) {
             throw new IllegalStateException("附件删除失败，请稍后重试");
         }
+        writeAudit(tenantId, actorUserId, "attachment.deleted", scope.objectType, scope.objectId, "normal",
+                auditDetail(attachment));
         return row("attachmentId", attachmentId, "deleted", true);
     }
 
@@ -254,6 +291,36 @@ public class TenantAttachmentService {
             throw new IllegalStateException("附件组件不可用");
         }
         return mapper;
+    }
+
+    /**
+     * 获取可选容量服务，测试或早期启动未装配时不影响元数据兼容路径。
+     */
+    private TenantAttachmentQuotaService optionalQuotaService() {
+        return quotaServiceProvider == null ? null : quotaServiceProvider.getIfAvailable();
+    }
+
+    /**
+     * 写入附件审计，详情只包含文件名、大小和对象信息，不记录 storageKey 或绝对路径。
+     */
+    private void writeAudit(Long tenantId, Long actorUserId, String action, String objectType,
+                            Long objectId, String riskLevel, String detail) {
+        AuditLogMapper mapper = auditLogMapperProvider == null ? null : auditLogMapperProvider.getIfAvailable();
+        if (mapper != null) {
+            AuditLog auditLog = new AuditLog(null, tenantId, actorUserId, action, detail);
+            auditLog.markObject(objectType, objectId, riskLevel);
+            mapper.insert(auditLog);
+        }
+    }
+
+    /**
+     * 构造附件审计摘要，不包含 storageKey、本地根目录或文件内容。
+     */
+    private String auditDetail(Attachment attachment) {
+        return "文件=" + attachment.getFileName()
+                + "，大小=" + attachment.getFileSize()
+                + "，对象=" + attachment.getObjectType() + "#" + attachment.getObjectId()
+                + "，附件=" + attachment.getId();
     }
 
     private CustomerMapper requireCustomerMapper() {
