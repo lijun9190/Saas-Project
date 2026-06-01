@@ -190,6 +190,29 @@
         </el-table>
       </div>
     </el-card>
+
+    <el-card shadow="never" class="settings-card developer-settings-card">
+      <div slot="header" class="card-head">
+        <div>
+          <strong>开发者设置</strong>
+          <p>管理 API Key、Webhook 和调用审计，密钥明文只在创建时展示一次。</p>
+        </div>
+      </div>
+      <div class="developer-settings-grid">
+        <div>
+          <strong>API Key</strong>
+          <span>按对象范围授予开放 API 读写权限。</span>
+        </div>
+        <div>
+          <strong>Webhook</strong>
+          <span>订阅线索、客户、商机、合同和工单事件，当前仅生成站内投递日志。</span>
+        </div>
+        <div>
+          <strong>调用审计</strong>
+          <span>展示最近调用路径、状态、耗时和脱敏失败原因。</span>
+        </div>
+      </div>
+    </el-card>
   </section>
 </template>
 
@@ -483,6 +506,27 @@ export default {
 
 .sales-process-card {
   margin-top: 16px;
+}
+
+.developer-settings-card {
+  margin-top: 16px;
+}
+
+.developer-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.developer-settings-grid div {
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  padding: 12px;
+}
+
+.developer-settings-grid strong,
+.developer-settings-grid span {
+  display: block;
 }
 
 .sales-process-head,

@@ -500,6 +500,11 @@ export default {
       },
       notificationDigest: {},
       todayVisitPlans: [],
+      mobileDrafts: {
+        visitResult: '',
+        followRecord: '',
+        customerNote: ''
+      },
       crmSettingsSaving: false,
       crmSettingsForm: {
         staleCustomerDays: 30,
@@ -750,6 +755,23 @@ export default {
         await this.loadTodayVisitPlans()
       } catch (error) {
         this.showPlanLimitError(error, '拜访签到失败')
+      }
+    },
+    // 保存移动端离线草稿，仅保存业务文本，不保存登录凭据或敏感认证信息。
+    saveMobileDraft(type, content) {
+      const nextDrafts = Object.assign({}, this.mobileDrafts, { [type]: content || '' })
+      this.mobileDrafts = nextDrafts
+      localStorage.setItem('saas-mobile-drafts', JSON.stringify(nextDrafts))
+    },
+    // 恢复本地草稿，网络恢复或用户确认后再提交到服务端。
+    restoreMobileDraft() {
+      try {
+        const raw = localStorage.getItem('saas-mobile-drafts')
+        if (raw) {
+          this.mobileDrafts = Object.assign({}, this.mobileDrafts, JSON.parse(raw))
+        }
+      } catch (error) {
+        this.mobileDrafts = { visitResult: '', followRecord: '', customerNote: '' }
       }
     },
     // 计算成员目标当前周期键，月度沿用 targetMonth，季度和年度使用服务端约定的周期键。

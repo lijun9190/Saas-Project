@@ -757,6 +757,41 @@ export function createTenantVisitCheckin(data) {
   return request.post('/api/tenant/crm/visit-checkins', data)
 }
 
+// 提交拜访结果和下一步动作，可选生成后续跟进任务。
+export function createTenantVisitResult(data) {
+  return request.post('/api/tenant/crm/visit-results', data)
+}
+
+// 查询今日拜访路线清单，地区筛选只使用站内文本字段。
+export function fetchTenantTodayVisitRoutes(params = {}) {
+  return request.get('/api/tenant/crm/visit-routes/today', { params })
+}
+
+// 查询开发者 API Key 列表，后端不会返回明文密钥。
+export function fetchTenantApiKeys() {
+  return request.get('/api/tenant/developer/api-keys')
+}
+
+// 创建开发者 API Key，明文只在本次响应展示。
+export function createTenantApiKey(data) {
+  return request.post('/api/tenant/developer/api-keys', data)
+}
+
+// 查询开放 API 最近调用审计。
+export function fetchTenantApiUsageLogs() {
+  return request.get('/api/tenant/developer/api-usage')
+}
+
+// 查询 Webhook 订阅列表。
+export function fetchTenantWebhookSubscriptions() {
+  return request.get('/api/tenant/developer/webhooks')
+}
+
+// 创建 Webhook 订阅，本轮只进入站内投递日志。
+export function createTenantWebhookSubscription(data) {
+  return request.post('/api/tenant/developer/webhooks', data)
+}
+
 // 查询当前用户每日待办摘要，接口只返回站内展示计数，不触发外部通知。
 export function fetchTenantNotificationDigest() {
   return request.get('/api/tenant/crm/notification-digest')

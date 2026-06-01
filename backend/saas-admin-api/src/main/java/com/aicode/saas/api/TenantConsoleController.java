@@ -80,6 +80,11 @@ import com.aicode.saas.service.TenantTeamReportService;
 import com.aicode.saas.service.TenantUserViewPreferenceService;
 import com.aicode.saas.service.TenantVisitCheckinService;
 import com.aicode.saas.service.TenantVisitPlanService;
+import com.aicode.saas.service.TenantVisitResultService;
+import com.aicode.saas.service.TenantVisitRouteService;
+import com.aicode.saas.service.TenantApiKeyService;
+import com.aicode.saas.service.TenantApiUsageService;
+import com.aicode.saas.service.TenantWebhookService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.security.core.Authentication;
@@ -178,6 +183,11 @@ public class TenantConsoleController {
     private TenantImportMappingTemplateService tenantImportMappingTemplateService;
     private TenantVisitPlanService tenantVisitPlanService;
     private TenantVisitCheckinService tenantVisitCheckinService;
+    private TenantVisitResultService tenantVisitResultService;
+    private TenantVisitRouteService tenantVisitRouteService;
+    private TenantApiKeyService tenantApiKeyService;
+    private TenantApiUsageService tenantApiUsageService;
+    private TenantWebhookService tenantWebhookService;
     private TenantHandoverService tenantHandoverService;
     private TenantLeadFormService tenantLeadFormService;
     private final RbacPermissionService rbacPermissionService;
@@ -719,6 +729,46 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantVisitCheckinService(TenantVisitCheckinService tenantVisitCheckinService) {
         this.tenantVisitCheckinService = tenantVisitCheckinService;
+    }
+
+    /**
+     * 注入拜访结果服务，用于移动外勤拜访完成和后续动作沉淀。
+     */
+    @Autowired(required = false)
+    public void setTenantVisitResultService(TenantVisitResultService tenantVisitResultService) {
+        this.tenantVisitResultService = tenantVisitResultService;
+    }
+
+    /**
+     * 注入拜访路线服务，用于今日路线和附近客户文本筛选。
+     */
+    @Autowired(required = false)
+    public void setTenantVisitRouteService(TenantVisitRouteService tenantVisitRouteService) {
+        this.tenantVisitRouteService = tenantVisitRouteService;
+    }
+
+    /**
+     * 注入 API Key 服务，用于开发者设置密钥管理。
+     */
+    @Autowired(required = false)
+    public void setTenantApiKeyService(TenantApiKeyService tenantApiKeyService) {
+        this.tenantApiKeyService = tenantApiKeyService;
+    }
+
+    /**
+     * 注入 API 调用审计服务，用于开发者设置展示最近调用。
+     */
+    @Autowired(required = false)
+    public void setTenantApiUsageService(TenantApiUsageService tenantApiUsageService) {
+        this.tenantApiUsageService = tenantApiUsageService;
+    }
+
+    /**
+     * 注入 Webhook 服务，用于开发者设置维护订阅。
+     */
+    @Autowired(required = false)
+    public void setTenantWebhookService(TenantWebhookService tenantWebhookService) {
+        this.tenantWebhookService = tenantWebhookService;
     }
 
     /**
@@ -4456,6 +4506,81 @@ public class TenantConsoleController {
         requireTenantPermission(context, "crm.follow.manage");
         return ApiResponse.success(tenantVisitCheckinService.checkin(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), body));
+    }
+
+    /**
+     * 填写拜访结果和下一步动作，可选自动创建后续跟进任务。
+     */
+    @PostMapping("/crm/visit-results")
+    public ApiResponse<Map<String, Object>> createVisitResult(Authentication authentication,
+                                                             @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        return ApiResponse.success(tenantVisitResultService.completeVisit(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), body));
+    }
+
+    /**
+     * 查询今日拜访路线清单，地区筛选只按站内文本字段处理。
+     */
+    @GetMapping("/crm/visit-routes/today")
+    public ApiResponse<List<Map<String, Object>>> todayVisitRoutes(Authentication authentication,
+                                                                  @RequestParam(required = false) String region) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantVisitRouteService.todayRoutes(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), region, LocalDateTime.now()));
+    }
+
+    /**
+     * 查询开发者 API Key 列表，列表不返回明文密钥。
+     */
+    @GetMapping("/developer/api-keys")
+    public ApiResponse<Map<String, Object>> apiKeys(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "tenant.settings.manage");
+        return ApiResponse.success(tenantApiKeyService.keys(context.getTenantId()));
+    }
+
+    /**
+     * 创建开发者 API Key，明文只在本次响应返回。
+     */
+    @PostMapping("/developer/api-keys")
+    public ApiResponse<Map<String, Object>> createApiKey(Authentication authentication,
+                                                        @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "tenant.settings.manage");
+        return ApiResponse.success(tenantApiKeyService.createKey(context.getTenantId(), context.getUserId(), body));
+    }
+
+    /**
+     * 查询开放 API 最近调用日志，错误消息已经由服务层脱敏。
+     */
+    @GetMapping("/developer/api-usage")
+    public ApiResponse<List<Map<String, Object>>> apiUsage(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "tenant.settings.manage");
+        return ApiResponse.success(tenantApiUsageService.recentUsage(context.getTenantId()));
+    }
+
+    /**
+     * 查询 Webhook 订阅列表。
+     */
+    @GetMapping("/developer/webhooks")
+    public ApiResponse<List<Map<String, Object>>> webhooks(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "tenant.settings.manage");
+        return ApiResponse.success(tenantWebhookService.subscriptions(context.getTenantId()));
+    }
+
+    /**
+     * 创建 Webhook 订阅，本轮仅写站内投递日志。
+     */
+    @PostMapping("/developer/webhooks")
+    public ApiResponse<Map<String, Object>> createWebhook(Authentication authentication,
+                                                         @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "tenant.settings.manage");
+        return ApiResponse.success(tenantWebhookService.subscribe(context.getTenantId(), context.getUserId(), body));
     }
 
     /**

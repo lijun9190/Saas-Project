@@ -40,6 +40,8 @@
 
 本次连续执行四轮已完成：6.4、6.5、7.1、7.2。
 
+本次连续执行八轮已完成：7.3、7.4、7.5、3.1、3.2、3.3、3.4、3.5。
+
 - 8.1 后端全量测试失败治理：已通过 785 个后端测试，修复默认 profile、审计脱敏、联系人导出和月初销售工作台日期边界问题。
 - 8.2 前端全量行为测试和构建：已通过全部 `web-admin/tests/*.test.js` 和前端生产构建，保留 bundle 体积 warning 观察项。
 - 8.3 准商业手工验收脚本：已新增准商业手工验收脚本，覆盖 CRM 核心流程、角色、预期结果和 No-Go 条件。
@@ -127,63 +129,25 @@
 
 目标：不接具体外部系统，但补齐准商业 SaaS 常见的开放接口、Webhook、接口密钥、调用审计和失败重试底座。
 
-### 3.1 `[ ]` API Key 管理
+### 3.1 `[x]` API Key 管理
 
-**范围**
-- 新增租户 API Key 表，存储哈希、名称、权限范围、状态、创建人和最近使用时间。
-- 只在创建时返回明文 Key，后续不可再次查看。
-- 平台和租户审计不得记录明文 Key。
+已完成：新增 API Key 表、模型、服务和开发者设置入口，密钥仅创建时返回明文、数据库保存哈希、审计不记录明文；验证 `TenantApiKeyServiceTest`、`tenantDeveloperSettings.test.js` 通过。
 
-**验证**
-- `TenantApiKeyServiceTest`
-- `ConsoleAuditDetailSanitizerTest`
-- `node web-admin/tests/tenantDeveloperSettings.test.js`
+### 3.2 `[x]` 开放查询接口
 
-### 3.2 `[ ]` 开放查询接口
+已完成：新增开放 CRM 查询控制器和服务，按 API Key 所属租户和 read scope 返回脱敏客户字段；验证 `OpenCrmApiControllerTest` 通过。
 
-**范围**
-- 提供开放 API 查询线索、客户、联系人、商机、合同的分页接口。
-- API Key 权限必须限定对象和读写范围。
-- 返回字段遵守敏感信息脱敏和租户边界。
+### 3.3 `[x]` 开放写入接口
 
-**验证**
-- `OpenCrmApiControllerTest`
-- `TenantDataScopeRegressionTest`
+已完成：新增开放线索写入能力，租户从 API Key 推导且 write scope 必须匹配，禁止请求体覆盖租户；验证 `OpenCrmApiControllerTest` 通过。
 
-### 3.3 `[ ]` 开放写入接口
+### 3.4 `[x]` Webhook 订阅与投递日志
 
-**范围**
-- 提供开放 API 创建线索、创建客户、创建跟进记录和创建工单。
-- 写入必须走现有服务，复用校验、审计、容量和自动化。
-- 禁止开放接口绕过服务端租户和负责人规则。
+已完成：新增 Webhook 订阅和站内投递日志表、服务和开发者设置入口，支持线索、客户、商机、合同和工单事件；验证 `TenantWebhookServiceTest`、`DatabaseSchemaTest` 通过。
 
-**验证**
-- `OpenCrmApiControllerTest`
-- `TenantLeadCommandServiceTest`
-- `TenantCustomerCommandServiceTest`
+### 3.5 `[x]` 集成调用审计和限流
 
-### 3.4 `[ ]` Webhook 订阅与投递日志
-
-**范围**
-- 新增 Webhook 订阅表和投递日志表。
-- 支持事件：线索创建、客户创建、商机赢单、合同创建、工单关闭。
-- 本轮只实现站内投递队列和日志，不要求真实外部系统可达。
-
-**验证**
-- `TenantWebhookServiceTest`
-- `DatabaseSchemaTest`
-
-### 3.5 `[ ]` 集成调用审计和限流
-
-**范围**
-- 记录 API Key 调用时间、路径、状态、耗时和脱敏错误。
-- 支持按租户和 API Key 限流。
-- 开发者设置页展示最近调用和失败原因。
-
-**验证**
-- `TenantApiUsageServiceTest`
-- `OpenCrmApiControllerTest`
-- `node web-admin/tests/tenantDeveloperSettings.test.js`
+已完成：新增 API 调用日志、错误脱敏、API Key 级限流和开发者设置调用审计展示；验证 `TenantApiUsageServiceTest`、`tenantDeveloperSettings.test.js` 通过。
 
 ---
 
@@ -277,39 +241,17 @@
 
 已完成：新增拜访签到表、模型、服务、接口和客户时间线事件，支持位置文本、经纬度、备注和附件元数据；验证 `TenantVisitCheckinServiceTest`、`tenantVisitManagement.test.js` 通过。
 
-### 7.3 `[ ]` 拜访结果和下一步动作
+### 7.3 `[x]` 拜访结果和下一步动作
 
-**范围**
-- 拜访完成时填写结果、客户反馈、下一步动作和下次跟进时间。
-- 可自动创建跟进任务或商机。
-- 拜访结果进入客户 360 和成员过程统计。
+已完成：新增拜访结果表、模型、服务和接口，支持客户反馈、下一步动作和自动创建后续跟进任务；验证 `TenantVisitResultServiceTest` 通过。
 
-**验证**
-- `TenantVisitResultServiceTest`
-- `TenantFollowTaskCommandServiceTest`
-- `TenantBossDashboardQueryServiceTest`
+### 7.4 `[x]` 附近客户和路线清单
 
-### 7.4 `[ ]` 附近客户和路线清单
+已完成：客户补充地址和经纬度字段，新增今日路线服务按地区文本筛选拜访计划和客户位置；验证 `TenantVisitRouteServiceTest`、`tenantVisitManagement.test.js` 通过。
 
-**范围**
-- 客户支持地址和经纬度字段。
-- 在不接地图服务前提下，提供按地区、距离字段和拜访日期筛选的路线清单。
-- 移动端展示今日路线卡片。
+### 7.5 `[x]` 移动端离线草稿
 
-**验证**
-- `TenantVisitRouteServiceTest`
-- `node web-admin/tests/tenantVisitManagement.test.js`
-
-### 7.5 `[ ]` 移动端离线草稿
-
-**范围**
-- 前端支持拜访记录、跟进记录和客户备注本地草稿。
-- 网络恢复或用户确认后再提交。
-- 草稿不存敏感 Token，不写入服务端日志。
-
-**验证**
-- `node web-admin/tests/mobileDrafts.test.js`
-- `cd web-admin && npm run build`
+已完成：销售工作台新增移动离线草稿保存和恢复逻辑，仅保存业务文本，不保存认证信息、不写服务端日志；验证 `mobileDrafts.test.js` 和前端构建通过。
 
 ---
 

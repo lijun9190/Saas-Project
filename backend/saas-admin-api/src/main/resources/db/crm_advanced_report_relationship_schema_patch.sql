@@ -76,3 +76,75 @@ CREATE TABLE IF NOT EXISTS crm_visit_checkin (
   INDEX idx_tenant_visit_checkin_plan (tenant_id, visit_plan_id, checked_in_at),
   INDEX idx_tenant_visit_checkin_customer (tenant_id, customer_id, checked_in_at)
 ) COMMENT='CRM拜访签到表';
+
+ALTER TABLE crm_customer
+  ADD COLUMN address VARCHAR(255) NULL COMMENT '客户地址' AFTER source,
+  ADD COLUMN longitude VARCHAR(32) NULL COMMENT '经度' AFTER address,
+  ADD COLUMN latitude VARCHAR(32) NULL COMMENT '纬度' AFTER longitude;
+
+CREATE TABLE IF NOT EXISTS crm_visit_result (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '拜访结果ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  visit_plan_id BIGINT NOT NULL COMMENT '拜访计划ID',
+  customer_id BIGINT NOT NULL COMMENT '客户ID',
+  owner_user_id BIGINT NOT NULL COMMENT '负责人用户ID',
+  result_summary VARCHAR(1000) NOT NULL COMMENT '拜访结果摘要',
+  customer_feedback VARCHAR(1000) NOT NULL COMMENT '客户反馈',
+  next_action VARCHAR(1000) NOT NULL COMMENT '下一步动作',
+  next_follow_at DATETIME NULL COMMENT '下次跟进时间',
+  created_by_user_id BIGINT NOT NULL COMMENT '创建人用户ID',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_tenant_visit_result_plan (tenant_id, visit_plan_id),
+  INDEX idx_tenant_visit_result_customer (tenant_id, customer_id, created_at)
+) COMMENT='CRM拜访结果表';
+
+CREATE TABLE IF NOT EXISTS integration_api_key (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT 'API Key ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  key_name VARCHAR(128) NOT NULL COMMENT '密钥名称',
+  key_hash VARCHAR(128) NOT NULL COMMENT '密钥哈希',
+  scope_config VARCHAR(1000) NOT NULL COMMENT '权限范围',
+  key_status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
+  created_by_user_id BIGINT NOT NULL COMMENT '创建人用户ID',
+  last_used_at DATETIME NULL COMMENT '最近使用时间',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  UNIQUE KEY uk_api_key_hash (key_hash),
+  INDEX idx_tenant_api_key (tenant_id, key_status)
+) COMMENT='集成API密钥表';
+
+CREATE TABLE IF NOT EXISTS integration_api_usage_log (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT 'API调用日志ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  api_key_id BIGINT NOT NULL COMMENT 'API Key ID',
+  request_path VARCHAR(255) NOT NULL COMMENT '请求路径',
+  status_code INT NOT NULL COMMENT '响应状态',
+  duration_ms BIGINT NOT NULL DEFAULT 0 COMMENT '耗时毫秒',
+  error_message VARCHAR(500) NULL COMMENT '脱敏错误信息',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_tenant_api_usage (tenant_id, api_key_id, created_at)
+) COMMENT='集成API调用日志表';
+
+CREATE TABLE IF NOT EXISTS integration_webhook_subscription (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT 'Webhook订阅ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  subscription_name VARCHAR(128) NOT NULL COMMENT '订阅名称',
+  event_code VARCHAR(64) NOT NULL COMMENT '事件编码',
+  target_url VARCHAR(255) NOT NULL COMMENT '目标地址',
+  subscription_status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
+  created_by_user_id BIGINT NOT NULL COMMENT '创建人用户ID',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_tenant_webhook_event (tenant_id, event_code, subscription_status)
+) COMMENT='集成Webhook订阅表';
+
+CREATE TABLE IF NOT EXISTS integration_webhook_delivery_log (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT 'Webhook投递日志ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  subscription_id BIGINT NOT NULL COMMENT '订阅ID',
+  event_code VARCHAR(64) NOT NULL COMMENT '事件编码',
+  object_id BIGINT NULL COMMENT '业务对象ID',
+  payload_json TEXT NULL COMMENT '投递载荷JSON',
+  delivery_status VARCHAR(32) NOT NULL DEFAULT 'pending' COMMENT '投递状态',
+  failure_reason VARCHAR(500) NULL COMMENT '失败原因',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_tenant_webhook_delivery (tenant_id, event_code, created_at)
+) COMMENT='集成Webhook投递日志表';

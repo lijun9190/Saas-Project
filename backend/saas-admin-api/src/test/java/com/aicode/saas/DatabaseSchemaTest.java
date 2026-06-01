@@ -359,6 +359,9 @@ class DatabaseSchemaTest {
         assertTrue(Pattern.compile("health_status\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'客户健康状态'", Pattern.CASE_INSENSITIVE)
                 .matcher(customerDefinition)
                 .find());
+        assertTrue(Pattern.compile("address\\s+VARCHAR\\(255\\)\\s+NULL\\s+COMMENT\\s+'客户地址'", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
         assertTrue(Pattern.compile("INDEX\\s+idx_tenant_lifecycle\\s+\\(tenant_id,\\s*lifecycle_stage\\)", Pattern.CASE_INSENSITIVE)
                 .matcher(customerDefinition)
                 .find());
@@ -399,6 +402,9 @@ class DatabaseSchemaTest {
         assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_report_snapshot"));
         assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_visit_plan"));
         assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_visit_checkin"));
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_visit_result"));
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS integration_api_key"));
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS integration_webhook_subscription"));
         assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(patchSql)
@@ -420,6 +426,25 @@ class DatabaseSchemaTest {
         assertTrue(checkinDefinition.contains("location_text VARCHAR(255) NOT NULL COMMENT '位置文本'"));
         assertTrue(checkinDefinition.contains("attachment_meta TEXT NULL COMMENT '附件元数据JSON'"));
         assertTrue(checkinDefinition.contains("INDEX idx_tenant_visit_checkin_customer (tenant_id, customer_id, checked_in_at)"));
+    }
+
+    /**
+     * 验证拜访结果和开放集成底座表存在，支撑移动外勤收口和开放 API。
+     */
+    @Test
+    void shouldPersistVisitResultAndIntegrationTables() throws IOException {
+        String resultDefinition = tableDefinition("crm_visit_result", "CRM拜访结果表");
+        String apiKeyDefinition = tableDefinition("integration_api_key", "集成API密钥表");
+        String usageDefinition = tableDefinition("integration_api_usage_log", "集成API调用日志表");
+        String webhookDefinition = tableDefinition("integration_webhook_subscription", "集成Webhook订阅表");
+        String deliveryDefinition = tableDefinition("integration_webhook_delivery_log", "集成Webhook投递日志表");
+
+        assertTrue(resultDefinition.contains("result_summary VARCHAR(1000) NOT NULL COMMENT '拜访结果摘要'"));
+        assertTrue(apiKeyDefinition.contains("key_hash VARCHAR(128) NOT NULL COMMENT '密钥哈希'"));
+        assertTrue(apiKeyDefinition.contains("UNIQUE KEY uk_api_key_hash (key_hash)"));
+        assertTrue(usageDefinition.contains("error_message VARCHAR(500) NULL COMMENT '脱敏错误信息'"));
+        assertTrue(webhookDefinition.contains("event_code VARCHAR(64) NOT NULL COMMENT '事件编码'"));
+        assertTrue(deliveryDefinition.contains("payload_json TEXT NULL COMMENT '投递载荷JSON'"));
     }
 
     /**

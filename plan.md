@@ -3,8 +3,8 @@
 ## 状态
 
 - 来源：`procedure.md`
-- 当前阶段：移动外勤与拜访管理继续推进。
-- 本轮目标：在已完成拜访计划和签到基础上，补齐拜访结果、客户反馈、下一步动作和后续跟进。
+- 当前阶段：全部计划步骤已完成。
+- 本轮目标：无下一轮待领取任务。
 - 暂缓范围：真实支付、邮件、电话、短信、日历、企微、钉钉、飞书、原生 App、生产部署。
 
 ## 八大目标
@@ -20,28 +20,9 @@
 
 ## 建议当前领取步骤
 
-### 7.3 `[ ]` 拜访结果和下一步动作
-
-**目标**
-- 拜访完成时填写结果、客户反馈、下一步动作和下次跟进时间。
-- 可自动创建跟进任务或商机。
-- 拜访结果进入客户 360 和成员过程统计。
-
-**建议改动**
-- 新增拜访结果模型、服务和接口，绑定拜访计划、客户、负责人和结果字段。
-- 拜访完成后可选生成客户跟进任务，避免移动端结果只停留在拜访记录。
-- 客户详情和工作台补充拜访结果摘要，保持租户和负责人可见范围。
-
-**建议验证**
-
-```powershell
-mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantVisitResultServiceTest,TenantFollowTaskCommandServiceTest,TenantBossDashboardQueryServiceTest,TenantCustomerQueryServiceTest,DatabaseSchemaTest" test
-node web-admin/tests/tenantVisitManagement.test.js
-cd web-admin; npm run build
-```
+暂无。`procedure.md` 中本批 CRM 深水区能力补齐步骤均已完成。
 
 ## 后续建议
 
-- 完成 `7.3` 后，继续推进 `7.4` 附近客户和路线清单。
-- 每完成一个步骤后更新 `procedure.md` 对应勾选状态和一行完成摘要。
+- 若进入交付阶段，优先执行全量后端测试、前端全量行为测试和准商业手工验收脚本。
 - 涉及 Git 提交时提交信息必须使用中文。

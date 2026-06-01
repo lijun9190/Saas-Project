@@ -25,6 +25,9 @@ public class Customer {
     private String customerType;
     private String lifecycleStage;
     private String source;
+    private String address;
+    private String longitude;
+    private String latitude;
     private LocalDateTime lastDealAt;
     private String healthStatus;
     private LocalDateTime createdAt;
@@ -81,6 +84,15 @@ public class Customer {
     }
 
     /**
+     * 更新客户外勤地址字段，用于附近客户和路线清单，不依赖真实地图服务。
+     */
+    public void updateVisitLocation(String address, String longitude, String latitude) {
+        this.address = address;
+        this.longitude = longitude;
+        this.latitude = latitude;
+    }
+
+    /**
      * 手动调整客户生命周期阶段，调整历史由服务层写入生命周期历史表。
      */
     public void updateLifecycleStage(String lifecycleStage) {
@@ -115,6 +127,9 @@ public class Customer {
     public String getCustomerType() { return customerType; }
     public String getLifecycleStage() { return lifecycleStage; }
     public String getSource() { return source; }
+    public String getAddress() { return address; }
+    public String getLongitude() { return longitude; }
+    public String getLatitude() { return latitude; }
     public LocalDateTime getLastDealAt() { return lastDealAt; }
     public String getHealthStatus() { return healthStatus; }
     public LocalDateTime getCreatedAt() { return createdAt; }
