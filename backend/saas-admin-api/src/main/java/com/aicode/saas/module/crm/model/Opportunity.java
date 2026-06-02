@@ -25,6 +25,9 @@ public class Opportunity {
     private String lostCompetitor;
     private String lostReview;
     private String lostNextStep;
+    private Long sourceContractId;
+    private Long sourceCustomerId;
+    private String suggestionReason;
     private LocalDate expectedCloseDate;
     private LocalDateTime nextFollowAt;
     private LocalDateTime createdAt;
@@ -98,6 +101,17 @@ public class Opportunity {
     }
 
     /**
+     * 标记续约商机来源合同和建议原因，用于续约建议确认后的幂等判断。
+     */
+    public void markRenewalSource(Long sourceContractId, Long sourceCustomerId, String suggestionReason) {
+        this.sourceContractId = sourceContractId;
+        this.sourceCustomerId = sourceCustomerId;
+        this.suggestionReason = suggestionReason;
+        this.usePipeline("renewal");
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    /**
      * 更新商机阶段、状态和输单原因，非输单阶段会清空原因，避免旧原因污染当前漏斗统计。
      */
     public void changeStage(String stage, String status, String lossReason) {
@@ -149,6 +163,9 @@ public class Opportunity {
     public String getLostCompetitor() { return lostCompetitor; }
     public String getLostReview() { return lostReview; }
     public String getLostNextStep() { return lostNextStep; }
+    public Long getSourceContractId() { return sourceContractId; }
+    public Long getSourceCustomerId() { return sourceCustomerId; }
+    public String getSuggestionReason() { return suggestionReason; }
     public LocalDate getExpectedCloseDate() { return expectedCloseDate; }
     public LocalDateTime getNextFollowAt() { return nextFollowAt; }
     public LocalDateTime getCreatedAt() { return createdAt; }

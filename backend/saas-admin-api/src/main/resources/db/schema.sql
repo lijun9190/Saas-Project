@@ -806,11 +806,15 @@ CREATE TABLE crm_opportunity (
   lost_competitor VARCHAR(128) NULL COMMENT '输单竞争对手',
   lost_review VARCHAR(500) NULL COMMENT '输单复盘说明',
   lost_next_step VARCHAR(500) NULL COMMENT '输单下一步建议',
+  source_contract_id BIGINT NULL COMMENT '续约来源合同ID',
+  source_customer_id BIGINT NULL COMMENT '续约来源客户ID',
+  suggestion_reason VARCHAR(255) NULL COMMENT '续约商机建议原因',
   expected_close_date DATE NULL COMMENT '预计成交日期',
   next_follow_at DATETIME NULL COMMENT '下次跟进时间',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   INDEX idx_tenant_owner_stage (tenant_id, owner_user_id, pipeline_code, stage),
+  INDEX idx_tenant_source_contract (tenant_id, source_contract_id),
   INDEX idx_tenant_next_follow (tenant_id, next_follow_at)
 ) COMMENT='CRM销售商机表';
 
@@ -826,6 +830,23 @@ CREATE TABLE crm_opportunity_stage_history (
   INDEX idx_tenant_customer_changed (tenant_id, customer_id, changed_at),
   INDEX idx_tenant_opportunity_changed (tenant_id, opportunity_id, changed_at)
 ) COMMENT='商机阶段变更历史表';
+
+CREATE TABLE crm_renewal_risk_handle_record (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '处理记录ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  customer_id BIGINT NOT NULL COMMENT '客户ID',
+  risk_window_key VARCHAR(64) NOT NULL COMMENT '风险窗口标识',
+  risk_level VARCHAR(32) NULL COMMENT '风险等级',
+  status VARCHAR(32) NOT NULL COMMENT '处理状态：processing处理中，resolved已处理，ignored暂不处理',
+  handled_by_user_id BIGINT NOT NULL COMMENT '处理人用户ID',
+  handled_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '处理时间',
+  remark VARCHAR(500) NULL COMMENT '处理备注',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_tenant_customer_window (tenant_id, customer_id, risk_window_key),
+  INDEX idx_tenant_status (tenant_id, status),
+  INDEX idx_tenant_handled_at (tenant_id, handled_at)
+) COMMENT='CRM续约风险处理记录表';
 
 CREATE TABLE crm_follow_task (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '跟进任务ID',

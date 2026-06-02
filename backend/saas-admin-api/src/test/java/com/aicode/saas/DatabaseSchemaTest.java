@@ -1170,6 +1170,43 @@ class DatabaseSchemaTest {
         assertTrue(Pattern.compile("lost_next_step\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'输单下一步建议'", Pattern.CASE_INSENSITIVE)
                 .matcher(opportunityDefinition)
                 .find());
+        assertTrue(Pattern.compile("source_contract_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'续约来源合同ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(opportunityDefinition)
+                .find());
+        assertTrue(Pattern.compile("source_customer_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'续约来源客户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(opportunityDefinition)
+                .find());
+        assertTrue(Pattern.compile("suggestion_reason\\s+VARCHAR\\(255\\)\\s+NULL\\s+COMMENT\\s+'续约商机建议原因'", Pattern.CASE_INSENSITIVE)
+                .matcher(opportunityDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_source_contract\\s+\\(tenant_id,\\s*source_contract_id\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(opportunityDefinition)
+                .find());
+    }
+
+    /**
+     * 验证续约风险处理记录表按租户、客户和风险窗口持久化人工处理状态。
+     */
+    @Test
+    void shouldPersistRenewalRiskHandleRecordTable() throws IOException {
+        String table = tableDefinition("crm_renewal_risk_handle_record", "CRM续约风险处理记录表");
+
+        assertTrue(Pattern.compile("risk_window_key\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'风险窗口标识'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(table)
+                .find());
+        assertTrue(Pattern.compile("status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'处理状态：processing处理中，resolved已处理，ignored暂不处理'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(table)
+                .find());
+        assertTrue(Pattern.compile("handled_by_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'处理人用户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(table)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_customer_window\\s+\\(tenant_id,\\s*customer_id,\\s*risk_window_key\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(table)
+                .find());
     }
 
     /**
