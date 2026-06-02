@@ -675,6 +675,38 @@ export function fetchTenantCustomerSuccessDashboard(params = {}) {
   return request.get('/api/tenant/crm/customer-success/dashboard', { params })
 }
 
+// 查询客户成功工作台聚合数据，筛选只缩小当前登录人可见范围。
+export function fetchTenantCustomerSuccessWorkbench(params = {}) {
+  return request.get('/api/tenant/crm/customer-success/workbench', {
+    params: {
+      ownerUserId: params.ownerUserId || undefined,
+      riskLevel: params.riskLevel || undefined,
+      expireWindowDays: params.expireWindowDays || undefined
+    }
+  })
+}
+
+// 标记续约风险处理状态，客户编号和风险窗口由后端按当前租户校验。
+export function markTenantRenewalRiskStatus(data) {
+  return request.patch('/api/tenant/crm/renewal-risks/status', {
+    customerId: data.customerId,
+    riskWindowKey: data.riskWindowKey,
+    status: data.status,
+    remark: data.remark || ''
+  })
+}
+
+// 查询客户成功经营指标，口径说明由后端随指标一起返回。
+export function fetchTenantCustomerSuccessMetrics(params = {}) {
+  return request.get('/api/tenant/crm/customer-success/metrics', {
+    params: {
+      ownerUserId: params.ownerUserId || undefined,
+      riskLevel: params.riskLevel || undefined,
+      expireWindowDays: params.expireWindowDays || undefined
+    }
+  })
+}
+
 // 查询租户 CRM 对象布局配置。
 export function fetchTenantObjectLayouts(params = {}) {
   return request.get('/api/tenant/crm/object-layouts', { params })
@@ -1124,6 +1156,38 @@ export function updateTenantMemberStatus(memberId, data) {
 // 停用成员前预检其名下 CRM 数据数量，帮助管理员先完成交接。
 export function previewMemberHandover(memberId) {
   return request.get(`/api/tenant/members/${memberId}/handover-preview`)
+}
+
+// 预览客户交接清单，服务端按当前租户和原负责人统计可交接对象。
+export function previewTenantCustomerHandoff(params = {}) {
+  return request.get('/api/tenant/crm/customer-handoffs/preview', {
+    params: {
+      fromOwnerUserId: params.fromOwnerUserId
+    }
+  })
+}
+
+// 创建客户交接批次，前端不提交租户编号，交接范围由后端限定。
+export function createTenantCustomerHandoff(data) {
+  return request.post('/api/tenant/crm/customer-handoffs', {
+    fromOwnerUserId: data.fromOwnerUserId,
+    toOwnerUserId: data.toOwnerUserId,
+    reason: data.reason
+  })
+}
+
+// 确认客户交接批次，复核人来自后端登录态。
+export function confirmTenantCustomerHandoff(handoffId, data = {}) {
+  return request.patch(`/api/tenant/crm/customer-handoffs/${handoffId}/confirm`, {
+    remark: data.remark || ''
+  })
+}
+
+// 退回客户交接批次，退回备注用于重新发起前复核。
+export function rejectTenantCustomerHandoff(handoffId, data = {}) {
+  return request.patch(`/api/tenant/crm/customer-handoffs/${handoffId}/reject`, {
+    remark: data.remark || ''
+  })
 }
 
 // 调整当前租户内成员角色，后端会校验角色白名单并写入审计日志。

@@ -2,81 +2,234 @@
   <section class="customer-success-page">
     <div class="page-header">
       <div>
-        <h1>客户成功看板</h1>
-        <p>续约风险、逾期工单、低满意度和待回访客户</p>
+        <h1>客户成功工作台</h1>
+        <p>高风险客户、续约建议、未处理工单、逾期待办和最近拜访</p>
       </div>
-      <el-button icon="el-icon-refresh" :loading="loading" @click="loadDashboard">刷新</el-button>
+      <el-button icon="el-icon-refresh" :loading="loading" @click="loadWorkbench">刷新</el-button>
     </div>
 
     <el-form class="filter-bar" inline size="small">
       <el-form-item label="负责人">
         <el-input v-model.trim="filters.ownerUserId" placeholder="用户ID" />
       </el-form-item>
-      <el-form-item label="生命周期">
-        <el-select v-model="filters.lifecycleStage" clearable placeholder="全部">
-          <el-option label="活跃客户" value="active" />
-          <el-option label="流失风险" value="risk" />
-          <el-option label="沉默客户" value="dormant" />
+      <el-form-item label="风险等级">
+        <el-select v-model="filters.riskLevel" clearable placeholder="全部">
+          <el-option label="高风险" value="high" />
+          <el-option label="风险" value="risk" />
+          <el-option label="关注" value="attention" />
         </el-select>
       </el-form-item>
-      <el-form-item label="健康状态">
-        <el-select v-model="filters.healthStatus" clearable placeholder="全部">
-          <el-option label="健康" value="healthy" />
-          <el-option label="风险" value="risk" />
-          <el-option label="流失" value="lost" />
+      <el-form-item label="到期窗口">
+        <el-select v-model="filters.expireWindowDays" clearable placeholder="全部">
+          <el-option label="30 天内" :value="30" />
+          <el-option label="60 天内" :value="60" />
+          <el-option label="90 天内" :value="90" />
         </el-select>
       </el-form-item>
       <el-form-item>
-        <el-button type="primary" icon="el-icon-search" @click="loadDashboard">筛选</el-button>
+        <el-button type="primary" icon="el-icon-search" @click="loadWorkbench">筛选</el-button>
+        <el-button icon="el-icon-refresh-left" @click="resetFilters">重置</el-button>
       </el-form-item>
     </el-form>
 
     <div class="metric-grid">
       <div>
-        <span>续约风险客户</span>
-        <strong>{{ renewalRiskCustomers.length }}</strong>
+        <span>高风险客户</span>
+        <strong>{{ summary.highRiskCustomerCount || 0 }}</strong>
       </div>
       <div>
-        <span>逾期工单</span>
-        <strong>{{ overdueTickets.length }}</strong>
+        <span>临期合同</span>
+        <strong>{{ filteredExpiringContracts.length }}</strong>
       </div>
       <div>
-        <span>低满意度客户</span>
-        <strong>{{ lowSatisfactionCustomers.length }}</strong>
+        <span>续约建议</span>
+        <strong>{{ filteredRenewalOpportunitySuggestions.length }}</strong>
       </div>
       <div>
-        <span>待回访客户</span>
-        <strong>{{ pendingVisitCustomers.length }}</strong>
+        <span>未处理工单</span>
+        <strong>{{ openTickets.length }}</strong>
+      </div>
+      <div>
+        <span>逾期待办</span>
+        <strong>{{ overdueFollowTasks.length }}</strong>
       </div>
     </div>
+
+    <section class="data-panel metrics-panel" v-loading="metricsLoading">
+      <h2>经营指标</h2>
+      <div class="metric-grid">
+        <div>
+          <span>续约风险金额</span>
+          <strong>{{ formatCent(successMetrics.renewalRiskAmountCent) }}</strong>
+        </div>
+        <div>
+          <span>未解决工单</span>
+          <strong>{{ successMetrics.unresolvedTicketCount || 0 }}</strong>
+        </div>
+        <div>
+          <span>拜访覆盖率</span>
+          <strong>{{ percentText(successMetrics.visitCoverageRate) }}</strong>
+        </div>
+        <div>
+          <span>跟进完成率</span>
+          <strong>{{ percentText(successMetrics.followCompletionRate) }}</strong>
+        </div>
+      </div>
+      <div class="health-distribution">
+        <strong>健康分分布</strong>
+        <span v-for="item in healthLevelDistributionRows" :key="item.level">{{ item.label }} {{ item.count }}</span>
+        <span v-if="!healthLevelDistributionRows.length">暂无健康分分布</span>
+      </div>
+      <div class="metric-descriptions">
+        <span v-for="item in metricDescriptionRows" :key="item.key">{{ item.label }}：{{ item.text }}</span>
+      </div>
+    </section>
+
+    <section class="data-panel">
+      <h2>客户交接清单</h2>
+      <el-form class="handoff-form" inline size="small">
+        <el-form-item label="原负责人">
+          <el-input v-model.trim="handoffForm.fromOwnerUserId" placeholder="用户ID" />
+        </el-form-item>
+        <el-form-item label="接收人">
+          <el-input v-model.trim="handoffForm.toOwnerUserId" placeholder="用户ID" />
+        </el-form-item>
+        <el-form-item label="交接原因">
+          <el-input v-model.trim="handoffForm.reason" placeholder="例如：客户成功接手续约经营" />
+        </el-form-item>
+        <el-form-item>
+          <el-button icon="el-icon-document" :loading="handoffLoading" @click="loadHandoffPreview">预览清单</el-button>
+          <el-button type="primary" icon="el-icon-s-check" :loading="handoffSubmitting" @click="submitCustomerHandoff">发起交接</el-button>
+        </el-form-item>
+      </el-form>
+      <div class="handoff-summary">
+        <span>联系人和关键附件随客户 360 汇总查看</span>
+        <span>线索 {{ handoffPreview.leadCount || 0 }}</span>
+        <span>客户 {{ handoffPreview.customerCount || 0 }}</span>
+        <span>商机 {{ handoffPreview.opportunityCount || 0 }}</span>
+        <span>待办 {{ handoffPreview.taskCount || 0 }}</span>
+      </div>
+      <el-form class="handoff-review" inline size="small">
+        <el-form-item label="交接批次">
+          <el-input v-model.trim="handoffReview.handoffId" placeholder="批次ID" />
+        </el-form-item>
+        <el-form-item label="确认或退回备注">
+          <el-input v-model.trim="handoffReview.remark" placeholder="确认备注 / 退回备注" />
+        </el-form-item>
+        <el-form-item>
+          <el-button type="success" icon="el-icon-check" :loading="handoffReviewing" @click="confirmCustomerHandoff">确认交接</el-button>
+          <el-button type="warning" icon="el-icon-close" :loading="handoffReviewing" @click="rejectCustomerHandoff">退回交接</el-button>
+        </el-form-item>
+      </el-form>
+    </section>
 
     <el-row :gutter="16">
       <el-col :xs="24" :lg="12">
         <section class="data-panel">
-          <h2>续约风险客户</h2>
-          <el-table :data="renewalRiskCustomers" size="small" border>
+          <h2>高风险客户</h2>
+          <el-table :data="filteredHighRiskCustomers" size="small" border v-loading="loading" empty-text="暂无高风险客户">
             <el-table-column prop="customerName" label="客户" min-width="160" />
+            <el-table-column prop="riskLevel" label="风险等级" width="100">
+              <template slot-scope="{ row }">
+                <el-tag size="mini" type="danger">{{ riskLevelText(row.riskLevel) }}</el-tag>
+              </template>
+            </el-table-column>
             <el-table-column prop="ownerUserId" label="负责人" width="90" />
-            <el-table-column prop="healthStatus" label="健康状态" width="100" />
+            <el-table-column prop="riskAmountCent" label="风险金额" width="110">
+              <template slot-scope="{ row }">{{ formatCent(row.riskAmountCent) }}</template>
+            </el-table-column>
+            <el-table-column label="动作" min-width="240" fixed="right">
+              <template slot-scope="{ row }">
+                <el-button size="mini" type="text" @click="openCustomer360(row)">客户360</el-button>
+                <el-button size="mini" type="text" @click="openRiskDetail(row)">查看风险详情</el-button>
+                <el-button size="mini" type="text" @click="createFollowTaskFromRisk(row)">创建待办</el-button>
+                <el-button size="mini" type="text" @click="markRiskStatus(row, 'processing')">处理中</el-button>
+                <el-button size="mini" type="text" @click="markRiskStatus(row, 'resolved')">已处理</el-button>
+              </template>
+            </el-table-column>
           </el-table>
         </section>
       </el-col>
       <el-col :xs="24" :lg="12">
         <section class="data-panel">
-          <h2>低满意度客户</h2>
-          <el-table :data="lowSatisfactionCustomers" size="small" border>
-            <el-table-column prop="customerName" label="客户" min-width="160" />
-            <el-table-column prop="latestSatisfactionScore" label="满意度" width="90" />
-            <el-table-column prop="ownerUserId" label="负责人" width="90" />
+          <h2>续约建议</h2>
+          <el-table :data="filteredRenewalOpportunitySuggestions" size="small" border v-loading="loading" empty-text="暂无续约建议">
+            <el-table-column prop="customerName" label="客户" min-width="150" />
+            <el-table-column prop="contractName" label="合同" min-width="150" />
+            <el-table-column prop="expireDate" label="到期日" width="110" />
+            <el-table-column prop="suggestionReason" label="建议原因" min-width="160" />
+            <el-table-column label="动作" width="130">
+              <template slot-scope="{ row }">
+                <el-button size="mini" type="text" @click="createRenewalOpportunityFromSuggestion(row)">创建续约商机</el-button>
+              </template>
+            </el-table-column>
           </el-table>
         </section>
       </el-col>
     </el-row>
+
+    <el-row :gutter="16">
+      <el-col :xs="24" :lg="12">
+        <section class="data-panel">
+          <h2>未处理工单</h2>
+          <el-table :data="openTickets" size="small" border v-loading="loading" empty-text="暂无未处理工单">
+            <el-table-column prop="title" label="标题" min-width="170" />
+            <el-table-column prop="priority" label="优先级" width="90" />
+            <el-table-column prop="ownerUserId" label="负责人" width="90" />
+            <el-table-column prop="resolveDueAt" label="解决期限" min-width="150" />
+          </el-table>
+        </section>
+      </el-col>
+      <el-col :xs="24" :lg="12">
+        <section class="data-panel">
+          <h2>逾期待办</h2>
+          <el-table :data="overdueFollowTasks" size="small" border v-loading="loading" empty-text="暂无逾期待办">
+            <el-table-column prop="title" label="待办" min-width="180" />
+            <el-table-column prop="sourceType" label="来源" width="90" />
+            <el-table-column prop="ownerUserId" label="负责人" width="90" />
+            <el-table-column prop="dueAt" label="截止时间" min-width="150" />
+          </el-table>
+        </section>
+      </el-col>
+    </el-row>
+
+    <section class="data-panel">
+      <h2>最近拜访</h2>
+      <el-table :data="recentVisits" size="small" border v-loading="loading" empty-text="暂无最近拜访">
+        <el-table-column prop="purpose" label="拜访目的" min-width="180" />
+        <el-table-column prop="visitStatus" label="状态" width="100" />
+        <el-table-column prop="ownerUserId" label="负责人" width="90" />
+        <el-table-column prop="plannedAt" label="计划时间" min-width="150" />
+      </el-table>
+    </section>
+
+    <el-dialog title="续约风险详情" :visible.sync="riskDetailVisible" width="520px">
+      <div v-if="riskDetail">
+        <p><strong>客户：</strong>{{ riskDetail.customerName || riskDetail.customerId }}</p>
+        <p><strong>风险等级：</strong>{{ riskLevelText(riskDetail.riskLevel) }}</p>
+        <p><strong>风险金额：</strong>{{ formatCent(riskDetail.riskAmountCent) }}</p>
+        <ul class="risk-reason-list">
+          <li v-for="(reason, index) in riskReasons(riskDetail)" :key="index">
+            {{ reason.message || reason.reason || reason.code || reason }}
+          </li>
+        </ul>
+      </div>
+    </el-dialog>
   </section>
 </template>
 
 <script>
-import { fetchTenantCustomerSuccessDashboard } from '../api/tenant'
+import {
+  confirmTenantCustomerHandoff,
+  createTenantCustomerHandoff,
+  createTenantFollowTask,
+  createTenantRenewalOpportunity,
+  fetchTenantCustomerSuccessMetrics,
+  fetchTenantCustomerSuccessWorkbench,
+  markTenantRenewalRiskStatus,
+  previewTenantCustomerHandoff,
+  rejectTenantCustomerHandoff
+} from '../api/tenant'
 
 export default {
   name: 'TenantCustomerSuccess',
@@ -85,47 +238,288 @@ export default {
       loading: false,
       filters: {
         ownerUserId: '',
-        departmentId: '',
-        lifecycleStage: '',
-        healthStatus: ''
+        riskLevel: '',
+        expireWindowDays: ''
       },
-      dashboard: {}
+      handoffLoading: false,
+      handoffSubmitting: false,
+      handoffReviewing: false,
+      handoffForm: {
+        fromOwnerUserId: '',
+        toOwnerUserId: '',
+        reason: ''
+      },
+      handoffPreview: {},
+      handoffReview: {
+        handoffId: '',
+        remark: ''
+      },
+      riskDetailVisible: false,
+      riskDetail: null,
+      metricsLoading: false,
+      successMetrics: {},
+      workbench: {}
     }
   },
   computed: {
-    renewalRiskCustomers() {
-      return this.dashboard.renewalRiskCustomers || []
+    summary() {
+      return this.workbench.summary || {}
     },
-    overdueTickets() {
-      return this.dashboard.overdueTickets || []
+    highRiskCustomers() {
+      return this.workbench.highRiskCustomers || []
     },
-    lowSatisfactionCustomers() {
-      return this.dashboard.lowSatisfactionCustomers || []
+    expiringContracts() {
+      return this.workbench.expiringContracts || []
     },
-    pendingVisitCustomers() {
-      return this.dashboard.pendingVisitCustomers || []
+    renewalOpportunitySuggestions() {
+      return this.workbench.renewalOpportunitySuggestions || []
+    },
+    openTickets() {
+      return this.workbench.openTickets || []
+    },
+    overdueFollowTasks() {
+      return this.workbench.overdueFollowTasks || []
+    },
+    recentVisits() {
+      return this.workbench.recentVisits || []
+    },
+    filteredHighRiskCustomers() {
+      if (!this.filters.riskLevel) {
+        return this.highRiskCustomers
+      }
+      return this.highRiskCustomers.filter(row => row.riskLevel === this.filters.riskLevel)
+    },
+    filteredExpiringContracts() {
+      return this.filterByExpireWindow(this.expiringContracts)
+    },
+    filteredRenewalOpportunitySuggestions() {
+      return this.filterByExpireWindow(this.renewalOpportunitySuggestions)
+    },
+    healthLevelDistributionRows() {
+      const distribution = this.successMetrics.healthLevelDistribution || {}
+      const labels = { healthy: '健康', attention: '关注', risk: '风险', high_risk: '高风险', unknown: '未知' }
+      return Object.keys(distribution).map(level => ({ level, label: labels[level] || level, count: distribution[level] }))
+    },
+    metricDescriptionRows() {
+      const descriptions = this.successMetrics.metricDescriptions || {}
+      const labels = {
+        renewalRiskAmountCent: '续约风险金额',
+        visitCoverageRate: '拜访覆盖率',
+        followCompletionRate: '跟进完成率'
+      }
+      return Object.keys(descriptions).map(key => ({ key, label: labels[key] || key, text: descriptions[key] }))
     }
   },
   created() {
-    this.loadDashboard()
+    this.loadWorkbench()
   },
   methods: {
-    // 加载客户成功看板，所有筛选都由后端按当前登录态收敛。
-    async loadDashboard() {
+    // 加载客户成功工作台，后端先按登录态租户和负责人范围收敛。
+    async loadWorkbench() {
       this.loading = true
       try {
-        const params = Object.assign({}, this.filters)
-        if (!params.ownerUserId) {
-          delete params.ownerUserId
-        }
-        const response = await fetchTenantCustomerSuccessDashboard(params)
-        this.dashboard = response.data.data || {}
+        const params = this.buildWorkbenchParams()
+        const response = await fetchTenantCustomerSuccessWorkbench(params)
+        this.workbench = response.data.data || {}
+        await this.loadSuccessMetrics(params)
       } catch (error) {
-        this.dashboard = {}
-        this.$message.error('客户成功看板加载失败')
+        this.workbench = {}
+        this.$message.error('客户成功工作台加载失败')
       } finally {
         this.loading = false
       }
+    },
+    // 加载客户成功经营指标，指标口径说明由后端返回并在页面展示。
+    async loadSuccessMetrics(params) {
+      this.metricsLoading = true
+      try {
+        const response = await fetchTenantCustomerSuccessMetrics(params || this.buildWorkbenchParams())
+        this.successMetrics = response.data.data || {}
+      } catch (error) {
+        this.successMetrics = {}
+        this.$message.error('客户成功经营指标加载失败')
+      } finally {
+        this.metricsLoading = false
+      }
+    },
+    // 构造工作台筛选参数，前端不提交租户编号，避免绕过服务端租户边界。
+    buildWorkbenchParams() {
+      const params = {}
+      if (this.filters.ownerUserId) {
+        params.ownerUserId = this.filters.ownerUserId
+      }
+      if (this.filters.riskLevel) {
+        params.riskLevel = this.filters.riskLevel
+      }
+      if (this.filters.expireWindowDays) {
+        params.expireWindowDays = this.filters.expireWindowDays
+      }
+      return params
+    },
+    // 重置筛选后重新读取工作台，确保页面展示服务端当前可见范围。
+    resetFilters() {
+      this.filters = { ownerUserId: '', riskLevel: '', expireWindowDays: '' }
+      this.loadWorkbench()
+    },
+    // 到期窗口只在后端已授权数据上继续收敛，不能扩大普通成员可见范围。
+    filterByExpireWindow(rows) {
+      const days = Number(this.filters.expireWindowDays || 0)
+      if (!days) {
+        return rows
+      }
+      const now = new Date()
+      const end = new Date(now.getTime() + days * 24 * 60 * 60 * 1000)
+      return rows.filter(row => {
+        const rawDate = row.expireDate || row.contractExpireDate || row.renewalDate
+        if (!rawDate) {
+          return false
+        }
+        const date = new Date(rawDate)
+        return !Number.isNaN(date.getTime()) && date >= now && date <= end
+      })
+    },
+    riskLevelText(level) {
+      const labels = { high: '高风险', risk: '风险', attention: '关注' }
+      return labels[level] || level || '-'
+    },
+    formatCent(value) {
+      const amount = Number(value || 0) / 100
+      return `￥${amount.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    },
+    percentText(value) {
+      return `${Number(value || 0)}%`
+    },
+    // 预览交接清单只读取服务端统计，不提前改写负责人。
+    async loadHandoffPreview() {
+      if (!this.handoffForm.fromOwnerUserId) {
+        this.$message.warning('请先填写原负责人')
+        return
+      }
+      this.handoffLoading = true
+      try {
+        const response = await previewTenantCustomerHandoff({ fromOwnerUserId: this.handoffForm.fromOwnerUserId })
+        this.handoffPreview = response.data.data || {}
+      } catch (error) {
+        this.handoffPreview = {}
+        this.$message.error('交接清单预览失败')
+      } finally {
+        this.handoffLoading = false
+      }
+    },
+    // 发起客户交接，后端统一更新客户、线索、商机和待办负责人并记录批次。
+    async submitCustomerHandoff() {
+      if (!this.handoffForm.fromOwnerUserId || !this.handoffForm.toOwnerUserId || !this.handoffForm.reason) {
+        this.$message.warning('请完整填写交接信息')
+        return
+      }
+      this.handoffSubmitting = true
+      try {
+        const response = await createTenantCustomerHandoff(this.handoffForm)
+        const data = response.data.data || {}
+        this.handoffReview.handoffId = data.handoverId || data.id || ''
+        this.$message.success('交接已发起')
+        await this.loadHandoffPreview()
+      } catch (error) {
+        this.$message.error('交接发起失败')
+      } finally {
+        this.handoffSubmitting = false
+      }
+    },
+    // 确认交接批次，确认人和租户边界由后端登录态写入。
+    async confirmCustomerHandoff() {
+      await this.reviewCustomerHandoff('confirm')
+    },
+    // 退回交接批次，退回备注会保存在交接复核字段。
+    async rejectCustomerHandoff() {
+      await this.reviewCustomerHandoff('reject')
+    },
+    // 统一处理交接确认或退回动作，避免两个按钮重复校验逻辑。
+    async reviewCustomerHandoff(action) {
+      if (!this.handoffReview.handoffId) {
+        this.$message.warning('请填写交接批次ID')
+        return
+      }
+      this.handoffReviewing = true
+      try {
+        if (action === 'confirm') {
+          await confirmTenantCustomerHandoff(this.handoffReview.handoffId, { remark: this.handoffReview.remark })
+          this.$message.success('交接已确认')
+        } else {
+          await rejectTenantCustomerHandoff(this.handoffReview.handoffId, { remark: this.handoffReview.remark })
+          this.$message.success('交接已退回')
+        }
+      } catch (error) {
+        this.$message.error('交接复核失败')
+      } finally {
+        this.handoffReviewing = false
+      }
+    },
+    // 从高风险客户创建跟进待办，任务实际写入由后端跟进任务接口完成。
+    async createFollowTaskFromRisk(row) {
+      if (!row || !row.customerId) {
+        return
+      }
+      try {
+        await createTenantFollowTask({
+          sourceType: 'customer',
+          sourceId: row.customerId,
+          title: `处理续约风险：${row.customerName || row.customerId}`,
+          ownerUserId: row.ownerUserId,
+          dueAt: row.suggestedDueAt || null
+        })
+        this.$message.success('待办已创建')
+        await this.loadWorkbench()
+      } catch (error) {
+        this.$message.error('待办创建失败')
+      }
+    },
+    // 打开客户 360 详情页入口，具体客户数据仍由客户页面按登录态重新加载。
+    openCustomer360(row) {
+      if (!row || !row.customerId) {
+        return
+      }
+      this.$router.push({ path: '/tenant/crm/customers', query: { customerId: row.customerId } })
+    },
+    // 从续约建议创建续约商机，复用合同续约商机接口并刷新工作台。
+    async createRenewalOpportunityFromSuggestion(row) {
+      const contractId = row && (row.contractId || row.sourceContractId)
+      if (!contractId) {
+        this.$message.warning('缺少合同编号，无法创建续约商机')
+        return
+      }
+      try {
+        await createTenantRenewalOpportunity(contractId)
+        this.$message.success('续约商机已创建')
+        await this.loadWorkbench()
+      } catch (error) {
+        this.$message.error('续约商机创建失败')
+      }
+    },
+    // 展示风险原因和建议动作，不在前端改写风险状态。
+    openRiskDetail(row) {
+      this.riskDetail = row
+      this.riskDetailVisible = true
+    },
+    // 标记风险处理状态，状态闭环由后端写入 crm_renewal_risk_handle_record。
+    async markRiskStatus(row, status) {
+      if (!row || !row.customerId) {
+        return
+      }
+      try {
+        await markTenantRenewalRiskStatus({
+          customerId: row.customerId,
+          riskWindowKey: row.riskWindowKey || `${row.customerId}:current`,
+          status,
+          remark: status === 'resolved' ? '客户成功工作台标记已处理' : '客户成功工作台标记处理中'
+        })
+        this.$message.success('风险状态已更新')
+        await this.loadWorkbench()
+      } catch (error) {
+        this.$message.error('风险状态更新失败')
+      }
+    },
+    riskReasons(row) {
+      return row && Array.isArray(row.riskReasons) ? row.riskReasons : []
     }
   }
 }
@@ -145,8 +539,9 @@ export default {
 
 .page-header {
   display: flex;
-  justify-content: space-between;
   align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
 }
 
 .page-header h1,
@@ -161,24 +556,76 @@ export default {
 
 .metric-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 12px;
 }
 
-.metric-grid > div {
+.metric-grid > div,
+.data-panel {
   border: 1px solid #dcdfe6;
   border-radius: 6px;
+  background: #ffffff;
+}
+
+.metric-grid > div {
   padding: 14px;
-  background: #fff;
+}
+
+.data-panel {
+  padding: 16px;
 }
 
 .metric-grid span {
   display: block;
-  color: #64748b;
   margin-bottom: 8px;
+  color: #64748b;
 }
 
 .metric-grid strong {
+  color: #0f172a;
   font-size: 24px;
+}
+
+.handoff-form,
+.handoff-review {
+  margin-bottom: 10px;
+}
+
+.handoff-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+  color: #475569;
+  font-size: 13px;
+}
+
+.handoff-summary span {
+  padding: 4px 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+}
+
+.risk-reason-list {
+  margin: 10px 0 0;
+  padding-left: 20px;
+  color: #475569;
+}
+
+@media (max-width: 760px) {
+  .customer-success-page {
+    padding: 16px;
+  }
+
+  .page-header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .filter-bar {
+    display: flex;
+    flex-direction: column;
+  }
 }
 </style>

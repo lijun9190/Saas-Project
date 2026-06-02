@@ -1185,6 +1185,22 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证旧库商机负责人阶段索引有受控补丁升级到包含销售管道，避免多管道商机查询继续复用旧索引口径。
+     */
+    @Test
+    void shouldPatchOpportunityOwnerStageIndexWithPipelineCode() throws IOException {
+        String patchSql = resourceSql("db/crm_opportunity_owner_stage_index_schema_patch.sql");
+
+        assertTrue(Pattern.compile("DROP\\s+INDEX\\s+idx_tenant_owner_stage", Pattern.CASE_INSENSITIVE)
+                .matcher(patchSql)
+                .find());
+        assertTrue(Pattern.compile("ADD\\s+INDEX\\s+idx_tenant_owner_stage\\s+\\(tenant_id,\\s*owner_user_id,\\s*pipeline_code,\\s*stage\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(patchSql)
+                .find());
+    }
+
+    /**
      * 验证续约风险处理记录表按租户、客户和风险窗口持久化人工处理状态。
      */
     @Test

@@ -20,6 +20,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -86,10 +87,46 @@ public class TenantHandoverService {
         HandoverBatch batch = new HandoverBatch(null, tenantId, fromOwnerUserId, toOwnerUserId,
                 actorUserId, reason, leadCount, customerCount, opportunityCount, taskCount);
         requireHandoverBatchMapper().insert(batch);
-        return row("tenantId", tenantId, "fromOwnerUserId", fromOwnerUserId,
+        return row("tenantId", tenantId, "handoverId", batch.getId(), "fromOwnerUserId", fromOwnerUserId,
                 "toOwnerUserId", toOwnerUserId, "actorUserId", actorUserId,
                 "reason", reason, "leadCount", (long) leadCount, "customerCount", (long) customerCount,
-                "opportunityCount", (long) opportunityCount, "taskCount", (long) taskCount);
+                "opportunityCount", (long) opportunityCount, "taskCount", (long) taskCount,
+                "status", "pending");
+    }
+
+    /**
+     * 确认交接批次，确认动作只更新当前租户内待确认的交接记录并保留复核备注。
+     */
+    public Map<String, Object> confirmHandover(Long tenantId, Long actorUserId, Long handoverId, Map<String, Object> body) {
+        return reviewHandover(tenantId, actorUserId, handoverId, body, "confirmed");
+    }
+
+    /**
+     * 退回交接批次，退回原因用于后续重新发起交接前复核。
+     */
+    public Map<String, Object> rejectHandover(Long tenantId, Long actorUserId, Long handoverId, Map<String, Object> body) {
+        return reviewHandover(tenantId, actorUserId, handoverId, body, "rejected");
+    }
+
+    /**
+     * 更新交接复核状态，条件绑定租户、批次和待确认状态，避免重复确认或跨租户改写。
+     */
+    private Map<String, Object> reviewHandover(Long tenantId, Long actorUserId, Long handoverId,
+                                               Map<String, Object> body, String status) {
+        String remark = String.valueOf(body == null ? "" : body.getOrDefault("remark", "")).trim();
+        int updated = requireHandoverBatchMapper().update(null, new UpdateWrapper<HandoverBatch>()
+                .set("status", status)
+                .set("review_remark", remark.isEmpty() ? null : remark)
+                .set("reviewed_by_user_id", actorUserId)
+                .set("reviewed_at", LocalDateTime.now())
+                .eq("tenant_id", tenantId)
+                .eq("id", handoverId)
+                .eq("status", "pending"));
+        if (updated <= 0) {
+            throw new IllegalStateException("交接批次不存在或已复核");
+        }
+        return row("tenantId", tenantId, "handoverId", handoverId, "status", status,
+                "reviewedByUserId", actorUserId, "reviewRemark", remark);
     }
 
     /**

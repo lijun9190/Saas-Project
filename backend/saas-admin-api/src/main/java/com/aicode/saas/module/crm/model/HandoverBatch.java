@@ -21,6 +21,10 @@ public class HandoverBatch {
     private Integer customerCount;
     private Integer opportunityCount;
     private Integer taskCount;
+    private String status;
+    private String reviewRemark;
+    private Long reviewedByUserId;
+    private LocalDateTime reviewedAt;
     private LocalDateTime createdAt;
 
     /**
@@ -45,6 +49,7 @@ public class HandoverBatch {
         this.customerCount = customerCount;
         this.opportunityCount = opportunityCount;
         this.taskCount = taskCount;
+        this.status = "pending";
         this.createdAt = LocalDateTime.now();
     }
 
@@ -58,5 +63,9 @@ public class HandoverBatch {
     public Integer getCustomerCount() { return customerCount; }
     public Integer getOpportunityCount() { return opportunityCount; }
     public Integer getTaskCount() { return taskCount; }
+    public String getStatus() { return status; }
+    public String getReviewRemark() { return reviewRemark; }
+    public Long getReviewedByUserId() { return reviewedByUserId; }
+    public LocalDateTime getReviewedAt() { return reviewedAt; }
     public LocalDateTime getCreatedAt() { return createdAt; }
 }

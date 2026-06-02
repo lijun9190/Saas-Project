@@ -787,6 +787,10 @@ CREATE TABLE crm_handover_batch (
   customer_count INT NOT NULL DEFAULT 0 COMMENT '交接客户数',
   opportunity_count INT NOT NULL DEFAULT 0 COMMENT '交接商机数',
   task_count INT NOT NULL DEFAULT 0 COMMENT '交接任务数',
+  status VARCHAR(32) NOT NULL DEFAULT 'pending' COMMENT '交接状态：pending待确认，confirmed已确认，rejected已退回',
+  review_remark VARCHAR(500) NULL COMMENT '确认或退回备注',
+  reviewed_by_user_id BIGINT NULL COMMENT '复核人用户ID',
+  reviewed_at DATETIME NULL COMMENT '复核时间',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   INDEX idx_tenant_handover_created (tenant_id, created_at),
   INDEX idx_tenant_from_owner (tenant_id, from_owner_user_id)

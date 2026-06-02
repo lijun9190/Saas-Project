@@ -24,6 +24,7 @@ import com.aicode.saas.service.TenantCustomerRelationshipImportService;
 import com.aicode.saas.service.TenantContactRelationshipService;
 import com.aicode.saas.service.TenantCrmImportPreviewService;
 import com.aicode.saas.service.TenantContractRenewalService;
+import com.aicode.saas.service.TenantRenewalRiskService;
 import com.aicode.saas.service.TenantCustomerNoteCommandService;
 import com.aicode.saas.service.TenantCustomerQueryService;
 import com.aicode.saas.service.TenantFollowTaskCommandService;
@@ -60,6 +61,8 @@ import com.aicode.saas.service.TenantTicketService;
 import com.aicode.saas.service.TenantCustomerHealthService;
 import com.aicode.saas.service.TenantCustomerSuccessService;
 import com.aicode.saas.service.TenantCustomerSuccessDashboardService;
+import com.aicode.saas.service.TenantCustomerSuccessWorkbenchService;
+import com.aicode.saas.service.TenantCustomerSuccessMetricsService;
 import com.aicode.saas.service.TenantObjectLayoutService;
 import com.aicode.saas.service.TenantFieldRuleService;
 import com.aicode.saas.service.TenantIndustryTemplateService;
@@ -178,6 +181,9 @@ public class TenantConsoleController {
     private TenantCustomerHealthService tenantCustomerHealthService;
     private TenantCustomerSuccessService tenantCustomerSuccessService;
     private TenantCustomerSuccessDashboardService tenantCustomerSuccessDashboardService;
+    private TenantCustomerSuccessWorkbenchService tenantCustomerSuccessWorkbenchService;
+    private TenantCustomerSuccessMetricsService tenantCustomerSuccessMetricsService;
+    private TenantRenewalRiskService tenantRenewalRiskService;
     private TenantObjectLayoutService tenantObjectLayoutService;
     private TenantFieldRuleService tenantFieldRuleService;
     private TenantIndustryTemplateService tenantIndustryTemplateService;
@@ -885,6 +891,30 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantCustomerSuccessDashboardService(TenantCustomerSuccessDashboardService tenantCustomerSuccessDashboardService) {
         this.tenantCustomerSuccessDashboardService = tenantCustomerSuccessDashboardService;
+    }
+
+    /**
+     * 注入客户成功工作台服务，用于聚合续约风险、待办、工单和最近拜访。
+     */
+    @Autowired(required = false)
+    public void setTenantCustomerSuccessWorkbenchService(TenantCustomerSuccessWorkbenchService tenantCustomerSuccessWorkbenchService) {
+        this.tenantCustomerSuccessWorkbenchService = tenantCustomerSuccessWorkbenchService;
+    }
+
+    /**
+     * 注入客户成功经营指标服务，用于续约质量和客户风险变化统计。
+     */
+    @Autowired(required = false)
+    public void setTenantCustomerSuccessMetricsService(TenantCustomerSuccessMetricsService tenantCustomerSuccessMetricsService) {
+        this.tenantCustomerSuccessMetricsService = tenantCustomerSuccessMetricsService;
+    }
+
+    /**
+     * 注入续约风险服务，用于客户成功工作台处理风险状态。
+     */
+    @Autowired(required = false)
+    public void setTenantRenewalRiskService(TenantRenewalRiskService tenantRenewalRiskService) {
+        this.tenantRenewalRiskService = tenantRenewalRiskService;
     }
 
     /**
@@ -2411,6 +2441,22 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询客户成功工作台聚合数据，服务层继续按当前用户角色和负责人范围收敛。
+     */
+    private Map<String, Object> customerSuccessWorkbench(Long tenantId, Long currentUserId,
+                                                         String roleCode, Map<String, Object> filters) {
+        return tenantCustomerSuccessWorkbenchService.workbench(tenantId, currentUserId, roleCode, filters);
+    }
+
+    /**
+     * 查询客户成功经营指标，指标口径复用工作台和健康度读模型。
+     */
+    private Map<String, Object> customerSuccessMetrics(Long tenantId, Long currentUserId,
+                                                       String roleCode, Map<String, Object> filters) {
+        return tenantCustomerSuccessMetricsService.metrics(tenantId, currentUserId, roleCode, filters);
+    }
+
+    /**
      * 查询客户健康度分页读模型，筛选条件只缩小当前用户数据范围。
      */
     private Map<String, Object> customerHealthPage(Long tenantId, Long currentUserId, String roleCode,
@@ -2432,6 +2478,16 @@ public class TenantConsoleController {
     private List<Map<String, Object>> renewalRisks(Long tenantId, Long currentUserId,
                                                    String roleCode, Map<String, Object> filters) {
         return tenantCustomerHealthService.renewalRisks(tenantId, currentUserId, roleCode, filters);
+    }
+
+    /**
+     * 标记续约风险处理状态，风险窗口和客户编号由服务端按当前租户写入处理记录。
+     */
+    private Map<String, Object> markRenewalRiskStatus(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        Map<String, Object> input = body == null ? new LinkedHashMap<String, Object>() : body;
+        return tenantRenewalRiskService.markRiskHandlingStatus(tenantId, actorUserId,
+                toLong(input.get("customerId")), String.valueOf(input.get("riskWindowKey")),
+                String.valueOf(input.get("status")), String.valueOf(input.getOrDefault("remark", "")));
     }
 
     /**
@@ -2774,6 +2830,55 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "member.manage");
         return ApiResponse.success(tenantHandoverService.previewMemberHandover(context.getTenantId(), memberId));
+    }
+
+    /**
+     * 预览客户交接清单，前端只传原负责人，服务端按当前租户统计其负责数据。
+     */
+    @GetMapping("/crm/customer-handoffs/preview")
+    public ApiResponse<Map<String, Object>> previewCustomerHandoff(Authentication authentication,
+                                                                   @RequestParam Long fromOwnerUserId) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(tenantHandoverService.previewMemberHandover(context.getTenantId(), fromOwnerUserId));
+    }
+
+    /**
+     * 创建客户交接批次，线索、客户、开放商机和待办统一按服务端条件交接。
+     */
+    @PostMapping("/crm/customer-handoffs")
+    public ApiResponse<Map<String, Object>> createCustomerHandoff(Authentication authentication,
+                                                                  @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(tenantHandoverService.handoverMemberCrmData(context.getTenantId(),
+                context.getUserId(), body));
+    }
+
+    /**
+     * 确认客户交接批次，确认备注写入交接复核字段。
+     */
+    @PatchMapping("/crm/customer-handoffs/{handoffId}/confirm")
+    public ApiResponse<Map<String, Object>> confirmCustomerHandoff(Authentication authentication,
+                                                                   @PathVariable Long handoffId,
+                                                                   @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(tenantHandoverService.confirmHandover(context.getTenantId(),
+                context.getUserId(), handoffId, body));
+    }
+
+    /**
+     * 退回客户交接批次，退回备注用于重新发起交接前复核。
+     */
+    @PatchMapping("/crm/customer-handoffs/{handoffId}/reject")
+    public ApiResponse<Map<String, Object>> rejectCustomerHandoff(Authentication authentication,
+                                                                  @PathVariable Long handoffId,
+                                                                  @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(tenantHandoverService.rejectHandover(context.getTenantId(),
+                context.getUserId(), handoffId, body));
     }
 
     /**
@@ -3853,6 +3958,36 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询客户成功工作台，展示风险客户、续约建议、未处理工单、逾期待办和最近拜访。
+     */
+    @GetMapping("/crm/customer-success/workbench")
+    public ApiResponse<Map<String, Object>> customerSuccessWorkbench(Authentication authentication,
+                                                                     @RequestParam(required = false) Long ownerUserId,
+                                                                     @RequestParam(required = false) String riskLevel,
+                                                                     @RequestParam(required = false) Integer expireWindowDays) {
+        TenantContext context = tenantContext(authentication);
+        Map<String, Object> filters = mapOf("ownerUserId", ownerUserId, "riskLevel", riskLevel,
+                "expireWindowDays", expireWindowDays);
+        return ApiResponse.success(customerSuccessWorkbench(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), filters));
+    }
+
+    /**
+     * 查询客户成功经营指标，页面和后端使用同一指标口径说明。
+     */
+    @GetMapping("/crm/customer-success/metrics")
+    public ApiResponse<Map<String, Object>> customerSuccessMetrics(Authentication authentication,
+                                                                   @RequestParam(required = false) Long ownerUserId,
+                                                                   @RequestParam(required = false) String riskLevel,
+                                                                   @RequestParam(required = false) Integer expireWindowDays) {
+        TenantContext context = tenantContext(authentication);
+        Map<String, Object> filters = mapOf("ownerUserId", ownerUserId, "riskLevel", riskLevel,
+                "expireWindowDays", expireWindowDays);
+        return ApiResponse.success(customerSuccessMetrics(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), filters));
+    }
+
+    /**
      * 查询客户健康度分页列表，接口不接收前端租户编号，统一使用登录态租户边界。
      */
     @GetMapping("/crm/customer-health")
@@ -3891,6 +4026,17 @@ public class TenantConsoleController {
         Map<String, Object> filters = mapOf("riskLevel", riskLevel, "ownerUserId", ownerUserId);
         return ApiResponse.success(renewalRisks(context.getTenantId(), context.getUserId(),
                 context.getRoleCode(), filters));
+    }
+
+    /**
+     * 标记续约风险处理状态，处理记录只写入当前租户内客户风险窗口。
+     */
+    @PatchMapping("/crm/renewal-risks/status")
+    public ApiResponse<Map<String, Object>> markRenewalRiskStatus(Authentication authentication,
+                                                                  @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(markRenewalRiskStatus(context.getTenantId(), context.getUserId(), body));
     }
 
     /**
