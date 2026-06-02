@@ -45,10 +45,12 @@ import java.util.LinkedHashMap;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -287,6 +289,25 @@ class TenantConsoleControllerTest {
         assertFalse(source.contains("queryService.tenantMemberSalesTargets("));
         assertFalse(source.contains("queryService.saveTenantMemberSalesTargets("));
         assertFalse(source.contains("queryService.tenantAutomationExecutionLogs("));
+    }
+
+    /**
+     * 验证自动化规则写操作权限与前端菜单入口一致，避免用户能进入页面但保存时报权限错误。
+     */
+    @Test
+    void shouldUseOpportunityPermissionForAutomationRuleMutations() throws Exception {
+        String source = new String(Files.readAllBytes(Paths.get(
+                "src/main/java/com/aicode/saas/api/TenantConsoleController.java")),
+                StandardCharsets.UTF_8);
+
+        assertTrue(Pattern.compile("createAutomationRule\\([\\s\\S]*?requireTenantPermission\\(context,\\s*\"crm\\.opportunity\\.manage\"\\);[\\s\\S]*?tenantAutomationService\\.createTenantAutomationRule",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(source)
+                .find());
+        assertTrue(Pattern.compile("updateAutomationRuleStatus\\([\\s\\S]*?requireTenantPermission\\(context,\\s*\"crm\\.opportunity\\.manage\"\\);[\\s\\S]*?tenantAutomationService\\.updateTenantAutomationRuleStatus",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(source)
+                .find());
     }
 
     /**

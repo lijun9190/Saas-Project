@@ -4116,7 +4116,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> createAutomationRule(Authentication authentication,
                                                                 @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
-        requireTenantPermission(context, "crm.customer.manage");
+        requireTenantPermission(context, "crm.opportunity.manage");
         return ApiResponse.success(tenantAutomationService.createTenantAutomationRule(context.getTenantId(),
                 context.getUserId(), body));
     }
@@ -4129,7 +4129,7 @@ public class TenantConsoleController {
                                                                       @PathVariable Long ruleId,
                                                                       @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
-        requireTenantPermission(context, "crm.customer.manage");
+        requireTenantPermission(context, "crm.opportunity.manage");
         return ApiResponse.success(tenantAutomationService.updateTenantAutomationRuleStatus(context.getTenantId(),
                 context.getUserId(), ruleId, body));
     }

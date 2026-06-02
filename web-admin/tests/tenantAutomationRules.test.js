@@ -151,4 +151,5 @@ test('自动化规则管理页面提供三类常用规则配置和执行记录',
   assert(routerSource.includes('TenantAutomationRules'))
   assert(routerSource.includes('/tenant/crm/automation-rules'))
   assert(appSource.includes('自动化规则'))
+  assert(appSource.includes("{ path: '/tenant/crm/automation-rules', label: '自动化规则', permission: 'crm.opportunity.manage' }"))
 })
