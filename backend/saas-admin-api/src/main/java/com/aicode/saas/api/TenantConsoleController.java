@@ -57,6 +57,7 @@ import com.aicode.saas.service.TenantQuoteService;
 import com.aicode.saas.service.TenantContractService;
 import com.aicode.saas.service.TenantApprovalService;
 import com.aicode.saas.service.TenantTicketService;
+import com.aicode.saas.service.TenantCustomerHealthService;
 import com.aicode.saas.service.TenantCustomerSuccessService;
 import com.aicode.saas.service.TenantCustomerSuccessDashboardService;
 import com.aicode.saas.service.TenantObjectLayoutService;
@@ -174,6 +175,7 @@ public class TenantConsoleController {
     private TenantContractService tenantContractService;
     private TenantApprovalService tenantApprovalService;
     private TenantTicketService tenantTicketService;
+    private TenantCustomerHealthService tenantCustomerHealthService;
     private TenantCustomerSuccessService tenantCustomerSuccessService;
     private TenantCustomerSuccessDashboardService tenantCustomerSuccessDashboardService;
     private TenantObjectLayoutService tenantObjectLayoutService;
@@ -867,6 +869,14 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantCustomerSuccessService(TenantCustomerSuccessService tenantCustomerSuccessService) {
         this.tenantCustomerSuccessService = tenantCustomerSuccessService;
+    }
+
+    /**
+     * 注入客户健康度服务，用于客户成功和续约风险第一版读模型接口。
+     */
+    @Autowired(required = false)
+    public void setTenantCustomerHealthService(TenantCustomerHealthService tenantCustomerHealthService) {
+        this.tenantCustomerHealthService = tenantCustomerHealthService;
     }
 
     /**
@@ -2401,6 +2411,30 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询客户健康度分页读模型，筛选条件只缩小当前用户数据范围。
+     */
+    private Map<String, Object> customerHealthPage(Long tenantId, Long currentUserId, String roleCode,
+                                                   Map<String, Object> filters, long page, long pageSize) {
+        return tenantCustomerHealthService.customerHealthPage(tenantId, currentUserId, roleCode, filters, page, pageSize);
+    }
+
+    /**
+     * 查询单客户健康详情，由服务层继续校验客户归属和负责人范围。
+     */
+    private Map<String, Object> customerHealthDetail(Long tenantId, Long currentUserId,
+                                                     String roleCode, Long customerId) {
+        return tenantCustomerHealthService.customerHealthDetail(tenantId, currentUserId, roleCode, customerId);
+    }
+
+    /**
+     * 查询续约风险列表，第一版只返回站内可解释风险，不触发外部通知。
+     */
+    private List<Map<String, Object>> renewalRisks(Long tenantId, Long currentUserId,
+                                                   String roleCode, Map<String, Object> filters) {
+        return tenantCustomerHealthService.renewalRisks(tenantId, currentUserId, roleCode, filters);
+    }
+
+    /**
      * 查询对象布局配置，CRM 配置页按对象类型加载。
      */
     private List<Map<String, Object>> objectLayouts(Long tenantId, String objectType) {
@@ -3815,6 +3849,47 @@ public class TenantConsoleController {
         Map<String, Object> filters = mapOf("ownerUserId", ownerUserId, "departmentId", departmentId,
                 "lifecycleStage", lifecycleStage, "healthStatus", healthStatus);
         return ApiResponse.success(customerSuccessDashboard(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), filters));
+    }
+
+    /**
+     * 查询客户健康度分页列表，接口不接收前端租户编号，统一使用登录态租户边界。
+     */
+    @GetMapping("/crm/customer-health")
+    public ApiResponse<Map<String, Object>> customerHealthPage(Authentication authentication,
+                                                              @RequestParam(required = false) String healthLevel,
+                                                              @RequestParam(required = false) Long ownerUserId,
+                                                              @RequestParam(required = false) String contractExpireEnd,
+                                                              @RequestParam(defaultValue = "1") long page,
+                                                              @RequestParam(defaultValue = "10") long pageSize) {
+        TenantContext context = tenantContext(authentication);
+        Map<String, Object> filters = mapOf("healthLevel", healthLevel, "ownerUserId", ownerUserId,
+                "contractExpireEnd", contractExpireEnd);
+        return ApiResponse.success(customerHealthPage(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), filters, page, pageSize));
+    }
+
+    /**
+     * 查询单客户健康详情，客户编号来自路径参数并由服务层校验数据范围。
+     */
+    @GetMapping("/crm/customers/{customerId}/health")
+    public ApiResponse<Map<String, Object>> customerHealthDetail(Authentication authentication,
+                                                                 @PathVariable Long customerId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(customerHealthDetail(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), customerId));
+    }
+
+    /**
+     * 查询续约风险列表，风险结果只用于站内处理，不对接外部消息或支付状态。
+     */
+    @GetMapping("/crm/renewal-risks")
+    public ApiResponse<List<Map<String, Object>>> renewalRisks(Authentication authentication,
+                                                               @RequestParam(required = false) String riskLevel,
+                                                               @RequestParam(required = false) Long ownerUserId) {
+        TenantContext context = tenantContext(authentication);
+        Map<String, Object> filters = mapOf("riskLevel", riskLevel, "ownerUserId", ownerUserId);
+        return ApiResponse.success(renewalRisks(context.getTenantId(), context.getUserId(),
                 context.getRoleCode(), filters));
     }
 
