@@ -27,7 +27,7 @@ public class TenantAutomationService {
     private static final Set<String> SUPPORTED_TRIGGER_TYPES = new HashSet<>(Arrays.asList(
             "lead_overdue", "customer_inactive", "opportunity_stage_changed", "lead_created",
             "customer_lifecycle_changed", "customer_stale", "contract_expiring",
-            "opportunity_close_due", "task_overdue", "customer_score_changed"
+            "opportunity_close_due", "task_overdue", "customer_score_changed", "renewal_risk_high"
     ));
     private static final Set<String> SUPPORTED_ACTION_TYPES = new HashSet<>(Arrays.asList(
             "create_follow_task", "notify_owner", "assign_lead", "create_notification",

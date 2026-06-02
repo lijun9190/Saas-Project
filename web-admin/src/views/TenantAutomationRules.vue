@@ -46,6 +46,7 @@
             <el-option label="商机预计成交临近" value="opportunity_close_due" />
             <el-option label="任务逾期" value="task_overdue" />
             <el-option label="客户评分变化" value="customer_score_changed" />
+            <el-option label="续约高风险" value="renewal_risk_high" />
           </el-select>
         </div>
         <el-table v-loading="loading" :data="automationRules" size="small" empty-text="暂无自动化规则">
@@ -111,6 +112,7 @@
             <el-option label="商机预计成交临近" value="opportunity_close_due" />
             <el-option label="任务逾期" value="task_overdue" />
             <el-option label="客户评分变化" value="customer_score_changed" />
+            <el-option label="续约高风险" value="renewal_risk_high" />
           </el-select>
         </el-form-item>
         <el-form-item label="动作类型">
@@ -232,6 +234,18 @@ export default {
           conditionConfigText: '{}',
           actionConfigText: '{ "strategy": "load" }',
           repeatProtectKey: 'lead_assign_load'
+        },
+        {
+          key: 'renewal-risk-notice',
+          name: '续约高风险提醒',
+          summary: '客户进入续约高风险后创建站内通知',
+          nameValue: '续约高风险客户提醒',
+          triggerType: 'renewal_risk_high',
+          actionType: 'create_notification',
+          triggerConfigText: '{}',
+          conditionConfigText: '{ "riskLevel": "high" }',
+          actionConfigText: '{ "title": "续约高风险提醒", "content": "请及时处理续约风险客户" }',
+          repeatProtectKey: 'renewal_risk_high_notice'
         }
       ],
       ruleDialog: {
@@ -379,7 +393,8 @@ export default {
         contract_expiring: '合同即将到期',
         opportunity_close_due: '商机预计成交临近',
         task_overdue: '任务逾期',
-        customer_score_changed: '客户评分变化'
+        customer_score_changed: '客户评分变化',
+        renewal_risk_high: '续约高风险'
       }
       if (labels[triggerType]) {
         return labels[triggerType]

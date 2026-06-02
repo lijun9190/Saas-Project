@@ -132,8 +132,10 @@ class TenantAutomationServiceTest {
                 "triggerType", "customer_score_changed", "actionType", "create_renewal_opportunity"));
         service.createTenantAutomationRule(88L, 10L, map("name", "长期未跟进",
                 "triggerType", "customer_stale", "actionType", "create_follow_task"));
+        service.createTenantAutomationRule(88L, 10L, map("name", "续约高风险提醒",
+                "triggerType", "renewal_risk_high", "actionType", "create_notification"));
 
-        verify(automationRuleMapper, org.mockito.Mockito.times(6)).insert(any(AutomationRule.class));
+        verify(automationRuleMapper, org.mockito.Mockito.times(7)).insert(any(AutomationRule.class));
     }
 
     /**
