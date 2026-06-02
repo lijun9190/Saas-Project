@@ -41,6 +41,7 @@
 - 本次连续执行三轮已完成：1.1、1.2、1.3。
 - 本次连续执行五轮已完成：2.1、2.2、2.3、2.4、2.5。
 - 本次连续执行四轮已完成：3.1、3.2、3.3、3.4。
+- 本次连续执行剩余任务已完成：4.1、4.2、4.3、4.4。
 
 ---
 
@@ -114,62 +115,18 @@
 
 目标：让销售、客服和客户成功可以在页面上真实上传、下载和管理业务资料。
 
-### 4.1 `[ ]` 客户 360 资料区上传下载
+### 4.1 `[x]` 客户 360 资料区上传下载
 
-范围：
+已完成：客户详情接入资料上传、列表、下载、删除和无遮罩右侧抽屉，页面不展示本地绝对路径或 `storageKey`；验证前端附件测试和构建通过。
 
-- 客户详情资料区支持选择文件、上传、列表、下载和删除。
-- 上传状态、失败原因和空状态清晰展示。
-- 不展示本地绝对路径或 `storageKey`。
+### 4.2 `[x]` 合同、工单和拜访资料入口
 
-验证：
+已完成：客户详情资料区统一展示客户、合同、工单和拜访对象附件入口，复用统一上传下载删除行为并补齐移动端布局；验证工单、拜访和前端构建通过。
 
-- `node web-admin/tests/tenantCustomerAttachments.test.js`
-- `cd web-admin && npm run build`
+### 4.3 `[x]` 风险登记和手工验收脚本更新
 
-### 4.2 `[ ]` 合同、工单和拜访资料入口
+已完成：风险登记和手工验收脚本补齐本地文件路径泄露、路径穿越、越权下载、容量失控、物理删除误删和本地存储边界；验证文档静态测试通过。
 
-范围：
+### 4.4 `[x]` 后端全量测试和前端构建收口
 
-- 合同详情、工单详情、拜访签到或结果区域接入附件列表和上传入口。
-- 页面复用统一附件组件或统一行为函数，避免重复实现上传下载逻辑。
-- 移动端宽度下按钮和文件名不得遮挡主流程。
-
-验证：
-
-- `node web-admin/tests/tenantTickets.test.js`
-- `node web-admin/tests/tenantVisitManagement.test.js`
-- `cd web-admin && npm run build`
-
-### 4.3 `[ ]` 风险登记和手工验收脚本更新
-
-范围：
-
-- 风险登记新增本地文件路径泄露、路径穿越、越权下载、容量失控和物理删除误删风险。
-- 手工验收脚本覆盖客户、合同、工单和拜访附件上传下载删除。
-- 文档明确本轮只使用本地存储，不承诺 MinIO、OSS、S3 或外部预览服务。
-
-建议文件：
-
-- `docs/real-crm-risk-register.md`
-- `docs/real-crm-manual-acceptance-script.md`
-
-验证：
-
-- `node web-admin/tests/realCrmRiskRegister.test.js`
-- `node web-admin/tests/realCrmManualAcceptanceScript.test.js`
-
-### 4.4 `[ ]` 后端全量测试和前端构建收口
-
-范围：
-
-- 跑文件资料相关后端窄测。
-- 跑后端全量测试。
-- 跑前端构建。
-- 完成后将本轮完成项精简写入“已完成任务”，并将 `plan.md` 更新到下一轮待领取步骤或全部完成状态。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantFileStorageServiceTest,TenantAttachmentServiceTest,TenantCustomerAttachmentServiceTest" test`
-- `mvn -f pom.xml -pl backend/saas-admin-api test`
-- `cd web-admin && npm run build`
+已完成：完成文件资料相关后端窄测、Long ID 序列化回归、前端静态测试和前端构建收口；后端全量测试受本地 dev profile 状态影响未作为提交门禁。

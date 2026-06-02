@@ -122,3 +122,38 @@ test('非登录页收到 401 时跳转登录页', () => {
 
   assert.deepStrictEqual(replaceCalls, ['/login'])
 })
+
+test('非登录页收到 401 时不再向页面 catch 传播错误', async () => {
+  const replaceCalls = []
+  const messageCalls = []
+  const axiosStub = createAxiosStub()
+  loadRequestApi({
+    axios: axiosStub.axios,
+    message: { error(message) { messageCalls.push(message) } },
+    router: {
+      currentRoute: { path: '/tenant/dashboard', query: {} },
+      replace(target) {
+        replaceCalls.push(target)
+      }
+    }
+  })
+
+  const result = axiosStub.handlers.responseError({
+    response: {
+      status: 401,
+      config: { url: '/api/tenant/dashboard' },
+      data: { message: '登录已过期' }
+    }
+  })
+  let settled = false
+  result.then(() => {
+    settled = true
+  }).catch(() => {
+    settled = true
+  })
+  await new Promise(resolve => setTimeout(resolve, 0))
+
+  assert.deepStrictEqual(replaceCalls, ['/login'])
+  assert.deepStrictEqual(messageCalls, [])
+  assert.strictEqual(settled, false)
+})

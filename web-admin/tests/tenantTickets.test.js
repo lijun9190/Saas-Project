@@ -34,6 +34,11 @@ test('客户详情页展示工单和未关闭工单摘要', () => {
   assert(source.includes('ticketCount'))
   assert(source.includes('openTicketCount'))
   assert(source.includes('工单'))
+  assert(source.includes('loadObjectAttachments(\'ticket\''))
+  assert(source.includes("key: 'ticket'"))
+  assert(source.includes('submitObjectAttachmentUpload(objectType, objectId)'))
+  assert(source.includes('downloadObjectAttachment(objectType, objectId, attachment)'))
+  assert(source.includes('deleteObjectAttachment(objectType, objectId, attachment)'))
 })
 
 test('销售工作台展示工单 SLA 风险且不承诺外部沟通系统', () => {

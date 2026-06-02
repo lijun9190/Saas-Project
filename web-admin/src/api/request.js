@@ -24,6 +24,8 @@ request.interceptors.response.use(
       window.localStorage.removeItem('saas_token')
       window.localStorage.removeItem('saas_user')
       replaceLoginRoute('/login')
+      // 登录过期由拦截器统一处理，返回挂起 Promise 避免业务页面 catch 再弹加载失败。
+      return new Promise(() => {})
     }
     if (isInactiveTenantError(error)) {
       window.localStorage.removeItem('saas_token')

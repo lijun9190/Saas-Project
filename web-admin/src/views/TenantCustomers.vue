@@ -368,7 +368,15 @@
       </span>
     </el-dialog>
 
-    <el-dialog title="客户详情" :visible.sync="detailDialogVisible" width="720px">
+    <el-drawer
+      title="客户详情"
+      :visible.sync="detailDialogVisible"
+      direction="rtl"
+      size="min(760px, 92vw)"
+      custom-class="customer-detail-drawer"
+      :modal="false"
+      :append-to-body="true"
+    >
       <el-descriptions v-if="customerDetail" :column="1" border>
         <el-descriptions-item label="客户名称">{{ customerDetail.name || '-' }}</el-descriptions-item>
         <el-descriptions-item label="联系人">{{ customerDetail.contactName || '-' }}</el-descriptions-item>
@@ -434,6 +442,53 @@
         <el-input v-model.trim="visitCheckinForm.locationText" size="small" placeholder="签到位置" />
         <el-input v-model.trim="visitCheckinForm.remark" size="small" placeholder="签到备注" />
         <el-button size="mini" type="primary" icon="el-icon-location" :loading="visitCheckinSaving" @click="submitVisitCheckin">拜访签到</el-button>
+      </div>
+      <div v-if="customerDetail" class="attachment-workspace">
+        <div class="panel-title">
+          <span>业务资料</span>
+          <el-button size="mini" icon="el-icon-refresh" :loading="objectAttachmentState.customer.loading" @click="loadObjectAttachments('customer', customerDetail.id)">刷新资料</el-button>
+        </div>
+        <div class="attachment-upload-bar">
+          <el-input v-model.trim="attachmentUploadForm.fileName" size="small" placeholder="文件名，如 合同.pdf" />
+          <el-input v-model.trim="attachmentUploadForm.contentType" size="small" placeholder="MIME 类型，如 application/pdf" />
+          <el-input v-model="attachmentUploadForm.content" size="small" placeholder="测试文件内容" />
+          <el-button size="small" type="primary" icon="el-icon-upload2" :loading="objectAttachmentState.customer.uploading" @click="submitObjectAttachmentUpload('customer', customerDetail.id)">上传</el-button>
+        </div>
+        <el-alert
+          v-if="attachmentUploadError"
+          class="attachment-error"
+          type="error"
+          :title="attachmentUploadError"
+          show-icon
+          :closable="false"
+        />
+        <div class="attachment-lanes">
+          <div
+            v-for="lane in attachmentLanes"
+            :key="lane.key"
+            class="attachment-lane"
+          >
+            <div class="attachment-lane-head">
+              <strong>{{ lane.label }}</strong>
+              <el-button size="mini" type="text" :loading="objectAttachmentState[lane.key].loading" @click="loadObjectAttachments(lane.key, lane.objectId)">刷新</el-button>
+            </div>
+            <div v-if="objectAttachmentState[lane.key].items.length" class="attachment-list">
+              <div
+                v-for="attachment in objectAttachmentState[lane.key].items"
+                :key="attachment.id"
+                class="attachment-row"
+              >
+                <span class="attachment-row-name">{{ attachment.fileName || attachment.name || '-' }}</span>
+                <span>{{ formatAttachmentSize(attachment.fileSize) }}</span>
+                <div>
+                  <el-button size="mini" type="text" @click="downloadObjectAttachment(lane.key, lane.objectId, attachment)">下载</el-button>
+                  <el-button size="mini" type="text" class="danger-action" :loading="objectAttachmentState[lane.key].deletingId === attachment.id" @click="deleteObjectAttachment(lane.key, lane.objectId, attachment)">删除</el-button>
+                </div>
+              </div>
+            </div>
+            <div v-else class="attachment-empty">暂无附件</div>
+          </div>
+        </div>
       </div>
       <div v-if="customerDetail" class="customer-360-panel">
         <div class="panel-title">
@@ -896,7 +951,7 @@
           </div>
         </el-form>
       </div>
-    </el-dialog>
+    </el-drawer>
   </section>
 </template>
 
@@ -908,10 +963,13 @@ import {
   createTenantCustomerBusinessRecord,
   createTenantCustomerCommunication,
   deleteTenantCustomer,
+  deleteTenantAttachment,
+  downloadTenantAttachment,
   downloadTenantImportErrors,
   deleteTenantCustomerContact,
   exportTenantCustomerContacts,
   exportTenantCustomers,
+  fetchTenantAttachments,
   fetchTenantCustomerDuplicates,
   fetchTenantCustomerContacts,
   fetchTenantCustomerBusinessRecords,
@@ -936,6 +994,7 @@ import {
   saveTenantImportMappingTemplate,
   transferTenantCustomer,
   mergeTenantCustomers,
+  uploadTenantAttachment,
   updateTenantTicketStatus,
   updateTenantCustomerContact,
   updateTenantCustomer
@@ -1011,6 +1070,19 @@ export default {
       customerCommunications: [],
       customerTickets: [],
       customerSuccessVisits: [],
+      attachmentUploadForm: {
+        fileName: '',
+        contentType: 'application/pdf',
+        content: ''
+      },
+      attachmentUploadError: '',
+      objectAttachmentState: {
+        customer: { items: [], loading: false, uploading: false, deletingId: null },
+        contract: { items: [], loading: false, uploading: false, deletingId: null },
+        ticket: { items: [], loading: false, uploading: false, deletingId: null },
+        visit_checkin: { items: [], loading: false, uploading: false, deletingId: null },
+        visit_result: { items: [], loading: false, uploading: false, deletingId: null }
+      },
       customerGroupSummary: {},
       customerHierarchy: {},
       customerRelationships: [],
@@ -1481,36 +1553,40 @@ export default {
         this.deletingCustomerId = null
       }
     },
-    // 读取当前租户客户详情，并在详情弹窗内同步加载独立联系人列表。
+    // 读取当前租户客户详情；详情主数据和附属区块分开处理，避免辅助接口失败拖垮弹窗。
     async showCustomerDetail(customer) {
+      let response
       try {
-        const response = await fetchTenantCustomerDetail(customer.id)
-        this.customerDetail = response.data.data
-        this.customerContacts = []
-        this.customerBusinessRecords = []
-        this.customerCommunications = []
-        this.customerTickets = []
-        this.customerSuccessVisits = []
-        this.customerGroupSummary = {}
-        this.customerHierarchy = {}
-        this.customerRelationships = []
-        this.contactRelationships = []
-        this.customerTimeline = []
-        this.timelineTypeFilter = 'all'
-        this.resetContactForm()
-        this.detailDialogVisible = true
-        await Promise.all([
-          this.loadCustomerContacts(),
-          this.loadCustomerBusinessRecords(),
-          this.loadCustomerCommunications(),
-          this.loadCustomerTickets(),
-          this.loadCustomerSuccessVisits(),
-          this.loadCustomerTimeline(),
-          this.loadCustomerRelationships()
-        ])
+        response = await fetchTenantCustomerDetail(customer.id)
       } catch (error) {
-        this.$message.error('客户详情加载失败')
+        this.$message.error(this.extractErrorMessage(error, '客户详情加载失败'))
+        return
       }
+      this.customerDetail = response.data.data
+      this.customerContacts = []
+      this.customerBusinessRecords = []
+      this.customerCommunications = []
+      this.customerTickets = []
+      this.customerSuccessVisits = []
+      this.customerGroupSummary = {}
+      this.customerHierarchy = {}
+      this.customerRelationships = []
+      this.contactRelationships = []
+      this.customerTimeline = []
+      this.resetObjectAttachmentState()
+      this.timelineTypeFilter = 'all'
+      this.resetContactForm()
+      this.detailDialogVisible = true
+      Promise.allSettled([
+        this.loadCustomerContacts(),
+        this.loadCustomerBusinessRecords(),
+        this.loadCustomerCommunications(),
+        this.loadCustomerTickets(),
+        this.loadCustomerSuccessVisits(),
+        this.loadCustomerTimeline(),
+        this.loadCustomerRelationships(),
+        this.loadCustomerAttachmentLanes(true)
+      ])
     },
     // 从线索转化后的连续动作进入时，按路由客户编号直接打开客户详情和联系人维护区。
     async openRouteCustomerDetail() {
@@ -1542,6 +1618,157 @@ export default {
         this.customerRelationships = []
         this.contactRelationships = []
       }
+    },
+    // 清空业务资料状态，避免切换客户后展示上一位客户的附件列表或上传错误。
+    resetObjectAttachmentState() {
+      Object.keys(this.objectAttachmentState).forEach(type => {
+        this.objectAttachmentState[type] = { items: [], loading: false, uploading: false, deletingId: null }
+      })
+      this.attachmentUploadForm = {
+        fileName: '',
+        contentType: 'application/pdf',
+        content: ''
+      }
+      this.attachmentUploadError = ''
+    },
+    // 客户详情打开后批量加载客户、首个合同、首个工单和拜访资料附件。
+    async loadCustomerAttachmentLanes(silent) {
+      if (!this.customerDetail || !this.customerDetail.id) {
+        return
+      }
+      await Promise.all([
+        this.loadObjectAttachments('customer', this.customerDetail.id, silent),
+        this.loadObjectAttachments('contract', this.attachmentObjectId('contract'), silent),
+        this.loadObjectAttachments('ticket', this.attachmentObjectId('ticket'), silent),
+        this.loadObjectAttachments('visit_checkin', this.attachmentObjectId('visit_checkin'), silent),
+        this.loadObjectAttachments('visit_result', this.attachmentObjectId('visit_result'), silent)
+      ])
+    },
+    // 按对象类型解析详情页当前可展示的业务对象编号，没有对象时跳过接口请求。
+    attachmentObjectId(objectType) {
+      if (!this.customerDetail) {
+        return null
+      }
+      if (objectType === 'customer') {
+        return this.customerDetail.id
+      }
+      if (objectType === 'contract') {
+        const contract = (this.customerDetail.contracts || [])[0]
+        return contract ? contract.id : null
+      }
+      if (objectType === 'ticket') {
+        const ticket = (this.customerTickets || this.customerDetail.tickets || [])[0]
+        return ticket ? ticket.id : null
+      }
+      if (objectType === 'visit_checkin') {
+        const visit = (this.customerDetail.visitCheckins || this.customerDetail.successVisits || [])[0]
+        return visit ? visit.id : null
+      }
+      if (objectType === 'visit_result') {
+        const visit = (this.customerDetail.successVisits || [])[0]
+        return visit ? visit.id : null
+      }
+      return null
+    },
+    // 查询任意业务对象附件，服务端负责按租户、对象和当前角色重新鉴权。
+    async loadObjectAttachments(objectType, objectId, silent) {
+      if (!objectId || !this.objectAttachmentState[objectType]) {
+        return
+      }
+      this.objectAttachmentState[objectType].loading = true
+      try {
+        const response = await fetchTenantAttachments(objectType, objectId)
+        this.objectAttachmentState[objectType].items = response.data.data || []
+        if (objectType === 'customer' && this.customerDetail) {
+          this.$set(this.customerDetail, 'attachments', this.objectAttachmentState[objectType].items)
+        }
+      } catch (error) {
+        this.objectAttachmentState[objectType].items = []
+        if (!silent) {
+          this.$message.error('附件列表加载失败')
+        }
+      } finally {
+        this.objectAttachmentState[objectType].loading = false
+      }
+    },
+    // 上传业务资料，前端只提交文件名、MIME 类型和内容，不提交本地路径或存储键。
+    async submitObjectAttachmentUpload(objectType, objectId) {
+      if (!objectId || !this.objectAttachmentState[objectType]) {
+        this.attachmentUploadError = '请先选择可上传的业务对象'
+        return
+      }
+      if (!this.attachmentUploadForm.fileName || !this.attachmentUploadForm.contentType) {
+        this.attachmentUploadError = '请填写文件名和 MIME 类型'
+        return
+      }
+      this.attachmentUploadError = ''
+      this.objectAttachmentState[objectType].uploading = true
+      try {
+        await uploadTenantAttachment(objectType, objectId, {
+          fileName: this.attachmentUploadForm.fileName,
+          contentType: this.attachmentUploadForm.contentType,
+          content: this.attachmentUploadForm.content || ''
+        })
+        this.$message.success('附件已上传')
+        this.attachmentUploadForm.fileName = ''
+        this.attachmentUploadForm.content = ''
+        await this.loadObjectAttachments(objectType, objectId)
+      } catch (error) {
+        this.attachmentUploadError = buildPlanLimitMessageFromError(error, '附件上传失败')
+      } finally {
+        this.objectAttachmentState[objectType].uploading = false
+      }
+    },
+    // 下载业务资料时使用后端返回的文件名和字节内容生成浏览器下载，不使用公开静态地址。
+    async downloadObjectAttachment(objectType, objectId, attachment) {
+      if (!objectId || !attachment || !attachment.id) {
+        return
+      }
+      try {
+        const response = await downloadTenantAttachment(objectType, objectId, attachment.id)
+        const data = response.data.data || {}
+        this.downloadAttachmentPayload(data.fileName || attachment.fileName || 'attachment.bin', data.bytes || '')
+      } catch (error) {
+        this.$message.error('附件下载失败')
+      }
+    },
+    // 删除业务资料只触发后端软删除，物理文件由后端清理服务按保留期处理。
+    async deleteObjectAttachment(objectType, objectId, attachment) {
+      if (!objectId || !attachment || !attachment.id) {
+        return
+      }
+      this.objectAttachmentState[objectType].deletingId = attachment.id
+      try {
+        await deleteTenantAttachment(objectType, objectId, attachment.id)
+        this.$message.success('附件已删除')
+        await this.loadObjectAttachments(objectType, objectId)
+      } catch (error) {
+        this.$message.error('附件删除失败')
+      } finally {
+        this.objectAttachmentState[objectType].deletingId = null
+      }
+    },
+    // 将后端 JSON 字节数组或字符串内容转为浏览器下载，避免页面展示文件路径。
+    downloadAttachmentPayload(fileName, bytes) {
+      const payload = Array.isArray(bytes) ? new Uint8Array(bytes) : String(bytes)
+      const blob = new Blob([payload])
+      const link = document.createElement('a')
+      const url = window.URL.createObjectURL(blob)
+      link.href = url
+      link.download = fileName
+      link.click()
+      window.URL.revokeObjectURL(url)
+    },
+    // 附件大小以短格式展示，移动端下减少文件行宽度压力。
+    formatAttachmentSize(fileSize) {
+      const size = Number(fileSize || 0)
+      if (size >= 1024 * 1024) {
+        return `${(size / 1024 / 1024).toFixed(1)} MB`
+      }
+      if (size >= 1024) {
+        return `${(size / 1024).toFixed(1)} KB`
+      }
+      return `${size} B`
     },
     // 预览客户关系导入内容，错误行先停留在前端便于下载。
     async previewRelationshipImport() {
@@ -1971,6 +2198,10 @@ export default {
     showPlanLimitError(error, fallback) {
       this.$message.error(buildPlanLimitMessageFromError(error, fallback))
     },
+    // 提取后端业务错误，客户详情失败时给出可定位原因而不是固定兜底文案。
+    extractErrorMessage(error, fallback) {
+      return (error && error.response && error.response.data && error.response.data.message) || fallback
+    },
     // 将客户活跃度状态转为业务文案，后端已返回文案时优先使用后端口径。
     customerActivityStatusLabel(row) {
       if (row.activityStatusName) {
@@ -2248,6 +2479,15 @@ export default {
       const result = this.importPreviewResult || {}
       return `新增 ${result.newCount || 0} 条，冲突 ${result.conflictCount || 0} 条，错误 ${result.errorCount || 0} 条`
     },
+    attachmentLanes() {
+      return [
+        { key: 'customer', label: '客户资料', objectId: this.attachmentObjectId('customer') },
+        { key: 'contract', label: '合同资料', objectId: this.attachmentObjectId('contract') },
+        { key: 'ticket', label: '工单资料', objectId: this.attachmentObjectId('ticket') },
+        { key: 'visit_checkin', label: '拜访签到资料', objectId: this.attachmentObjectId('visit_checkin') },
+        { key: 'visit_result', label: '拜访结果资料', objectId: this.attachmentObjectId('visit_result') }
+      ]
+    },
     filteredCustomerTimeline() {
       if (this.timelineTypeFilter === 'all') {
         return this.customerTimeline
@@ -2259,6 +2499,16 @@ export default {
 </script>
 
 <style scoped>
+/deep/ .customer-detail-drawer .el-drawer__body {
+  overflow-y: auto;
+  padding: 0 20px 24px;
+}
+
+/deep/ .customer-detail-drawer .el-drawer__header {
+  margin-bottom: 12px;
+  padding: 18px 20px 0;
+}
+
 .page-actions {
   display: flex;
   align-items: center;
@@ -2334,6 +2584,69 @@ export default {
   gap: 8px;
   align-items: center;
   margin-top: 10px;
+}
+
+.attachment-workspace {
+  margin-top: 16px;
+}
+
+.attachment-upload-bar {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(140px, 1fr) minmax(140px, 1.2fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.attachment-error {
+  margin-top: 8px;
+}
+
+.attachment-lanes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.attachment-lane {
+  min-width: 0;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.attachment-lane-head,
+.attachment-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.attachment-list {
+  display: grid;
+  gap: 8px;
+}
+
+.attachment-row {
+  min-height: 32px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.attachment-row-name {
+  min-width: 0;
+  flex: 1;
+  color: #111827;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-empty {
+  color: #94a3b8;
+  font-size: 12px;
 }
 
 .customer-360-section strong {
@@ -2482,6 +2795,10 @@ export default {
 }
 
 @media (max-width: 720px) {
+  /deep/ .customer-detail-drawer {
+    width: 92vw !important;
+  }
+
   .page-actions {
     width: 100%;
     flex-wrap: wrap;
@@ -2503,6 +2820,16 @@ export default {
 
   .timeline-filter {
     max-width: 100%;
+  }
+
+  .attachment-upload-bar,
+  .attachment-lanes {
+    grid-template-columns: 1fr;
+  }
+
+  .attachment-row {
+    align-items: flex-start;
+    flex-direction: column;
   }
 }
 </style>

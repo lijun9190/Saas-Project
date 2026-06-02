@@ -4358,13 +4358,13 @@ class SaasApiSecurityTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data[*].type", hasItem("opportunity")))
-                .andExpect(jsonPath("$.data[*].sourceId", hasItem(4011)))
+                .andExpect(jsonPath("$.data[*].sourceId", hasItem("4011")))
                 .andExpect(jsonPath("$.data[*].type", hasItem("contact")))
-                .andExpect(jsonPath("$.data[*].sourceId", hasItem(3011)))
+                .andExpect(jsonPath("$.data[*].sourceId", hasItem("3011")))
                 .andExpect(jsonPath("$.data[*].type", hasItem("lead_converted")))
-                .andExpect(jsonPath("$.data[*].sourceId", hasItem(301)))
+                .andExpect(jsonPath("$.data[*].sourceId", hasItem("301")))
                 .andExpect(jsonPath("$.data[*].type", hasItem("customer_created")))
-                .andExpect(jsonPath("$.data[*].sourceId", hasItem(901)));
+                .andExpect(jsonPath("$.data[*].sourceId", hasItem("901")));
     }
 
     /**
