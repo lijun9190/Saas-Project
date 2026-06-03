@@ -26,6 +26,7 @@ import com.aicode.saas.service.TenantCrmImportPreviewService;
 import com.aicode.saas.service.TenantContractRenewalService;
 import com.aicode.saas.service.TenantRenewalRiskService;
 import com.aicode.saas.service.TenantCustomerNoteCommandService;
+import com.aicode.saas.service.TenantCustomerPoolService;
 import com.aicode.saas.service.TenantCustomerQueryService;
 import com.aicode.saas.service.TenantFollowTaskCommandService;
 import com.aicode.saas.service.TenantFollowTaskGenerationService;
@@ -150,6 +151,7 @@ public class TenantConsoleController {
     private TenantCustomerHierarchyService tenantCustomerHierarchyService;
     private TenantCustomerRelationshipService tenantCustomerRelationshipService;
     private TenantCustomerRelationshipImportService tenantCustomerRelationshipImportService;
+    private TenantCustomerPoolService tenantCustomerPoolService;
     private TenantContactRelationshipService tenantContactRelationshipService;
     private TenantOrgService tenantOrgService;
     private TenantNotificationDigestService tenantNotificationDigestService;
@@ -557,6 +559,14 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantCustomerMergeService(TenantCustomerMergeService tenantCustomerMergeService) {
         this.tenantCustomerMergeService = tenantCustomerMergeService;
+    }
+
+    /**
+     * 注入客户公海服务，客户池能力独立于历史客户命令构造器演进。
+     */
+    @Autowired(required = false)
+    public void setTenantCustomerPoolService(TenantCustomerPoolService tenantCustomerPoolService) {
+        this.tenantCustomerPoolService = tenantCustomerPoolService;
     }
 
     /**
@@ -1681,6 +1691,30 @@ public class TenantConsoleController {
     }
 
     /**
+     * 读取可选字符串参数，客户公海原因等空白值统一交由服务层写入默认说明。
+     */
+    private String optionalString(Object value) {
+        if (value == null) {
+            return null;
+        }
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() ? null : text;
+    }
+
+    /**
+     * 读取可选整数参数，弱类型请求体提交空值时使用服务端默认值。
+     */
+    private int intValue(Object value, int defaultValue) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return defaultValue;
+        }
+        if (value instanceof Number) {
+            return ((Number) value).intValue();
+        }
+        return Integer.parseInt(String.valueOf(value).trim());
+    }
+
+    /**
      * 读取批量编号列表，兼容 JSON 数组和逗号分隔字符串，过滤空白项后交给服务层校验租户边界。
      */
     private List<Long> longList(Object value) {
@@ -2050,6 +2084,40 @@ public class TenantConsoleController {
     private Map<String, Object> transferTenantCustomer(Long tenantId, Long actorUserId, String roleCode,
                                                        Long customerId, Map<String, Object> body) {
         return tenantCustomerCommandService.transferTenantCustomer(tenantId, actorUserId, roleCode, customerId, body);
+    }
+
+    /**
+     * 将客户放入公海，生产路径走客户公海服务清空负责人并写入回收历史。
+     */
+    private Map<String, Object> enterTenantCustomerPublicPool(Long tenantId, Long actorUserId,
+                                                              Long customerId, Map<String, Object> body) {
+        if (tenantCustomerPoolService == null) {
+            throw new IllegalStateException("客户公海组件不可用");
+        }
+        return tenantCustomerPoolService.enterPublicPool(tenantId, actorUserId, customerId,
+                optionalString(body == null ? null : body.get("reason")));
+    }
+
+    /**
+     * 从公海领取客户，生产路径走客户公海服务校验成员状态和领取上限。
+     */
+    private Map<String, Object> claimTenantCustomerFromPublicPool(Long tenantId, Long actorUserId, Long customerId) {
+        if (tenantCustomerPoolService == null) {
+            throw new IllegalStateException("客户公海组件不可用");
+        }
+        return tenantCustomerPoolService.claimPublicCustomer(tenantId, actorUserId, customerId);
+    }
+
+    /**
+     * 标记当前租户超期未跟进客户为待回收，第一版只执行站内规则和审计。
+     */
+    private Map<String, Object> markTenantStaleCustomersPendingRecycle(Long tenantId, Long actorUserId,
+                                                                       Map<String, Object> body) {
+        if (tenantCustomerPoolService == null) {
+            throw new IllegalStateException("客户公海组件不可用");
+        }
+        return tenantCustomerPoolService.markStaleCustomersPendingRecycle(tenantId, actorUserId,
+                intValue(body == null ? null : body.get("staleDays"), 30));
     }
 
     /**
@@ -5065,6 +5133,43 @@ public class TenantConsoleController {
         requireTenantPermission(context, "crm.customer.manage");
         return ApiResponse.success(transferTenantCustomer(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), customerId, body));
+    }
+
+    /**
+     * 将客户放入公海，当前版本只执行站内负责人回收和审计，不同步外部线索平台。
+     */
+    @PostMapping("/crm/customers/{customerId}/public-pool")
+    public ApiResponse<Map<String, Object>> enterCustomerPublicPool(Authentication authentication,
+                                                                    @PathVariable Long customerId,
+                                                                    @RequestBody(required = false) Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(enterTenantCustomerPublicPool(context.getTenantId(),
+                context.getUserId(), customerId, body));
+    }
+
+    /**
+     * 从客户公海领取客户，服务层会校验租户成员状态、未分配状态和领取上限。
+     */
+    @PostMapping("/crm/customers/{customerId}/public-pool/claim")
+    public ApiResponse<Map<String, Object>> claimCustomerFromPublicPool(Authentication authentication,
+                                                                        @PathVariable Long customerId) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(claimTenantCustomerFromPublicPool(context.getTenantId(),
+                context.getUserId(), customerId));
+    }
+
+    /**
+     * 标记超期未跟进客户为待回收，第一版仅写站内风险状态和审计记录。
+     */
+    @PostMapping("/crm/customers/public-pool/pending-recycle")
+    public ApiResponse<Map<String, Object>> markStaleCustomersPendingRecycle(Authentication authentication,
+                                                                             @RequestBody(required = false) Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(markTenantStaleCustomersPendingRecycle(context.getTenantId(),
+                context.getUserId(), body));
     }
 
     /**

@@ -6,6 +6,7 @@ import com.aicode.saas.module.tenant.model.TenantDepartment;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -15,6 +16,7 @@ import java.util.Set;
 /**
  * CRM 数据范围解析器，基于角色数据范围和组织结构计算服务端可信负责人集合。
  */
+@Component
 public class CrmDataScopeResolver {
     private final ObjectProvider<RbacPermissionService> rbacPermissionServiceProvider;
     private final ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;

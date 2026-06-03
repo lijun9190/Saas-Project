@@ -46,6 +46,8 @@
 - 本次连续执行五轮已完成：2.2、2.3、2.4、3.1、3.2。
 - 审批中心与客户转移审批闭环：已完成审批详情/撤回入口、审批站内通知、审批超时标记和客户转移审批模式，覆盖 3.3、3.4、4.1；验证审批中心测试、审批/通知/客户命令/客户查询窄测和前端构建通过。
 - 本次连续执行三轮已完成：3.3、3.4、4.1。
+- 组织协作升级收口：已完成客户公海进入/领取/待回收标记、组织协作风险登记、手工验收脚本和全量验证收口，覆盖 4.2、4.3、4.4；验证客户池/客户命令窄测、文档测试、后端全量测试和前端构建通过。
+- 本次连续执行三轮已完成：4.2、4.3、4.4。
 
 ---
 
@@ -95,48 +97,8 @@
 
 ### 4.1 `[x]` 客户归属历史与转移规则：已完成客户转移直接执行与审批提交双路径，审批前不改负责人或写历史，直接转移保留负责人历史与通知，验证 `TenantCustomerCommandServiceTest,TenantCustomerQueryServiceTest` 通过。
 
-### 4.2 `[ ]` 客户公海与领取回收
+### 4.2 `[x]` 客户公海与领取回收：已完成客户进入公海、从公海领取、超期待回收标记、成员启用校验、领取上限、负责人历史和审计，验证 `TenantCustomerPoolServiceTest,TenantCustomerCommandServiceTest` 通过。
 
-范围：
+### 4.3 `[x]` 组织协作风险登记和手工验收脚本更新：已补跨部门越权、协作权限扩散、客户转移争议、公海误回收、动作权限遗漏等风险和组织协作手工验收脚本，验证 `realCrmRiskRegister.test.js,realCrmManualAcceptanceScript.test.js` 通过。
 
-- 支持客户进入公海、从公海领取、超期未跟进自动标记待回收。
-- 领取必须校验成员权限和领取上限。
-- 回收和领取都写入归属历史和审计。
-- 第一版只做站内规则，不做外部线索平台同步。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantCustomerPoolServiceTest,TenantCustomerOwnershipServiceTest" test`
-
-### 4.3 `[ ]` 组织协作风险登记和手工验收脚本更新
-
-范围：
-
-- 风险登记新增跨部门越权、协作权限扩散、审批绕过、客户转移争议、公海误回收和动作权限遗漏风险。
-- 手工验收脚本覆盖部门层级、数据范围、协作人、审批中心、客户转移、公海领取和审计记录。
-- 明确本轮不承诺外部组织同步、外部审批、外部 IM、真实支付或生产部署。
-
-建议文件：
-
-- `docs/real-crm-risk-register.md`
-- `docs/real-crm-manual-acceptance-script.md`
-
-验证：
-
-- `node web-admin/tests/realCrmRiskRegister.test.js`
-- `node web-admin/tests/realCrmManualAcceptanceScript.test.js`
-
-### 4.4 `[ ]` 后端全量测试和前端构建收口
-
-范围：
-
-- 跑组织权限、协作共享、审批和客户归属相关后端窄测。
-- 跑后端全量测试。
-- 跑前端构建。
-- 完成后将本轮完成项精简写入“已完成任务”，并将 `plan.md` 更新到下一轮待领取步骤或全部完成状态。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantOrgUnitServiceTest,TenantDataScopeServiceTest,TenantObjectSharingServiceTest,TenantApprovalWorkflowServiceTest,TenantCustomerOwnershipServiceTest" test`
-- `mvn -f pom.xml -pl backend/saas-admin-api test`
-- `cd web-admin && npm run build`
+### 4.4 `[x]` 后端全量测试和前端构建收口：已完成客户池/客户命令窄测、文档测试、后端全量测试和前端生产构建收口，验证通过。

@@ -26,6 +26,7 @@ import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadAssignmentHistoryMapper;
 import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
+import com.aicode.saas.module.crm.mapper.ObjectSharingMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityStageHistoryMapper;
 import com.aicode.saas.module.crm.mapper.TicketMapper;
@@ -46,6 +47,7 @@ import com.aicode.saas.module.rbac.model.Role;
 import com.aicode.saas.module.rbac.model.RolePermission;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
+import com.aicode.saas.module.tenant.mapper.TenantDepartmentMapper;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.Tenant;
@@ -166,6 +168,9 @@ class SaasApiSecurityTest {
     private CustomerOwnerHistoryMapper customerOwnerHistoryMapper;
 
     @MockBean
+    private ObjectSharingMapper objectSharingMapper;
+
+    @MockBean
     private CustomerSuccessVisitMapper customerSuccessVisitMapper;
 
     @MockBean
@@ -191,6 +196,9 @@ class SaasApiSecurityTest {
 
     @MockBean
     private TenantMapper tenantMapper;
+
+    @MockBean
+    private TenantDepartmentMapper tenantDepartmentMapper;
 
     @MockBean
     private TenantMemberMapper tenantMemberMapper;
