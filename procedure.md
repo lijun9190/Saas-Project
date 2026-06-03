@@ -48,6 +48,8 @@
 - 本次连续执行五轮已完成：1.1、1.2、1.3、1.4、1.5。
 - JWT 用户级会话版本与主动失效：已完成会话版本字段、JWT claim、认证过滤器版本校验、密码/角色/状态变更版本递增和本地 dev 库结构同步，覆盖目标二 2.1-2.4。
 - 本次连续执行四轮已完成：2.1、2.2、2.3、2.4。
+- 后端超大入口拆分盘点：已完成 `TenantConsoleController` 路由领域分组、测试覆盖梳理和客户/协作第一批迁移清单，覆盖目标三 3.1。
+- 本次连续执行一轮已完成：3.1。
 
 ---
 
@@ -121,7 +123,7 @@
 
 目标：降低超大 Controller/Service 的维护风险，先拆入口编排和高频查询区域，不做无边界大重构。
 
-### 3.1 `[ ]` `TenantConsoleController` 路由分组盘点
+### 3.1 `[x]` `TenantConsoleController` 路由分组盘点
 
 - 范围：按客户、线索、商机、审批、附件、报表、配置等领域梳理 `TenantConsoleController` 的接口分布和测试覆盖。
 - 建议文件：`TenantConsoleController.java`、相关 Controller 测试、前端 API 调用文件。
