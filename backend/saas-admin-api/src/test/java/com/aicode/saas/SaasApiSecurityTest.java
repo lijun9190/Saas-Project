@@ -230,6 +230,8 @@ class SaasApiSecurityTest {
         UserAccount tenantAdmin = new UserAccount(1L, "租户管理员", "tenant-admin@example.com",
                 passwordEncoder.encode("12345678"));
         when(userAccountMapper.selectOne(any())).thenReturn(tenantAdmin);
+        doAnswer(invocation -> defaultTokenUserById(invocation.getArgument(0)))
+                .when(userAccountMapper).selectById(any());
         when(tenantMemberMapper.selectOne(any())).thenReturn(new TenantMember(1L, 1L, 1L, "owner"));
         when(entitlementUsageMapper.selectOne(any())).thenReturn(null);
         when(fieldRuleMapper.selectList(any())).thenReturn(Collections.emptyList());
@@ -656,7 +658,10 @@ class SaasApiSecurityTest {
     @Test
     void shouldRejectTenantPasswordChangeWhenAccountMissing() throws Exception {
         String token = login("tenant-admin@example.com");
-        when(userAccountMapper.selectById(1L)).thenReturn(null);
+        // 第一次查询供 JWT 会话版本校验使用，第二次查询才模拟业务改密时账号已不存在。
+        when(userAccountMapper.selectById(1L))
+                .thenReturn(defaultTokenUserById(1L))
+                .thenReturn(null);
 
         mockMvc.perform(patch("/api/tenant/account/password")
                         .header("Authorization", "Bearer " + token)
@@ -5669,6 +5674,25 @@ class SaasApiSecurityTest {
      */
     private String tenantToken(String roleCode) {
         return jwtTokenService.createToken(new LoginUser(10L, 1L, "tenant-member@example.com", "tenant", roleCode));
+    }
+
+    /**
+     * 为 JWT 会话版本校验提供默认账号桩，避免 MockMvc 安全测试只签发 Token 却无法加载当前账号版本。
+     */
+    private UserAccount defaultTokenUserById(Object id) {
+        Long userId = id instanceof Number ? ((Number) id).longValue() : null;
+        if (Long.valueOf(2L).equals(userId)) {
+            UserAccount platformAdmin = new UserAccount(2L, "平台管理员", "platform-admin@example.com", "[REDACTED]");
+            platformAdmin.changeIdentity("platform", "platform_admin");
+            return platformAdmin;
+        }
+        if (Long.valueOf(10L).equals(userId)) {
+            return new UserAccount(10L, "租户成员", "tenant-member@example.com", "[REDACTED]");
+        }
+        if (Long.valueOf(1L).equals(userId)) {
+            return new UserAccount(1L, "租户管理员", "tenant-admin@example.com", "[REDACTED]");
+        }
+        return null;
     }
 
     /**

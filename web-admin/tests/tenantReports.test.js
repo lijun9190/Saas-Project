@@ -23,9 +23,8 @@ test('租户侧菜单和路由提供独立报表中心入口', () => {
   assert(appSource.includes("path: '/tenant/crm/reports'"))
   assert(appSource.includes("label: '报表中心'"))
   assert(appSource.includes("permission: 'crm.opportunity.manage'"))
-  assert(routerSource.includes("import TenantReports from '../views/TenantReports.vue'"))
   assert(routerSource.includes("path: '/tenant/crm/reports'"))
-  assert(routerSource.includes('component: TenantReports'))
+  assert(routerSource.includes("component: view('TenantReports')"))
   assert(routerSource.includes("space: 'tenant'"))
 })
 
