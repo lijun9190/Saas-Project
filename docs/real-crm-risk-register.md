@@ -37,6 +37,10 @@
 | 客户转移争议 | 客户转移、交接或审批生效后缺少原负责人、新负责人、操作人、原因或审批链记录 | 补负责人历史、站内通知、审批实例和审计，复核客户时间线 | 是 |
 | 公海误回收 | 未超期、仍在跟进或已明确保留的客户被自动标记待回收或进入公海 | 暂停自动回收入口，复核超期阈值、负责人范围和回收审计，补客户池服务测试 | 是 |
 | 动作权限遗漏 | 前端隐藏按钮但后端缺少动作权限校验，或导出、删除、审批、转移、公海领取入口绕过权限编码 | 补服务端权限门禁、拒绝审计和按钮权限测试，优先处理高风险写入入口 | 是 |
+| JWT 会话未主动失效 | 旧 JWT 在密码、角色或状态变更后仍可访问租户或平台接口 | 使用用户级会话版本校验 Token，密码、角色、账号和成员状态变更递增版本；回归 `JwtAuthenticationFilterTest` 和 `SecurityUsersTest` | 是 |
+| 客户备注误删不可恢复 | 删除客户内部备注后数据库记录消失，或客户详情或时间线展示已软删除备注 | 客户备注删除只标记 `deleted/deleted_at/deleted_by` 并写审计，详情和时间线统一过滤未删除记录；回归 `TenantCustomerNoteCommandServiceTest` 和 `TenantCustomerQueryServiceTest` | 否 |
+| 动态查询字段绕过 | 任意排序字段、报表维度或收入聚合维度进入查询、导出或统计结构 | 客户和商机排序使用固定服务端字段，报表维度和收入维度使用白名单；回归 `TenantPivotReportServiceTest`、`TenantGoalVarianceReportServiceTest` 和 `PlatformMetricsAggregationServiceTest` | 是 |
+| 前端大组件拆分回归 | 路由懒加载后登录跳转、租户空间或关键 CRM 页面不可访问，或客户、线索、销售工作台拆分后按钮权限和筛选行为丢失 | 保留服务端鉴权和原接口路径，使用客户/线索/销售工作台 Node 行为测试与前端构建复验；回归 `tenantCustomers.test.js`、`tenantLeads.test.js`、`salesWorkbench.test.js` 和 `npm run build` | 否 |
 
 ## 当前暂缓风险
 
