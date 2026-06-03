@@ -5,104 +5,23 @@
         <p class="eyebrow">CRM 工作区</p>
         <h1>线索管理</h1>
       </div>
-      <div class="page-actions">
-        <el-input
-          v-model="filters.keyword"
-          class="search-input"
-          clearable
-          placeholder="搜索线索或来源"
-          prefix-icon="el-icon-search"
-          @clear="searchLeads"
-          @keyup.enter.native="searchLeads"
-        />
-        <el-select
-          v-model="filters.status"
-          class="status-select"
-          clearable
-          placeholder="线索状态"
-          @change="searchLeads"
-          @clear="searchLeads"
-        >
-          <el-option label="新线索" value="new" />
-          <el-option label="跟进中" value="following" />
-          <el-option label="已转化" value="converted" />
-        </el-select>
-        <el-select
-          v-model="filters.source"
-          class="source-select"
-          clearable
-          placeholder="线索来源"
-          @change="searchLeads"
-          @clear="searchLeads"
-        >
-          <el-option label="官网表单" value="官网表单" />
-          <el-option label="展会" value="展会" />
-          <el-option label="手动录入" value="手动录入" />
-          <el-option label="活动" value="活动" />
-        </el-select>
-        <el-select
-          v-model="filters.ownerUserId"
-          class="owner-select"
-          clearable
-          placeholder="负责人"
-          @change="searchLeads"
-          @clear="searchLeads"
-        >
-          <el-option
-            v-for="member in owners"
-            :key="member.userId"
-            :label="member.name"
-            :value="member.userId"
-          />
-        </el-select>
-        <el-button type="primary" icon="el-icon-search" @click="searchLeads">搜索</el-button>
-        <el-button v-if="canUseTenantButton('crm.customer.export')" :loading="exporting" @click="exportLeads">导出线索</el-button>
-        <el-button v-if="canUseTenantButton('crm.lead.create')" :loading="importDialog.importing" @click="openImportDialog">导入线索</el-button>
-        <el-button v-if="canUseTenantButton('crm.lead.create')" type="primary" @click="openCreateDialog">新增线索</el-button>
-      </div>
-    </div>
-    <div class="lead-toolbar">
-      <el-radio-group v-model="leadViewScope" size="small" @change="searchLeads">
-        <el-radio-button label="team">团队线索</el-radio-button>
-        <el-radio-button label="mine">我的线索</el-radio-button>
-        <el-radio-button label="unassigned">未分配线索</el-radio-button>
-      </el-radio-group>
-      <el-select
-        v-model="filters.followScope"
-        class="follow-scope-select"
-        clearable
-        placeholder="跟进状态"
-        size="small"
-        @change="searchLeads"
-        @clear="searchLeads"
-      >
-        <el-option label="未跟进" value="unfollowed" />
-        <el-option label="逾期未跟进" value="overdue" />
-      </el-select>
-      <el-date-picker
-        v-model="filters.createdRange"
-        class="created-range-picker"
-        type="daterange"
-        size="small"
-        value-format="yyyy-MM-dd"
-        start-placeholder="创建开始"
-        end-placeholder="创建结束"
-        @change="searchLeads"
+      <lead-filter-toolbar
+        :filters="filters"
+        :owners="owners"
+        :lead-view-scope.sync="leadViewScope"
+        :selected-leads="selectedLeads"
+        :exporting="exporting"
+        :importing="importDialog.importing"
+        :auto-assigning="autoAssigning"
+        :can-use-tenant-button="canUseTenantButton"
+        @update-filter="updateLeadFilter"
+        @search="searchLeads"
+        @export="exportLeads"
+        @open-import="openImportDialog"
+        @create="openCreateDialog"
+        @batch-assign="openBatchAssignDialog"
+        @auto-assign="submitAutoAssignLeads"
       />
-      <el-button
-        v-if="canUseTenantButton('crm.lead.assign')"
-        size="small"
-        type="primary"
-        :disabled="selectedLeads.length === 0"
-        @click="openBatchAssignDialog"
-      >批量分配</el-button>
-      <el-button
-        v-if="canUseTenantButton('crm.lead.assign')"
-        size="small"
-        :loading="autoAssigning"
-        :disabled="selectedLeads.length === 0"
-        @click="submitAutoAssignLeads"
-      >自动分配</el-button>
     </div>
     <div class="lead-quality" v-loading="qualityLoading">
       <div class="quality-section">
@@ -571,9 +490,13 @@ import {
 import buttonPermissionHelper from '../utils/buttonPermissions'
 import { downloadCsvFile } from '../utils/csvDownload'
 import { buildPlanLimitMessageFromError } from '../utils/planLimitMessages'
+import LeadFilterToolbar from './tenant-leads/LeadFilterToolbar.vue'
 
 export default {
   name: 'TenantLeads',
+  components: {
+    LeadFilterToolbar
+  },
   data() {
     return {
       leads: [],
@@ -736,6 +659,13 @@ export default {
         buttonCode,
         this.$store.state.tenantPermissions
       )
+    },
+    // 线索筛选对象由父页面维护，子组件只回传字段变更。
+    updateLeadFilter({ key, value }) {
+      this.filters = {
+        ...this.filters,
+        [key]: value
+      }
     },
     // 加载当前租户成员作为负责人筛选项，失败时保留空列表避免阻塞线索分页。
     async loadOwners() {

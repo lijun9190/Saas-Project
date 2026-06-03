@@ -35,35 +35,14 @@
     />
 
     <div v-else v-loading="loading" class="workbench-body">
-      <div class="metric-grid">
-        <div class="metric">
-          <span>当前套餐</span>
-          <strong>{{ summary.planName || '-' }}</strong>
-        </div>
-        <div class="metric">
-          <span>推进中商机</span>
-          <strong>{{ summary.openCount || 0 }}</strong>
-        </div>
-        <div class="metric">
-          <span>预计成交金额</span>
-          <strong>{{ formatMoney(summary.openAmountCent) }}</strong>
-        </div>
-      </div>
-
-      <div class="mobile-priority-strip">
-        <button type="button" @click="followTaskScope = 'today'; loadFollowTasks()">
-          <span>今日跟进</span>
-          <strong>{{ notificationDigest.todayTaskCount || 0 }}</strong>
-        </button>
-        <button type="button" @click="openOpportunitiesPage">
-          <span>推进商机</span>
-          <strong>{{ summary.openCount || 0 }}</strong>
-        </button>
-        <button type="button" @click="openReportsPage">
-          <span>预测金额</span>
-          <strong>{{ formatMoney(summary.openAmountCent) }}</strong>
-        </button>
-      </div>
+      <workbench-metric-strip
+        :summary="summary"
+        :notification-digest="notificationDigest"
+        :format-money="formatMoney"
+        @show-today="followTaskScope = 'today'; loadFollowTasks()"
+        @open-opportunities="openOpportunitiesPage"
+        @open-reports="openReportsPage"
+      />
 
       <el-card shadow="never" class="workbench-card visit-card">
         <div slot="header" class="card-head">
@@ -477,9 +456,13 @@ import {
 } from '../api/tenant'
 import buttonPermissionHelper from '../utils/buttonPermissions'
 import { buildPlanLimitMessageFromError } from '../utils/planLimitMessages'
+import WorkbenchMetricStrip from './sales-workbench/WorkbenchMetricStrip.vue'
 
 export default {
   name: 'SalesWorkbench',
+  components: {
+    WorkbenchMetricStrip
+  },
   data() {
     return {
       loading: false,

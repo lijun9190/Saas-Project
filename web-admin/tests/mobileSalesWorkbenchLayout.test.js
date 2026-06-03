@@ -13,7 +13,25 @@ function test(name, fn) {
 }
 
 function readProjectFile(relativePath) {
-  return fs.readFileSync(path.join(__dirname, '..', relativePath), 'utf8')
+  const absolutePath = path.join(__dirname, '..', relativePath)
+  const source = fs.readFileSync(absolutePath, 'utf8')
+  if (relativePath === 'src/views/SalesWorkbench.vue') {
+    const componentDir = path.join(__dirname, '..', 'src/views/sales-workbench')
+    const componentSource = fs.readdirSync(componentDir)
+      .filter(file => file.endsWith('.vue'))
+      .map(file => fs.readFileSync(path.join(componentDir, file), 'utf8'))
+      .join('\n')
+    return `${source}\n${componentSource}`
+  }
+  if (relativePath === 'src/views/TenantLeads.vue') {
+    const componentDir = path.join(__dirname, '..', 'src/views/tenant-leads')
+    const componentSource = fs.readdirSync(componentDir)
+      .filter(file => file.endsWith('.vue'))
+      .map(file => fs.readFileSync(path.join(componentDir, file), 'utf8'))
+      .join('\n')
+    return `${source}\n${componentSource}`
+  }
+  return source
 }
 
 test('销售工作台和 CRM 高频页面具备移动端优先布局', () => {

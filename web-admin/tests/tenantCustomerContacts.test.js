@@ -13,7 +13,17 @@ function test(name, fn) {
 }
 
 function readProjectFile(relativePath) {
-  return fs.readFileSync(path.join(__dirname, '..', relativePath), 'utf8')
+  const absolutePath = path.join(__dirname, '..', relativePath)
+  const source = fs.readFileSync(absolutePath, 'utf8')
+  if (relativePath === 'src/views/TenantCustomers.vue') {
+    const componentDir = path.join(__dirname, '..', 'src/views/tenant-customers')
+    const componentSource = fs.readdirSync(componentDir)
+      .filter(file => file.endsWith('.vue'))
+      .map(file => fs.readFileSync(path.join(componentDir, file), 'utf8'))
+      .join('\n')
+    return `${source}\n${componentSource}`
+  }
+  return source
 }
 
 function loadTenantApi(request) {
@@ -342,7 +352,7 @@ test('客户列表支持按客户优先级筛选', () => {
 
   assert(source.includes('filters.priority'))
   assert(source.includes('placeholder="客户优先级"'))
-  assert(source.includes('@change="searchCustomers"'))
+  assert(source.includes('@change="$emit(\'search\')"'))
   assert(source.includes('priority: this.filters.priority || undefined'))
 })
 

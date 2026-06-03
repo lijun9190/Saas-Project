@@ -5,140 +5,40 @@
         <p class="eyebrow">CRM 工作区</p>
         <h1>客户管理</h1>
       </div>
-      <div class="page-actions">
-        <el-input
-          v-model="filters.keyword"
-          class="search-input"
-          clearable
-          placeholder="搜索客户或联系人"
-          prefix-icon="el-icon-search"
-          @clear="searchCustomers"
-          @keyup.enter.native="searchCustomers"
-        />
-        <el-select
-          v-model="filters.priority"
-          class="search-input"
-          clearable
-          placeholder="客户优先级"
-          @change="searchCustomers"
-        >
-          <el-option
-            v-for="option in customerPriorityOptions"
-            :key="option.value"
-            :label="option.label"
-            :value="option.value"
-          />
-        </el-select>
-        <el-button type="primary" icon="el-icon-search" @click="searchCustomers">搜索</el-button>
-        <el-button
-          v-if="canUseTenantButton('crm.customer.update')"
-          icon="el-icon-copy-document"
-          :loading="duplicateCustomerLoading"
-          @click="openDuplicateCustomerDialog"
-        >疑似重复客户</el-button>
-        <el-button
-          v-if="canUseTenantButton('crm.customer.update')"
-          icon="el-icon-upload2"
-          @click="openImportGovernanceDialog"
-        >导入治理</el-button>
-        <el-button
-          v-if="canUseTenantButton('crm.customer.create')"
-          type="primary"
-          plain
-          icon="el-icon-plus"
-          @click="openCreateDialog"
-        >新增客户</el-button>
-        <el-button v-if="canUseTenantButton('crm.customer.export')" :loading="exporting" @click="exportCustomers">导出客户</el-button>
-      </div>
+      <customer-filter-bar
+        :filters="filters"
+        :customer-priority-options="customerPriorityOptions"
+        :duplicate-customer-loading="duplicateCustomerLoading"
+        :exporting="exporting"
+        :can-use-tenant-button="canUseTenantButton"
+        @update-filter="updateCustomerFilter"
+        @search="searchCustomers"
+        @open-duplicates="openDuplicateCustomerDialog"
+        @open-import="openImportGovernanceDialog"
+        @create="openCreateDialog"
+        @export="exportCustomers"
+      />
     </div>
-    <el-table :data="customers" stripe v-loading="loading" @selection-change="handleCustomerSelectionChange">
-      <el-table-column type="selection" width="44" />
-      <el-table-column prop="name" label="客户名称" />
-      <el-table-column prop="contactName" label="联系人" />
-      <el-table-column prop="owner" label="负责人" />
-      <el-table-column prop="industry" label="行业" min-width="110" />
-      <el-table-column prop="region" label="地区" min-width="100" />
-      <el-table-column label="生命周期" min-width="120">
-        <template slot-scope="{ row }">
-          <el-tag size="mini" type="info">{{ customerLifecycleLabel(row.lifecycleStage) }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="健康状态" min-width="110">
-        <template slot-scope="{ row }">
-          <el-tag size="mini" :type="customerHealthTagType(row.healthStatus)">
-            {{ customerHealthLabel(row.healthStatus) }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="优先级" width="110">
-        <template slot-scope="{ row }">
-          <el-tag size="mini" :type="customerPriorityTagType(row.priority)">
-            {{ row.priorityName || customerPriorityLabel(row.priority) }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="客户评分" width="120">
-        <template slot-scope="{ row }">
-          <el-tag size="mini" :type="customerScoreTagType(row.customerScore)">
-            {{ row.customerScore || 0 }} · {{ row.customerScoreLevel || '普通维护' }}
-          </el-tag>
-          <el-popover
-            v-if="row.customerScoreFactors && row.customerScoreFactors.length"
-            placement="top"
-            trigger="hover"
-            width="260"
-          >
-            <div class="score-factor-title">评分构成</div>
-            <div
-              v-for="factor in row.customerScoreFactors"
-              :key="factor.code"
-              class="score-factor-row"
-            >
-              <span>{{ customerScoreFactorText(factor) }}</span>
-              <strong>+{{ factor.score || 0 }}</strong>
-            </div>
-            <el-button slot="reference" type="text" size="mini" class="score-factor-trigger">构成</el-button>
-          </el-popover>
-        </template>
-      </el-table-column>
-      <el-table-column label="活跃度" min-width="120">
-        <template slot-scope="{ row }">
-          <el-tag size="mini" :type="customerActivityStatusTagType(row.activityStatus)">
-            {{ customerActivityStatusLabel(row) }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="未跟进天数" min-width="120">
-        <template slot-scope="{ row }">
-          <span>{{ row.unfollowedDays === null || row.unfollowedDays === undefined ? '-' : `${row.unfollowedDays} 天` }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="230">
-        <template slot-scope="scope">
-          <el-button type="text" size="small" @click="showCustomerDetail(scope.row)">详情</el-button>
-          <el-button
-            v-if="canUseTenantButton('crm.customer.update')"
-            type="text"
-            size="small"
-            @click="openEditDialog(scope.row)"
-          >编辑</el-button>
-          <el-button
-            v-if="canUseTenantButton('crm.customer.update')"
-            type="text"
-            size="small"
-            @click="openTransferDialog(scope.row)"
-          >转移</el-button>
-          <el-button
-            v-if="canUseTenantButton('crm.customer.delete')"
-            type="text"
-            size="small"
-            class="danger-action"
-            :loading="deletingCustomerId === scope.row.id"
-            @click="deleteCustomer(scope.row)"
-          >删除</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
+    <customer-table
+      :customers="customers"
+      :loading="loading"
+      :deleting-customer-id="deletingCustomerId"
+      :can-use-tenant-button="canUseTenantButton"
+      :customer-lifecycle-label="customerLifecycleLabel"
+      :customer-health-label="customerHealthLabel"
+      :customer-health-tag-type="customerHealthTagType"
+      :customer-priority-label="customerPriorityLabel"
+      :customer-priority-tag-type="customerPriorityTagType"
+      :customer-score-tag-type="customerScoreTagType"
+      :customer-score-factor-text="customerScoreFactorText"
+      :customer-activity-status-label="customerActivityStatusLabel"
+      :customer-activity-status-tag-type="customerActivityStatusTagType"
+      @selection-change="handleCustomerSelectionChange"
+      @show-detail="showCustomerDetail"
+      @edit="openEditDialog"
+      @transfer="openTransferDialog"
+      @delete="deleteCustomer"
+    />
     <div v-if="!loading && !customers.length" class="customer-empty-state empty-action-panel">
       <strong>先创建可经营的客户池</strong>
       <span>客户资料会进入 360 详情、生命周期、健康度和数据质量治理。</span>
@@ -257,20 +157,11 @@
           </el-table>
         </el-tab-pane>
         <el-tab-pane label="批量清洗" name="clean">
-          <el-alert
-            type="info"
-            title="批量清洗会对当前勾选客户执行手机号、邮箱、空白字符和重复标签整理。"
-            :closable="false"
-            show-icon
+          <customer-batch-actions
+            :selected-customer-ids="selectedCustomerIds"
+            :batch-cleaning-customers="batchCleaningCustomers"
+            @clean="cleanSelectedCustomers"
           />
-          <div class="contact-actions import-clean-actions">
-            <el-button
-              type="primary"
-              :loading="batchCleaningCustomers"
-              :disabled="selectedCustomerIds.length === 0"
-              @click="cleanSelectedCustomers"
-            >批量清洗</el-button>
-          </div>
         </el-tab-pane>
       </el-tabs>
     </el-dialog>
@@ -350,33 +241,18 @@
       </span>
     </el-dialog>
 
-    <el-dialog title="客户转移" :visible.sync="transferDialogVisible" width="420px">
-      <el-form ref="transferFormRef" :model="transferForm" :rules="transferRules" label-width="96px">
-        <el-form-item label="客户">
-          <span>{{ transferCustomerName || '-' }}</span>
-        </el-form-item>
-        <el-form-item label="接收人ID" prop="toOwnerUserId">
-          <el-input-number v-model="transferForm.toOwnerUserId" :min="1" controls-position="right" />
-        </el-form-item>
-        <el-form-item label="转移原因" prop="reason">
-          <el-input v-model.trim="transferForm.reason" type="textarea" :rows="3" maxlength="255" />
-        </el-form-item>
-      </el-form>
-      <span slot="footer" class="dialog-footer">
-        <el-button @click="transferDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="transferringCustomer" @click="submitTransferCustomer">确认转移</el-button>
-      </span>
-    </el-dialog>
+    <customer-ownership-actions
+      ref="transferActions"
+      :visible.sync="transferDialogVisible"
+      :transfer-form="transferForm"
+      :transfer-rules="transferRules"
+      :transfer-customer-name="transferCustomerName"
+      :transferring-customer="transferringCustomer"
+      @update-form="updateTransferFormField"
+      @submit="submitTransferCustomer"
+    />
 
-    <el-drawer
-      title="客户详情"
-      :visible.sync="detailDialogVisible"
-      direction="rtl"
-      size="min(760px, 92vw)"
-      custom-class="customer-detail-drawer"
-      :modal="false"
-      :append-to-body="true"
-    >
+    <customer-detail-drawer :visible.sync="detailDialogVisible">
       <el-descriptions v-if="customerDetail" :column="1" border>
         <el-descriptions-item label="客户名称">{{ customerDetail.name || '-' }}</el-descriptions-item>
         <el-descriptions-item label="联系人">{{ customerDetail.contactName || '-' }}</el-descriptions-item>
@@ -393,34 +269,18 @@
         <el-descriptions-item label="负责人ID">{{ customerDetail.ownerUserId || '-' }}</el-descriptions-item>
         <el-descriptions-item label="来源线索ID">{{ customerDetail.sourceLeadId || '-' }}</el-descriptions-item>
       </el-descriptions>
-      <div v-if="customerDetail" class="object-sharing-panel">
-        <div class="section-title">协作人</div>
-        <div class="object-sharing-form">
-          <el-select v-model="objectSharingForm.sharedUserId" size="small" filterable placeholder="选择成员">
-            <el-option
-              v-for="member in tenantMembers"
-              :key="member.userId || member.id"
-              :label="member.displayName || member.username || member.name || ('成员 ' + (member.userId || member.id))"
-              :value="member.userId || member.id"
-            />
-          </el-select>
-          <el-select v-model="objectSharingForm.permission" size="small" class="sharing-permission-select">
-            <el-option label="只读" value="read" />
-            <el-option label="跟进" value="follow" />
-            <el-option label="编辑" value="edit" />
-          </el-select>
-          <el-button size="small" type="primary" :loading="objectSharingState.saving" @click="submitObjectSharing">添加</el-button>
-          <el-button size="small" icon="el-icon-refresh" :loading="objectSharingState.loading" @click="loadObjectSharings">刷新</el-button>
-        </div>
-        <div v-if="objectSharingState.items.length" class="object-sharing-list">
-          <div v-for="sharing in objectSharingState.items" :key="sharing.id" class="object-sharing-row">
-            <span>{{ sharingMemberName(sharing.sharedUserId) }}</span>
-            <el-tag size="mini">{{ sharingPermissionLabel(sharing.permission) }}</el-tag>
-            <el-button size="mini" type="text" class="danger-action" :loading="objectSharingState.removingId === sharing.id" @click="removeObjectSharing(sharing)">移除</el-button>
-          </div>
-        </div>
-        <div v-else class="attachment-empty">暂无协作人</div>
-      </div>
+      <customer-sharing-panel
+        :customer-detail="customerDetail"
+        :object-sharing-form="objectSharingForm"
+        :object-sharing-state="objectSharingState"
+        :tenant-members="tenantMembers"
+        :sharing-member-name="sharingMemberName"
+        :sharing-permission-label="sharingPermissionLabel"
+        @update-form="updateObjectSharingForm"
+        @submit="submitObjectSharing"
+        @refresh="loadObjectSharings"
+        @remove="removeObjectSharing"
+      />
       <div v-if="customerDetail" class="customer-relationship-grid">
         <div class="customer-360-section">
           <strong>集团客户汇总</strong>
@@ -984,7 +844,7 @@
           </div>
         </el-form>
       </div>
-    </el-drawer>
+    </customer-detail-drawer>
   </section>
 </template>
 
@@ -1039,9 +899,23 @@ import {
 import buttonPermissionHelper from '../utils/buttonPermissions'
 import { downloadCsvFile } from '../utils/csvDownload'
 import { buildPlanLimitMessageFromError } from '../utils/planLimitMessages'
+import CustomerFilterBar from './tenant-customers/CustomerFilterBar.vue'
+import CustomerTable from './tenant-customers/CustomerTable.vue'
+import CustomerBatchActions from './tenant-customers/CustomerBatchActions.vue'
+import CustomerDetailDrawer from './tenant-customers/CustomerDetailDrawer.vue'
+import CustomerSharingPanel from './tenant-customers/CustomerSharingPanel.vue'
+import CustomerOwnershipActions from './tenant-customers/CustomerOwnershipActions.vue'
 
 export default {
   name: 'TenantCustomers',
+  components: {
+    CustomerFilterBar,
+    CustomerTable,
+    CustomerBatchActions,
+    CustomerDetailDrawer,
+    CustomerSharingPanel,
+    CustomerOwnershipActions
+  },
   data() {
     return {
       customers: [],
@@ -1256,6 +1130,27 @@ export default {
         buttonCode,
         this.$store.state.tenantPermissions
       )
+    },
+    // 客户筛选对象由父页面维护，子组件只上报字段变更，避免 prop 隐式写入。
+    updateCustomerFilter({ key, value }) {
+      this.filters = {
+        ...this.filters,
+        [key]: value
+      }
+    },
+    // 客户转移表单由父页面提交，字段更新从转移组件回传。
+    updateTransferFormField({ key, value }) {
+      this.transferForm = {
+        ...this.transferForm,
+        [key]: value
+      }
+    },
+    // 协作人表单由父页面提交，字段更新从协作组件回传。
+    updateObjectSharingForm({ key, value }) {
+      this.objectSharingForm = {
+        ...this.objectSharingForm,
+        [key]: value
+      }
     },
     // 记录客户列表勾选项，批量清洗只提交当前页面已选客户编号。
     handleCustomerSelectionChange(rows) {
@@ -1540,14 +1435,13 @@ export default {
       }
       this.transferDialogVisible = true
       this.$nextTick(() => {
-        if (this.$refs.transferFormRef) {
-          this.$refs.transferFormRef.clearValidate()
+        if (this.$refs.transferActions) {
+          this.$refs.transferActions.clearValidate()
         }
       })
     },
     // 提交客户转移后刷新列表和已打开的客户详情，让负责人历史及时进入客户 360 和时间线。
     async submitTransferCustomer() {
-      await this.$refs.transferFormRef.validate()
       if (!this.transferCustomerId) {
         this.$message.error('请先选择客户')
         return
