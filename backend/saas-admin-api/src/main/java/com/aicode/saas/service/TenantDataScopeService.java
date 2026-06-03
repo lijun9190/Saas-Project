@@ -45,7 +45,10 @@ public class TenantDataScopeService {
     /**
      * 查询当前用户被授予的启用共享对象编号，租户和对象类型都必须来自服务端参数。
      */
-    private List<Long> sharedObjectIds(Long tenantId, Long currentUserId, String objectType) {
+    /**
+     * 查询当前用户在指定对象类型上的协作对象编号，供业务查询追加 ID 白名单。
+     */
+    public List<Long> sharedObjectIds(Long tenantId, Long currentUserId, String objectType) {
         List<ObjectSharing> sharings = objectSharingMapper.selectList(new QueryWrapper<ObjectSharing>()
                 .eq("tenant_id", tenantId)
                 .eq("shared_user_id", currentUserId)
@@ -60,5 +63,16 @@ public class TenantDataScopeService {
             }
         }
         return objectIds;
+    }
+
+    /**
+     * 判断当前用户是否可读取指定对象，负责人范围和显式协作任一命中即可放行。
+     */
+    public boolean canReadObject(Long tenantId, Long currentUserId, String roleCode,
+                                 String objectType, Long objectId, Long ownerUserId) {
+        if (dataScopeResolver.canReadOwner(ownerUserId, tenantId, currentUserId, roleCode)) {
+            return true;
+        }
+        return sharedObjectIds(tenantId, currentUserId, objectType).contains(objectId);
     }
 }

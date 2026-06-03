@@ -126,6 +126,53 @@ class TenantApprovalServiceTest {
         assertEquals("审批实例已结束", ex.getMessage());
     }
 
+    /**
+     * 验证高风险动作审批会拒绝重复待审实例，并按动作类型创建审批单。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSubmitHighRiskActionApprovalWithoutDuplicatePendingInstance() {
+        ApprovalDefinitionMapper definitionMapper = mock(ApprovalDefinitionMapper.class);
+        ApprovalInstanceMapper instanceMapper = mock(ApprovalInstanceMapper.class);
+        ApprovalNodeMapper nodeMapper = mock(ApprovalNodeMapper.class);
+        ApprovalActionRecordMapper recordMapper = mock(ApprovalActionRecordMapper.class);
+        when(instanceMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        when(definitionMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new ApprovalDefinition(41L, 88L, "contract_void", "合同作废审批", "sales_manager", true, 10L));
+        when(instanceMapper.insert(any(ApprovalInstance.class))).thenAnswer(invocation -> {
+            setId(invocation.getArgument(0), 801L);
+            return 1;
+        });
+        TenantApprovalService service = new TenantApprovalService(provider(definitionMapper), provider(instanceMapper),
+                provider(nodeMapper), provider(recordMapper), missingProvider(), missingProvider(), missingProvider());
+
+        Map<String, Object> row = service.submitHighRiskAction(88L, 10L, "contract_void", 701L, "合同作废");
+
+        assertEquals("contract_void", row.get("objectType"));
+        assertEquals("pending", row.get("instanceStatus"));
+        verify(nodeMapper).insert(any());
+    }
+
+    /**
+     * 验证发起人可撤回待审批实例，状态进入 withdrawn 并保留操作记录。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWithdrawPendingApprovalByInitiator() {
+        ApprovalInstanceMapper instanceMapper = mock(ApprovalInstanceMapper.class);
+        ApprovalActionRecordMapper recordMapper = mock(ApprovalActionRecordMapper.class);
+        when(instanceMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new ApprovalInstance(501L, 88L, 31L, "customer_transfer", 701L, 10L, "pending", "sales_manager"));
+        when(instanceMapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
+        TenantApprovalService service = new TenantApprovalService(missingProvider(), provider(instanceMapper),
+                missingProvider(), provider(recordMapper), missingProvider(), missingProvider(), missingProvider());
+
+        Map<String, Object> row = service.withdraw(88L, 10L, 501L, "暂不转移");
+
+        assertEquals("withdrawn", row.get("instanceStatus"));
+        verify(recordMapper).insert(any());
+    }
+
     @SuppressWarnings("unchecked")
     private <T> ObjectProvider<T> provider(T value) {
         ObjectProvider<T> provider = mock(ObjectProvider.class);

@@ -36,6 +36,7 @@ public class TenantOpportunityQueryService {
     private ObjectProvider<RbacPermissionService> rbacPermissionServiceProvider;
     private ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
     private ObjectProvider<TenantDepartmentMapper> tenantDepartmentMapperProvider;
+    private ObjectProvider<TenantDataScopeService> tenantDataScopeServiceProvider;
 
     /**
      * 注入商机查询所需 Mapper 和展示名称解析组件，商机读取必须先通过套餐和租户边界校验。
@@ -88,6 +89,14 @@ public class TenantOpportunityQueryService {
     }
 
     /**
+     * 注入协作数据范围服务，商机列表在负责人范围外允许显式共享对象补充放行。
+     */
+    @Autowired(required = false)
+    public void setTenantDataScopeServiceProvider(ObjectProvider<TenantDataScopeService> tenantDataScopeServiceProvider) {
+        this.tenantDataScopeServiceProvider = tenantDataScopeServiceProvider;
+    }
+
+    /**
      * 查询当前租户销售商机列表，普通成员只能看到本人负责商机，owner/admin 可看当前租户全部商机。
      */
     public List<Map<String, Object>> tenantOpportunities(Long tenantId, String stage, String status,
@@ -113,6 +122,7 @@ public class TenantOpportunityQueryService {
         String normalizedStage = normalizeOptionalOpportunityStage(tenantId, stagePipelineCode, stage);
         String normalizedStatus = normalizeOpportunityStatus(status);
         List<Long> ownerScope = effectiveCrmOwnerScope(tenantId, currentUserId, roleCode, requestedOwnerUserId);
+        List<Long> sharedObjectIds = sharedObjectIds(tenantId, currentUserId, "opportunity");
         Integer normalizedMinAmount = optionalNonNegativeInteger(minAmountCent, "最小金额不能小于 0");
         Integer normalizedMaxAmount = optionalNonNegativeInteger(maxAmountCent, "最大金额不能小于 0");
         if (normalizedMinAmount != null && normalizedMaxAmount != null && normalizedMinAmount > normalizedMaxAmount) {
@@ -125,7 +135,7 @@ public class TenantOpportunityQueryService {
             throw new IllegalArgumentException("预计成交开始日期不能晚于结束日期");
         }
         QueryWrapper<Opportunity> query = tenantOpportunityQuery(tenantId, normalizedPipelineCode, normalizedStage, normalizedStatus,
-                ownerScope, normalizedMinAmount, normalizedMaxAmount, parsedExpectedCloseStart,
+                ownerScope, sharedObjectIds, normalizedMinAmount, normalizedMaxAmount, parsedExpectedCloseStart,
                 parsedExpectedCloseEnd).orderByDesc("updated_at");
         List<Opportunity> opportunities = requireOpportunityMapper().selectList(query);
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -133,7 +143,8 @@ public class TenantOpportunityQueryService {
             return rows;
         }
         for (Opportunity opportunity : opportunities) {
-            if (isCurrentFilteredOpportunity(opportunity, tenantId, normalizedPipelineCode, normalizedStage, normalizedStatus, ownerScope,
+            if (isCurrentFilteredOpportunity(opportunity, tenantId, normalizedPipelineCode, normalizedStage, normalizedStatus,
+                    ownerScope, sharedObjectIds,
                     normalizedMinAmount, normalizedMaxAmount, parsedExpectedCloseStart, parsedExpectedCloseEnd)) {
                 rows.add(opportunityRow(opportunity));
             }
@@ -174,10 +185,44 @@ public class TenantOpportunityQueryService {
     }
 
     /**
+     * 构造商机查询条件，负责人范围之外追加显式共享商机 ID，保证协作人可见共享商机。
+     */
+    private QueryWrapper<Opportunity> tenantOpportunityQuery(Long tenantId, String pipelineCode, String stage, String status,
+                                                             List<Long> ownerUserIds, List<Long> sharedObjectIds,
+                                                             Integer minAmountCent, Integer maxAmountCent,
+                                                             LocalDate expectedCloseStart, LocalDate expectedCloseEnd) {
+        QueryWrapper<Opportunity> query = tenantScope(tenantId).opportunityQuery();
+        applyOwnerOrSharedScope(query, ownerUserIds, sharedObjectIds);
+        if (pipelineCode != null) {
+            query.eq("pipeline_code", pipelineCode);
+        }
+        if (stage != null) {
+            query.eq("stage", stage);
+        }
+        if (status != null) {
+            query.eq("status", status);
+        }
+        if (minAmountCent != null) {
+            query.ge("amount_cent", minAmountCent);
+        }
+        if (maxAmountCent != null) {
+            query.le("amount_cent", maxAmountCent);
+        }
+        if (expectedCloseStart != null) {
+            query.ge("expected_close_date", expectedCloseStart);
+        }
+        if (expectedCloseEnd != null) {
+            query.le("expected_close_date", expectedCloseEnd);
+        }
+        return query;
+    }
+
+    /**
      * 对 Mapper 返回的商机做二次业务防御，避免测试桩或异常 Mapper 返回跨租户数据。
      */
     private boolean isCurrentFilteredOpportunity(Opportunity opportunity, Long tenantId, String pipelineCode, String stage, String status,
-                                                 List<Long> ownerUserIds, Integer minAmountCent, Integer maxAmountCent,
+                                                 List<Long> ownerUserIds, List<Long> sharedObjectIds,
+                                                 Integer minAmountCent, Integer maxAmountCent,
                                                  LocalDate expectedCloseStart, LocalDate expectedCloseEnd) {
         if (opportunity == null || !tenantId.equals(opportunity.getTenantId())) {
             return false;
@@ -191,7 +236,8 @@ public class TenantOpportunityQueryService {
         if (status != null && !status.equals(opportunity.getStatus())) {
             return false;
         }
-        if (ownerUserIds != null && !ownerUserIds.contains(opportunity.getOwnerUserId())) {
+        boolean sharedReadable = sharedObjectIds != null && sharedObjectIds.contains(opportunity.getId());
+        if (ownerUserIds != null && !ownerUserIds.contains(opportunity.getOwnerUserId()) && !sharedReadable) {
             return false;
         }
         Integer amountCent = opportunity.getAmountCent();
@@ -402,6 +448,44 @@ public class TenantOpportunityQueryService {
         return new CrmDataScopeResolver(rbacPermissionServiceProvider, tenantMemberMapperProvider,
                 tenantDepartmentMapperProvider)
                 .readableOwnerUserIds(tenantId, currentUserId, roleCode, requestedOwnerUserId);
+    }
+
+    /**
+     * 对查询追加负责人或共享对象条件，空负责人且无共享对象时返回空结果。
+     */
+    private <T> void applyOwnerOrSharedScope(QueryWrapper<T> query, List<Long> ownerUserIds, List<Long> sharedObjectIds) {
+        if (ownerUserIds == null) {
+            return;
+        }
+        boolean hasOwners = !ownerUserIds.isEmpty();
+        boolean hasShared = sharedObjectIds != null && !sharedObjectIds.isEmpty();
+        if (!hasOwners && !hasShared) {
+            query.apply("1 = 0");
+            return;
+        }
+        query.and(wrapper -> {
+            if (hasOwners) {
+                wrapper.in("owner_user_id", ownerUserIds);
+            }
+            if (hasShared) {
+                if (hasOwners) {
+                    wrapper.or();
+                }
+                wrapper.in("id", sharedObjectIds);
+            }
+        });
+    }
+
+    /**
+     * 读取当前用户被共享的对象编号，协作服务未装配时保持旧权限行为。
+     */
+    private List<Long> sharedObjectIds(Long tenantId, Long currentUserId, String objectType) {
+        TenantDataScopeService service = tenantDataScopeServiceProvider == null ? null
+                : tenantDataScopeServiceProvider.getIfAvailable();
+        if (service == null) {
+            return new ArrayList<>();
+        }
+        return service.sharedObjectIds(tenantId, currentUserId, objectType);
     }
 
     /**

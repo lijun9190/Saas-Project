@@ -90,6 +90,7 @@ import com.aicode.saas.service.TenantApiKeyService;
 import com.aicode.saas.service.TenantApiUsageService;
 import com.aicode.saas.service.TenantWebhookService;
 import com.aicode.saas.service.TenantAttachmentService;
+import com.aicode.saas.service.TenantObjectSharingService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.security.core.Authentication;
@@ -198,6 +199,7 @@ public class TenantConsoleController {
     private TenantApiUsageService tenantApiUsageService;
     private TenantWebhookService tenantWebhookService;
     private TenantAttachmentService tenantAttachmentService;
+    private TenantObjectSharingService tenantObjectSharingService;
     private TenantHandoverService tenantHandoverService;
     private TenantLeadFormService tenantLeadFormService;
     private final RbacPermissionService rbacPermissionService;
@@ -979,6 +981,14 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantAttachmentService(TenantAttachmentService tenantAttachmentService) {
         this.tenantAttachmentService = tenantAttachmentService;
+    }
+
+    /**
+     * 注入对象协作服务，客户详情抽屉可维护协作人而不绕过后端租户边界。
+     */
+    @Autowired(required = false)
+    public void setTenantObjectSharingService(TenantObjectSharingService tenantObjectSharingService) {
+        this.tenantObjectSharingService = tenantObjectSharingService;
     }
 
     /**
@@ -3879,6 +3889,50 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询业务对象协作人列表，租户编号只来自登录态，避免前端伪造共享范围。
+     */
+    @GetMapping("/crm/{objectType}/{objectId}/sharings")
+    public ApiResponse<List<Map<String, Object>>> crmObjectSharings(Authentication authentication,
+                                                                   @PathVariable String objectType,
+                                                                   @PathVariable Long objectId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(requireTenantObjectSharingService()
+                .sharings(context.getTenantId(), objectType, objectId));
+    }
+
+    /**
+     * 新增业务对象协作人，操作者和租户边界由登录态确定。
+     */
+    @PostMapping("/crm/{objectType}/{objectId}/sharings")
+    public ApiResponse<Map<String, Object>> addCrmObjectSharing(Authentication authentication,
+                                                               @PathVariable String objectType,
+                                                               @PathVariable Long objectId,
+                                                               @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        Object permissionValue = body.get("permission");
+        String permission = permissionValue == null || String.valueOf(permissionValue).trim().isEmpty()
+                ? "read" : String.valueOf(permissionValue).trim();
+        return ApiResponse.success(requireTenantObjectSharingService().addSharing(context.getTenantId(),
+                objectType, objectId, longValue(body.get("sharedUserId"), "协作人不能为空"),
+                permission, context.getUserId()));
+    }
+
+    /**
+     * 移除业务对象协作人，采用服务层停用语义保留审计历史。
+     */
+    @DeleteMapping("/crm/{objectType}/{objectId}/sharings/{sharingId}")
+    public ApiResponse<Map<String, Object>> removeCrmObjectSharing(Authentication authentication,
+                                                                  @PathVariable String objectType,
+                                                                  @PathVariable Long objectId,
+                                                                  @PathVariable Long sharingId) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        return ApiResponse.success(requireTenantObjectSharingService()
+                .removeSharing(context.getTenantId(), objectType, objectId, sharingId, context.getUserId()));
+    }
+
+    /**
      * 上传业务对象附件，前端不传本地路径，真实 storageKey 由后端生成。
      */
     @PostMapping("/crm/{objectType}/{objectId}/attachments")
@@ -5212,5 +5266,15 @@ public class TenantConsoleController {
             throw new IllegalStateException("附件组件不可用");
         }
         return tenantAttachmentService;
+    }
+
+    /**
+     * 获取对象协作服务，避免未装配时控制器空指针并返回稳定错误。
+     */
+    private TenantObjectSharingService requireTenantObjectSharingService() {
+        if (tenantObjectSharingService == null) {
+            throw new IllegalStateException("协作组件不可用");
+        }
+        return tenantObjectSharingService;
     }
 }

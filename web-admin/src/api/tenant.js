@@ -333,6 +333,24 @@ export function deleteTenantAttachment(objectType, objectId, attachmentId) {
   return request.delete(`/api/tenant/crm/${objectType}/${objectId}/attachments/${attachmentId}`)
 }
 
+// 查询业务对象协作人，租户和可见边界由后端登录态控制。
+export function listTenantObjectSharings(objectType, objectId) {
+  return request.get(`/api/tenant/crm/${objectType}/${objectId}/sharings`)
+}
+
+// 新增业务对象协作人，前端只提交协作成员和权限枚举。
+export function addTenantObjectSharing(objectType, objectId, data) {
+  return request.post(`/api/tenant/crm/${objectType}/${objectId}/sharings`, {
+    sharedUserId: data.sharedUserId,
+    permission: data.permission || 'read'
+  })
+}
+
+// 移除业务对象协作人，后端采用停用方式保留审计历史。
+export function removeTenantObjectSharing(objectType, objectId, sharingId) {
+  return request.delete(`/api/tenant/crm/${objectType}/${objectId}/sharings/${sharingId}`)
+}
+
 // 查询当前客户集团层级，返回上级、下级和同集团客户。
 export function fetchTenantCustomerHierarchy(customerId) {
   return request.get(`/api/tenant/crm/customers/${customerId}/hierarchy`)

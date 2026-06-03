@@ -91,6 +91,7 @@ public class TenantCustomerQueryService {
     private ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
     private ObjectProvider<TenantDepartmentMapper> tenantDepartmentMapperProvider;
     private ObjectProvider<VisitCheckinMapper> visitCheckinMapperProvider;
+    private ObjectProvider<TenantDataScopeService> tenantDataScopeServiceProvider;
 
     /**
      * 注入客户查询依赖，所有客户读路径都必须从服务端租户和当前角色范围构造查询条件。
@@ -148,7 +149,8 @@ public class TenantCustomerQueryService {
     public List<Map<String, Object>> tenantCustomers(Long tenantId, String keyword,
                                                      Long currentUserId, String roleCode) {
         QueryWrapper<Customer> query = tenantCustomerQuery(tenantId, keyword, null,
-                effectiveCrmOwnerScope(tenantId, currentUserId, roleCode, null)).orderByDesc("created_at");
+                effectiveCrmOwnerScope(tenantId, currentUserId, roleCode, null),
+                sharedObjectIds(tenantId, currentUserId, "customer")).orderByDesc("created_at");
         List<Customer> customers = requireCustomerMapper().selectList(query);
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Customer customer : customers) {
@@ -165,7 +167,8 @@ public class TenantCustomerQueryService {
         long normalizedPage = normalizePageNumber(page);
         long normalizedPageSize = normalizePageSize(pageSize);
         QueryWrapper<Customer> query = tenantCustomerQuery(tenantId, keyword, priority,
-                effectiveCrmOwnerScope(tenantId, currentUserId, roleCode, null)).orderByDesc("created_at");
+                effectiveCrmOwnerScope(tenantId, currentUserId, roleCode, null),
+                sharedObjectIds(tenantId, currentUserId, "customer")).orderByDesc("created_at");
         Page<Customer> pageResult = requireCustomerMapper()
                 .selectPage(new Page<Customer>(normalizedPage, normalizedPageSize), query);
         List<Map<String, Object>> records = new ArrayList<>();
@@ -228,6 +231,14 @@ public class TenantCustomerQueryService {
         this.rbacPermissionServiceProvider = rbacPermissionServiceProvider;
         this.tenantMemberMapperProvider = tenantMemberMapperProvider;
         this.tenantDepartmentMapperProvider = tenantDepartmentMapperProvider;
+    }
+
+    /**
+     * 注入协作数据范围服务，客户读取在负责人范围外允许显式共享对象补充放行。
+     */
+    @Autowired(required = false)
+    public void setTenantDataScopeServiceProvider(ObjectProvider<TenantDataScopeService> tenantDataScopeServiceProvider) {
+        this.tenantDataScopeServiceProvider = tenantDataScopeServiceProvider;
     }
 
     /**
@@ -714,13 +725,15 @@ public class TenantCustomerQueryService {
     private Customer loadTenantCustomerForRead(CustomerMapper customerMapper, Long tenantId, Long customerId,
                                                Long currentUserId, String roleCode) {
         List<Long> ownerScope = effectiveCrmOwnerScope(tenantId, currentUserId, roleCode, null);
+        List<Long> sharedObjectIds = sharedObjectIds(tenantId, currentUserId, "customer");
         QueryWrapper<Customer> query = tenantScope(tenantId).customerQuery().eq("id", customerId);
-        applyOwnerScope(query, ownerScope);
+        applyOwnerOrSharedScope(query, ownerScope, sharedObjectIds);
         Customer customer = customerMapper.selectOne(query);
         if (customer == null) {
             throw new IllegalArgumentException("客户不存在或不属于当前企业");
         }
-        ensureCrmOwnerReadable(customer.getOwnerUserId(), tenantId, currentUserId, roleCode);
+        ensureCrmObjectReadable("customer", customer.getId(), customer.getOwnerUserId(),
+                tenantId, currentUserId, roleCode);
         return customer;
     }
 
@@ -733,6 +746,25 @@ public class TenantCustomerQueryService {
         String normalizedKeyword = keyword == null ? "" : keyword.trim();
         if (!normalizedKeyword.isEmpty()) {
             // 搜索条件必须附着在当前租户条件之后，避免关键字查询扩大到其他企业客户。
+            query.and(wrapper -> wrapper.like("name", normalizedKeyword).or().like("contact_name", normalizedKeyword));
+        }
+        String normalizedPriority = normalizeCustomerPriorityFilter(priority);
+        if (normalizedPriority != null) {
+            query.eq("priority", normalizedPriority);
+        }
+        return query;
+    }
+
+    /**
+     * 构造客户查询条件，负责人范围之外追加显式共享客户 ID，保证协作人能进入业务列表。
+     */
+    private QueryWrapper<Customer> tenantCustomerQuery(Long tenantId, String keyword,
+                                                       String priority, List<Long> ownerUserIds,
+                                                       List<Long> sharedObjectIds) {
+        QueryWrapper<Customer> query = tenantScope(tenantId).customerQuery();
+        applyOwnerOrSharedScope(query, ownerUserIds, sharedObjectIds);
+        String normalizedKeyword = keyword == null ? "" : keyword.trim();
+        if (!normalizedKeyword.isEmpty()) {
             query.and(wrapper -> wrapper.like("name", normalizedKeyword).or().like("contact_name", normalizedKeyword));
         }
         String normalizedPriority = normalizeCustomerPriorityFilter(priority);
@@ -1499,6 +1531,21 @@ public class TenantCustomerQueryService {
     }
 
     /**
+     * 校验 CRM 对象读取权限，优先使用协作范围服务，缺失时退回原负责人校验。
+     */
+    private void ensureCrmObjectReadable(String objectType, Long objectId, Long ownerUserId,
+                                         Long tenantId, Long currentUserId, String roleCode) {
+        TenantDataScopeService service = optionalTenantDataScopeService();
+        if (service != null) {
+            if (!service.canReadObject(tenantId, currentUserId, roleCode, objectType, objectId, ownerUserId)) {
+                throw new IllegalStateException("无权读取该 CRM 数据");
+            }
+            return;
+        }
+        ensureCrmOwnerReadable(ownerUserId, tenantId, currentUserId, roleCode);
+    }
+
+    /**
      * 获取数据范围解析器，集中复用角色数据范围和组织结构计算逻辑。
      */
     private CrmDataScopeResolver dataScopeResolver() {
@@ -1520,6 +1567,47 @@ public class TenantCustomerQueryService {
         } else {
             query.in("owner_user_id", ownerUserIds);
         }
+    }
+
+    /**
+     * 对查询追加负责人或共享对象条件，空负责人且无共享对象时返回空结果。
+     */
+    private <T> void applyOwnerOrSharedScope(QueryWrapper<T> query, List<Long> ownerUserIds, List<Long> sharedObjectIds) {
+        if (ownerUserIds == null) {
+            return;
+        }
+        boolean hasOwners = !ownerUserIds.isEmpty();
+        boolean hasShared = sharedObjectIds != null && !sharedObjectIds.isEmpty();
+        if (!hasOwners && !hasShared) {
+            query.apply("1 = 0");
+            return;
+        }
+        query.and(wrapper -> {
+            if (hasOwners) {
+                wrapper.in("owner_user_id", ownerUserIds);
+            }
+            if (hasShared) {
+                if (hasOwners) {
+                    wrapper.or();
+                }
+                wrapper.in("id", sharedObjectIds);
+            }
+        });
+    }
+
+    /**
+     * 读取当前用户被共享的对象编号，协作服务未装配时保持旧权限行为。
+     */
+    private List<Long> sharedObjectIds(Long tenantId, Long currentUserId, String objectType) {
+        TenantDataScopeService service = optionalTenantDataScopeService();
+        if (service == null) {
+            return new ArrayList<>();
+        }
+        return service.sharedObjectIds(tenantId, currentUserId, objectType);
+    }
+
+    private TenantDataScopeService optionalTenantDataScopeService() {
+        return tenantDataScopeServiceProvider == null ? null : tenantDataScopeServiceProvider.getIfAvailable();
     }
 
     /**

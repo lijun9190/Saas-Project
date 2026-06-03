@@ -1,10 +1,15 @@
 package com.aicode.saas.service;
 
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.crm.mapper.ObjectSharingMapper;
 import com.aicode.saas.module.crm.model.ObjectSharing;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.Arrays;
@@ -22,13 +27,24 @@ public class TenantObjectSharingService {
 
     private final ObjectSharingMapper objectSharingMapper;
     private final TenantMemberMapper tenantMemberMapper;
+    private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
 
     /**
      * 注入共享关系和成员 Mapper，新增协作人前必须确认成员属于当前租户。
      */
     public TenantObjectSharingService(ObjectSharingMapper objectSharingMapper, TenantMemberMapper tenantMemberMapper) {
+        this(objectSharingMapper, tenantMemberMapper, null);
+    }
+
+    /**
+     * 注入共享关系、成员和审计 Mapper，协作关系变更必须可追溯。
+     */
+    @Autowired
+    public TenantObjectSharingService(ObjectSharingMapper objectSharingMapper, TenantMemberMapper tenantMemberMapper,
+                                      ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
         this.objectSharingMapper = objectSharingMapper;
         this.tenantMemberMapper = tenantMemberMapper;
+        this.auditLogMapperProvider = auditLogMapperProvider;
     }
 
     /**
@@ -51,7 +67,57 @@ public class TenantObjectSharingService {
         ObjectSharing sharing = new ObjectSharing(null, tenantId, objectType, objectId, sharedUserId,
                 permission, createdBy);
         objectSharingMapper.insert(sharing);
+        writeAudit(tenantId, createdBy, "object_sharing.added", objectType, objectId,
+                "新增协作人 " + sharedUserId + " 权限 " + permission);
         return sharingRow(sharing);
+    }
+
+    /**
+     * 查询对象协作人列表，只返回当前租户当前对象仍启用的共享关系。
+     */
+    public List<Map<String, Object>> sharings(Long tenantId, String objectType, Long objectId) {
+        ensureSupportedObjectType(objectType);
+        List<ObjectSharing> sharings = objectSharingMapper.selectList(new QueryWrapper<ObjectSharing>()
+                .eq("tenant_id", tenantId)
+                .eq("object_type", objectType)
+                .eq("object_id", objectId)
+                .eq("status", "active")
+                .orderByDesc("created_at"));
+        List<Map<String, Object>> rows = new java.util.ArrayList<>();
+        if (sharings == null) {
+            return rows;
+        }
+        for (ObjectSharing sharing : sharings) {
+            if (sharing != null && tenantId.equals(sharing.getTenantId())
+                    && objectType.equals(sharing.getObjectType()) && objectId.equals(sharing.getObjectId())) {
+                rows.add(sharingRow(sharing));
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 移除对象协作人，采用停用状态保留历史，便于后续审计追踪。
+     */
+    public Map<String, Object> removeSharing(Long tenantId, String objectType, Long objectId,
+                                             Long sharingId, Long actorUserId) {
+        ensureSupportedObjectType(objectType);
+        int updated = objectSharingMapper.update(null, new UpdateWrapper<ObjectSharing>()
+                .set("status", "disabled")
+                .eq("tenant_id", tenantId)
+                .eq("object_type", objectType)
+                .eq("object_id", objectId)
+                .eq("id", sharingId)
+                .eq("status", "active"));
+        if (updated <= 0) {
+            throw new IllegalArgumentException("协作人不存在或已移除");
+        }
+        writeAudit(tenantId, actorUserId, "object_sharing.removed", objectType, objectId,
+                "移除协作关系 " + sharingId);
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("sharingId", sharingId);
+        row.put("removed", true);
+        return row;
     }
 
     /**
@@ -99,5 +165,18 @@ public class TenantObjectSharingService {
         row.put("status", sharing.getStatus());
         row.put("createdBy", sharing.getCreatedBy());
         return row;
+    }
+
+    /**
+     * 写入协作关系变更审计，审计不可用时不阻断业务测试和早期启动。
+     */
+    private void writeAudit(Long tenantId, Long actorUserId, String action, String objectType,
+                            Long objectId, String detail) {
+        AuditLogMapper mapper = auditLogMapperProvider == null ? null : auditLogMapperProvider.getIfAvailable();
+        if (mapper != null) {
+            AuditLog auditLog = new AuditLog(null, tenantId, actorUserId, action, detail);
+            auditLog.markObject(objectType, objectId, "high");
+            mapper.insert(auditLog);
+        }
     }
 }

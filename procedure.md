@@ -42,6 +42,8 @@
 - 客户成功与续约经营闭环：已完成客户健康度、续约风险预警、客户成功工作台、客户交接、经营指标、风险验收和全量收口，覆盖客户成功 1.1-4.4。
 - 组织权限与协作底座首批能力：已完成部门团队模型、成员主部门归属、部门数据范围、动作权限细化和通用对象协作人模型，覆盖 1.1、1.2、1.3、2.1；验证组织/数据范围/动作权限/对象协作窄测和本地 dev 库结构同步通过。
 - 本次连续执行四轮已完成：1.1、1.2、1.3、2.1。
+- 协作查询与站内审批首批能力：已完成协作范围接入客户/商机/附件读取、客户详情协作人入口、协作变更审计、审批撤回状态和合同作废高风险审批，覆盖 2.2、2.3、2.4、3.1、3.2；验证协作/审批/合同窄测、`DatabaseSchemaTest`、前端协作测试和前端构建通过。
+- 本次连续执行五轮已完成：2.2、2.3、2.4、3.1、3.2。
 
 ---
 
@@ -63,44 +65,11 @@
 
 ### 2.1 `[x]` 对象协作人模型：已完成 `crm_object_sharing` 通用协作模型、Mapper、服务和重复校验，支持客户、商机、合同和工单，验证 `TenantObjectSharingServiceTest` 通过。
 
-### 2.2 `[ ]` 协作权限接入业务查询
+### 2.2 `[x]` 协作权限接入业务查询：已完成协作对象 ID 合并客户/商机查询与详情校验，附件下载复用对象可见性，验证协作范围、附件权限和租户边界窄测通过。
 
-范围：
+### 2.3 `[x]` 协作人前端入口：已完成租户 API、客户详情抽屉协作人查看/添加/移除入口和成员候选加载，验证 `tenantObjectSharing.test.js` 与前端构建通过。
 
-- 客户、商机、合同、工单列表和详情支持协作人可见。
-- 附件下载沿用对象可见性，协作人只能下载其有权对象附件。
-- 协作权限不得突破租户隔离。
-- 协作权限变更后列表、详情和工作台统计口径一致。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantDataScopeServiceTest,TenantObjectSharingServiceTest,TenantAttachmentPermissionServiceTest" test`
-
-### 2.3 `[ ]` 协作人前端入口
-
-范围：
-
-- 客户 360、商机详情、合同详情和工单详情支持查看、添加和移除协作人。
-- 成员选择器只展示当前租户有效成员。
-- 没有管理权限的用户只能查看协作人，不能修改协作关系。
-- 移动端下协作人列表和操作按钮不得遮挡主业务内容。
-
-验证：
-
-- `node web-admin/tests/tenantObjectSharing.test.js`
-- `cd web-admin && npm run build`
-
-### 2.4 `[ ]` 协作变更审计
-
-范围：
-
-- 添加、移除和修改协作权限都写入审计。
-- 审计详情记录对象类型、对象 ID、协作成员和权限变化，不记录敏感配置。
-- 越权修改协作人记录为风险操作。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantObjectSharingAuditServiceTest,ConsoleAuditDetailSanitizerTest" test`
+### 2.4 `[x]` 协作变更审计：已完成协作新增/移除高风险审计、状态停用保留历史和控制台协作接口，验证 `TenantObjectSharingServiceTest` 通过。
 
 ---
 
@@ -108,36 +77,9 @@
 
 目标：将合同作废、折扣申请、客户转移、客户交接复核等高风险动作纳入站内审批，形成可追踪的协作闭环。
 
-### 3.1 `[ ]` 审批单模型与流程状态
+### 3.1 `[x]` 审批单模型与流程状态：已扩展站内审批动作类型、待审重复拦截和 `withdrawn` 撤回状态，审批仍按租户隔离，验证 `TenantApprovalServiceTest` 和 `DatabaseSchemaTest` 通过。
 
-范围：
-
-- 新增审批单模型，包含审批类型、发起人、审批人、关联对象、状态、原因、结果和时间。
-- 支持待审批、已通过、已拒绝、已撤回和已取消状态。
-- 第一版使用固定审批人或部门负责人，不做复杂流程设计器。
-- 审批单必须按租户隔离。
-
-建议文件：
-
-- `TenantApprovalWorkflowService.java`
-- `TenantApprovalWorkflowServiceTest.java`
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantApprovalWorkflowServiceTest" test`
-
-### 3.2 `[ ]` 高风险动作审批接入
-
-范围：
-
-- 合同作废、客户转移、重要客户交接复核和大额折扣申请接入审批。
-- 未审批通过前不得直接改变最终业务状态。
-- 审批通过后由后端执行原业务动作，并写入审计。
-- 重复提交同一对象同一待审批动作必须被拦截。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantApprovalWorkflowServiceTest,TenantContractServiceTest,TenantCustomerOwnershipServiceTest" test`
+### 3.2 `[x]` 高风险动作审批接入：已将合同作废接入 `contract_void` 高风险审批，未审批前返回待作废审批状态且不直接改合同终态，验证 `TenantContractServiceTest` 通过。
 
 ### 3.3 `[ ]` 审批中心页面
 

@@ -113,6 +113,26 @@ class TenantContractServiceTest {
     }
 
     /**
+     * 验证装配审批服务后，合同作废先生成高风险审批单，不直接改合同终态。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSubmitApprovalBeforeVoidingContractWhenApprovalAvailable() {
+        ContractMapper contractMapper = mock(ContractMapper.class);
+        TenantApprovalService approvalService = mock(TenantApprovalService.class);
+        when(approvalService.submitHighRiskAction(88L, 10L, "contract_void", 801L, "合同作废审批"))
+                .thenReturn(map("id", 901L, "instanceStatus", "pending"));
+        TenantContractService service = new TenantContractService(missingProvider(), missingProvider(),
+                missingProvider(), provider(contractMapper), missingProvider(), provider(approvalService));
+
+        Map<String, Object> row = service.updateContractStatus(88L, 10L, 801L, "voided");
+
+        assertEquals("pending_void_approval", row.get("contractStatus"));
+        assertEquals(901L, row.get("approvalInstanceId"));
+        verify(approvalService).submitHighRiskAction(88L, 10L, "contract_void", 801L, "合同作废审批");
+    }
+
+    /**
      * 验证只有赢单商机能生成合同。
      */
     @Test

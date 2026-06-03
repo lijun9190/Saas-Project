@@ -393,6 +393,34 @@
         <el-descriptions-item label="负责人ID">{{ customerDetail.ownerUserId || '-' }}</el-descriptions-item>
         <el-descriptions-item label="来源线索ID">{{ customerDetail.sourceLeadId || '-' }}</el-descriptions-item>
       </el-descriptions>
+      <div v-if="customerDetail" class="object-sharing-panel">
+        <div class="section-title">协作人</div>
+        <div class="object-sharing-form">
+          <el-select v-model="objectSharingForm.sharedUserId" size="small" filterable placeholder="选择成员">
+            <el-option
+              v-for="member in tenantMembers"
+              :key="member.userId || member.id"
+              :label="member.displayName || member.username || member.name || ('成员 ' + (member.userId || member.id))"
+              :value="member.userId || member.id"
+            />
+          </el-select>
+          <el-select v-model="objectSharingForm.permission" size="small" class="sharing-permission-select">
+            <el-option label="只读" value="read" />
+            <el-option label="跟进" value="follow" />
+            <el-option label="编辑" value="edit" />
+          </el-select>
+          <el-button size="small" type="primary" :loading="objectSharingState.saving" @click="submitObjectSharing">添加</el-button>
+          <el-button size="small" icon="el-icon-refresh" :loading="objectSharingState.loading" @click="loadObjectSharings">刷新</el-button>
+        </div>
+        <div v-if="objectSharingState.items.length" class="object-sharing-list">
+          <div v-for="sharing in objectSharingState.items" :key="sharing.id" class="object-sharing-row">
+            <span>{{ sharingMemberName(sharing.sharedUserId) }}</span>
+            <el-tag size="mini">{{ sharingPermissionLabel(sharing.permission) }}</el-tag>
+            <el-button size="mini" type="text" class="danger-action" :loading="objectSharingState.removingId === sharing.id" @click="removeObjectSharing(sharing)">移除</el-button>
+          </div>
+        </div>
+        <div v-else class="attachment-empty">暂无协作人</div>
+      </div>
       <div v-if="customerDetail" class="customer-relationship-grid">
         <div class="customer-360-section">
           <strong>集团客户汇总</strong>
@@ -449,10 +477,15 @@
           <el-button size="mini" icon="el-icon-refresh" :loading="objectAttachmentState.customer.loading" @click="loadObjectAttachments('customer', customerDetail.id)">刷新资料</el-button>
         </div>
         <div class="attachment-upload-bar">
-          <el-input v-model.trim="attachmentUploadForm.fileName" size="small" placeholder="文件名，如 合同.pdf" />
-          <el-input v-model.trim="attachmentUploadForm.contentType" size="small" placeholder="MIME 类型，如 application/pdf" />
-          <el-input v-model="attachmentUploadForm.content" size="small" placeholder="测试文件内容" />
-          <el-button size="small" type="primary" icon="el-icon-upload2" :loading="objectAttachmentState.customer.uploading" @click="submitObjectAttachmentUpload('customer', customerDetail.id)">上传</el-button>
+          <input
+            ref="attachmentFileInput"
+            class="attachment-file-input"
+            type="file"
+            accept=".pdf,.jpg,.jpeg,.png,.txt,.doc,.docx,.xls,.xlsx,application/pdf,image/jpeg,image/png,text/plain,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            @change="handleObjectAttachmentFileChange"
+          >
+          <el-button size="small" type="primary" icon="el-icon-upload2" :loading="objectAttachmentState.customer.uploading" @click="triggerObjectAttachmentPicker('customer', customerDetail.id)">选择文件上传</el-button>
+          <span class="attachment-upload-hint">支持 PDF、图片、Word、Excel 和文本文件</span>
         </div>
         <el-alert
           v-if="attachmentUploadError"
@@ -986,9 +1019,13 @@ import {
   fetchTenantImportMappingTemplates,
   createTenantVisitPlan,
   createTenantVisitCheckin,
+  fetchTenantMembers,
   downloadTenantCustomerRelationshipImportErrors,
   importTenantCustomerRelationships,
   importTenantCustomerContacts,
+  listTenantObjectSharings,
+  addTenantObjectSharing,
+  removeTenantObjectSharing,
   previewTenantCustomerRelationshipImport,
   previewTenantCrmImport,
   saveTenantImportMappingTemplate,
@@ -1070,11 +1107,18 @@ export default {
       customerCommunications: [],
       customerTickets: [],
       customerSuccessVisits: [],
-      attachmentUploadForm: {
-        fileName: '',
-        contentType: 'application/pdf',
-        content: ''
+      tenantMembers: [],
+      objectSharingState: {
+        items: [],
+        loading: false,
+        saving: false,
+        removingId: null
       },
+      objectSharingForm: {
+        sharedUserId: null,
+        permission: 'read'
+      },
+      attachmentUploadTarget: { objectType: 'customer', objectId: null },
       attachmentUploadError: '',
       objectAttachmentState: {
         customer: { items: [], loading: false, uploading: false, deletingId: null },
@@ -1573,6 +1617,8 @@ export default {
       this.customerRelationships = []
       this.contactRelationships = []
       this.customerTimeline = []
+      this.objectSharingState.items = []
+      this.objectSharingForm = { sharedUserId: null, permission: 'read' }
       this.resetObjectAttachmentState()
       this.timelineTypeFilter = 'all'
       this.resetContactForm()
@@ -1585,6 +1631,8 @@ export default {
         this.loadCustomerSuccessVisits(),
         this.loadCustomerTimeline(),
         this.loadCustomerRelationships(),
+        this.loadObjectSharings(),
+        this.loadTenantMembersForSharing(),
         this.loadCustomerAttachmentLanes(true)
       ])
     },
@@ -1595,6 +1643,74 @@ export default {
         return
       }
       await this.showCustomerDetail({ id: customerId })
+    },
+    // 加载当前租户成员作为协作候选，候选失败不影响客户详情查看。
+    async loadTenantMembersForSharing() {
+      if (this.tenantMembers.length) {
+        return
+      }
+      try {
+        const response = await fetchTenantMembers()
+        this.tenantMembers = response.data.data || []
+      } catch (error) {
+        this.tenantMembers = []
+      }
+    },
+    // 查询当前客户协作人，后端会按当前租户和对象编号过滤。
+    async loadObjectSharings() {
+      if (!this.customerDetail || !this.customerDetail.id) {
+        return
+      }
+      this.objectSharingState.loading = true
+      try {
+        const response = await listTenantObjectSharings('customer', this.customerDetail.id)
+        this.objectSharingState.items = response.data.data || []
+      } catch (error) {
+        this.objectSharingState.items = []
+      } finally {
+        this.objectSharingState.loading = false
+      }
+    },
+    // 新增客户协作人，权限枚举只来自页面控件，后端再次校验成员租户归属。
+    async submitObjectSharing() {
+      if (!this.customerDetail || !this.customerDetail.id || !this.objectSharingForm.sharedUserId) {
+        this.$message.warning('请选择协作成员')
+        return
+      }
+      this.objectSharingState.saving = true
+      try {
+        await addTenantObjectSharing('customer', this.customerDetail.id, this.objectSharingForm)
+        this.objectSharingForm = { sharedUserId: null, permission: 'read' }
+        await this.loadObjectSharings()
+        this.$message.success('协作人已添加')
+      } catch (error) {
+        this.$message.error(this.extractErrorMessage(error, '协作人添加失败'))
+      } finally {
+        this.objectSharingState.saving = false
+      }
+    },
+    // 移除客户协作人，服务端保留停用记录和高风险审计。
+    async removeObjectSharing(sharing) {
+      if (!this.customerDetail || !this.customerDetail.id || !sharing || !sharing.id) {
+        return
+      }
+      this.objectSharingState.removingId = sharing.id
+      try {
+        await removeTenantObjectSharing('customer', this.customerDetail.id, sharing.id)
+        await this.loadObjectSharings()
+        this.$message.success('协作人已移除')
+      } catch (error) {
+        this.$message.error(this.extractErrorMessage(error, '协作人移除失败'))
+      } finally {
+        this.objectSharingState.removingId = null
+      }
+    },
+    sharingMemberName(userId) {
+      const member = this.tenantMembers.find(item => String(item.userId || item.id) === String(userId))
+      return member ? (member.displayName || member.username || member.name || `成员 ${userId}`) : `成员 ${userId}`
+    },
+    sharingPermissionLabel(permission) {
+      return { read: '只读', follow: '跟进', edit: '编辑' }[permission] || permission || '-'
     },
     // 加载客户集团层级、关系图谱和联系人决策链，详情页只展示当前客户范围内的站内关系。
     async loadCustomerRelationships() {
@@ -1624,12 +1740,11 @@ export default {
       Object.keys(this.objectAttachmentState).forEach(type => {
         this.objectAttachmentState[type] = { items: [], loading: false, uploading: false, deletingId: null }
       })
-      this.attachmentUploadForm = {
-        fileName: '',
-        contentType: 'application/pdf',
-        content: ''
-      }
+      this.attachmentUploadTarget = { objectType: 'customer', objectId: null }
       this.attachmentUploadError = ''
+      if (this.$refs.attachmentFileInput) {
+        this.$refs.attachmentFileInput.value = ''
+      }
     },
     // 客户详情打开后批量加载客户、首个合同、首个工单和拜访资料附件。
     async loadCustomerAttachmentLanes(silent) {
@@ -1691,33 +1806,85 @@ export default {
         this.objectAttachmentState[objectType].loading = false
       }
     },
-    // 上传业务资料，前端只提交文件名、MIME 类型和内容，不提交本地路径或存储键。
-    async submitObjectAttachmentUpload(objectType, objectId) {
+    // 打开浏览器原生文件选择器，文件路径不会进入前端状态或上传参数。
+    triggerObjectAttachmentPicker(objectType, objectId) {
       if (!objectId || !this.objectAttachmentState[objectType]) {
         this.attachmentUploadError = '请先选择可上传的业务对象'
         return
       }
-      if (!this.attachmentUploadForm.fileName || !this.attachmentUploadForm.contentType) {
-        this.attachmentUploadError = '请填写文件名和 MIME 类型'
+      this.attachmentUploadError = ''
+      this.attachmentUploadTarget = { objectType, objectId }
+      if (this.$refs.attachmentFileInput) {
+        this.$refs.attachmentFileInput.click()
+      }
+    },
+    // 文件选择后立即读取本地文件并上传，前端只提交文件名、MIME 类型和字节内容。
+    async handleObjectAttachmentFileChange(event) {
+      const file = event && event.target && event.target.files ? event.target.files[0] : null
+      if (!file) {
+        return
+      }
+      const target = this.attachmentUploadTarget || {}
+      await this.submitObjectAttachmentUpload(target.objectType, target.objectId, file)
+      event.target.value = ''
+    },
+    // 上传业务资料，服务端负责生成内部存储键并执行对象范围鉴权。
+    async submitObjectAttachmentUpload(objectType, objectId) {
+      const file = arguments[2]
+      if (!objectId || !this.objectAttachmentState[objectType]) {
+        this.attachmentUploadError = '请先选择可上传的业务对象'
+        return
+      }
+      if (!file || !file.name) {
+        this.attachmentUploadError = '请选择要上传的文件'
+        return
+      }
+      const contentType = file.type || this.inferAttachmentContentType(file.name)
+      if (!contentType) {
+        this.attachmentUploadError = '无法识别文件类型，请选择 PDF、图片、Word、Excel 或文本文件'
         return
       }
       this.attachmentUploadError = ''
       this.objectAttachmentState[objectType].uploading = true
       try {
+        const content = await this.readAttachmentFileContent(file)
         await uploadTenantAttachment(objectType, objectId, {
-          fileName: this.attachmentUploadForm.fileName,
-          contentType: this.attachmentUploadForm.contentType,
-          content: this.attachmentUploadForm.content || ''
+          fileName: file.name,
+          contentType,
+          content
         })
         this.$message.success('附件已上传')
-        this.attachmentUploadForm.fileName = ''
-        this.attachmentUploadForm.content = ''
         await this.loadObjectAttachments(objectType, objectId)
       } catch (error) {
         this.attachmentUploadError = buildPlanLimitMessageFromError(error, '附件上传失败')
       } finally {
         this.objectAttachmentState[objectType].uploading = false
       }
+    },
+    // 将浏览器选中的文件读取为字节数组，避免 PDF、图片和 Office 文件被字符串编码破坏。
+    readAttachmentFileContent(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = event => resolve(Array.from(new Uint8Array(event.target.result)))
+        reader.onerror = () => reject(new Error('文件读取失败'))
+        reader.readAsArrayBuffer(file)
+      })
+    },
+    // 部分浏览器对 Office 文件不返回 MIME 类型，按后端白名单扩展名补齐。
+    inferAttachmentContentType(fileName) {
+      const extension = String(fileName || '').split('.').pop().toLowerCase()
+      const types = {
+        pdf: 'application/pdf',
+        jpg: 'image/jpeg',
+        jpeg: 'image/jpeg',
+        png: 'image/png',
+        txt: 'text/plain',
+        doc: 'application/msword',
+        docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        xls: 'application/vnd.ms-excel',
+        xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      }
+      return types[extension] || ''
     },
     // 下载业务资料时使用后端返回的文件名和字节内容生成浏览器下载，不使用公开静态地址。
     async downloadObjectAttachment(objectType, objectId, attachment) {
@@ -2590,11 +2757,54 @@ export default {
   margin-top: 16px;
 }
 
-.attachment-upload-bar {
-  display: grid;
-  grid-template-columns: minmax(120px, 1fr) minmax(140px, 1fr) minmax(140px, 1.2fr) auto;
+.object-sharing-panel {
+  margin-top: 12px;
+}
+
+.object-sharing-form {
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+  margin-bottom: 8px;
+}
+
+.sharing-permission-select {
+  width: 96px;
+}
+
+.object-sharing-list {
+  border: 1px solid #ebeef5;
+  border-radius: 4px;
+}
+
+.object-sharing-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border-bottom: 1px solid #ebeef5;
+}
+
+.object-sharing-row:last-child {
+  border-bottom: 0;
+}
+
+.attachment-upload-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.attachment-file-input {
+  display: none;
+}
+
+.attachment-upload-hint {
+  color: #64748b;
+  font-size: 12px;
 }
 
 .attachment-error {

@@ -474,7 +474,7 @@ CREATE TABLE crm_contract (
 CREATE TABLE crm_approval_definition (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '审批定义ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
-  object_type VARCHAR(32) NOT NULL COMMENT '审批对象类型：quote报价，contract合同，customer_transfer客户转移，bulk_operation批量操作',
+  object_type VARCHAR(32) NOT NULL COMMENT '审批对象类型：quote报价，contract合同，contract_void合同作废，customer_transfer客户转移，handover_review交接复核，quote_discount折扣，bulk_operation批量操作',
   definition_name VARCHAR(128) NOT NULL COMMENT '审批定义名称',
   approver_role_code VARCHAR(64) NOT NULL COMMENT '审批角色编码',
   active TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否启用',

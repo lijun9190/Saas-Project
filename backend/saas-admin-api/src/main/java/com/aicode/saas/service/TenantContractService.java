@@ -153,6 +153,15 @@ public class TenantContractService {
      */
     public Map<String, Object> updateContractStatus(Long tenantId, Long actorUserId, Long contractId, String status) {
         String normalized = normalizeContractStatus(status);
+        TenantApprovalService approvalService = optionalApprovalService();
+        if ("voided".equals(normalized) && approvalService != null) {
+            // 合同作废属于高风险动作，先生成审批单，审批通过后再由后续执行入口变更合同状态。
+            Map<String, Object> approval = approvalService.submitHighRiskAction(tenantId, actorUserId,
+                    "contract_void", contractId, "合同作废审批");
+            return row("id", contractId, "tenantId", tenantId, "contractStatus", "pending_void_approval",
+                    "approvalRequired", true, "approvalInstanceId", approval.get("id"),
+                    "approvalStatus", approval.get("instanceStatus"));
+        }
         int updated = requireContractMapper().update(null, new UpdateWrapper<Contract>()
                 .set("contract_status", normalized)
                 .eq("tenant_id", tenantId)

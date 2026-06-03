@@ -5,6 +5,7 @@ import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.model.Attachment;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.service.TenantAttachmentService;
+import com.aicode.saas.service.TenantDataScopeService;
 import com.aicode.saas.service.TenantFileStorageService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -87,6 +88,32 @@ class TenantAttachmentPermissionServiceTest {
 
         assertEquals("附件不存在或不属于当前对象", exception.getMessage());
         verify(storageService, never()).read(any());
+    }
+
+    /**
+     * 验证协作人可下载被共享客户资料，附件服务不再只依赖负责人字段判断。
+     */
+    @Test
+    void shouldAllowSharedCustomerAttachmentDownload() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        AttachmentMapper attachmentMapper = mock(AttachmentMapper.class);
+        TenantFileStorageService storageService = mock(TenantFileStorageService.class);
+        TenantDataScopeService dataScopeService = mock(TenantDataScopeService.class);
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "未来客户", 30L, null, "陈总"));
+        when(dataScopeService.canReadObject(88L, 10L, "member", "customer", 501L, 30L)).thenReturn(true);
+        when(attachmentMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Attachment(7001L, 88L,
+                "customer", 501L, 501L, "合同.pdf", "application/pdf", 5L,
+                "tenant/88/customer/501/2026/06/a-合同.pdf", 30L));
+        when(storageService.read("tenant/88/customer/501/2026/06/a-合同.pdf"))
+                .thenReturn(new TenantFileStorageService.StoredFileContent("hello".getBytes(StandardCharsets.UTF_8), null));
+        TenantAttachmentService service = newService(attachmentMapper, customerMapper, storageService);
+        service.setTenantDataScopeServiceProvider(provider(dataScopeService));
+
+        Map<String, Object> row = service.download(88L, 10L, "member", "customer", 501L, 7001L);
+
+        assertEquals("合同.pdf", row.get("fileName"));
+        verify(storageService).read("tenant/88/customer/501/2026/06/a-合同.pdf");
     }
 
     private TenantAttachmentService newService(AttachmentMapper attachmentMapper, CustomerMapper customerMapper,

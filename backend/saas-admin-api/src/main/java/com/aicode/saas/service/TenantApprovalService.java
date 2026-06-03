@@ -91,6 +91,48 @@ public class TenantApprovalService {
     }
 
     /**
+     * 发起高风险动作审批，业务对象保持原状态，审批通过后再由对应服务执行最终动作。
+     */
+    public Map<String, Object> submitHighRiskAction(Long tenantId, Long actorUserId, String actionType,
+                                                    Long objectId, String reason) {
+        String normalizedActionType = normalizeObjectType(actionType);
+        ApprovalInstance pending = requireInstanceMapper().selectOne(new QueryWrapper<ApprovalInstance>()
+                .eq("tenant_id", tenantId)
+                .eq("object_type", normalizedActionType)
+                .eq("object_id", objectId)
+                .eq("instance_status", "pending"));
+        if (pending != null) {
+            throw new IllegalArgumentException("该高风险动作已在审批中");
+        }
+        return startApproval(tenantId, actorUserId, normalizedActionType, objectId,
+                safeComment(reason));
+    }
+
+    /**
+     * 撤回本人发起且仍待处理的审批单，撤回会保留操作记录和审计日志。
+     */
+    public Map<String, Object> withdraw(Long tenantId, Long actorUserId, Long instanceId, String comment) {
+        ApprovalInstance instance = loadPendingInstance(tenantId, instanceId);
+        if (!actorUserId.equals(instance.getInitiatorUserId())) {
+            throw new IllegalArgumentException("只能撤回本人发起的审批");
+        }
+        int updated = requireInstanceMapper().update(null, new UpdateWrapper<ApprovalInstance>()
+                .set("instance_status", "withdrawn")
+                .eq("tenant_id", tenantId)
+                .eq("id", instanceId)
+                .eq("instance_status", "pending"));
+        if (updated <= 0) {
+            throw new IllegalArgumentException("审批实例已结束");
+        }
+        writeAction(tenantId, instanceId, actorUserId, "withdraw", safeComment(comment),
+                instance.getInstanceStatus(), "withdrawn");
+        writeAudit(tenantId, actorUserId, "approval.withdrawn",
+                instance.getObjectType() + " " + instance.getObjectId() + " 撤回审批");
+        return row("id", instanceId, "tenantId", tenantId, "objectType", instance.getObjectType(),
+                "objectId", instance.getObjectId(), "instanceStatus", "withdrawn");
+    }
+
+    /**
      * 查询审批中心列表，普通成员只能查看自己发起的审批，待办按角色由后续权限服务扩展。
      */
     public List<Map<String, Object>> approvalCenterRows(Long tenantId, Long currentUserId,
@@ -193,7 +235,9 @@ public class TenantApprovalService {
 
     private String normalizeObjectType(String objectType) {
         if (!"quote".equals(objectType) && !"contract".equals(objectType)
-                && !"customer_transfer".equals(objectType) && !"bulk_operation".equals(objectType)) {
+                && !"contract_void".equals(objectType) && !"customer_transfer".equals(objectType)
+                && !"handover_review".equals(objectType) && !"quote_discount".equals(objectType)
+                && !"bulk_operation".equals(objectType)) {
             throw new IllegalArgumentException("审批对象类型无效");
         }
         return objectType;
@@ -206,8 +250,17 @@ public class TenantApprovalService {
         if ("contract".equals(objectType)) {
             return "合同审批";
         }
+        if ("contract_void".equals(objectType)) {
+            return "合同作废审批";
+        }
         if ("customer_transfer".equals(objectType)) {
             return "客户转移审批";
+        }
+        if ("handover_review".equals(objectType)) {
+            return "交接复核审批";
+        }
+        if ("quote_discount".equals(objectType)) {
+            return "折扣审批";
         }
         return "批量操作审批";
     }

@@ -59,4 +59,21 @@ class TenantDataScopeServiceTest {
         assertEquals(Arrays.asList(), scope.get("sharedObjectIds"));
         assertEquals("all", scope.get("scopeMode"));
     }
+
+    /**
+     * 验证非负责人也可通过显式共享对象获得读取权限，未共享对象仍被拒绝。
+     */
+    @Test
+    void shouldAllowReadWhenObjectIsSharedExplicitly() {
+        CrmDataScopeResolver resolver = mock(CrmDataScopeResolver.class);
+        ObjectSharingMapper sharingMapper = mock(ObjectSharingMapper.class);
+        when(resolver.canReadOwner(99L, 88L, 20L, "member")).thenReturn(false);
+        when(sharingMapper.selectList(any())).thenReturn(Arrays.asList(
+                new ObjectSharing(1L, 88L, "customer", 501L, 20L, "read", 10L)
+        ));
+        TenantDataScopeService service = new TenantDataScopeService(resolver, sharingMapper);
+
+        assertEquals(true, service.canReadObject(88L, 20L, "member", "customer", 501L, 99L));
+        assertEquals(false, service.canReadObject(88L, 20L, "member", "customer", 502L, 99L));
+    }
 }

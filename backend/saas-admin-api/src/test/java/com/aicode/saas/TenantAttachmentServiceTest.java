@@ -14,6 +14,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -61,6 +62,31 @@ class TenantAttachmentServiceTest {
         ArgumentCaptor<Attachment> captor = ArgumentCaptor.forClass(Attachment.class);
         verify(attachmentMapper).insert(captor.capture());
         assertTrue(captor.getValue().getStorageKey().startsWith("tenant/88/customer/501/"));
+    }
+
+    /**
+     * 验证浏览器文件选择上传传入的字节数组会按原始二进制长度保存。
+     */
+    @Test
+    void shouldUploadBrowserSelectedAttachmentBytesWithoutStringifyingContent() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        AttachmentMapper attachmentMapper = mock(AttachmentMapper.class);
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "未来客户", 10L, null, "陈总"));
+        when(attachmentMapper.insert(any(Attachment.class))).thenAnswer(invocation -> {
+            Attachment attachment = invocation.getArgument(0);
+            attachment.assignIdForTest(7002L);
+            return 1;
+        });
+        TenantAttachmentService service = newService(customerMapper, attachmentMapper);
+
+        Map<String, Object> row = service.upload(88L, 10L, "member", "customer", 501L,
+                map("fileName", "凭证.png", "contentType", "image/png", "content", Arrays.asList(0, 255, 65, 128)));
+
+        assertEquals(4L, row.get("fileSize"));
+        ArgumentCaptor<Attachment> captor = ArgumentCaptor.forClass(Attachment.class);
+        verify(attachmentMapper).insert(captor.capture());
+        assertEquals(4L, captor.getValue().getFileSize());
     }
 
     /**

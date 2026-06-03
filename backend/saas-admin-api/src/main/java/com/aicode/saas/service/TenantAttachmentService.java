@@ -18,6 +18,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.io.ByteArrayOutputStream;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
@@ -40,6 +41,7 @@ public class TenantAttachmentService {
     private final TenantFileStorageService fileStorageService;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final ObjectProvider<TenantAttachmentQuotaService> quotaServiceProvider;
+    private ObjectProvider<TenantDataScopeService> tenantDataScopeServiceProvider;
 
     /**
      * 注入附件服务依赖，附件读写始终先解析业务对象和客户数据范围。
@@ -74,6 +76,14 @@ public class TenantAttachmentService {
         this.fileStorageService = fileStorageService;
         this.auditLogMapperProvider = auditLogMapperProvider;
         this.quotaServiceProvider = quotaServiceProvider;
+    }
+
+    /**
+     * 注入协作数据范围服务，附件读写沿用业务对象的负责人和共享可读范围。
+     */
+    @Autowired(required = false)
+    public void setTenantDataScopeServiceProvider(ObjectProvider<TenantDataScopeService> tenantDataScopeServiceProvider) {
+        this.tenantDataScopeServiceProvider = tenantDataScopeServiceProvider;
     }
 
     /**
@@ -225,14 +235,26 @@ public class TenantAttachmentService {
      */
     private Customer loadCustomer(Long tenantId, Long customerId, Long userId, String roleCode) {
         QueryWrapper<Customer> query = new QueryWrapper<Customer>().eq("tenant_id", tenantId).eq("id", customerId);
-        if ("member".equals(roleCode)) {
-            query.eq("owner_user_id", userId);
-        }
         Customer customer = requireCustomerMapper().selectOne(query);
         if (customer == null || !tenantId.equals(customer.getTenantId())) {
             throw new IllegalArgumentException("客户不存在或不属于当前企业");
         }
+        TenantDataScopeService dataScopeService = optionalTenantDataScopeService();
+        if (dataScopeService != null) {
+            if (!dataScopeService.canReadObject(tenantId, userId, roleCode, "customer", customerId,
+                    customer.getOwnerUserId())) {
+                throw new IllegalArgumentException("客户不存在或不属于当前企业");
+            }
+            return customer;
+        }
+        if ("member".equals(roleCode) && !userId.equals(customer.getOwnerUserId())) {
+            throw new IllegalArgumentException("客户不存在或不属于当前企业");
+        }
         return customer;
+    }
+
+    private TenantDataScopeService optionalTenantDataScopeService() {
+        return tenantDataScopeServiceProvider == null ? null : tenantDataScopeServiceProvider.getIfAvailable();
     }
 
     /**
@@ -247,13 +269,37 @@ public class TenantAttachmentService {
     }
 
     /**
-     * 从 JSON 请求中读取演示文件内容，真实上传入口后续可复用同一服务传入 Multipart 流。
+     * 从 JSON 请求中读取文件内容，兼容旧文本内容和浏览器文件选择器传入的字节数组。
      */
     private byte[] fileBytes(Object content) {
         if (content == null) {
             throw new IllegalArgumentException("文件内容不能为空");
         }
+        if (content instanceof byte[]) {
+            return (byte[]) content;
+        }
+        if (content instanceof Iterable) {
+            ByteArrayOutputStream builder = new ByteArrayOutputStream();
+            for (Object item : (Iterable<?>) content) {
+                builder.write(byteValue(item));
+            }
+            return builder.toByteArray();
+        }
         return String.valueOf(content).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /**
+     * 将 JSON 数字安全转换为单字节，拒绝越界值避免写入异常文件内容。
+     */
+    private byte byteValue(Object value) {
+        if (!(value instanceof Number)) {
+            throw new IllegalArgumentException("文件内容不合法");
+        }
+        int number = ((Number) value).intValue();
+        if (number < 0 || number > 255) {
+            throw new IllegalArgumentException("文件内容不合法");
+        }
+        return (byte) number;
     }
 
     /**

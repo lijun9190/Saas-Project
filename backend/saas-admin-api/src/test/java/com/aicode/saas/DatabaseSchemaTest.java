@@ -947,7 +947,7 @@ class DatabaseSchemaTest {
         String node = tableDefinition("crm_approval_node", "CRM审批节点表");
         String action = tableDefinition("crm_approval_action_record", "CRM审批操作记录表");
 
-        assertTrue(Pattern.compile("object_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'审批对象类型：quote报价，contract合同，customer_transfer客户转移，bulk_operation批量操作'", Pattern.CASE_INSENSITIVE)
+        assertTrue(Pattern.compile("object_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'审批对象类型：quote报价，contract合同，contract_void合同作废，customer_transfer客户转移，handover_review交接复核，quote_discount折扣，bulk_operation批量操作'", Pattern.CASE_INSENSITIVE)
                 .matcher(definition).find());
         assertTrue(Pattern.compile("approver_role_code\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'审批角色编码'", Pattern.CASE_INSENSITIVE)
                 .matcher(definition).find());
