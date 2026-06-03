@@ -16,6 +16,7 @@ import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.service.PlanEntitlementService;
 import com.aicode.saas.service.TenantCustomerCommandService;
+import com.aicode.saas.service.TenantApprovalService;
 import com.aicode.saas.service.TenantNotificationService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -242,6 +243,42 @@ class TenantCustomerCommandServiceTest {
         assertEquals("customer", notificationCaptor.getValue().get("sourceType"));
         assertEquals(501L, notificationCaptor.getValue().get("sourceId"));
         verify(auditLogMapper).insert(any(AuditLog.class));
+    }
+
+    /**
+     * 验证客户转移可先提交审批，审批通过前不得直接变更负责人或写负责人历史。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSubmitCustomerTransferApprovalBeforeChangingOwner() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        CustomerOwnerHistoryMapper ownerHistoryMapper = mock(CustomerOwnerHistoryMapper.class);
+        TenantApprovalService approvalService = mock(TenantApprovalService.class);
+        Customer customer = new Customer(501L, 88L, "审批转移客户", 20L, null, "王经理");
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(customer);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new TenantMember(202L, 88L, 21L, "member"));
+        when(userAccountMapper.selectById(21L))
+                .thenReturn(new UserAccount(21L, "销售B", "sales-b@example.com", "[REDACTED]"));
+        when(approvalService.submitHighRiskAction(88L, 10L, "customer_transfer", 501L, "销售区域调整"))
+                .thenReturn(map("id", 901L, "instanceStatus", "pending"));
+        TenantCustomerCommandService service = new TenantCustomerCommandService(provider(customerMapper),
+                provider(tenantMemberMapper), provider(userAccountMapper), missingProvider(), missingProvider());
+        service.setCustomerOwnerHistoryMapper(ownerHistoryMapper);
+        service.setTenantApprovalService(approvalService);
+
+        Map<String, Object> result = service.transferTenantCustomer(88L, 10L, "admin", 501L, map(
+                "toOwnerUserId", 21L,
+                "reason", "销售区域调整",
+                "approvalRequired", true
+        ));
+
+        assertEquals("pending_transfer_approval", result.get("transferStatus"));
+        assertEquals(901L, result.get("approvalInstanceId"));
+        verify(customerMapper, never()).update(any(Customer.class), any(QueryWrapper.class));
+        verify(ownerHistoryMapper, never()).insert(any(CustomerOwnerHistory.class));
     }
 
     /**

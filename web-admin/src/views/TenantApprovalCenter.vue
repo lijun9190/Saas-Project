@@ -28,20 +28,56 @@
           <el-tag size="mini" :type="approvalStatusTagType(row.approvalStatus)">
             {{ approvalStatusText(row.approvalStatus) }}
           </el-tag>
+          <el-tag v-if="isApprovalOverdue(row)" size="mini" type="danger" class="approval-overdue-tag">超时</el-tag>
         </template>
       </el-table-column>
       <el-table-column prop="createdAt" label="发起时间" min-width="150" />
       <el-table-column prop="updatedAt" label="更新时间" min-width="150" />
       <el-table-column label="操作" width="220">
         <template slot-scope="{ row }">
+          <el-button type="text" size="small" @click="openApprovalDetail(row)">查看详情</el-button>
           <el-button type="text" size="small" @click="openBusinessObject(row)">查看对象</el-button>
           <template v-if="row.approvalStatus === 'pending' && activeScope === 'pending'">
             <el-button type="text" size="small" :loading="actingApprovalId === row.id" @click="submitApproval(row, 'approve')">通过</el-button>
             <el-button type="text" size="small" class="danger-action" :loading="actingApprovalId === row.id" @click="submitApproval(row, 'reject')">拒绝</el-button>
           </template>
+          <el-button
+            v-if="row.approvalStatus === 'pending' && activeScope === 'initiated'"
+            type="text"
+            size="small"
+            class="danger-action"
+            :loading="actingApprovalId === row.id"
+            @click="submitApproval(row, 'withdraw')"
+          >撤回</el-button>
         </template>
       </el-table-column>
     </el-table>
+
+    <el-drawer
+      title="审批详情"
+      :visible.sync="approvalDetailVisible"
+      size="420px"
+      custom-class="approval-detail-drawer"
+    >
+      <div v-if="selectedApproval" class="approval-detail-body">
+        <el-descriptions :column="1" border>
+          <el-descriptions-item label="审批类型">{{ approvalObjectTypeText(selectedApproval.objectType) }}</el-descriptions-item>
+          <el-descriptions-item label="关联对象">{{ selectedApproval.objectSummary || approvalObjectText(selectedApproval) }}</el-descriptions-item>
+          <el-descriptions-item label="状态">{{ approvalStatusText(selectedApproval.approvalStatus) }}</el-descriptions-item>
+          <el-descriptions-item label="发起人">{{ selectedApproval.initiatorUserId || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="审批角色">{{ selectedApproval.currentApproverRoleCode || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="发起时间">{{ selectedApproval.createdAt || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="更新时间">{{ selectedApproval.updatedAt || '-' }}</el-descriptions-item>
+        </el-descriptions>
+        <el-alert
+          v-if="isApprovalOverdue(selectedApproval)"
+          class="approval-detail-alert"
+          type="warning"
+          title="该审批已超过 24 小时未处理"
+          :closable="false"
+        />
+      </div>
+    </el-drawer>
   </section>
 </template>
 
@@ -49,7 +85,8 @@
 import {
   approveTenantApproval,
   fetchTenantApprovals,
-  rejectTenantApproval
+  rejectTenantApproval,
+  withdrawTenantApproval
 } from '../api/tenant'
 
 export default {
@@ -59,7 +96,9 @@ export default {
       activeScope: 'pending',
       loading: false,
       actingApprovalId: null,
-      approvalRows: []
+      approvalRows: [],
+      approvalDetailVisible: false,
+      selectedApproval: null
     }
   },
   created() {
@@ -86,9 +125,12 @@ export default {
         if (action === 'approve') {
           await approveTenantApproval(row.id, { comment: '审批通过' })
           this.$message.success('审批已通过')
-        } else {
+        } else if (action === 'reject') {
           await rejectTenantApproval(row.id, { comment: '审批拒绝' })
           this.$message.success('审批已拒绝')
+        } else {
+          await withdrawTenantApproval(row.id, { comment: '发起人撤回' })
+          this.$message.success('审批已撤回')
         }
         await this.loadApprovals()
       } catch (error) {
@@ -96,6 +138,11 @@ export default {
       } finally {
         this.actingApprovalId = null
       }
+    },
+    // 打开审批详情抽屉，只展示审批摘要、状态和对象编号，不展示敏感配置。
+    openApprovalDetail(row) {
+      this.selectedApproval = row
+      this.approvalDetailVisible = true
     },
     // 根据审批对象类型跳转到现有业务页面，详情定位由目标页面继续处理。
     openBusinessObject(row) {
@@ -113,6 +160,10 @@ export default {
       const labels = {
         quote: '报价',
         contract: '合同',
+        contract_void: '合同作废',
+        customer_transfer: '客户转移',
+        handover_review: '交接复核',
+        quote_discount: '折扣',
         opportunity: '商机',
         customer: '客户'
       }
@@ -122,15 +173,34 @@ export default {
       const labels = {
         pending: '待审批',
         approved: '已通过',
-        rejected: '已拒绝'
+        rejected: '已拒绝',
+        withdrawn: '已撤回'
       }
       return labels[value] || value || '-'
     },
     approvalStatusTagType(value) {
       if (value === 'approved') return 'success'
       if (value === 'rejected') return 'danger'
+      if (value === 'withdrawn') return 'info'
       return 'warning'
+    },
+    isApprovalOverdue(row) {
+      return Boolean(row && row.overdue)
     }
   }
 }
 </script>
+
+<style scoped>
+.approval-overdue-tag {
+  margin-left: 6px;
+}
+
+.approval-detail-body {
+  padding: 0 16px 16px;
+}
+
+.approval-detail-alert {
+  margin-top: 12px;
+}
+</style>

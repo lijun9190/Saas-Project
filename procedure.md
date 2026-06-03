@@ -44,6 +44,8 @@
 - 本次连续执行四轮已完成：1.1、1.2、1.3、2.1。
 - 协作查询与站内审批首批能力：已完成协作范围接入客户/商机/附件读取、客户详情协作人入口、协作变更审计、审批撤回状态和合同作废高风险审批，覆盖 2.2、2.3、2.4、3.1、3.2；验证协作/审批/合同窄测、`DatabaseSchemaTest`、前端协作测试和前端构建通过。
 - 本次连续执行五轮已完成：2.2、2.3、2.4、3.1、3.2。
+- 审批中心与客户转移审批闭环：已完成审批详情/撤回入口、审批站内通知、审批超时标记和客户转移审批模式，覆盖 3.3、3.4、4.1；验证审批中心测试、审批/通知/客户命令/客户查询窄测和前端构建通过。
+- 本次连续执行三轮已完成：3.3、3.4、4.1。
 
 ---
 
@@ -81,31 +83,9 @@
 
 ### 3.2 `[x]` 高风险动作审批接入：已将合同作废接入 `contract_void` 高风险审批，未审批前返回待作废审批状态且不直接改合同终态，验证 `TenantContractServiceTest` 通过。
 
-### 3.3 `[ ]` 审批中心页面
+### 3.3 `[x]` 审批中心页面：已完成待我审批/我发起/已完成列表、详情抽屉、通过/拒绝/撤回入口和对象跳转，验证 `tenantApprovalCenter.test.js` 与前端构建通过。
 
-范围：
-
-- 新增我的发起、待我审批、已处理审批列表。
-- 支持审批详情、通过、拒绝和撤回。
-- 审批详情展示关联对象摘要和风险原因，不展示敏感配置。
-- 页面入口按权限展示。
-
-验证：
-
-- `node web-admin/tests/tenantApprovalCenter.test.js`
-- `cd web-admin && npm run build`
-
-### 3.4 `[ ]` 审批通知与超时提示
-
-范围：
-
-- 审批发起、通过、拒绝和撤回写入站内通知。
-- 超过配置时间未处理的审批在审批中心标记超时。
-- 不接外部 IM、短信或邮件提醒。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantApprovalWorkflowServiceTest,TenantNotificationServiceTest" test`
+### 3.4 `[x]` 审批通知与超时提示：已完成审批提交/通过/拒绝/撤回站内通知和待审批 24 小时超时标记，不接外部通知渠道，验证 `TenantApprovalServiceTest,TenantNotificationServiceTest` 通过。
 
 ---
 
@@ -113,17 +93,7 @@
 
 目标：补齐客户领取、转移、回收、公海和归属历史，解决真实销售团队常见的撞单、离职交接和客户无人跟进问题。
 
-### 4.1 `[ ]` 客户归属历史与转移规则
-
-范围：
-
-- 记录客户负责人变更历史，包含原负责人、新负责人、操作人、原因和时间。
-- 客户转移支持直接转移和审批后转移两种路径。
-- 转移后关联商机、合同、工单和拜访的可见性按新负责人和协作规则重新计算。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantCustomerOwnershipServiceTest,TenantCustomerQueryServiceTest" test`
+### 4.1 `[x]` 客户归属历史与转移规则：已完成客户转移直接执行与审批提交双路径，审批前不改负责人或写历史，直接转移保留负责人历史与通知，验证 `TenantCustomerCommandServiceTest,TenantCustomerQueryServiceTest` 通过。
 
 ### 4.2 `[ ]` 客户公海与领取回收
 

@@ -642,6 +642,13 @@ export function rejectTenantApproval(approvalId, data = {}) {
   })
 }
 
+// 撤回本人发起的当前租户审批实例，后端校验发起人和待审批状态。
+export function withdrawTenantApproval(approvalId, data = {}) {
+  return request.post(`/api/tenant/crm/approvals/${approvalId}/withdraw`, {
+    comment: data.comment || ''
+  })
+}
+
 // 查询当前客户工单列表，后端按登录态租户和客户编号限定范围。
 export function fetchTenantCustomerTickets(customerId) {
   return request.get(`/api/tenant/crm/customers/${customerId}/tickets`)

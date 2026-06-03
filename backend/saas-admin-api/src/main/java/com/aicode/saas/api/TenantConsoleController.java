@@ -2403,6 +2403,15 @@ public class TenantConsoleController {
     }
 
     /**
+     * 撤回本人发起的待审批实例，服务层校验发起人和租户边界。
+     */
+    private Map<String, Object> withdrawTenantApproval(Long tenantId, Long actorUserId,
+                                                       Long approvalId, Map<String, Object> body) {
+        return tenantApprovalService.withdraw(tenantId, actorUserId, approvalId,
+                body == null ? null : String.valueOf(body.get("comment")));
+    }
+
+    /**
      * 创建客户工单，服务层校验客户归属和普通成员数据范围。
      */
     private Map<String, Object> createTenantTicket(Long tenantId, Long actorUserId,
@@ -3840,6 +3849,17 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.opportunity.manage");
         return ApiResponse.success(rejectTenantApproval(context.getTenantId(), context.getUserId(), approvalId, body));
+    }
+
+    /**
+     * 撤回当前用户发起且仍待处理的审批实例。
+     */
+    @PostMapping("/crm/approvals/{approvalId}/withdraw")
+    public ApiResponse<Map<String, Object>> withdrawApproval(Authentication authentication,
+                                                            @PathVariable Long approvalId,
+                                                            @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(withdrawTenantApproval(context.getTenantId(), context.getUserId(), approvalId, body));
     }
 
     /**

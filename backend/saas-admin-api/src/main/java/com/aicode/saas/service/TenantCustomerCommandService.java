@@ -61,6 +61,7 @@ public class TenantCustomerCommandService {
     private TenantCrmSettingMapper tenantCrmSettingMapper;
     private TenantNotificationService tenantNotificationService;
     private TenantFieldRuleService tenantFieldRuleService;
+    private TenantApprovalService tenantApprovalService;
 
     /**
      * 注入客户命令所需 Mapper 和套餐权益服务，所有客户写操作都在服务端租户边界内完成。
@@ -142,6 +143,14 @@ public class TenantCustomerCommandService {
     }
 
     /**
+     * 注入审批服务，客户转移可按请求进入审批流程，审批通过前不改变负责人。
+     */
+    @Autowired(required = false)
+    public void setTenantApprovalService(TenantApprovalService tenantApprovalService) {
+        this.tenantApprovalService = tenantApprovalService;
+    }
+
+    /**
      * 直接新增当前租户客户，写入前校验套餐客户容量和负责人归属，避免前端伪造租户或负责人。
      */
     public Map<String, Object> createTenantCustomer(Long tenantId, Long actorUserId, Map<String, Object> body) {
@@ -219,6 +228,22 @@ public class TenantCustomerCommandService {
         if (fromOwnerUserId != null && fromOwnerUserId.equals(toOwnerUserId)) {
             throw new IllegalStateException("接收负责人不能与当前负责人相同");
         }
+        if (approvalRequired(body)) {
+            if (tenantApprovalService == null) {
+                throw new IllegalStateException("审批组件不可用");
+            }
+            // 审批模式只创建客户转移审批单，避免未通过前直接改变客户负责人和历史。
+            Map<String, Object> approval = tenantApprovalService.submitHighRiskAction(tenantId, actorUserId,
+                    "customer_transfer", customerId, reason);
+            writeTenantAuditLog(tenantId, actorUserId, "customer.transfer_submitted",
+                    "客户 " + customerId + " 提交转移审批，目标负责人=" + toOwnerUserId + "，原因=" + reason);
+            return row("tenantId", tenantId, "customerId", customerId,
+                    "fromOwnerUserId", fromOwnerUserId, "toOwnerUserId", toOwnerUserId,
+                    "actorUserId", actorUserId, "reason", reason,
+                    "transferStatus", "pending_transfer_approval",
+                    "approvalInstanceId", approval.get("id"),
+                    "approvalStatus", approval.get("instanceStatus"));
+        }
         customer.assignOwner(toOwnerUserId);
         updateTenantCustomerWithinTenant(customerMapper, tenantId, customer);
         requireCustomerOwnerHistoryMapper().insert(new CustomerOwnerHistory(null, tenantId, customerId,
@@ -230,6 +255,13 @@ public class TenantCustomerCommandService {
         return row("tenantId", tenantId, "customerId", customerId,
                 "fromOwnerUserId", fromOwnerUserId, "toOwnerUserId", toOwnerUserId,
                 "actorUserId", actorUserId, "reason", reason);
+    }
+
+    /**
+     * 读取客户转移是否需要审批，默认直接转移以兼容既有管理员交接入口。
+     */
+    private boolean approvalRequired(Map<String, Object> body) {
+        return body != null && Boolean.TRUE.equals(body.get("approvalRequired"));
     }
 
     /**

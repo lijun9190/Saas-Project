@@ -10,6 +10,7 @@ import com.aicode.saas.module.crm.mapper.ContractMapper;
 import com.aicode.saas.module.crm.mapper.QuoteMapper;
 import com.aicode.saas.module.crm.model.ApprovalDefinition;
 import com.aicode.saas.module.crm.model.ApprovalInstance;
+import com.aicode.saas.service.TenantNotificationService;
 import com.aicode.saas.service.TenantApprovalService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
@@ -24,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -173,6 +175,58 @@ class TenantApprovalServiceTest {
         verify(recordMapper).insert(any());
     }
 
+    /**
+     * 验证审批提交、通过、拒绝和撤回都会写入站内通知，通知只包含审批摘要和来源编号。
+     */
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void shouldCreateNotificationsForApprovalLifecycleActions() {
+        ApprovalDefinitionMapper definitionMapper = mock(ApprovalDefinitionMapper.class);
+        ApprovalInstanceMapper instanceMapper = mock(ApprovalInstanceMapper.class);
+        ApprovalNodeMapper nodeMapper = mock(ApprovalNodeMapper.class);
+        ApprovalActionRecordMapper recordMapper = mock(ApprovalActionRecordMapper.class);
+        TenantNotificationService notificationService = mock(TenantNotificationService.class);
+        when(definitionMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new ApprovalDefinition(31L, 88L, "quote", "报价审批", "sales_manager", true, 10L));
+        when(instanceMapper.insert(any(ApprovalInstance.class))).thenAnswer(invocation -> {
+            setId(invocation.getArgument(0), 501L);
+            return 1;
+        });
+        when(instanceMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new ApprovalInstance(501L, 88L, 31L, "quote", 701L, 10L, "pending", "sales_manager"));
+        when(instanceMapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
+        TenantApprovalService service = new TenantApprovalService(provider(definitionMapper), provider(instanceMapper),
+                provider(nodeMapper), provider(recordMapper), provider(mock(QuoteMapper.class)),
+                missingProvider(), missingProvider());
+        service.setTenantNotificationService(notificationService);
+
+        service.startApproval(88L, 10L, "quote", 701L, "报价审批");
+        service.approve(88L, 20L, 501L, "通过");
+        service.reject(88L, 20L, 501L, "拒绝");
+        service.withdraw(88L, 10L, 501L, "撤回");
+
+        verify(notificationService, times(4)).createTenantNotification(any(Long.class), any(Long.class), any(Map.class));
+    }
+
+    /**
+     * 验证审批中心返回待审批超时标记，便于页面提示超期未处理审批。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldMarkPendingApprovalOverdueInApprovalCenterRows() throws Exception {
+        ApprovalInstanceMapper instanceMapper = mock(ApprovalInstanceMapper.class);
+        ApprovalInstance instance = new ApprovalInstance(501L, 88L, 31L, "quote", 701L,
+                10L, "pending", "sales_manager");
+        setField(instance, "createdAt", java.time.LocalDateTime.now().minusHours(25));
+        when(instanceMapper.selectList(any(QueryWrapper.class))).thenReturn(java.util.Arrays.asList(instance));
+        TenantApprovalService service = new TenantApprovalService(missingProvider(), provider(instanceMapper),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        Map<String, Object> row = service.approvalCenterRows(88L, 20L, "admin", "pending").get(0);
+
+        assertEquals(true, row.get("overdue"));
+    }
+
     @SuppressWarnings("unchecked")
     private <T> ObjectProvider<T> provider(T value) {
         ObjectProvider<T> provider = mock(ObjectProvider.class);
@@ -188,7 +242,11 @@ class TenantApprovalServiceTest {
     }
 
     private void setId(Object target, Long value) throws Exception {
-        java.lang.reflect.Field field = target.getClass().getDeclaredField("id");
+        setField(target, "id", value);
+    }
+
+    private void setField(Object target, String fieldName, Object value) throws Exception {
+        java.lang.reflect.Field field = target.getClass().getDeclaredField(fieldName);
         field.setAccessible(true);
         field.set(target, value);
     }

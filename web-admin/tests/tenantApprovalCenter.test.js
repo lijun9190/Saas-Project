@@ -36,8 +36,13 @@ test('租户审批中心页面展示待我审批我发起和已完成', () => {
     assert(source.includes(api))
   })
   assert(source.includes('查看对象'))
+  assert(source.includes('查看详情'))
   assert(source.includes('通过'))
   assert(source.includes('拒绝'))
+  assert(source.includes('撤回'))
+  assert(source.includes('approvalDetailVisible'))
+  assert(source.includes('withdrawTenantApproval'))
+  assert(source.includes('isApprovalOverdue'))
 })
 
 test('租户审批 API 不提交租户编号且覆盖审批动作', () => {
@@ -46,5 +51,6 @@ test('租户审批 API 不提交租户编号且覆盖审批动作', () => {
   assert(source.includes("request.get('/api/tenant/crm/approvals'"))
   assert(source.includes("request.post(`/api/tenant/crm/approvals/${approvalId}/approve`"))
   assert(source.includes("request.post(`/api/tenant/crm/approvals/${approvalId}/reject`"))
+  assert(source.includes("request.post(`/api/tenant/crm/approvals/${approvalId}/withdraw`"))
   assert(!source.includes('tenantId: data.tenantId'))
 })

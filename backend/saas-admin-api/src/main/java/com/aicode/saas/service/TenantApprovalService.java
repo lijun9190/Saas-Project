@@ -20,6 +20,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.ArrayList;
 import java.util.List;
@@ -37,6 +38,7 @@ public class TenantApprovalService {
     private final ObjectProvider<QuoteMapper> quoteMapperProvider;
     private final ObjectProvider<ContractMapper> contractMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private TenantNotificationService tenantNotificationService;
 
     /**
      * 注入审批流依赖，审批服务通过可选业务 Mapper 联动报价和合同状态。
@@ -59,6 +61,14 @@ public class TenantApprovalService {
     }
 
     /**
+     * 注入站内通知服务，审批状态变化只写站内通知，不接外部 IM、短信或邮件。
+     */
+    @Autowired(required = false)
+    public void setTenantNotificationService(TenantNotificationService tenantNotificationService) {
+        this.tenantNotificationService = tenantNotificationService;
+    }
+
+    /**
      * 为当前租户业务对象发起审批，找不到配置时创建租户默认审批定义。
      */
     public Map<String, Object> startApproval(Long tenantId, Long actorUserId, String objectType,
@@ -73,6 +83,8 @@ public class TenantApprovalService {
         writeAction(tenantId, instance.getId(), actorUserId, "submit", safeComment(title), null, "pending");
         writeAudit(tenantId, actorUserId, "approval.submitted",
                 normalizedObjectType + " " + objectId + " 提交审批");
+        writeApprovalNotification(tenantId, actorUserId, "approval_submitted", "审批已提交",
+                "审批已提交：" + defaultDefinitionName(normalizedObjectType), instance);
         return approvalRow(instance);
     }
 
@@ -128,6 +140,8 @@ public class TenantApprovalService {
                 instance.getInstanceStatus(), "withdrawn");
         writeAudit(tenantId, actorUserId, "approval.withdrawn",
                 instance.getObjectType() + " " + instance.getObjectId() + " 撤回审批");
+        writeApprovalNotification(tenantId, instance.getInitiatorUserId(), "approval_withdrawn", "审批已撤回",
+                "审批已撤回：" + instance.getObjectType() + " #" + instance.getObjectId(), instance);
         return row("id", instanceId, "tenantId", tenantId, "objectType", instance.getObjectType(),
                 "objectId", instance.getObjectId(), "instanceStatus", "withdrawn");
     }
@@ -185,6 +199,11 @@ public class TenantApprovalService {
                 instance.getInstanceStatus(), targetStatus);
         writeAudit(tenantId, actorUserId, "approval." + actionType,
                 instance.getObjectType() + " " + instance.getObjectId() + " 审批" + ("approved".equals(targetStatus) ? "通过" : "拒绝"));
+        writeApprovalNotification(tenantId, instance.getInitiatorUserId(),
+                "approved".equals(targetStatus) ? "approval_approved" : "approval_rejected",
+                "approved".equals(targetStatus) ? "审批已通过" : "审批已拒绝",
+                instance.getObjectType() + " #" + instance.getObjectId() + " 审批"
+                        + ("approved".equals(targetStatus) ? "通过" : "拒绝"), instance);
         return row("id", instanceId, "tenantId", tenantId, "objectType", instance.getObjectType(),
                 "objectId", instance.getObjectId(), "instanceStatus", targetStatus);
     }
@@ -274,8 +293,20 @@ public class TenantApprovalService {
                 "definitionId", instance.getDefinitionId(), "objectType", instance.getObjectType(),
                 "objectId", instance.getObjectId(), "initiatorUserId", instance.getInitiatorUserId(),
                 "instanceStatus", instance.getInstanceStatus(),
+                "approvalStatus", instance.getInstanceStatus(),
                 "currentApproverRoleCode", instance.getCurrentApproverRoleCode(),
+                "objectSummary", instance.getObjectType() + " #" + instance.getObjectId(),
+                "overdue", isApprovalOverdue(instance),
                 "createdAt", instance.getCreatedAt(), "updatedAt", instance.getUpdatedAt());
+    }
+
+    /**
+     * 待审批超过 24 小时标记为超时，供审批中心做站内提示。
+     */
+    private boolean isApprovalOverdue(ApprovalInstance instance) {
+        return instance != null && "pending".equals(instance.getInstanceStatus())
+                && instance.getCreatedAt() != null
+                && Duration.between(instance.getCreatedAt(), java.time.LocalDateTime.now()).toHours() >= 24;
     }
 
     private void writeAction(Long tenantId, Long instanceId, Long actorUserId, String actionType,
@@ -289,6 +320,27 @@ public class TenantApprovalService {
         AuditLogMapper mapper = auditLogMapperProvider == null ? null : auditLogMapperProvider.getIfAvailable();
         if (mapper != null) {
             mapper.insert(new AuditLog(null, tenantId, actorUserId, action, detail));
+        }
+    }
+
+    /**
+     * 写入审批站内通知，通知失败不阻断审批主流程，避免旁路组件影响核心状态。
+     */
+    private void writeApprovalNotification(Long tenantId, Long recipientUserId, String notificationType,
+                                           String title, String content, ApprovalInstance instance) {
+        if (tenantNotificationService == null || recipientUserId == null || instance == null) {
+            return;
+        }
+        try {
+            tenantNotificationService.createTenantNotification(tenantId, recipientUserId, row(
+                    "notificationType", notificationType,
+                    "title", title,
+                    "content", content,
+                    "sourceType", "approval",
+                    "sourceId", instance.getId()
+            ));
+        } catch (RuntimeException ignored) {
+            // 通知是旁路能力，审批实例、节点和操作记录已经落库，不能因通知失败回滚主流程。
         }
     }
 
