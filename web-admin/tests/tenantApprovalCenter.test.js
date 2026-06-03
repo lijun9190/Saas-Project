@@ -20,7 +20,7 @@ test('租户审批中心注册路由和菜单入口', () => {
   const routerSource = readProjectFile('src/router/index.js')
   const appSource = readProjectFile('src/App.vue')
 
-  assert(routerSource.includes("import TenantApprovalCenter from '../views/TenantApprovalCenter.vue'"))
+  assert(routerSource.includes("component: view('TenantApprovalCenter')"))
   assert(routerSource.includes("path: '/tenant/crm/approvals'"))
   assert(appSource.includes('/tenant/crm/approvals'))
   assert(appSource.includes('审批中心'))

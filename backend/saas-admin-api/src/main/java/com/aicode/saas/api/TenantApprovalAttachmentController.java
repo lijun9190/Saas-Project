@@ -1,0 +1,172 @@
+package com.aicode.saas.api;
+
+import com.aicode.saas.common.ApiResponse;
+import com.aicode.saas.security.TenantContext;
+import com.aicode.saas.service.RbacPermissionService;
+import com.aicode.saas.service.TenantApprovalService;
+import com.aicode.saas.service.TenantAttachmentService;
+import com.aicode.saas.service.TenantProfileService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 租户审批附件控制器，承接审批中心和通用业务附件的薄入口编排。
+ */
+@RestController
+@RequestMapping("/api/tenant")
+public class TenantApprovalAttachmentController {
+    private final RbacPermissionService rbacPermissionService;
+    private final TenantProfileService tenantProfileService;
+    private final TenantApprovalService tenantApprovalService;
+    private final TenantAttachmentService tenantAttachmentService;
+
+    /**
+     * 注入审批和附件入口所需服务，业务状态联动和文件治理继续保留在领域服务中。
+     */
+    @Autowired
+    public TenantApprovalAttachmentController(RbacPermissionService rbacPermissionService,
+                                              TenantProfileService tenantProfileService,
+                                              TenantApprovalService tenantApprovalService,
+                                              TenantAttachmentService tenantAttachmentService) {
+        this.rbacPermissionService = rbacPermissionService;
+        this.tenantProfileService = tenantProfileService;
+        this.tenantApprovalService = tenantApprovalService;
+        this.tenantAttachmentService = tenantAttachmentService;
+    }
+
+    /**
+     * 查询租户审批中心列表，普通成员范围由审批服务按登录态收敛。
+     */
+    @GetMapping("/crm/approvals")
+    public ApiResponse<List<Map<String, Object>>> approvals(Authentication authentication,
+                                                            @RequestParam(required = false) String scope) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantApprovalService.approvalCenterRows(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), scope));
+    }
+
+    /**
+     * 审批通过当前租户审批实例，权限码沿用机会管理能力。
+     */
+    @PostMapping("/crm/approvals/{approvalId}/approve")
+    public ApiResponse<Map<String, Object>> approveApproval(Authentication authentication,
+                                                            @PathVariable Long approvalId,
+                                                            @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(tenantApprovalService.approve(context.getTenantId(), context.getUserId(),
+                approvalId, comment(body)));
+    }
+
+    /**
+     * 审批拒绝当前租户审批实例，拒绝意见进入审批操作记录。
+     */
+    @PostMapping("/crm/approvals/{approvalId}/reject")
+    public ApiResponse<Map<String, Object>> rejectApproval(Authentication authentication,
+                                                           @PathVariable Long approvalId,
+                                                           @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(tenantApprovalService.reject(context.getTenantId(), context.getUserId(),
+                approvalId, comment(body)));
+    }
+
+    /**
+     * 撤回本人发起的待处理审批，发起人校验由审批服务执行。
+     */
+    @PostMapping("/crm/approvals/{approvalId}/withdraw")
+    public ApiResponse<Map<String, Object>> withdrawApproval(Authentication authentication,
+                                                             @PathVariable Long approvalId,
+                                                             @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantApprovalService.withdraw(context.getTenantId(), context.getUserId(),
+                approvalId, comment(body)));
+    }
+
+    /**
+     * 查询业务对象附件列表，读取权限由附件服务按对象类型和角色范围校验。
+     */
+    @GetMapping("/crm/{objectType}/{objectId}/attachments")
+    public ApiResponse<List<Map<String, Object>>> crmAttachments(Authentication authentication,
+                                                                 @PathVariable String objectType,
+                                                                 @PathVariable Long objectId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantAttachmentService.attachments(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), objectType, objectId));
+    }
+
+    /**
+     * 上传业务对象附件，前端只提交文件元数据和内容，存储键由服务端生成。
+     */
+    @PostMapping("/crm/{objectType}/{objectId}/attachments")
+    public ApiResponse<Map<String, Object>> uploadCrmAttachment(Authentication authentication,
+                                                                @PathVariable String objectType,
+                                                                @PathVariable Long objectId,
+                                                                @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        return ApiResponse.success(tenantAttachmentService.upload(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), objectType, objectId, body));
+    }
+
+    /**
+     * 下载业务对象附件，服务层按业务对象范围鉴权后读取真实文件内容。
+     */
+    @GetMapping("/crm/{objectType}/{objectId}/attachments/{attachmentId}/download")
+    public ApiResponse<Map<String, Object>> downloadCrmAttachment(Authentication authentication,
+                                                                  @PathVariable String objectType,
+                                                                  @PathVariable Long objectId,
+                                                                  @PathVariable Long attachmentId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantAttachmentService.download(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), objectType, objectId, attachmentId));
+    }
+
+    /**
+     * 删除业务对象附件，当前语义为软删除元数据并保留物理清理余地。
+     */
+    @DeleteMapping("/crm/{objectType}/{objectId}/attachments/{attachmentId}")
+    public ApiResponse<Map<String, Object>> deleteCrmAttachment(Authentication authentication,
+                                                                @PathVariable String objectType,
+                                                                @PathVariable Long objectId,
+                                                                @PathVariable Long attachmentId) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        return ApiResponse.success(tenantAttachmentService.delete(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), objectType, objectId, attachmentId));
+    }
+
+    /**
+     * 解析租户登录上下文并校验租户仍启用，避免停用企业继续访问审批或附件。
+     */
+    private TenantContext tenantContext(Authentication authentication) {
+        TenantContext context = TenantContext.from(authentication);
+        tenantProfileService.ensureTenantActive(context.getTenantId());
+        return context;
+    }
+
+    /**
+     * 统一执行租户权限断言，保障写操作安全边界在后端生效。
+     */
+    private void requireTenantPermission(TenantContext context, String permissionCode) {
+        rbacPermissionService.requirePermission("tenant", context.getRoleCode(), permissionCode);
+    }
+
+    /**
+     * 读取审批意见，空请求体或空字段交给审批服务使用默认说明。
+     */
+    private String comment(Map<String, Object> body) {
+        return body == null ? null : String.valueOf(body.get("comment"));
+    }
+}

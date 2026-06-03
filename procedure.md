@@ -52,6 +52,8 @@
 - 本次连续执行一轮已完成：3.1。
 - 客户与协作 Controller 拆分：已新增 `TenantCustomerController`，迁出客户列表/详情/备注/联系人/协作/归属动作入口并通过后端客户窄测和前端客户页测试，覆盖目标三 3.2。
 - 本次连续执行一轮已完成：3.2。
+- 审批与附件 Controller 拆分：已新增 `TenantApprovalAttachmentController`，迁出审批中心和通用附件入口并通过后端审批附件窄测和前端审批/附件测试，覆盖目标三 3.3。
+- 本次连续执行一轮已完成：3.3。
 
 ---
 
@@ -137,7 +139,7 @@
 - 建议文件：新增 `TenantCustomerController.java` 或项目现有命名风格对应文件、`TenantConsoleController.java`、客户相关测试。
 - 验收：客户相关 API 测试通过，前端无需改接口地址。
 
-### 3.3 `[ ]` 拆分审批与附件相关 Controller
+### 3.3 `[x]` 拆分审批与附件相关 Controller
 
 - 范围：将审批中心、附件上传下载、附件删除等接口从大 Controller 中迁出，统一保留审计和权限校验入口。
 - 建议文件：新增审批/附件 Controller、`TenantConsoleController.java`、审批与附件测试。

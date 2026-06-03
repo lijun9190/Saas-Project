@@ -3882,7 +3882,6 @@ public class TenantConsoleController {
     /**
      * 查询租户审批中心，普通成员范围由服务端收敛。
      */
-    @GetMapping("/crm/approvals")
     public ApiResponse<List<Map<String, Object>>> approvals(Authentication authentication,
                                                             @RequestParam(required = false) String scope) {
         TenantContext context = tenantContext(authentication);
@@ -3893,7 +3892,6 @@ public class TenantConsoleController {
     /**
      * 审批通过当前租户审批实例。
      */
-    @PostMapping("/crm/approvals/{approvalId}/approve")
     public ApiResponse<Map<String, Object>> approveApproval(Authentication authentication,
                                                             @PathVariable Long approvalId,
                                                             @RequestBody Map<String, Object> body) {
@@ -3905,7 +3903,6 @@ public class TenantConsoleController {
     /**
      * 审批拒绝当前租户审批实例。
      */
-    @PostMapping("/crm/approvals/{approvalId}/reject")
     public ApiResponse<Map<String, Object>> rejectApproval(Authentication authentication,
                                                            @PathVariable Long approvalId,
                                                            @RequestBody Map<String, Object> body) {
@@ -3917,7 +3914,6 @@ public class TenantConsoleController {
     /**
      * 撤回当前用户发起且仍待处理的审批实例。
      */
-    @PostMapping("/crm/approvals/{approvalId}/withdraw")
     public ApiResponse<Map<String, Object>> withdrawApproval(Authentication authentication,
                                                             @PathVariable Long approvalId,
                                                             @RequestBody Map<String, Object> body) {
@@ -3962,7 +3958,6 @@ public class TenantConsoleController {
     /**
      * 查询业务对象附件列表，客户、合同、工单和拜访对象统一走服务端鉴权。
      */
-    @GetMapping("/crm/{objectType}/{objectId}/attachments")
     public ApiResponse<List<Map<String, Object>>> crmAttachments(Authentication authentication,
                                                                 @PathVariable String objectType,
                                                                 @PathVariable Long objectId) {
@@ -4015,7 +4010,6 @@ public class TenantConsoleController {
     /**
      * 上传业务对象附件，前端不传本地路径，真实 storageKey 由后端生成。
      */
-    @PostMapping("/crm/{objectType}/{objectId}/attachments")
     public ApiResponse<Map<String, Object>> uploadCrmAttachment(Authentication authentication,
                                                                @PathVariable String objectType,
                                                                @PathVariable Long objectId,
@@ -4029,7 +4023,6 @@ public class TenantConsoleController {
     /**
      * 下载业务对象附件，下载前先按对象范围鉴权，不提供匿名公开下载地址。
      */
-    @GetMapping("/crm/{objectType}/{objectId}/attachments/{attachmentId}/download")
     public ApiResponse<Map<String, Object>> downloadCrmAttachment(Authentication authentication,
                                                                  @PathVariable String objectType,
                                                                  @PathVariable Long objectId,
@@ -4042,7 +4035,6 @@ public class TenantConsoleController {
     /**
      * 软删除业务对象附件，物理文件保留给后续受控清理流程处理。
      */
-    @DeleteMapping("/crm/{objectType}/{objectId}/attachments/{attachmentId}")
     public ApiResponse<Map<String, Object>> deleteCrmAttachment(Authentication authentication,
                                                                @PathVariable String objectType,
                                                                @PathVariable Long objectId,

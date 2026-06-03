@@ -54,7 +54,7 @@ test('客户详情 360 展示附件摘要但不展示本地路径', () => {
 })
 
 test('客户详情使用无遮罩右侧抽屉避免列表页压暗', () => {
-  const source = readProjectFile('src/views/TenantCustomers.vue')
+  const source = readProjectFile('src/views/tenant-customers/CustomerDetailDrawer.vue')
 
   assert(source.includes('<el-drawer'))
   assert(source.includes('title="客户详情"'))
