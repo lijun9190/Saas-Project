@@ -50,6 +50,8 @@
 - 本次连续执行四轮已完成：2.1、2.2、2.3、2.4。
 - 后端超大入口拆分盘点：已完成 `TenantConsoleController` 路由领域分组、测试覆盖梳理和客户/协作第一批迁移清单，覆盖目标三 3.1。
 - 本次连续执行一轮已完成：3.1。
+- 客户与协作 Controller 拆分：已新增 `TenantCustomerController`，迁出客户列表/详情/备注/联系人/协作/归属动作入口并通过后端客户窄测和前端客户页测试，覆盖目标三 3.2。
+- 本次连续执行一轮已完成：3.2。
 
 ---
 
@@ -129,7 +131,7 @@
 - 建议文件：`TenantConsoleController.java`、相关 Controller 测试、前端 API 调用文件。
 - 验收：明确第一批可迁移接口清单，保证路由路径和响应结构不变。
 
-### 3.2 `[ ]` 拆分客户与协作相关 Controller
+### 3.2 `[x]` 拆分客户与协作相关 Controller
 
 - 范围：将客户列表/详情/协作人/归属动作相关接口迁移到聚焦 Controller，保留原路径和鉴权语义。
 - 建议文件：新增 `TenantCustomerController.java` 或项目现有命名风格对应文件、`TenantConsoleController.java`、客户相关测试。

@@ -3458,7 +3458,6 @@ public class TenantConsoleController {
     /**
      * 查询客户列表，可按客户名称或联系人搜索，租户范围始终来自登录态。
      */
-    @GetMapping("/crm/customers")
     public ApiResponse<List<Map<String, Object>>> customers(Authentication authentication,
                                                             @RequestParam(required = false) String keyword) {
         TenantContext context = tenantContext(authentication);
@@ -3469,7 +3468,6 @@ public class TenantConsoleController {
     /**
      * 分页查询客户列表，租户范围始终来自登录态，避免前端伪造 tenantId 切换数据范围。
      */
-    @GetMapping("/crm/customers/page")
     public ApiResponse<Map<String, Object>> customersPage(Authentication authentication,
                                                            @RequestParam(required = false) String keyword,
                                                            @RequestParam(required = false) String priority,
@@ -3528,7 +3526,6 @@ public class TenantConsoleController {
     /**
      * 查询客户详情，租户编号来自登录态，避免前端通过参数读取其他企业客户。
      */
-    @GetMapping("/crm/customers/{customerId}")
     public ApiResponse<Map<String, Object>> customerDetail(Authentication authentication, @PathVariable Long customerId) {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(tenantCustomerDetail(context.getTenantId(), customerId,
@@ -3538,7 +3535,6 @@ public class TenantConsoleController {
     /**
      * 查询客户时间线，聚合当前租户客户创建、来源线索、联系人和商机事件。
      */
-    @GetMapping("/crm/customers/{customerId}/timeline")
     public ApiResponse<List<Map<String, Object>>> customerTimeline(Authentication authentication,
                                                                    @PathVariable Long customerId) {
         TenantContext context = tenantContext(authentication);
@@ -3549,7 +3545,6 @@ public class TenantConsoleController {
     /**
      * 新增客户内部备注，服务层按当前租户、角色和客户负责人范围校验写入权限。
      */
-    @PostMapping("/crm/customers/{customerId}/notes")
     public ApiResponse<Map<String, Object>> createCustomerNote(Authentication authentication,
                                                                @PathVariable Long customerId,
                                                                @RequestBody Map<String, Object> body) {
@@ -3979,7 +3974,6 @@ public class TenantConsoleController {
     /**
      * 查询业务对象协作人列表，租户编号只来自登录态，避免前端伪造共享范围。
      */
-    @GetMapping("/crm/{objectType}/{objectId}/sharings")
     public ApiResponse<List<Map<String, Object>>> crmObjectSharings(Authentication authentication,
                                                                    @PathVariable String objectType,
                                                                    @PathVariable Long objectId) {
@@ -3991,7 +3985,6 @@ public class TenantConsoleController {
     /**
      * 新增业务对象协作人，操作者和租户边界由登录态确定。
      */
-    @PostMapping("/crm/{objectType}/{objectId}/sharings")
     public ApiResponse<Map<String, Object>> addCrmObjectSharing(Authentication authentication,
                                                                @PathVariable String objectType,
                                                                @PathVariable Long objectId,
@@ -4009,7 +4002,6 @@ public class TenantConsoleController {
     /**
      * 移除业务对象协作人，采用服务层停用语义保留审计历史。
      */
-    @DeleteMapping("/crm/{objectType}/{objectId}/sharings/{sharingId}")
     public ApiResponse<Map<String, Object>> removeCrmObjectSharing(Authentication authentication,
                                                                   @PathVariable String objectType,
                                                                   @PathVariable Long objectId,
@@ -4809,7 +4801,6 @@ public class TenantConsoleController {
     /**
      * 查询客户联系人列表，租户编号来自登录态，客户归属由服务层按当前租户校验。
      */
-    @GetMapping("/crm/customers/{customerId}/contacts")
     public ApiResponse<List<Map<String, Object>>> customerContacts(Authentication authentication,
                                                                    @PathVariable Long customerId) {
         TenantContext context = tenantContext(authentication);
@@ -5060,7 +5051,6 @@ public class TenantConsoleController {
     /**
      * 新增客户联系人，客户必须属于当前租户，前端传入的 tenantId 或 customerId 不参与归属判断。
      */
-    @PostMapping("/crm/customers/{customerId}/contacts")
     public ApiResponse<Map<String, Object>> createCustomerContact(Authentication authentication,
                                                                   @PathVariable Long customerId,
                                                                   @RequestBody Map<String, Object> body) {
@@ -5073,7 +5063,6 @@ public class TenantConsoleController {
     /**
      * 编辑客户联系人，租户编号来自登录态，服务层会同时校验客户和联系人都属于当前租户。
      */
-    @PatchMapping("/crm/customers/{customerId}/contacts/{contactId}")
     public ApiResponse<Map<String, Object>> updateCustomerContact(Authentication authentication,
                                                                   @PathVariable Long customerId,
                                                                   @PathVariable Long contactId,
@@ -5087,7 +5076,6 @@ public class TenantConsoleController {
     /**
      * 删除客户联系人，删除范围由当前登录态租户、客户编号和联系人编号共同限定。
      */
-    @DeleteMapping("/crm/customers/{customerId}/contacts/{contactId}")
     public ApiResponse<Map<String, Object>> deleteCustomerContact(Authentication authentication,
                                                                   @PathVariable Long customerId,
                                                                   @PathVariable Long contactId) {
@@ -5100,7 +5088,6 @@ public class TenantConsoleController {
     /**
      * 直接新增客户，租户编号来自登录态，并由服务层完成容量和负责人归属校验。
      */
-    @PostMapping("/crm/customers")
     public ApiResponse<Map<String, Object>> createCustomer(Authentication authentication,
                                                            @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
@@ -5112,7 +5099,6 @@ public class TenantConsoleController {
     /**
      * 编辑客户基础资料，租户编号来自登录态，负责人变更由服务层校验成员归属。
      */
-    @PatchMapping("/crm/customers/{customerId}")
     public ApiResponse<Map<String, Object>> updateCustomer(Authentication authentication,
                                                            @PathVariable Long customerId,
                                                            @RequestBody Map<String, Object> body) {
@@ -5125,7 +5111,6 @@ public class TenantConsoleController {
     /**
      * 转移客户负责人，租户编号和操作人来自登录态，普通成员限制由服务层兜底。
      */
-    @PostMapping("/crm/customers/{customerId}/transfer")
     public ApiResponse<Map<String, Object>> transferCustomer(Authentication authentication,
                                                              @PathVariable Long customerId,
                                                              @RequestBody Map<String, Object> body) {
@@ -5138,7 +5123,6 @@ public class TenantConsoleController {
     /**
      * 将客户放入公海，当前版本只执行站内负责人回收和审计，不同步外部线索平台。
      */
-    @PostMapping("/crm/customers/{customerId}/public-pool")
     public ApiResponse<Map<String, Object>> enterCustomerPublicPool(Authentication authentication,
                                                                     @PathVariable Long customerId,
                                                                     @RequestBody(required = false) Map<String, Object> body) {
@@ -5151,7 +5135,6 @@ public class TenantConsoleController {
     /**
      * 从客户公海领取客户，服务层会校验租户成员状态、未分配状态和领取上限。
      */
-    @PostMapping("/crm/customers/{customerId}/public-pool/claim")
     public ApiResponse<Map<String, Object>> claimCustomerFromPublicPool(Authentication authentication,
                                                                         @PathVariable Long customerId) {
         TenantContext context = tenantContext(authentication);
@@ -5163,7 +5146,6 @@ public class TenantConsoleController {
     /**
      * 标记超期未跟进客户为待回收，第一版仅写站内风险状态和审计记录。
      */
-    @PostMapping("/crm/customers/public-pool/pending-recycle")
     public ApiResponse<Map<String, Object>> markStaleCustomersPendingRecycle(Authentication authentication,
                                                                              @RequestBody(required = false) Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
@@ -5175,7 +5157,6 @@ public class TenantConsoleController {
     /**
      * 删除直接新增客户，租户编号来自登录态，服务层会保护线索转化客户的追溯链路。
      */
-    @DeleteMapping("/crm/customers/{customerId}")
     public ApiResponse<Map<String, Object>> deleteCustomer(Authentication authentication, @PathVariable Long customerId) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "customer.delete");
