@@ -115,6 +115,104 @@ class PlatformUserCommandServiceTest {
     }
 
     /**
+     * 验证平台重置用户密码时递增会话版本，避免被重置账号的旧 JWT 继续通过认证。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBumpSessionVersionWhenResetPlatformUserPassword() {
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        UserAccount account = new UserAccount(10L, "平台用户", "platform-user@example.com", "[REDACTED]");
+        account.changeIdentity("platform", "platform_operator");
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectById(10L)).thenReturn(account);
+        PlatformUserCommandService service = commandService(userAccountMapperProvider, auditLogMapperProvider);
+
+        service.resetPlatformUserPassword(2L, 10L, map("password", "new-pass-123"));
+
+        assertEquals(1L, account.getSessionVersion());
+        assertTrue(new BCryptPasswordEncoder().matches("new-pass-123", account.getPasswordHash()));
+        verify(userAccountMapper).updateById(account);
+    }
+
+    /**
+     * 验证平台调整用户角色时递增会话版本，避免旧 JWT 保留旧角色权限。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBumpSessionVersionWhenUpdatePlatformUserRole() {
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        UserAccount account = new UserAccount(10L, "平台用户", "platform-user@example.com", "[REDACTED]");
+        account.changeIdentity("platform", "platform_operator");
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectById(10L)).thenReturn(account);
+        PlatformUserCommandService service = commandService(userAccountMapperProvider, auditLogMapperProvider);
+
+        service.updatePlatformUserRole(2L, 10L, map("roleCode", "platform_admin"));
+
+        assertEquals("platform_admin", account.getRoleCode());
+        assertEquals(1L, account.getSessionVersion());
+        verify(userAccountMapper).updateById(account);
+    }
+
+    /**
+     * 验证平台启停用户时递增会话版本，确保状态变更立即淘汰旧 JWT。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBumpSessionVersionWhenUpdatePlatformUserStatus() {
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        UserAccount account = new UserAccount(10L, "平台用户", "platform-user@example.com", "[REDACTED]");
+        account.changeIdentity("platform", "platform_operator");
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectById(10L)).thenReturn(account);
+        PlatformUserCommandService service = commandService(userAccountMapperProvider, auditLogMapperProvider);
+
+        service.updatePlatformUserStatus(2L, 10L, map("status", "inactive"));
+
+        assertEquals("inactive", account.getStatus());
+        assertEquals(1L, account.getSessionVersion());
+        verify(userAccountMapper).updateById(account);
+    }
+
+    /**
+     * 验证平台批量启停用户时逐个递增会话版本，避免任一被影响账号旧 JWT 继续有效。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBumpSessionVersionWhenUpdatePlatformUsersStatusInBatch() {
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        UserAccount account10 = new UserAccount(10L, "用户A", "user-a@example.com", "[REDACTED]");
+        UserAccount account11 = new UserAccount(11L, "用户B", "user-b@example.com", "[REDACTED]");
+        when(userAccountMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
+        when(userAccountMapper.selectById(10L)).thenReturn(account10);
+        when(userAccountMapper.selectById(11L)).thenReturn(account11);
+        PlatformUserCommandService service = commandService(userAccountMapperProvider, auditLogMapperProvider);
+
+        service.updatePlatformUsersStatus(2L, map("userIds", Arrays.asList(10L, 11L), "status", "inactive"));
+
+        assertEquals(1L, account10.getSessionVersion());
+        assertEquals(1L, account11.getSessionVersion());
+        verify(userAccountMapper).updateById(account10);
+        verify(userAccountMapper).updateById(account11);
+    }
+
+    /**
      * 创建命令服务测试实例，复用真实查询服务生成安全返回行。
      */
     private PlatformUserCommandService commandService(ObjectProvider<UserAccountMapper> userAccountMapperProvider,

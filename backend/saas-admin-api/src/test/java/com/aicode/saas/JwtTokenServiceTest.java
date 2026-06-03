@@ -29,7 +29,7 @@ class JwtTokenServiceTest {
     @Test
     void shouldCreateAndParseSignedToken() {
         JwtTokenService service = new JwtTokenService(TEST_SECRET);
-        LoginUser user = new LoginUser(10L, 20L, "tenant-user@example.com", "tenant", "owner");
+        LoginUser user = new LoginUser(10L, 20L, "tenant-user@example.com", "tenant", "owner", 3L);
 
         LoginUser parsed = service.parseToken(service.createToken(user));
 
@@ -38,6 +38,19 @@ class JwtTokenServiceTest {
         Assertions.assertEquals("tenant-user@example.com", parsed.getEmail());
         Assertions.assertEquals("tenant", parsed.getUserType());
         Assertions.assertEquals("owner", parsed.getRoleCode());
+        Assertions.assertEquals(3L, parsed.getSessionVersion());
+    }
+
+    /**
+     * 验证 JWT 使用 sessionVersion 作为用户级会话版本 claim，过滤器后续可据此拒绝旧 Token。
+     */
+    @Test
+    void shouldWriteSessionVersionClaimIntoToken() {
+        JwtTokenService service = new JwtTokenService(TEST_SECRET);
+        String token = service.createToken(new LoginUser(10L, 20L,
+                "tenant-user@example.com", "tenant", "owner", 7L));
+
+        Assertions.assertEquals(7L, service.parseToken(token).getSessionVersion());
     }
 
     /**

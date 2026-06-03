@@ -99,6 +99,7 @@ public class TenantMemberService {
         TenantMember member = loadTenantMemberForUpdate(tenantMemberMapper, tenantId, memberId);
         member.changeStatus(status);
         tenantMemberMapper.updateById(member);
+        bumpMemberSessionVersion(member);
         writeTenantAuditLog(tenantId, actorUserId, "member.status_changed",
                 "成员 " + memberId + " 状态更新为 " + status);
         return tenantMemberRow(member);
@@ -114,6 +115,7 @@ public class TenantMemberService {
         TenantMember member = loadTenantMemberForUpdate(tenantMemberMapper, tenantId, memberId);
         member.changeRole(roleCode);
         tenantMemberMapper.updateById(member);
+        bumpMemberSessionVersion(member);
         writeTenantAuditLog(tenantId, actorUserId, "member.role_changed",
                 "成员 " + memberId + " 角色调整为 " + roleCode);
         return tenantMemberRow(member);
@@ -197,6 +199,22 @@ public class TenantMemberService {
             return null;
         }
         return userAccountMapper.selectById(userId);
+    }
+
+    /**
+     * 成员权限或状态变化后递增账号会话版本，确保旧 JWT 不能继续沿用旧成员权限。
+     */
+    private void bumpMemberSessionVersion(TenantMember member) {
+        UserAccountMapper userAccountMapper = userAccountMapperProvider.getIfAvailable();
+        if (userAccountMapper == null || member == null || member.getUserId() == null) {
+            return;
+        }
+        UserAccount account = userAccountMapper.selectById(member.getUserId());
+        if (account == null) {
+            return;
+        }
+        account.bumpSessionVersion();
+        userAccountMapper.updateById(account);
     }
 
     /**

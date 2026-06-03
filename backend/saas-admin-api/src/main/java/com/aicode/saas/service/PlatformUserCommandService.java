@@ -71,6 +71,7 @@ public class PlatformUserCommandService {
         }
         // 平台改密只落库加密摘要，审计日志只记录动作和目标用户，避免明文密码或摘要外泄。
         account.resetPasswordHash(passwordEncoder.encode(password));
+        account.bumpSessionVersion();
         userAccountMapper.updateById(account);
         writePlatformAuditLog(actorUserId, "user.password_reset",
                 "平台用户 " + userId + " 密码已重置");
@@ -92,6 +93,7 @@ public class PlatformUserCommandService {
         }
         String oldRoleCode = account.getRoleCode();
         account.changeRole(roleCode);
+        account.bumpSessionVersion();
         userAccountMapper.updateById(account);
         writePlatformAuditLog(actorUserId, "user.role_changed",
                 "平台用户 " + userId + " 角色由 " + oldRoleCode + " 更新为 " + roleCode);
@@ -109,6 +111,7 @@ public class PlatformUserCommandService {
             throw new IllegalArgumentException("用户账号不存在");
         }
         account.changeStatus(status);
+        account.bumpSessionVersion();
         userAccountMapper.updateById(account);
         writePlatformAuditLog(actorUserId, "user.status_changed",
                 "平台用户 " + userId + " 状态更新为 " + status);
@@ -128,6 +131,7 @@ public class PlatformUserCommandService {
                 throw new IllegalArgumentException("用户账号不存在");
             }
             account.changeStatus(status);
+            account.bumpSessionVersion();
             userAccountMapper.updateById(account);
         }
         writePlatformAuditLog(actorUserId, "user.status_changed_batch",

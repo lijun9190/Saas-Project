@@ -231,6 +231,46 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证用户账号表包含会话版本和凭证更新时间，JWT 可用这两个字段主动失效旧会话。
+     */
+    @Test
+    void shouldPersistUserSessionVersionFields() throws IOException {
+        String userDefinition = tableDefinition("sys_user", "系统用户表");
+
+        assertTrue(Pattern.compile("session_version\\s+BIGINT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'会话版本号'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(userDefinition)
+                .find());
+        assertTrue(Pattern.compile("credentials_updated_at\\s+DATETIME\\s+NOT\\s+NULL\\s+DEFAULT\\s+CURRENT_TIMESTAMP\\s+COMMENT\\s+'凭证更新时间'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(userDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_user_session_version\\s+\\(id,\\s*session_version\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(userDefinition)
+                .find());
+    }
+
+    /**
+     * 验证旧库会话版本补丁只补齐 sys_user 字段和索引，不清空或删除任何账号数据。
+     */
+    @Test
+    void shouldPatchUserSessionVersionFieldsForExistingDatabase() throws IOException {
+        String patchSql = resourceSql("db/user_session_version_schema_patch.sql");
+
+        assertTrue(Pattern.compile("ALTER\\s+TABLE\\s+sys_user", Pattern.CASE_INSENSITIVE)
+                .matcher(patchSql)
+                .find());
+        assertTrue(patchSql.contains("ADD COLUMN session_version BIGINT NOT NULL DEFAULT 0 COMMENT '会话版本号'"));
+        assertTrue(patchSql.contains("ADD COLUMN credentials_updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '凭证更新时间'"));
+        assertTrue(patchSql.contains("ADD INDEX idx_user_session_version (id, session_version)"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(patchSql)
+                .find());
+    }
+
+    /**
      * 验证审计日志包含结构化对象和风险等级字段，支持高风险动作按对象追踪。
      */
     @Test

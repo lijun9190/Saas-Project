@@ -13,6 +13,7 @@ import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.security.SecurityUserRecord;
 import com.aicode.saas.security.SecurityUsers;
 import com.aicode.saas.security.LoginRateLimitService;
+import com.aicode.saas.security.PasswordResetTokenService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -652,6 +653,37 @@ class SecurityUsersTest {
         securityUsers.changeTenantPassword(10L, "old-pass-123", "new-pass-123");
 
         assertTrue(passwordEncoder.matches("new-pass-123", account.getPasswordHash()));
+        assertEquals(1L, account.getSessionVersion());
+        verify(userAccountMapper).updateById(account);
+    }
+
+    /**
+     * 验证租户找回密码确认重置后递增会话版本，避免重置前签发的 JWT 继续可用。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBumpSessionVersionWhenTenantPasswordReset() {
+        PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        PasswordResetTokenService passwordResetTokenService = new PasswordResetTokenService();
+        ObjectProvider<UserAccountMapper> userMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<TenantMemberMapper> memberMapperProvider = mock(ObjectProvider.class);
+        UserAccount account = new UserAccount(10L, "真实用户", "recover-user@example.com", passwordEncoder.encode("old-pass-123"));
+        TenantMember member = new TenantMember(20L, 88L, 10L, "member");
+        when(userMapperProvider.getIfAvailable()).thenReturn(userAccountMapper);
+        when(memberMapperProvider.getIfAvailable()).thenReturn(tenantMemberMapper);
+        when(userAccountMapper.selectOne(any(QueryWrapper.class))).thenReturn(account);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(member);
+        String resetToken = passwordResetTokenService.createToken("recover-user@example.com", 10L, 88L);
+        SecurityUsers securityUsers = new SecurityUsers(passwordEncoder, userMapperProvider, memberMapperProvider,
+                emptyProvider(), emptyProvider(), emptyProvider(), null, passwordResetTokenService);
+
+        securityUsers.resetTenantPassword("recover-user@example.com", resetToken, "new-pass-123",
+                "203.0.113.8", "JUnit");
+
+        assertTrue(passwordEncoder.matches("new-pass-123", account.getPasswordHash()));
+        assertEquals(1L, account.getSessionVersion());
         verify(userAccountMapper).updateById(account);
     }
 

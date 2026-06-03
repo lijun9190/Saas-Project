@@ -68,7 +68,7 @@ public class AuthController {
                 body.password,
                 defaultText(body.tenantName, defaultText(body.name, "新用户") + "的企业"));
         LoginUser loginUser = new LoginUser(record.getUserId(), record.getTenantId(),
-                record.getEmail(), record.getUserType(), record.getRoleCode());
+                record.getEmail(), record.getUserType(), record.getRoleCode(), record.getSessionVersion());
         Map<String, Object> data = toUserMap(record);
         data.put("token", jwtTokenService.createToken(loginUser));
         return ApiResponse.success(data);
@@ -83,7 +83,7 @@ public class AuthController {
         SecurityUserRecord record = securityUsers.login(body.email, body.password,
                 request.getRemoteAddr(), request.getHeader("User-Agent"));
         LoginUser loginUser = new LoginUser(record.getUserId(), record.getTenantId(),
-                record.getEmail(), record.getUserType(), record.getRoleCode());
+                record.getEmail(), record.getUserType(), record.getRoleCode(), record.getSessionVersion());
         Map<String, Object> data = toUserMap(record);
         data.put("token", jwtTokenService.createToken(loginUser));
         return ApiResponse.success(data);

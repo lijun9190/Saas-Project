@@ -107,21 +107,47 @@ class TenantMemberServiceTest {
         UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
         TenantMember member = new TenantMember(701L, 88L, 11L, "member");
+        UserAccount account = new UserAccount(11L, "销售成员", "sales@example.com", "[REDACTED]");
         when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(member);
-        when(userAccountMapper.selectById(11L)).thenReturn(new UserAccount(11L, "销售成员",
-                "sales@example.com", "[REDACTED]"));
+        when(userAccountMapper.selectById(11L)).thenReturn(account);
         TenantMemberService service = new TenantMemberService(provider(tenantMemberMapper),
                 provider(userAccountMapper), provider(auditLogMapper), missingProvider());
 
         Map<String, Object> result = service.updateTenantMemberStatus(88L, 10L, 701L, map("status", "inactive"));
 
         assertEquals("inactive", result.get("status"));
+        assertEquals(1L, account.getSessionVersion());
         verify(tenantMemberMapper).updateById(member);
+        verify(userAccountMapper).updateById(account);
         ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
         verify(auditLogMapper).insert(auditLogCaptor.capture());
         assertEquals(88L, auditLogCaptor.getValue().getTenantId());
         assertEquals(10L, auditLogCaptor.getValue().getActorUserId());
         assertEquals("member.status_changed", auditLogCaptor.getValue().getAction());
+    }
+
+    /**
+     * 验证成员角色变更会递增账号会话版本，确保旧 JWT 不再沿用旧租户角色。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBumpSessionVersionWhenUpdateTenantMemberRole() {
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantMember member = new TenantMember(701L, 88L, 11L, "member");
+        UserAccount account = new UserAccount(11L, "销售成员", "sales@example.com", "[REDACTED]");
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(member);
+        when(userAccountMapper.selectById(11L)).thenReturn(account);
+        TenantMemberService service = new TenantMemberService(provider(tenantMemberMapper),
+                provider(userAccountMapper), provider(auditLogMapper), missingProvider());
+
+        Map<String, Object> result = service.updateTenantMemberRole(88L, 10L, 701L, map("roleCode", "admin"));
+
+        assertEquals("admin", result.get("roleCode"));
+        assertEquals(1L, account.getSessionVersion());
+        verify(tenantMemberMapper).updateById(member);
+        verify(userAccountMapper).updateById(account);
     }
 
     @SuppressWarnings("unchecked")

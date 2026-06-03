@@ -1,5 +1,6 @@
 package com.aicode.saas.security;
 
+import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,17 +27,28 @@ import java.util.stream.Collectors;
 public class SecurityConfig extends WebSecurityConfigurerAdapter {
     private final JwtTokenService jwtTokenService;
     private final JwtTokenInvalidationService jwtTokenInvalidationService;
+    private final UserAccountMapper userAccountMapper;
     @Value("${saas.security.cors.allowed-origin-patterns:http://localhost:*,http://127.0.0.1:*}")
     private String allowedOriginPatterns = "http://localhost:*,http://127.0.0.1:*";
 
     /**
      * 注入 JWT 服务和失效登记服务，用于注册认证过滤器。
      */
-    @Autowired
     public SecurityConfig(JwtTokenService jwtTokenService,
                           JwtTokenInvalidationService jwtTokenInvalidationService) {
+        this(jwtTokenService, jwtTokenInvalidationService, null);
+    }
+
+    /**
+     * 注入 JWT 服务、失效登记服务和用户 Mapper，用于注册会话版本校验过滤器。
+     */
+    @Autowired
+    public SecurityConfig(JwtTokenService jwtTokenService,
+                          JwtTokenInvalidationService jwtTokenInvalidationService,
+                          UserAccountMapper userAccountMapper) {
         this.jwtTokenService = jwtTokenService;
         this.jwtTokenInvalidationService = jwtTokenInvalidationService;
+        this.userAccountMapper = userAccountMapper;
     }
 
     /**
@@ -67,7 +79,8 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
                 .authenticationEntryPoint((request, response, authException) -> response.sendError(401, "Unauthorized"))
                 .accessDeniedHandler((request, response, accessDeniedException) -> response.sendError(403, "Forbidden"))
                 .and()
-                .addFilterBefore(new JwtAuthenticationFilter(jwtTokenService, jwtTokenInvalidationService),
+                .addFilterBefore(new JwtAuthenticationFilter(jwtTokenService, jwtTokenInvalidationService,
+                                userAccountMapper == null ? null : userAccountMapper::selectById),
                         UsernamePasswordAuthenticationFilter.class);
     }
 

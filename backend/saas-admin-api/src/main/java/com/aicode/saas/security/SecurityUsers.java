@@ -162,6 +162,7 @@ public class SecurityUsers {
         }
         // 只写入新密码摘要，不记录明文密码、摘要或 Token，避免敏感凭证进入响应和日志。
         account.resetPasswordHash(passwordEncoder.encode(newPassword));
+        account.bumpSessionVersion();
         userAccountMapper.updateById(account);
     }
 
@@ -210,6 +211,7 @@ public class SecurityUsers {
         UserAccount account = context.account;
         TenantMember member = context.member;
         account.resetPasswordHash(passwordEncoder.encode(newPassword));
+        account.bumpSessionVersion();
         UserAccountMapper userAccountMapper = userAccountMapperProvider.getIfAvailable();
         userAccountMapper.updateById(account);
         writeTenantPasswordRecoveredAudit(member.getTenantId(), account.getId(), email, ip, userAgent);
@@ -271,7 +273,8 @@ public class SecurityUsers {
             writeLoginSuccess(null, account.getId(), account.getEmail(), account.getUserType(), ip, userAgent);
             clearLoginFailure(email);
             return new SecurityUserRecord(account.getId(), null, account.getEmail(), account.getName(),
-                    account.getUserType(), account.getRoleCode(), account.getPasswordHash());
+                    account.getUserType(), account.getRoleCode(), account.getPasswordHash(),
+                    account.getSessionVersion());
         }
         TenantMember member;
         try {
@@ -292,7 +295,7 @@ public class SecurityUsers {
         writeLoginSuccess(member.getTenantId(), account.getId(), account.getEmail(), "tenant", ip, userAgent);
         clearLoginFailure(email);
         return new SecurityUserRecord(account.getId(), member.getTenantId(), account.getEmail(), account.getName(),
-                "tenant", member.getRoleCode(), account.getPasswordHash());
+                "tenant", member.getRoleCode(), account.getPasswordHash(), account.getSessionVersion());
     }
 
     /**

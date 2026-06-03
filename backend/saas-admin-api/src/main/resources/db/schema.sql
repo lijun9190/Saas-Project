@@ -14,7 +14,10 @@ CREATE TABLE sys_user (
   user_type VARCHAR(32) NOT NULL DEFAULT 'tenant' COMMENT '用户类型：tenant租户用户，platform平台用户',
   role_code VARCHAR(32) NOT NULL DEFAULT 'member' COMMENT '全局角色或平台角色',
   status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
-  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间'
+  session_version BIGINT NOT NULL DEFAULT 0 COMMENT '会话版本号',
+  credentials_updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '凭证更新时间',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_user_session_version (id, session_version)
 ) COMMENT='系统用户表';
 
 CREATE TABLE auth_jwt_invalidated_token (

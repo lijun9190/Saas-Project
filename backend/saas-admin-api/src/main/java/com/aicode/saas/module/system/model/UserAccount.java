@@ -18,6 +18,8 @@ public class UserAccount {
     private String userType;
     private String roleCode;
     private String status;
+    private Long sessionVersion;
+    private LocalDateTime credentialsUpdatedAt;
     private LocalDateTime createdAt;
 
     /**
@@ -37,6 +39,8 @@ public class UserAccount {
         this.userType = "tenant";
         this.roleCode = "member";
         this.status = "active";
+        this.sessionVersion = 0L;
+        this.credentialsUpdatedAt = LocalDateTime.now();
         this.createdAt = LocalDateTime.now();
     }
 
@@ -47,6 +51,8 @@ public class UserAccount {
     public String getUserType() { return userType; }
     public String getRoleCode() { return roleCode; }
     public String getStatus() { return status; }
+    public Long getSessionVersion() { return sessionVersion; }
+    public LocalDateTime getCredentialsUpdatedAt() { return credentialsUpdatedAt; }
     public LocalDateTime getCreatedAt() { return createdAt; }
 
     /**
@@ -76,5 +82,13 @@ public class UserAccount {
      */
     public void resetPasswordHash(String passwordHash) {
         this.passwordHash = passwordHash;
+    }
+
+    /**
+     * 递增账号会话版本并刷新凭证更新时间，用于让已签发的旧 JWT 主动失效。
+     */
+    public void bumpSessionVersion() {
+        this.sessionVersion = (this.sessionVersion == null ? 0L : this.sessionVersion) + 1L;
+        this.credentialsUpdatedAt = LocalDateTime.now();
     }
 }

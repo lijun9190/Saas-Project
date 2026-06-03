@@ -1,5 +1,6 @@
 package com.aicode.saas.security;
 
+import com.aicode.saas.module.system.model.UserAccount;
 import io.jsonwebtoken.JwtException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,6 +16,7 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.Collections;
+import java.util.function.Function;
 
 /**
  * JWT 认证过滤器，从 Authorization 请求头中解析当前登录用户。
@@ -23,14 +25,25 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private static final Logger log = LoggerFactory.getLogger(JwtAuthenticationFilter.class);
     private final JwtTokenService jwtTokenService;
     private final JwtTokenInvalidationService jwtTokenInvalidationService;
+    private final Function<Long, UserAccount> userAccountLoader;
 
     /**
      * 注入 JWT 服务和失效登记服务，用于每次请求解析并拒绝已登出的 Bearer Token。
      */
     public JwtAuthenticationFilter(JwtTokenService jwtTokenService,
                                    JwtTokenInvalidationService jwtTokenInvalidationService) {
+        this(jwtTokenService, jwtTokenInvalidationService, null);
+    }
+
+    /**
+     * 注入 JWT 服务、失效登记服务和用户账号加载器，用于比对 Token 会话版本与数据库当前版本。
+     */
+    public JwtAuthenticationFilter(JwtTokenService jwtTokenService,
+                                   JwtTokenInvalidationService jwtTokenInvalidationService,
+                                   Function<Long, UserAccount> userAccountLoader) {
         this.jwtTokenService = jwtTokenService;
         this.jwtTokenInvalidationService = jwtTokenInvalidationService;
+        this.userAccountLoader = userAccountLoader;
     }
 
     /**
@@ -49,6 +62,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     return;
                 }
                 LoginUser user = jwtTokenService.parseToken(token);
+                if (!isCurrentSessionVersion(user)) {
+                    SecurityContextHolder.clearContext();
+                    filterChain.doFilter(request, response);
+                    return;
+                }
                 String authority = "platform".equals(user.getUserType()) ? "ROLE_PLATFORM" : "ROLE_TENANT";
                 UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
                         user,
@@ -74,5 +92,21 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return null;
         }
         return header.substring(7);
+    }
+
+    /**
+     * 对比 Token 中的会话版本和用户表当前版本，密码或角色变更后旧 Token 会被拒绝。
+     */
+    private boolean isCurrentSessionVersion(LoginUser user) {
+        if (userAccountLoader == null) {
+            return true;
+        }
+        UserAccount account = userAccountLoader.apply(user.getUserId());
+        if (account == null || !"active".equals(account.getStatus())) {
+            return false;
+        }
+        Long currentVersion = account.getSessionVersion() == null ? 0L : account.getSessionVersion();
+        Long tokenVersion = user.getSessionVersion() == null ? 0L : user.getSessionVersion();
+        return currentVersion.equals(tokenVersion);
     }
 }

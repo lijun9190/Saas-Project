@@ -40,6 +40,7 @@ public class JwtTokenService {
                 .claim("email", user.getEmail())
                 .claim("userType", user.getUserType())
                 .claim("roleCode", user.getRoleCode())
+                .claim("sessionVersion", user.getSessionVersion())
                 .setIssuedAt(now)
                 .setExpiration(new Date(now.getTime() + EXPIRE_MILLIS))
                 .signWith(secretKey, SignatureAlgorithm.HS256)
@@ -56,12 +57,14 @@ public class JwtTokenService {
                 .parseClaimsJws(token)
                 .getBody();
         Number tenantId = claims.get("tenantId", Number.class);
+        Number sessionVersion = claims.get("sessionVersion", Number.class);
         return new LoginUser(
                 Long.valueOf(claims.getSubject()),
                 tenantId == null ? null : tenantId.longValue(),
                 claims.get("email", String.class),
                 claims.get("userType", String.class),
-                claims.get("roleCode", String.class)
+                claims.get("roleCode", String.class),
+                sessionVersion == null ? 0L : sessionVersion.longValue()
         );
     }
 
