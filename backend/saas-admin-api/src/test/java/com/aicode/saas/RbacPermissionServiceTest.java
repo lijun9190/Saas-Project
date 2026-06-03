@@ -55,6 +55,8 @@ class RbacPermissionServiceTest {
         assertTrue(permissions.contains("crm.customer.manage"));
         assertTrue(permissions.contains("crm.follow.manage"));
         assertTrue(permissions.contains("crm.assignment.manage"));
+        assertTrue(permissions.contains("crm.customer.transfer"));
+        assertTrue(permissions.contains("crm.contract.amount.edit"));
         assertTrue(permissions.contains("billing.manage"));
         assertTrue(permissions.contains("customer.export"));
     }
@@ -89,6 +91,12 @@ class RbacPermissionServiceTest {
         assertTrue(ownerButtons.get("crm").contains("crm.contact.import"));
         assertTrue(ownerButtons.get("crm").contains("crm.contact.export"));
         assertTrue(ownerButtons.get("crm").contains("crm.customer.export"));
+        assertTrue(ownerButtons.get("crm").contains("crm.customer.transfer"));
+        assertTrue(ownerButtons.get("crm").contains("crm.attachment.delete"));
+        assertTrue(ownerButtons.get("crm").contains("crm.contract.amount.edit"));
+        assertTrue(ownerButtons.get("crm").contains("crm.contract.void"));
+        assertTrue(ownerButtons.get("crm").contains("crm.approval.approve"));
+        assertTrue(ownerButtons.get("crm").contains("crm.metrics.amount.view"));
         assertEquals(Arrays.asList("member.invite", "member.status", "member.role"), adminButtons.get("member"));
         assertTrue(adminButtons.get("crm").contains("crm.lead.assign"));
         assertTrue(adminButtons.get("crm").contains("crm.lead.create"));
@@ -100,6 +108,12 @@ class RbacPermissionServiceTest {
         assertTrue(adminButtons.get("crm").contains("crm.contact.import"));
         assertTrue(adminButtons.get("crm").contains("crm.contact.export"));
         assertTrue(adminButtons.get("crm").contains("crm.customer.export"));
+        assertTrue(adminButtons.get("crm").contains("crm.customer.transfer"));
+        assertTrue(adminButtons.get("crm").contains("crm.attachment.delete"));
+        assertTrue(adminButtons.get("crm").contains("crm.contract.amount.edit"));
+        assertTrue(adminButtons.get("crm").contains("crm.contract.void"));
+        assertTrue(adminButtons.get("crm").contains("crm.approval.approve"));
+        assertTrue(adminButtons.get("crm").contains("crm.metrics.amount.view"));
         assertFalse(memberButtons.containsKey("member"));
         assertTrue(memberButtons.get("crm").contains("crm.lead.create"));
         assertTrue(memberButtons.get("crm").contains("crm.lead.convert"));
@@ -149,6 +163,8 @@ class RbacPermissionServiceTest {
         service.requirePermission("tenant", "legacy_member", "crm.lead.manage");
         service.requirePermission("tenant", "legacy_member", "crm.customer.manage");
         service.requirePermission("tenant", "legacy_member", "crm.follow.manage");
+        service.requirePermission("tenant", "legacy_member", "crm.contract.void");
+        service.requirePermission("tenant", "legacy_member", "crm.metrics.amount.view");
     }
 
     /**

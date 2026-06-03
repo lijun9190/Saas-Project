@@ -50,10 +50,15 @@ public class RbacPermissionService {
         this.auditLogMapperProvider = auditLogMapperProvider;
         registerFallback("tenant", "owner", "tenant.profile.manage", "member.manage", "crm.manage",
                 "crm.lead.manage", "crm.customer.manage", "crm.follow.manage", "crm.assignment.manage",
-                "crm.opportunity.manage", "billing.manage", "customer.export", "dashboard.view");
+                "crm.opportunity.manage", "crm.customer.export", "crm.customer.transfer",
+                "crm.attachment.delete", "crm.contract.amount.edit", "crm.contract.void",
+                "crm.approval.approve", "crm.metrics.amount.view", "billing.manage",
+                "customer.export", "dashboard.view");
         registerFallback("tenant", "admin", "tenant.profile.manage", "member.manage", "crm.manage",
                 "crm.lead.manage", "crm.customer.manage", "crm.follow.manage", "crm.assignment.manage",
-                "crm.opportunity.manage", "customer.export", "dashboard.view");
+                "crm.opportunity.manage", "crm.customer.export", "crm.customer.transfer",
+                "crm.attachment.delete", "crm.contract.amount.edit", "crm.contract.void",
+                "crm.approval.approve", "crm.metrics.amount.view", "customer.export", "dashboard.view");
         registerFallback("tenant", "member", "crm.lead.manage", "crm.customer.manage",
                 "crm.follow.manage", "crm.opportunity.manage", "dashboard.view");
         registerFallbackDataScope("tenant", "owner", "all");
@@ -73,6 +78,13 @@ public class RbacPermissionService {
         registerFallbackPermission("crm.follow.manage", "跟进记录管理", "crm");
         registerFallbackPermission("crm.assignment.manage", "线索分配管理", "crm");
         registerFallbackPermission("crm.opportunity.manage", "商机管理", "crm");
+        registerFallbackPermission("crm.customer.export", "客户导出动作", "crm");
+        registerFallbackPermission("crm.customer.transfer", "客户转移动作", "crm");
+        registerFallbackPermission("crm.attachment.delete", "附件删除动作", "crm");
+        registerFallbackPermission("crm.contract.amount.edit", "合同金额修改动作", "crm");
+        registerFallbackPermission("crm.contract.void", "合同作废动作", "crm");
+        registerFallbackPermission("crm.approval.approve", "审批通过动作", "crm");
+        registerFallbackPermission("crm.metrics.amount.view", "经营金额查看动作", "crm");
         registerFallbackPermission("billing.manage", "订阅账单管理", "billing");
         registerFallbackPermission("customer.export", "客户导出", "crm");
         registerFallbackPermission("dashboard.view", "经营看板查看", "dashboard");
@@ -374,7 +386,14 @@ public class RbacPermissionService {
         return "customer.delete".equals(permissionCode)
                 || "contact.manage".equals(permissionCode)
                 || "contact.import".equals(permissionCode)
-                || "contact.export".equals(permissionCode);
+                || "contact.export".equals(permissionCode)
+                || "crm.customer.export".equals(permissionCode)
+                || "crm.customer.transfer".equals(permissionCode)
+                || "crm.attachment.delete".equals(permissionCode)
+                || "crm.contract.amount.edit".equals(permissionCode)
+                || "crm.contract.void".equals(permissionCode)
+                || "crm.approval.approve".equals(permissionCode)
+                || "crm.metrics.amount.view".equals(permissionCode);
     }
 
     /**
@@ -414,6 +433,24 @@ public class RbacPermissionService {
         if (permissions.contains("customer.export")) {
             crmButtons.add("crm.customer.export");
             crmButtons.add("crm.contact.export");
+        }
+        if (permissions.contains("crm.customer.transfer") || permissions.contains("crm.manage")) {
+            crmButtons.add("crm.customer.transfer");
+        }
+        if (permissions.contains("crm.attachment.delete") || permissions.contains("crm.manage")) {
+            crmButtons.add("crm.attachment.delete");
+        }
+        if (permissions.contains("crm.contract.amount.edit") || permissions.contains("crm.manage")) {
+            crmButtons.add("crm.contract.amount.edit");
+        }
+        if (permissions.contains("crm.contract.void") || permissions.contains("crm.manage")) {
+            crmButtons.add("crm.contract.void");
+        }
+        if (permissions.contains("crm.approval.approve") || permissions.contains("crm.manage")) {
+            crmButtons.add("crm.approval.approve");
+        }
+        if (permissions.contains("crm.metrics.amount.view") || permissions.contains("crm.manage")) {
+            crmButtons.add("crm.metrics.amount.view");
         }
         if (!crmButtons.isEmpty()) {
             buttonPermissions.put("crm", crmButtons);

@@ -66,9 +66,14 @@ CREATE TABLE tenant_department (
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
   parent_id BIGINT NULL COMMENT '上级部门ID',
   department_name VARCHAR(128) NOT NULL COMMENT '部门名称',
+  manager_user_id BIGINT NULL COMMENT '部门负责人用户ID',
+  sort_order INT NOT NULL DEFAULT 0 COMMENT '排序号',
   status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-  INDEX idx_tenant_parent (tenant_id, parent_id)
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  INDEX idx_tenant_parent (tenant_id, parent_id),
+  INDEX idx_tenant_manager (tenant_id, manager_user_id),
+  INDEX idx_tenant_sort (tenant_id, sort_order)
 ) COMMENT='租户部门表';
 
 CREATE TABLE sys_role (
@@ -296,6 +301,22 @@ CREATE TABLE crm_customer_collaborator (
   INDEX idx_tenant_customer_collaborator (tenant_id, customer_id, status),
   INDEX idx_tenant_collaborator_user (tenant_id, user_id, status)
 ) COMMENT='客户协作人表';
+
+CREATE TABLE crm_object_sharing (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '协作关系ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  object_type VARCHAR(32) NOT NULL COMMENT '对象类型：customer客户，opportunity商机，contract合同，ticket工单',
+  object_id BIGINT NOT NULL COMMENT '对象ID',
+  shared_user_id BIGINT NOT NULL COMMENT '协作成员用户ID',
+  permission VARCHAR(32) NOT NULL DEFAULT 'read' COMMENT '协作权限：read查看，follow跟进，edit编辑',
+  status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态：active有效，inactive停用',
+  created_by BIGINT NOT NULL COMMENT '创建人用户ID',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_tenant_object_shared_user (tenant_id, object_type, object_id, shared_user_id),
+  INDEX idx_tenant_shared_user (tenant_id, shared_user_id, object_type, status),
+  INDEX idx_tenant_object_sharing (tenant_id, object_type, object_id, status)
+) COMMENT='CRM对象协作人表';
 
 CREATE TABLE crm_customer_note (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '备注ID',

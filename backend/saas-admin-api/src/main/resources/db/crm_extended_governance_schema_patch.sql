@@ -73,6 +73,29 @@ CREATE TABLE IF NOT EXISTS crm_customer_collaborator (
   INDEX idx_tenant_collaborator_user (tenant_id, user_id, status)
 ) COMMENT='客户协作人表';
 
+ALTER TABLE tenant_department
+  ADD COLUMN manager_user_id BIGINT NULL COMMENT '部门负责人用户ID',
+  ADD COLUMN sort_order INT NOT NULL DEFAULT 0 COMMENT '排序号',
+  ADD COLUMN updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  ADD INDEX idx_tenant_manager (tenant_id, manager_user_id),
+  ADD INDEX idx_tenant_sort (tenant_id, sort_order);
+
+CREATE TABLE IF NOT EXISTS crm_object_sharing (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '协作关系ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  object_type VARCHAR(32) NOT NULL COMMENT '对象类型：customer客户，opportunity商机，contract合同，ticket工单',
+  object_id BIGINT NOT NULL COMMENT '对象ID',
+  shared_user_id BIGINT NOT NULL COMMENT '协作成员用户ID',
+  permission VARCHAR(32) NOT NULL DEFAULT 'read' COMMENT '协作权限：read查看，follow跟进，edit编辑',
+  status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态：active有效，inactive停用',
+  created_by BIGINT NOT NULL COMMENT '创建人用户ID',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_tenant_object_shared_user (tenant_id, object_type, object_id, shared_user_id),
+  INDEX idx_tenant_shared_user (tenant_id, shared_user_id, object_type, status),
+  INDEX idx_tenant_object_sharing (tenant_id, object_type, object_id, status)
+) COMMENT='CRM对象协作人表';
+
 CREATE TABLE IF NOT EXISTS crm_custom_field_definition (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '字段定义ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',

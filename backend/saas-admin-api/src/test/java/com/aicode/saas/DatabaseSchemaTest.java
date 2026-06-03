@@ -290,6 +290,9 @@ class DatabaseSchemaTest {
         assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_custom_field_definition"));
         assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_custom_field_value"));
         assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_customer_collaborator"));
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_object_sharing"));
+        assertTrue(patchSql.contains("ADD COLUMN manager_user_id BIGINT NULL COMMENT '部门负责人用户ID'"));
+        assertTrue(patchSql.contains("ADD COLUMN sort_order INT NOT NULL DEFAULT 0 COMMENT '排序号'"));
         assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_object_tag"));
         assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_recycle_bin_record"));
         assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_tag"));
@@ -1050,9 +1053,34 @@ class DatabaseSchemaTest {
         assertTrue(Pattern.compile("department_name\\s+VARCHAR\\(128\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'部门名称'", Pattern.CASE_INSENSITIVE)
                 .matcher(departmentDefinition)
                 .find());
+        assertTrue(Pattern.compile("manager_user_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'部门负责人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(departmentDefinition)
+                .find());
+        assertTrue(Pattern.compile("sort_order\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'排序号'", Pattern.CASE_INSENSITIVE)
+                .matcher(departmentDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_manager\\s+\\(tenant_id,\\s*manager_user_id\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(departmentDefinition)
+                .find());
         assertTrue(Pattern.compile("department_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'所属部门ID'", Pattern.CASE_INSENSITIVE)
                 .matcher(memberDefinition)
                 .find());
+    }
+
+    /**
+     * 验证通用对象协作人表支持客户、商机、合同和工单显式共享，并按租户、对象和协作人唯一。
+     */
+    @Test
+    void shouldPersistCrmObjectSharingTable() throws IOException {
+        String sharingDefinition = tableDefinition("crm_object_sharing", "CRM对象协作人表");
+
+        assertTrue(sharingDefinition.contains("tenant_id BIGINT NOT NULL COMMENT '租户ID'"));
+        assertTrue(sharingDefinition.contains("object_type VARCHAR(32) NOT NULL COMMENT '对象类型：customer客户，opportunity商机，contract合同，ticket工单'"));
+        assertTrue(sharingDefinition.contains("object_id BIGINT NOT NULL COMMENT '对象ID'"));
+        assertTrue(sharingDefinition.contains("shared_user_id BIGINT NOT NULL COMMENT '协作成员用户ID'"));
+        assertTrue(sharingDefinition.contains("permission VARCHAR(32) NOT NULL DEFAULT 'read' COMMENT '协作权限：read查看，follow跟进，edit编辑'"));
+        assertTrue(sharingDefinition.contains("UNIQUE KEY uk_tenant_object_shared_user (tenant_id, object_type, object_id, shared_user_id)"));
+        assertTrue(sharingDefinition.contains("INDEX idx_tenant_shared_user (tenant_id, shared_user_id, object_type, status)"));
     }
 
     /**
@@ -1638,6 +1666,10 @@ class DatabaseSchemaTest {
         assertTrue(dataSql.contains("('tenant', 'admin', 'crm.assignment.manage')"));
         assertTrue(dataSql.contains("('tenant', 'member', 'crm.follow.manage')"));
         assertTrue(dataSql.contains("('tenant', 'member', 'dashboard.view')"));
+        assertTrue(dataSql.contains("('crm.customer.transfer', '客户转移动作', 'crm', 'active')"));
+        assertTrue(dataSql.contains("('crm.contract.amount.edit', '合同金额修改动作', 'crm', 'active')"));
+        assertTrue(dataSql.contains("('tenant', 'admin', 'crm.customer.transfer')"));
+        assertTrue(dataSql.contains("('tenant', 'owner', 'crm.metrics.amount.view')"));
         assertTrue(dataSql.contains("('platform', 'platform_operator', 'platform.order.manage')"));
     }
 

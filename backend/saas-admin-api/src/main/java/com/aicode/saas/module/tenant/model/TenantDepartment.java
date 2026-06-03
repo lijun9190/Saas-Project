@@ -15,8 +15,11 @@ public class TenantDepartment {
     private Long tenantId;
     private Long parentId;
     private String departmentName;
+    private Long managerUserId;
+    private Integer sortOrder;
     private String status;
     private LocalDateTime createdAt;
+    private LocalDateTime updatedAt;
 
     /**
      * 提供 MyBatis-Plus 反射实例化入口，查询部门树时由框架填充字段。
@@ -32,14 +35,42 @@ public class TenantDepartment {
         this.tenantId = tenantId;
         this.parentId = parentId;
         this.departmentName = departmentName;
+        this.sortOrder = 0;
         this.status = "active";
         this.createdAt = LocalDateTime.now();
+        this.updatedAt = this.createdAt;
     }
 
     public Long getId() { return id; }
     public Long getTenantId() { return tenantId; }
     public Long getParentId() { return parentId; }
     public String getDepartmentName() { return departmentName; }
+    public Long getManagerUserId() { return managerUserId; }
+    public Integer getSortOrder() { return sortOrder == null ? 0 : sortOrder; }
     public String getStatus() { return status; }
     public LocalDateTime getCreatedAt() { return createdAt; }
+    public LocalDateTime getUpdatedAt() { return updatedAt; }
+
+    /**
+     * 测试或持久化回填部门主键，避免服务返回空主键影响后续树形展示。
+     */
+    public void assignIdForTest(Long id) {
+        this.id = id;
+    }
+
+    /**
+     * 设置部门负责人，负责人只作为组织视图和数据范围计算辅助，不替代成员角色权限。
+     */
+    public void assignManager(Long managerUserId) {
+        this.managerUserId = managerUserId;
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    /**
+     * 设置部门排序号，前端树形组织按该字段稳定排序。
+     */
+    public void changeSortOrder(Integer sortOrder) {
+        this.sortOrder = sortOrder == null ? 0 : sortOrder;
+        this.updatedAt = LocalDateTime.now();
+    }
 }

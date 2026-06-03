@@ -30,6 +30,12 @@ test('按服务端按钮分组判断成员和客户按钮权限', () => {
       'crm.customer.export',
       'crm.customer.create',
       'crm.customer.delete',
+      'crm.customer.transfer',
+      'crm.attachment.delete',
+      'crm.contract.amount.edit',
+      'crm.contract.void',
+      'crm.approval.approve',
+      'crm.metrics.amount.view',
       'crm.contact.manage',
       'crm.contact.import',
       'crm.contact.export',
@@ -42,6 +48,12 @@ test('按服务端按钮分组判断成员和客户按钮权限', () => {
   assert.strictEqual(canUseButton(buttonPermissions, 'crm.customer.export'), true)
   assert.strictEqual(canUseButton(buttonPermissions, 'crm.customer.create'), true)
   assert.strictEqual(canUseButton(buttonPermissions, 'crm.customer.delete'), true)
+  assert.strictEqual(canUseButton(buttonPermissions, 'crm.customer.transfer'), true)
+  assert.strictEqual(canUseButton(buttonPermissions, 'crm.attachment.delete'), true)
+  assert.strictEqual(canUseButton(buttonPermissions, 'crm.contract.amount.edit'), true)
+  assert.strictEqual(canUseButton(buttonPermissions, 'crm.contract.void'), true)
+  assert.strictEqual(canUseButton(buttonPermissions, 'crm.approval.approve'), true)
+  assert.strictEqual(canUseButton(buttonPermissions, 'crm.metrics.amount.view'), true)
   assert.strictEqual(canUseButton(buttonPermissions, 'crm.contact.manage'), true)
   assert.strictEqual(canUseButton(buttonPermissions, 'crm.contact.import'), true)
   assert.strictEqual(canUseButton(buttonPermissions, 'crm.contact.export'), true)
@@ -57,6 +69,12 @@ test('缺少 buttonPermissions 字段时按既有权限编码兼容推导', () =
   assert.strictEqual(canUseButton(undefined, 'crm.customer.create', ['crm.customer.manage']), true)
   assert.strictEqual(canUseButton(undefined, 'crm.customer.update', ['crm.customer.manage']), true)
   assert.strictEqual(canUseButton(undefined, 'crm.customer.delete', ['crm.customer.manage']), true)
+  assert.strictEqual(canUseButton(undefined, 'crm.customer.transfer', ['crm.customer.transfer']), true)
+  assert.strictEqual(canUseButton(undefined, 'crm.attachment.delete', ['crm.attachment.delete']), true)
+  assert.strictEqual(canUseButton(undefined, 'crm.contract.amount.edit', ['crm.contract.amount.edit']), true)
+  assert.strictEqual(canUseButton(undefined, 'crm.contract.void', ['crm.contract.void']), true)
+  assert.strictEqual(canUseButton(undefined, 'crm.approval.approve', ['crm.approval.approve']), true)
+  assert.strictEqual(canUseButton(undefined, 'crm.metrics.amount.view', ['crm.metrics.amount.view']), true)
   assert.strictEqual(canUseButton(undefined, 'crm.contact.manage', ['crm.customer.manage']), true)
   assert.strictEqual(canUseButton(undefined, 'crm.contact.import', ['crm.customer.manage']), true)
   assert.strictEqual(canUseButton(undefined, 'crm.contact.export', ['customer.export']), true)
