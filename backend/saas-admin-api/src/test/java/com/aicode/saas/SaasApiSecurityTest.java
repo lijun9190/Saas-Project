@@ -19,7 +19,9 @@ import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
 import com.aicode.saas.module.crm.mapper.CustomerNoteMapper;
 import com.aicode.saas.module.crm.mapper.CustomerOwnerHistoryMapper;
+import com.aicode.saas.module.crm.mapper.CustomerSuccessVisitMapper;
 import com.aicode.saas.module.crm.mapper.ApprovalRuleMapper;
+import com.aicode.saas.module.crm.mapper.FieldRuleMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadAssignmentHistoryMapper;
 import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
@@ -164,10 +166,16 @@ class SaasApiSecurityTest {
     private CustomerOwnerHistoryMapper customerOwnerHistoryMapper;
 
     @MockBean
+    private CustomerSuccessVisitMapper customerSuccessVisitMapper;
+
+    @MockBean
     private CustomerNoteMapper customerNoteMapper;
 
     @MockBean
     private ApprovalRuleMapper approvalRuleMapper;
+
+    @MockBean
+    private FieldRuleMapper fieldRuleMapper;
 
     @MockBean
     private TicketMapper ticketMapper;
@@ -216,6 +224,8 @@ class SaasApiSecurityTest {
         when(userAccountMapper.selectOne(any())).thenReturn(tenantAdmin);
         when(tenantMemberMapper.selectOne(any())).thenReturn(new TenantMember(1L, 1L, 1L, "owner"));
         when(entitlementUsageMapper.selectOne(any())).thenReturn(null);
+        when(fieldRuleMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(customerSuccessVisitMapper.selectList(any())).thenReturn(Collections.emptyList());
         doAnswer(invocation -> 1).when(entitlementUsageMapper).insert(any());
     }
 

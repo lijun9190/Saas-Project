@@ -45,6 +45,8 @@
 - 本次连续执行四轮已完成：2.2、2.3、2.4、3.1。
 - 客户成功工作台与经营指标前端闭环：已完成工作台页面、客户交接清单、经营动作入口、经营指标服务和前端指标接入，覆盖 3.2、3.3、3.4、4.1、4.2；验证客户成功前后端窄测、前端构建通过，本地 dev 库表字段索引与脚本一致。
 - 本次连续执行五轮已完成：3.2、3.3、3.4、4.1、4.2。
+- 风险验收与全量收口：已完成客户成功风险登记、手工验收脚本、后端全量测试和前端构建收口，覆盖 4.3、4.4；验证文档测试、客户成功后端窄测、后端全量测试和前端构建通过。
+- 本次连续执行两轮已完成：4.3、4.4。
 
 ---
 
@@ -96,35 +98,6 @@
 
 ### 4.2 `[x]` 经营看板前端接入：已在客户成功工作台展示经营指标、健康分分布和指标口径说明，保留加载、空状态和错误提示。
 
-### 4.3 `[ ]` 风险登记和手工验收脚本更新
+### 4.3 `[x]` 风险登记和手工验收脚本更新：已补充健康分误判、续约重复提醒、越权查看客户风险、风险金额口径不一致和自动化重复创建待办风险，并覆盖健康度、续约预警、客户成功工作台、交接清单和经营指标手工验收。
 
-范围：
-
-- 风险登记新增健康分误判、续约重复提醒、越权查看客户风险、风险金额口径不一致和自动化重复创建待办风险。
-- 手工验收脚本覆盖健康度、续约预警、客户成功工作台、交接清单和经营指标。
-- 明确本轮不承诺外部沟通集成、外部 BI、真实支付或生产部署。
-
-建议文件：
-
-- `docs/real-crm-risk-register.md`
-- `docs/real-crm-manual-acceptance-script.md`
-
-验证：
-
-- `node web-admin/tests/realCrmRiskRegister.test.js`
-- `node web-admin/tests/realCrmManualAcceptanceScript.test.js`
-
-### 4.4 `[ ]` 后端全量测试和前端构建收口
-
-范围：
-
-- 跑客户成功和续约经营相关后端窄测。
-- 跑后端全量测试。
-- 跑前端构建。
-- 完成后将本轮完成项精简写入“已完成任务”，并将 `plan.md` 更新到下一轮待领取步骤或全部完成状态。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantCustomerHealthServiceTest,TenantRenewalRiskServiceTest,TenantCustomerSuccessWorkbenchServiceTest,TenantCustomerSuccessMetricsServiceTest" test`
-- `mvn -f pom.xml -pl backend/saas-admin-api test`
-- `cd web-admin && npm run build`
+### 4.4 `[x]` 后端全量测试和前端构建收口：已完成客户成功后端窄测、后端全量测试和前端构建，前端仅保留体积 warning。
