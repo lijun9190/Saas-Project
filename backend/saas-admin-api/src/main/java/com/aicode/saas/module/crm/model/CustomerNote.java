@@ -16,6 +16,9 @@ public class CustomerNote {
     private Long customerId;
     private Long actorUserId;
     private String content;
+    private Boolean deleted;
+    private LocalDateTime deletedAt;
+    private Long deletedBy;
     private LocalDateTime createdAt;
 
     /**
@@ -33,6 +36,7 @@ public class CustomerNote {
         this.customerId = customerId;
         this.actorUserId = actorUserId;
         this.content = content;
+        this.deleted = false;
         this.createdAt = LocalDateTime.now();
     }
 
@@ -41,5 +45,17 @@ public class CustomerNote {
     public Long getCustomerId() { return customerId; }
     public Long getActorUserId() { return actorUserId; }
     public String getContent() { return content; }
+    public boolean isDeleted() { return Boolean.TRUE.equals(deleted); }
+    public LocalDateTime getDeletedAt() { return deletedAt; }
+    public Long getDeletedBy() { return deletedBy; }
     public LocalDateTime getCreatedAt() { return createdAt; }
+
+    /**
+     * 标记备注软删除，保留原始内容和创建人以支持误删恢复与审计追溯。
+     */
+    public void markDeleted(Long actorUserId, LocalDateTime deletedAt) {
+        this.deleted = true;
+        this.deletedBy = actorUserId;
+        this.deletedAt = deletedAt;
+    }
 }

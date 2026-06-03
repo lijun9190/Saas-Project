@@ -327,8 +327,11 @@ CREATE TABLE crm_customer_note (
   customer_id BIGINT NOT NULL COMMENT '客户ID',
   actor_user_id BIGINT NOT NULL COMMENT '操作人用户ID',
   content VARCHAR(1000) NOT NULL COMMENT '备注内容',
+  deleted TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否软删除',
+  deleted_at DATETIME NULL COMMENT '软删除时间',
+  deleted_by BIGINT NULL COMMENT '删除人用户ID',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-  INDEX idx_tenant_customer_created (tenant_id, customer_id, created_at)
+  INDEX idx_tenant_customer_deleted_created (tenant_id, customer_id, deleted, created_at)
 ) COMMENT='客户内部备注表';
 
 CREATE TABLE crm_customer_attachment (

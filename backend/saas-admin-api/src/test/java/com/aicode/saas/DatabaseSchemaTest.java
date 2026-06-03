@@ -839,7 +839,16 @@ class DatabaseSchemaTest {
         assertTrue(Pattern.compile("content\\s+VARCHAR\\(1000\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'备注内容'", Pattern.CASE_INSENSITIVE)
                 .matcher(noteDefinition)
                 .find());
-        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_customer_created\\s+\\(tenant_id,\\s*customer_id,\\s*created_at\\)", Pattern.CASE_INSENSITIVE)
+        assertTrue(Pattern.compile("deleted\\s+TINYINT\\(1\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'是否软删除'", Pattern.CASE_INSENSITIVE)
+                .matcher(noteDefinition)
+                .find());
+        assertTrue(Pattern.compile("deleted_at\\s+DATETIME\\s+NULL\\s+COMMENT\\s+'软删除时间'", Pattern.CASE_INSENSITIVE)
+                .matcher(noteDefinition)
+                .find());
+        assertTrue(Pattern.compile("deleted_by\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'删除人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(noteDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_customer_deleted_created\\s+\\(tenant_id,\\s*customer_id,\\s*deleted,\\s*created_at\\)", Pattern.CASE_INSENSITIVE)
                 .matcher(noteDefinition)
                 .find());
     }

@@ -39,6 +39,7 @@ public class PlatformMetricsQueryService {
     private final PlatformAuditWriter platformAuditWriter;
     private final PlatformTenantDemoDataService demoDataService;
     private final PlatformOrderQueryService platformOrderQueryService;
+    private final PlatformMetricsAggregationService aggregationService;
 
     /**
      * 注入平台统计所需 Mapper，Mapper 不可用时由调用方传入演示数据作为兜底。
@@ -71,6 +72,7 @@ public class PlatformMetricsQueryService {
         this.platformAuditWriter = new PlatformAuditWriter(auditLogMapperProvider);
         this.demoDataService = demoDataService == null ? new PlatformTenantDemoDataService() : demoDataService;
         this.platformOrderQueryService = platformOrderQueryService;
+        this.aggregationService = new PlatformMetricsAggregationService();
     }
 
     /**
@@ -650,58 +652,14 @@ public class PlatformMetricsQueryService {
      * 按最近 7 天聚合已支付收入，优先使用 paidAt，历史数据缺失时用 createdAt 兜底。
      */
     private List<Map<String, Object>> revenueTrend(List<Map<String, Object>> orders) {
-        LocalDate today = LocalDate.now();
-        LocalDate startDate = today.minusDays(6);
-        Map<LocalDate, TrendBucket> buckets = new LinkedHashMap<>();
-        for (int i = 0; i < 7; i++) {
-            buckets.put(startDate.plusDays(i), new TrendBucket());
-        }
-        for (Map<String, Object> order : orders) {
-            if (!"paid".equals(order.get("status"))) {
-                continue;
-            }
-            LocalDate orderDate = orderDate(order);
-            if (orderDate == null || orderDate.isBefore(startDate) || orderDate.isAfter(today)) {
-                continue;
-            }
-            TrendBucket bucket = buckets.get(orderDate);
-            bucket.amountCent += safeLong(order.get("amountCent"));
-            bucket.paidOrderCount += 1;
-        }
-        List<Map<String, Object>> trend = new ArrayList<>();
-        for (Map.Entry<LocalDate, TrendBucket> entry : buckets.entrySet()) {
-            trend.add(row(
-                    "date", entry.getKey().toString(),
-                    "amountCent", entry.getValue().amountCent,
-                    "paidOrderCount", entry.getValue().paidOrderCount
-            ));
-        }
-        return trend;
+        return aggregationService.revenueTrend(orders);
     }
 
     /**
      * 按渠道或套餐聚合已支付订单收入，只输出金额和订单数，避免把支付流水等敏感排障字段带到概览接口。
      */
     private List<Map<String, Object>> revenueByDimension(List<Map<String, Object>> orders, String dimensionKey) {
-        Map<String, TrendBucket> buckets = new LinkedHashMap<>();
-        for (Map<String, Object> order : orders) {
-            if (!"paid".equals(order.get("status"))) {
-                continue;
-            }
-            String dimensionValue = safeText(order.get(dimensionKey), "unknown");
-            TrendBucket bucket = buckets.computeIfAbsent(dimensionValue, key -> new TrendBucket());
-            bucket.amountCent += safeLong(order.get("amountCent"));
-            bucket.paidOrderCount += 1;
-        }
-        List<Map<String, Object>> rows = new ArrayList<>();
-        for (Map.Entry<String, TrendBucket> entry : buckets.entrySet()) {
-            rows.add(row(
-                    dimensionKey, entry.getKey(),
-                    "amountCent", entry.getValue().amountCent,
-                    "paidOrderCount", entry.getValue().paidOrderCount
-            ));
-        }
-        return rows;
+        return aggregationService.revenueByDimension(orders, dimensionKey);
     }
 
     /**
@@ -751,10 +709,7 @@ public class PlatformMetricsQueryService {
      * 计算订单状态占比，按整数百分比返回，避免平台概览因小数格式在前后端之间产生展示歧义。
      */
     private long ratePercent(long numerator, long denominator) {
-        if (denominator <= 0) {
-            return 0L;
-        }
-        return Math.round(numerator * 100.0 / denominator);
+        return aggregationService.ratePercent(numerator, denominator);
     }
 
     /**

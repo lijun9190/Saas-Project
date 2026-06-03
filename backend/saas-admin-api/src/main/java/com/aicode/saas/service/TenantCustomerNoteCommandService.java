@@ -11,6 +11,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -66,6 +67,30 @@ public class TenantCustomerNoteCommandService {
         writeTenantAuditLog(tenantId, actorUserId, "customer.note_created",
                 "客户 " + customerId + " 新增内部备注");
         return customerNoteRow(note);
+    }
+
+    /**
+     * 软删除客户内部备注，先校验客户可读范围，再只更新删除标记以保留误删恢复基础数据。
+     */
+    public Map<String, Object> deleteTenantCustomerNote(Long tenantId, Long actorUserId, String roleCode,
+                                                        Long customerId, Long noteId) {
+        CustomerMapper customerMapper = requireCustomerMapper();
+        loadTenantCustomerForRead(customerMapper, tenantId, customerId, actorUserId, roleCode);
+        CustomerNoteMapper noteMapper = requireCustomerNoteMapper();
+        CustomerNote note = noteMapper.selectOne(tenantScope(tenantId).customerNoteQuery(customerId)
+                .eq("id", noteId)
+                .eq("deleted", 0));
+        if (note == null) {
+            throw new IllegalArgumentException("客户备注不存在或已删除");
+        }
+        CustomerNote deletedNote = new CustomerNote();
+        deletedNote.markDeleted(actorUserId, LocalDateTime.now());
+        noteMapper.update(deletedNote, tenantScope(tenantId).customerNoteQuery(customerId)
+                .eq("id", noteId)
+                .eq("deleted", 0));
+        writeTenantAuditLog(tenantId, actorUserId, "customer.note_deleted",
+                "客户 " + customerId + " 删除内部备注 " + noteId);
+        return row("noteId", noteId, "customerId", customerId, "deleted", true);
     }
 
     /**

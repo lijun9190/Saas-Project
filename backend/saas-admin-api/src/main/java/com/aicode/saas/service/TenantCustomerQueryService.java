@@ -326,7 +326,7 @@ public class TenantCustomerQueryService {
             return rows;
         }
         for (CustomerNote note : notes) {
-            if (note != null && tenantId.equals(note.getTenantId()) && customerId.equals(note.getCustomerId())) {
+            if (isCurrentCustomerNote(note, tenantId, customerId)) {
                 rows.add(row("id", note.getId(), "actorUserId", note.getActorUserId(),
                         "content", note.getContent(), "createdAt", note.getCreatedAt()));
             }
@@ -1351,7 +1351,8 @@ public class TenantCustomerQueryService {
     private boolean isCurrentCustomerNote(CustomerNote note, Long tenantId, Long customerId) {
         return note != null
                 && tenantId.equals(note.getTenantId())
-                && customerId.equals(note.getCustomerId());
+                && customerId.equals(note.getCustomerId())
+                && !note.isDeleted();
     }
 
     /**

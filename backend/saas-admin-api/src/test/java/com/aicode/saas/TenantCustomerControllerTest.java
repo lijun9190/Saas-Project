@@ -100,6 +100,29 @@ class TenantCustomerControllerTest {
     }
 
     /**
+     * 验证客户备注删除入口保留客户管理权限，并把租户、操作者和备注编号交给服务层软删除。
+     */
+    @Test
+    void shouldRouteCustomerNoteDeleteToNoteCommandServiceWithPermission() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        TenantProfileService tenantProfileService = mock(TenantProfileService.class);
+        TenantCustomerNoteCommandService noteCommandService = mock(TenantCustomerNoteCommandService.class);
+        TenantCustomerController controller = controller(rbacPermissionService, tenantProfileService,
+                mock(TenantCustomerQueryService.class), mock(TenantCustomerCommandService.class),
+                noteCommandService, mock(TenantObjectSharingService.class), mock(TenantCustomerPoolService.class));
+        Map<String, Object> deleted = map("noteId", 601L, "deleted", true);
+        when(noteCommandService.deleteTenantCustomerNote(88L, 10L, "tenant_admin", 501L, 601L))
+                .thenReturn(deleted);
+
+        ApiResponse<Map<String, Object>> response = controller.deleteCustomerNote(tenantAuthentication(), 501L, 601L);
+
+        assertEquals(deleted, response.getData());
+        verify(tenantProfileService).ensureTenantActive(88L);
+        verify(rbacPermissionService).requirePermission("tenant", "tenant_admin", "crm.customer.manage");
+        verify(noteCommandService).deleteTenantCustomerNote(88L, 10L, "tenant_admin", 501L, 601L);
+    }
+
+    /**
      * 构造客户控制器测试实例，未覆盖的客户关联服务使用 mock 保持构造范围完整。
      */
     private TenantCustomerController controller(RbacPermissionService rbacPermissionService,
@@ -110,6 +133,21 @@ class TenantCustomerControllerTest {
                                                 TenantCustomerPoolService poolService) {
         return new TenantCustomerController(rbacPermissionService, tenantProfileService, queryService, commandService,
                 mock(TenantCustomerNoteCommandService.class), mock(TenantCustomerContactQueryService.class),
+                mock(TenantCustomerContactCommandService.class), sharingService, poolService);
+    }
+
+    /**
+     * 构造可注入客户备注命令服务的控制器测试实例，便于验证备注删除入口。
+     */
+    private TenantCustomerController controller(RbacPermissionService rbacPermissionService,
+                                                TenantProfileService tenantProfileService,
+                                                TenantCustomerQueryService queryService,
+                                                TenantCustomerCommandService commandService,
+                                                TenantCustomerNoteCommandService noteCommandService,
+                                                TenantObjectSharingService sharingService,
+                                                TenantCustomerPoolService poolService) {
+        return new TenantCustomerController(rbacPermissionService, tenantProfileService, queryService, commandService,
+                noteCommandService, mock(TenantCustomerContactQueryService.class),
                 mock(TenantCustomerContactCommandService.class), sharingService, poolService);
     }
 

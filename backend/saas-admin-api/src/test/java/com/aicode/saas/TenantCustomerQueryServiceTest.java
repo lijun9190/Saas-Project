@@ -265,7 +265,10 @@ class TenantCustomerQueryServiceTest {
         when(contactMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(contact, foreignContact));
         CustomerNote note = new CustomerNote(601L, 88L, 501L, 10L, "预算已确认");
         CustomerNote otherCustomerNote = new CustomerNote(602L, 88L, 999L, 10L, "其他客户备注");
-        when(customerNoteMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(note, otherCustomerNote));
+        CustomerNote deletedNote = new CustomerNote(603L, 88L, 501L, 10L, "已删除备注");
+        deletedNote.markDeleted(10L, LocalDateTime.now());
+        when(customerNoteMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(note, otherCustomerNote,
+                deletedNote));
         FollowTask task = new FollowTask(701L, 88L, 10L, "customer", 501L,
                 "电话回访", "确认合同周期", LocalDateTime.now().plusDays(1));
         FollowTask otherSourceTask = new FollowTask(702L, 88L, 10L, "customer", 999L,
@@ -296,6 +299,7 @@ class TenantCustomerQueryServiceTest {
         List<Map<String, Object>> notes = (List<Map<String, Object>>) detail.get("notes");
         assertEquals(1, notes.size());
         assertEquals("预算已确认", notes.get(0).get("content"));
+        assertTrue(!String.valueOf(detail).contains("已删除备注"));
         List<Map<String, Object>> followTasks = (List<Map<String, Object>>) detail.get("followTasks");
         assertEquals(1, followTasks.size());
         assertEquals("电话回访", followTasks.get(0).get("title"));

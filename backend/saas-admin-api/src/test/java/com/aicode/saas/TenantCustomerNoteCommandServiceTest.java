@@ -89,6 +89,35 @@ class TenantCustomerNoteCommandServiceTest {
         verify(noteMapper, never()).insert(any(CustomerNote.class));
     }
 
+    /**
+     * 验证删除客户备注采用软删除更新，保留数据库记录并写入操作者审计。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSoftDeleteCustomerNoteAndWriteAudit() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        CustomerNoteMapper noteMapper = mock(CustomerNoteMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "未来客户", 20L, null, "陈总"));
+        CustomerNote note = new CustomerNote(601L, 88L, 501L, 20L, "待删除备注");
+        when(noteMapper.selectOne(any(QueryWrapper.class))).thenReturn(note);
+        TenantCustomerNoteCommandService service = new TenantCustomerNoteCommandService(provider(customerMapper),
+                provider(noteMapper), provider(auditLogMapper));
+
+        Map<String, Object> result = service.deleteTenantCustomerNote(88L, 20L, "member", 501L, 601L);
+
+        ArgumentCaptor<CustomerNote> updateCaptor = ArgumentCaptor.forClass(CustomerNote.class);
+        verify(noteMapper).update(updateCaptor.capture(), any(QueryWrapper.class));
+        CustomerNote updated = updateCaptor.getValue();
+        assertTrue(updated.isDeleted());
+        assertEquals(20L, updated.getDeletedBy());
+        assertEquals(601L, result.get("noteId"));
+        assertEquals(true, result.get("deleted"));
+        verify(noteMapper, never()).deleteById((java.io.Serializable) any());
+        verify(auditLogMapper).insert(any(AuditLog.class));
+    }
+
     @SuppressWarnings("unchecked")
     private <T> ObjectProvider<T> provider(T value) {
         ObjectProvider<T> provider = mock(ObjectProvider.class);

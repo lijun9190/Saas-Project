@@ -127,6 +127,19 @@ public class TenantCustomerController {
     }
 
     /**
+     * 删除客户内部备注，服务层使用软删除保留误删恢复和审计追溯所需数据。
+     */
+    @DeleteMapping("/crm/customers/{customerId}/notes/{noteId}")
+    public ApiResponse<Map<String, Object>> deleteCustomerNote(Authentication authentication,
+                                                               @PathVariable Long customerId,
+                                                               @PathVariable Long noteId) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(tenantCustomerNoteCommandService.deleteTenantCustomerNote(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), customerId, noteId));
+    }
+
+    /**
      * 查询业务对象协作人列表，当前先迁移客户页使用的通用协作入口。
      */
     @GetMapping("/crm/{objectType}/{objectId}/sharings")

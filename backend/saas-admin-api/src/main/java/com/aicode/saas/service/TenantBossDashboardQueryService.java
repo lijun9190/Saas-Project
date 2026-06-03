@@ -51,6 +51,7 @@ public class TenantBossDashboardQueryService {
     private final ObjectProvider<TenantCrmSettingMapper> tenantCrmSettingMapperProvider;
     private final ObjectProvider<TenantSalesProcessService> salesProcessServiceProvider;
     private final ConsoleDisplayNameResolver displayNameResolver;
+    private TenantBossDashboardScopeService dashboardScopeService;
     private ObjectProvider<RbacPermissionService> rbacPermissionServiceProvider;
     private ObjectProvider<TenantDepartmentMapper> tenantDepartmentMapperProvider;
 
@@ -98,6 +99,7 @@ public class TenantBossDashboardQueryService {
         this.tenantCrmSettingMapperProvider = tenantCrmSettingMapperProvider;
         this.displayNameResolver = displayNameResolver;
         this.salesProcessServiceProvider = salesProcessServiceProvider;
+        this.dashboardScopeService = new TenantBossDashboardScopeService(null, tenantMemberMapperProvider, null);
     }
 
     /**
@@ -108,6 +110,8 @@ public class TenantBossDashboardQueryService {
                                          ObjectProvider<TenantDepartmentMapper> tenantDepartmentMapperProvider) {
         this.rbacPermissionServiceProvider = rbacPermissionServiceProvider;
         this.tenantDepartmentMapperProvider = tenantDepartmentMapperProvider;
+        this.dashboardScopeService = new TenantBossDashboardScopeService(rbacPermissionServiceProvider,
+                tenantMemberMapperProvider, tenantDepartmentMapperProvider);
     }
 
     /**
@@ -241,76 +245,49 @@ public class TenantBossDashboardQueryService {
      * 计算当前角色可读取的最小负责人范围，owner/admin 可读全租户，普通成员只能读本人。
      */
     private List<Long> effectiveCrmOwnerScope(Long tenantId, Long currentUserId, String roleCode) {
-        return new CrmDataScopeResolver(rbacPermissionServiceProvider, tenantMemberMapperProvider,
-                tenantDepartmentMapperProvider)
-                .readableOwnerUserIds(tenantId, currentUserId, roleCode, null);
+        return dashboardScopeService.readableOwnerScope(tenantId, currentUserId, roleCode);
     }
 
     /**
      * 构造输单商机查询条件，始终绑定租户和输单状态，再叠加普通成员负责人范围。
      */
     private QueryWrapper<Opportunity> tenantOpportunityQuery(Long tenantId, String status, List<Long> ownerScope) {
-        QueryWrapper<Opportunity> query = new QueryWrapper<Opportunity>().eq("tenant_id", tenantId);
-        if (status != null) {
-            query.eq("status", status);
-        }
-        applyOwnerScope(query, ownerScope);
-        return query;
+        return dashboardScopeService.opportunityQuery(tenantId, status, ownerScope);
     }
 
     /**
      * 构造线索查询条件，转化统计必须始终绑定租户和最小负责人范围。
      */
     private QueryWrapper<Lead> tenantLeadQuery(Long tenantId, List<Long> ownerScope) {
-        QueryWrapper<Lead> query = new QueryWrapper<Lead>().eq("tenant_id", tenantId);
-        applyOwnerScope(query, ownerScope);
-        return query;
+        return dashboardScopeService.leadQuery(tenantId, ownerScope);
     }
 
     /**
      * 构造老板看板跟进任务查询条件，保留已完成和待处理任务以同时支持今日完成与逾期风险统计。
      */
     private QueryWrapper<FollowTask> bossDashboardFollowTaskQuery(Long tenantId, List<Long> ownerScope) {
-        QueryWrapper<FollowTask> query = new QueryWrapper<FollowTask>().eq("tenant_id", tenantId);
-        applyOwnerScope(query, ownerScope);
-        return query;
+        return dashboardScopeService.followTaskQuery(tenantId, ownerScope);
     }
 
     /**
      * 构造客户查询条件，转化统计必须始终绑定租户和最小负责人范围。
      */
     private QueryWrapper<Customer> tenantCustomerQuery(Long tenantId, List<Long> ownerScope) {
-        QueryWrapper<Customer> query = new QueryWrapper<Customer>().eq("tenant_id", tenantId);
-        applyOwnerScope(query, ownerScope);
-        return query;
+        return dashboardScopeService.customerQuery(tenantId, ownerScope);
     }
 
     /**
      * 二次过滤当前租户和负责人范围内的线索，防御异常 Mapper 返回越界数据。
      */
     private List<Lead> filterCurrentOwnerLeads(List<Lead> leads, Long tenantId, List<Long> ownerScope) {
-        List<Lead> rows = new ArrayList<>();
-        for (Lead lead : leads) {
-            if (lead != null && tenantId.equals(lead.getTenantId())
-                    && ownerMatches(ownerScope, lead.getOwnerUserId())) {
-                rows.add(lead);
-            }
-        }
-        return rows;
+        return dashboardScopeService.filterLeads(leads, tenantId, ownerScope);
     }
 
     /**
      * 二次过滤当前租户和负责人范围内的客户，防御异常 Mapper 返回越界数据。
      */
     private List<Customer> filterCurrentOwnerCustomers(List<Customer> customers, Long tenantId, List<Long> ownerScope) {
-        List<Customer> rows = new ArrayList<>();
-        for (Customer customer : customers) {
-            if (customer != null && tenantId.equals(customer.getTenantId())
-                    && ownerMatches(ownerScope, customer.getOwnerUserId())) {
-                rows.add(customer);
-            }
-        }
-        return rows;
+        return dashboardScopeService.filterCustomers(customers, tenantId, ownerScope);
     }
 
     /**
@@ -318,14 +295,7 @@ public class TenantBossDashboardQueryService {
      */
     private List<Opportunity> filterCurrentOwnerOpportunities(List<Opportunity> opportunities, Long tenantId,
                                                               List<Long> ownerScope) {
-        List<Opportunity> rows = new ArrayList<>();
-        for (Opportunity opportunity : opportunities) {
-            if (opportunity != null && tenantId.equals(opportunity.getTenantId())
-                    && ownerMatches(ownerScope, opportunity.getOwnerUserId())) {
-                rows.add(opportunity);
-            }
-        }
-        return rows;
+        return dashboardScopeService.filterOpportunities(opportunities, tenantId, ownerScope);
     }
 
     /**
@@ -937,59 +907,42 @@ public class TenantBossDashboardQueryService {
      * 判断线索是否属于当前租户和当前可见负责人范围。
      */
     private boolean isCurrentOwnerLead(Lead lead, Long tenantId, List<Long> ownerScope) {
-        return lead != null
-                && tenantId.equals(lead.getTenantId())
-                && ownerMatches(ownerScope, lead.getOwnerUserId());
+        return dashboardScopeService.isCurrentOwnerLead(lead, tenantId, ownerScope);
     }
 
     /**
      * 判断客户是否属于当前租户和当前可见负责人范围。
      */
     private boolean isCurrentOwnerCustomer(Customer customer, Long tenantId, List<Long> ownerScope) {
-        return customer != null
-                && tenantId.equals(customer.getTenantId())
-                && ownerMatches(ownerScope, customer.getOwnerUserId());
+        return dashboardScopeService.isCurrentOwnerCustomer(customer, tenantId, ownerScope);
     }
 
     /**
      * 判断跟进任务是否属于当前租户和当前可见负责人范围。
      */
     private boolean isCurrentOwnerFollowTask(FollowTask task, Long tenantId, List<Long> ownerScope) {
-        return task != null
-                && tenantId.equals(task.getTenantId())
-                && ownerMatches(ownerScope, task.getOwnerUserId());
+        return dashboardScopeService.isCurrentOwnerFollowTask(task, tenantId, ownerScope);
     }
 
     /**
      * 判断商机是否属于当前租户和当前可见负责人范围。
      */
     private boolean isCurrentOwnerOpportunity(Opportunity opportunity, Long tenantId, List<Long> ownerScope) {
-        return opportunity != null
-                && tenantId.equals(opportunity.getTenantId())
-                && ownerMatches(ownerScope, opportunity.getOwnerUserId());
+        return dashboardScopeService.isCurrentOwnerOpportunity(opportunity, tenantId, ownerScope);
     }
 
     /**
      * 判断负责人是否落在当前数据范围内，null 表示全租户，空集合表示无可读数据。
      */
     private boolean ownerMatches(List<Long> ownerScope, Long ownerUserId) {
-        return ownerScope == null || ownerScope.contains(ownerUserId);
+        return dashboardScopeService.ownerMatches(ownerScope, ownerUserId);
     }
 
     /**
      * 对查询追加服务端负责人集合条件，确保部门主管和普通成员不能通过参数扩大范围。
      */
     private <T> void applyOwnerScope(QueryWrapper<T> query, List<Long> ownerScope) {
-        if (ownerScope == null) {
-            return;
-        }
-        if (ownerScope.isEmpty()) {
-            query.apply("1 = 0");
-        } else if (ownerScope.size() == 1) {
-            query.eq("owner_user_id", ownerScope.get(0));
-        } else {
-            query.in("owner_user_id", ownerScope);
-        }
+        dashboardScopeService.applyOwnerScope(query, ownerScope);
     }
 
     /**

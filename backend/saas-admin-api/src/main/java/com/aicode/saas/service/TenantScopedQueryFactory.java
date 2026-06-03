@@ -104,7 +104,8 @@ public class TenantScopedQueryFactory {
     public QueryWrapper<CustomerNote> customerNoteQuery(Long customerId) {
         return new QueryWrapper<CustomerNote>()
                 .eq("tenant_id", tenantId)
-                .eq("customer_id", customerId);
+                .eq("customer_id", customerId)
+                .eq("deleted", 0);
     }
 
     /**
