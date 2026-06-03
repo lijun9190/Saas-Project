@@ -1518,14 +1518,14 @@ public class TenantCustomerQueryService {
      */
     private List<Long> effectiveCrmOwnerScope(Long tenantId, Long currentUserId, String roleCode,
                                               Long requestedOwnerUserId) {
-        return dataScopeResolver().readableOwnerUserIds(tenantId, currentUserId, roleCode, requestedOwnerUserId);
+        return customerVisibilityService().readableOwnerUserIds(tenantId, currentUserId, roleCode, requestedOwnerUserId);
     }
 
     /**
      * 对已加载实体再做负责人校验，避免异常 Mapper 或测试桩返回不符合查询条件的数据。
      */
     private void ensureCrmOwnerReadable(Long ownerUserId, Long tenantId, Long currentUserId, String roleCode) {
-        if (!dataScopeResolver().canReadOwner(ownerUserId, tenantId, currentUserId, roleCode)) {
+        if (!customerVisibilityService().canReadOwner(ownerUserId, tenantId, currentUserId, roleCode)) {
             throw new IllegalStateException("无权读取该 CRM 数据");
         }
     }
@@ -1535,14 +1535,16 @@ public class TenantCustomerQueryService {
      */
     private void ensureCrmObjectReadable(String objectType, Long objectId, Long ownerUserId,
                                          Long tenantId, Long currentUserId, String roleCode) {
-        TenantDataScopeService service = optionalTenantDataScopeService();
-        if (service != null) {
-            if (!service.canReadObject(tenantId, currentUserId, roleCode, objectType, objectId, ownerUserId)) {
-                throw new IllegalStateException("无权读取该 CRM 数据");
-            }
+        if ("customer".equals(objectType)
+                && customerVisibilityService().canReadCustomerObject(tenantId, currentUserId, roleCode,
+                objectId, ownerUserId)) {
             return;
         }
-        ensureCrmOwnerReadable(ownerUserId, tenantId, currentUserId, roleCode);
+        if (!"customer".equals(objectType)
+                && customerVisibilityService().canReadOwner(ownerUserId, tenantId, currentUserId, roleCode)) {
+            return;
+        }
+        throw new IllegalStateException("无权读取该 CRM 数据");
     }
 
     /**
@@ -1554,56 +1556,32 @@ public class TenantCustomerQueryService {
     }
 
     /**
+     * 获取客户可见性支撑服务，集中复用负责人和协作范围组合逻辑。
+     */
+    private TenantCustomerVisibilityService customerVisibilityService() {
+        return new TenantCustomerVisibilityService(rbacPermissionServiceProvider, tenantMemberMapperProvider,
+                tenantDepartmentMapperProvider, tenantDataScopeServiceProvider);
+    }
+
+    /**
      * 对已创建查询追加负责人集合条件，null 表示全量，空集合表示无可读数据。
      */
     private <T> void applyOwnerScope(QueryWrapper<T> query, List<Long> ownerUserIds) {
-        if (ownerUserIds == null) {
-            return;
-        }
-        if (ownerUserIds.isEmpty()) {
-            query.apply("1 = 0");
-        } else if (ownerUserIds.size() == 1) {
-            query.eq("owner_user_id", ownerUserIds.get(0));
-        } else {
-            query.in("owner_user_id", ownerUserIds);
-        }
+        customerVisibilityService().applyOwnerScope(query, ownerUserIds);
     }
 
     /**
      * 对查询追加负责人或共享对象条件，空负责人且无共享对象时返回空结果。
      */
     private <T> void applyOwnerOrSharedScope(QueryWrapper<T> query, List<Long> ownerUserIds, List<Long> sharedObjectIds) {
-        if (ownerUserIds == null) {
-            return;
-        }
-        boolean hasOwners = !ownerUserIds.isEmpty();
-        boolean hasShared = sharedObjectIds != null && !sharedObjectIds.isEmpty();
-        if (!hasOwners && !hasShared) {
-            query.apply("1 = 0");
-            return;
-        }
-        query.and(wrapper -> {
-            if (hasOwners) {
-                wrapper.in("owner_user_id", ownerUserIds);
-            }
-            if (hasShared) {
-                if (hasOwners) {
-                    wrapper.or();
-                }
-                wrapper.in("id", sharedObjectIds);
-            }
-        });
+        customerVisibilityService().applyOwnerOrSharedScope(query, ownerUserIds, sharedObjectIds);
     }
 
     /**
      * 读取当前用户被共享的对象编号，协作服务未装配时保持旧权限行为。
      */
     private List<Long> sharedObjectIds(Long tenantId, Long currentUserId, String objectType) {
-        TenantDataScopeService service = optionalTenantDataScopeService();
-        if (service == null) {
-            return new ArrayList<>();
-        }
-        return service.sharedObjectIds(tenantId, currentUserId, objectType);
+        return customerVisibilityService().sharedObjectIds(tenantId, currentUserId, objectType);
     }
 
     private TenantDataScopeService optionalTenantDataScopeService() {

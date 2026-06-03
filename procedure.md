@@ -54,6 +54,8 @@
 - 本次连续执行一轮已完成：3.2。
 - 审批与附件 Controller 拆分：已新增 `TenantApprovalAttachmentController`，迁出审批中心和通用附件入口并通过后端审批附件窄测和前端审批/附件测试，覆盖目标三 3.3。
 - 本次连续执行一轮已完成：3.3。
+- 客户查询高频区域拆分：已抽出 `TenantCustomerVisibilityService` 集中处理负责人范围、协作共享范围和客户详情可读性，客户查询/协作/公海/前端客户页回归通过，覆盖目标三 3.4。
+- 本次连续执行一轮已完成：3.4。
 
 ---
 
@@ -145,7 +147,7 @@
 - 建议文件：新增审批/附件 Controller、`TenantConsoleController.java`、审批与附件测试。
 - 验收：审批中心测试、附件权限测试和前端构建通过。
 
-### 3.4 `[ ]` 拆分 `TenantCustomerQueryService` 高频查询区域
+### 3.4 `[x]` 拆分 `TenantCustomerQueryService` 高频查询区域
 
 - 范围：将客户列表筛选、客户详情聚合、客户归属/协作范围查询拆成较小服务或内部协作类，优先减少重复数据范围判断。
 - 建议文件：`TenantCustomerQueryService.java`、新增客户查询支撑服务、`TenantDataScopeService.java`、客户查询测试。
