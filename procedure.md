@@ -99,51 +99,17 @@
 
 - 已完成报表视图保存、字段偏好、结果快照剔除、共享视图更新/删除权限和本地库 `field_config` 字段同步；验证：`TenantReportViewServiceTest,TenantReportCenterServiceTest,DatabaseSchemaTest` 通过。
 
-### 3.2 `[ ]` 报表视图前端接入
+### 3.2 `[x]` 报表视图前端接入
 
-范围：
+- 已完成报表中心视图保存、加载、重命名、删除、个人/共享分组和他人共享视图维护提示，前端只保存筛选与字段偏好并重新查询实时报表；验证：`tenantReportViews.test.js` 和前端构建通过。
 
-- 报表中心支持保存当前筛选、加载已保存视图、重命名和删除视图。
-- 共享视图和个人视图区分展示。
-- 视图加载后刷新指标卡、图表和明细列表。
-- 没有管理权限的用户不能修改他人共享视图。
+### 3.3 `[x]` 经营目标模型
 
-验证：
+- 已完成经营目标模型、Mapper、服务、schema 和补丁脚本，支持月/季、租户/部门/负责人维度、创建人/状态记录和同周期同维度同指标 active 目标重复保护；验证：`TenantBusinessGoalServiceTest,DatabaseSchemaTest` 通过。
 
-- `node web-admin/tests/tenantReportViews.test.js`
-- `cd web-admin && npm run build`
+### 3.4 `[x]` 目标达成率与排名
 
-### 3.3 `[ ]` 经营目标模型
-
-范围：
-
-- 支持设置月度或季度目标：新签金额、续约金额、回款金额、拜访数、工单响应和跟进完成率。
-- 目标支持按租户、部门和负责人维度设置。
-- 目标值、周期、负责人、创建人和状态必须记录。
-- 重叠周期同一维度同一指标不得重复创建有效目标。
-
-建议文件：
-
-- `TenantBusinessGoalService.java`
-- `TenantBusinessGoalServiceTest.java`
-- `backend/saas-admin-api/src/main/resources/db/schema.sql`
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=DatabaseSchemaTest,TenantBusinessGoalServiceTest" test`
-
-### 3.4 `[ ]` 目标达成率与排名
-
-范围：
-
-- 根据已有经营数据计算目标完成值、完成率、差距和负责人或部门排名。
-- 金额类目标必须复用报表指标口径。
-- 无权限查看金额的用户只能看到脱敏或非金额指标。
-- 完成率超过 100% 时保留真实比例，不截断为 100%。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantBusinessGoalProgressServiceTest,TenantReportMetricServiceTest" test`
+- 已完成经营目标达成率服务，按合同金额、拜访、工单和跟进完成率计算完成值、差距和排名，金额类目标按 `crm.metrics.amount.view` 脱敏且完成率不截断；验证：`TenantBusinessGoalProgressServiceTest,TenantReportMetricServiceTest` 通过。
 
 ### 3.5 `[ ]` 经营目标前端页面
 

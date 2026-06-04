@@ -760,6 +760,41 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证经营目标表持久化租户、周期、指标、维度、目标值、创建人和状态，并限制同维度有效目标重复。
+     */
+    @Test
+    void shouldPersistBusinessGoalTableWithUniqueActiveDimension() throws IOException {
+        String definition = tableDefinition("crm_business_goal", "CRM经营目标表");
+
+        assertTrue(definition.contains("tenant_id BIGINT NOT NULL COMMENT '租户ID'"));
+        assertTrue(definition.contains("metric_code VARCHAR(64) NOT NULL COMMENT '目标指标编码'"));
+        assertTrue(definition.contains("period_type VARCHAR(16) NOT NULL COMMENT '周期类型：month月度，quarter季度'"));
+        assertTrue(definition.contains("period_key VARCHAR(16) NOT NULL COMMENT '周期键，如2026-06或2026-Q2'"));
+        assertTrue(definition.contains("dimension_type VARCHAR(16) NOT NULL COMMENT '目标维度：tenant租户，department部门，owner负责人'"));
+        assertTrue(definition.contains("department_id BIGINT NULL COMMENT '部门ID'"));
+        assertTrue(definition.contains("owner_user_id BIGINT NULL COMMENT '负责人用户ID'"));
+        assertTrue(definition.contains("target_value BIGINT NOT NULL DEFAULT 0 COMMENT '目标值，金额用分，数量用个，比例用百分比整数'"));
+        assertTrue(definition.contains("status VARCHAR(16) NOT NULL DEFAULT 'active' COMMENT '状态：active有效，disabled停用'"));
+        assertTrue(definition.contains("created_by BIGINT NOT NULL COMMENT '创建人用户ID'"));
+        assertTrue(definition.contains("UNIQUE KEY uk_business_goal_active (tenant_id, metric_code, period_type, period_key, dimension_type, department_id, owner_user_id, status)"));
+    }
+
+    /**
+     * 验证经营目标表补丁只创建结构和索引，不包含清空或删除数据的高风险语句。
+     */
+    @Test
+    void shouldPatchBusinessGoalSchemaWithoutDataLoss() throws IOException {
+        String patchSql = resourceSql("db/business_goal_schema_patch.sql");
+
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_business_goal"));
+        assertTrue(patchSql.contains("UNIQUE KEY uk_business_goal_active"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(patchSql)
+                .find());
+    }
+
+    /**
      * 验证回收站记录表保留对象快照、删除人和恢复人，支持租户内恢复。
      */
     @Test

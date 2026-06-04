@@ -1061,9 +1061,19 @@ export function fetchTenantReportViews() {
   return request.get('/api/tenant/crm/reports/views')
 }
 
-// 保存报表视图，筛选、图表、分组和排序配置均由服务端按租户保存。
+// 保存报表视图，筛选、字段偏好、图表、分组和排序配置均由服务端按租户保存。
 export function saveTenantReportView(data) {
   return request.post('/api/tenant/crm/reports/views', data)
+}
+
+// 更新报表视图名称、共享状态和字段偏好，维护权限由后端按创建人和角色校验。
+export function updateTenantReportView(viewId, data) {
+  return request.patch(`/api/tenant/crm/reports/views/${viewId}`, data)
+}
+
+// 删除当前租户内可维护的报表视图，后端负责拒绝越权删除。
+export function deleteTenantReportView(viewId) {
+  return request.delete(`/api/tenant/crm/reports/views/${viewId}`)
 }
 
 // 查询当前租户自定义指标配置，可按对象类型过滤。

@@ -57,6 +57,46 @@
           <el-button icon="el-icon-refresh-left" @click="resetFilters">重置</el-button>
         </el-form-item>
       </el-form>
+      <div class="view-toolbar">
+        <div class="view-save">
+          <el-input v-model.trim="viewForm.viewName" size="small" placeholder="保存为视图" />
+          <el-checkbox v-model="viewForm.shared">共享</el-checkbox>
+          <el-button size="small" icon="el-icon-folder-add" :loading="viewLoading" @click="saveCurrentReportView">保存视图</el-button>
+        </div>
+        <el-dropdown trigger="click" @command="applyReportView">
+          <el-button size="small" icon="el-icon-view">加载视图</el-button>
+          <el-dropdown-menu slot="dropdown" class="report-view-menu">
+            <el-dropdown-item disabled>我的视图</el-dropdown-item>
+            <el-dropdown-item v-for="view in myReportViews" :key="'mine-' + view.id" :command="view">
+              {{ view.viewName }}
+            </el-dropdown-item>
+            <el-dropdown-item divided disabled>共享视图</el-dropdown-item>
+            <el-dropdown-item v-for="view in sharedReportViews" :key="'shared-' + view.id" :command="view">
+              {{ view.viewName }}
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </el-dropdown>
+      </div>
+      <div v-if="reportViews.length" class="view-list">
+        <div v-for="view in reportViews" :key="view.id" class="view-row">
+          <button type="button" @click="applyReportView(view)">
+            <span>{{ view.shared ? '共享' : '个人' }}</span>
+            <strong>{{ view.viewName }}</strong>
+          </button>
+          <div class="view-actions">
+            <el-button type="text" size="mini" @click="renameReportView(view)">重命名</el-button>
+            <el-button type="text" size="mini" @click="deleteReportView(view)">删除</el-button>
+          </div>
+        </div>
+      </div>
+      <el-alert
+        v-if="viewErrorMessage"
+        class="view-error"
+        :title="viewErrorMessage"
+        type="warning"
+        show-icon
+        :closable="false"
+      />
     </section>
 
     <el-alert
@@ -173,7 +213,16 @@
 </template>
 
 <script>
-import { exportTenantReport, fetchTenantReportCenter, fetchTenantReportExportTasks } from '../api/tenant'
+import {
+  deleteTenantReportView,
+  exportTenantReport,
+  fetchTenantCurrent,
+  fetchTenantReportCenter,
+  fetchTenantReportExportTasks,
+  fetchTenantReportViews,
+  saveTenantReportView,
+  updateTenantReportView
+} from '../api/tenant'
 
 export default {
   name: 'TenantReportCenter',
@@ -182,11 +231,20 @@ export default {
       loading: false,
       exporting: false,
       exportTasksLoading: false,
+      viewLoading: false,
       errorMessage: '',
       exportErrorMessage: '',
+      viewErrorMessage: '',
       activeReportType: 'sales',
       reportData: {},
       exportTasks: [],
+      reportViews: [],
+      currentUserId: null,
+      currentRoleCode: '',
+      viewForm: {
+        viewName: '',
+        shared: false
+      },
       drillContext: {
         sourceType: '',
         title: '',
@@ -243,13 +301,36 @@ export default {
     },
     metricDefinitions() {
       return this.metricCards.map(metric => `${metric.displayName || metric.metricCode}=${metric.calculationRule || '按当前报表口径计算'}`)
+    },
+    currentFieldConfig() {
+      return { visibleFields: this.exportFields }
+    },
+    myReportViews() {
+      return this.reportViews.filter(view => String(view.userId) === String(this.currentUserId))
+    },
+    sharedReportViews() {
+      return this.reportViews.filter(view => view.shared && String(view.userId) !== String(this.currentUserId))
     }
   },
   created() {
+    this.loadCurrentTenantUser()
     this.loadReportCenter()
     this.loadExportTasks()
+    this.loadReportViews()
   },
   methods: {
+    // 加载当前用户身份摘要，前端仅用于按钮可用性提示，真实权限仍由后端校验。
+    async loadCurrentTenantUser() {
+      try {
+        const response = await fetchTenantCurrent()
+        const data = response.data.data || {}
+        this.currentUserId = data.userId || data.currentUserId || (data.user || {}).id || null
+        this.currentRoleCode = data.roleCode || (data.member || {}).roleCode || ''
+      } catch (error) {
+        this.currentUserId = null
+        this.currentRoleCode = ''
+      }
+    },
     // 加载统一报表中心数据，租户、权限和字段白名单都由后端执行。
     async loadReportCenter() {
       this.loading = true
@@ -275,6 +356,99 @@ export default {
         this.exportTasks = []
       } finally {
         this.exportTasksLoading = false
+      }
+    },
+    // 加载个人视图和团队共享视图，后端会按租户和登录人过滤可见范围。
+    async loadReportViews() {
+      this.viewLoading = true
+      try {
+        const response = await fetchTenantReportViews()
+        this.reportViews = response.data.data || []
+      } catch (error) {
+        this.reportViews = []
+      } finally {
+        this.viewLoading = false
+      }
+    },
+    // 保存当前筛选和字段偏好，不提交报表明细、指标卡或趋势结果。
+    async saveCurrentReportView() {
+      if (!this.viewForm.viewName) {
+        this.viewErrorMessage = '请填写视图名称'
+        return
+      }
+      this.viewLoading = true
+      try {
+        await saveTenantReportView({
+          viewName: this.viewForm.viewName,
+          reportType: this.activeReportType,
+          chartType: 'center',
+          filterConfig: { ...this.filters },
+          sortConfig: {
+            sortField: this.filters.sortField,
+            sortDirection: this.filters.sortDirection
+          },
+          fieldConfig: this.currentFieldConfig,
+          shared: this.viewForm.shared
+        })
+        this.viewForm.viewName = ''
+        this.viewForm.shared = false
+        await this.loadReportViews()
+      } finally {
+        this.viewLoading = false
+      }
+    },
+    // 应用视图时只还原筛选和报表类型，指标与明细重新通过报表中心接口实时查询。
+    applyReportView(view) {
+      if (!view || view.disabled) {
+        return
+      }
+      this.activeReportType = view.reportType || this.activeReportType
+      this.filters = {
+        ...this.filters,
+        ...this.parseReportViewConfig(view.filterConfig)
+      }
+      this.loadReportCenter()
+    },
+    // 重命名共享视图前做前端提示，真实越权仍以后端 AccessDenied 为准。
+    async renameReportView(view) {
+      if (!this.canMaintainReportView(view)) {
+        this.viewErrorMessage = '无权修改他人共享视图'
+        return
+      }
+      const nextName = window.prompt('视图名称', view.viewName)
+      if (!nextName) {
+        return
+      }
+      await updateTenantReportView(view.id, { viewName: nextName })
+      this.viewErrorMessage = ''
+      await this.loadReportViews()
+    },
+    // 删除视图前做维护权限提示，避免普通成员误操作他人共享视图。
+    async deleteReportView(view) {
+      if (!this.canMaintainReportView(view)) {
+        this.viewErrorMessage = '无权修改他人共享视图'
+        return
+      }
+      await deleteTenantReportView(view.id)
+      this.viewErrorMessage = ''
+      await this.loadReportViews()
+    },
+    canMaintainReportView(view) {
+      return String(view.userId) === String(this.currentUserId) ||
+        this.currentRoleCode === 'tenant_admin' ||
+        this.currentRoleCode === 'tenant_manager'
+    },
+    parseReportViewConfig(value) {
+      if (!value) {
+        return {}
+      }
+      if (typeof value === 'object') {
+        return value
+      }
+      try {
+        return JSON.parse(value)
+      } catch (error) {
+        return {}
       }
     },
     // 按当前筛选导出报表，前端不提交明细原文，避免绕过后端数据范围和字段脱敏。
@@ -433,6 +607,74 @@ export default {
   overflow-x: auto;
 }
 
+.view-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #f1f5f9;
+}
+
+.view-save {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.view-save .el-input {
+  width: 180px;
+}
+
+.view-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.view-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.view-row button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  font: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.view-row span {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.view-row strong {
+  color: #111827;
+  font-size: 13px;
+}
+
+.view-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.view-error {
+  margin-top: 12px;
+}
+
 .report-state {
   margin: 0;
 }
@@ -589,6 +831,16 @@ export default {
   .filter-panel :deep(.el-form-item) {
     display: block;
     margin-right: 0;
+  }
+
+  .view-toolbar,
+  .view-save {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .view-save .el-input {
+    width: 100%;
   }
 }
 </style>
