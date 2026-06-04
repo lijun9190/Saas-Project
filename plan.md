@@ -4,42 +4,41 @@
 
 - 来源：`procedure.md`
 - 当前阶段：报表导出与经营分析闭环。
-- 本轮目标：领取 `1.4 报表明细钻取`。
+- 本轮目标：领取 `2.1 导出权限与字段脱敏`。
 - 暂缓范围：外部 BI、Redis 缓存、真实支付、外部消息、邮件推送、第三方报表平台、财务结算、生产部署。
 
 ## 本轮目标
 
-1. 支持指标卡和图表钻取到明细列表。
-2. 覆盖高风险客户、临期合同、未解决工单和未跟进客户等核心场景。
-3. 明细字段必须与当前用户权限匹配，金额字段按动作权限控制。
-4. 明细跳转到客户 360、商机、合同、工单或拜访详情时沿用原有鉴权。
+1. 建立报表导出动作权限，区分查看报表、导出明细、导出金额字段和导出客户联系方式。
+2. 导出字段按权限脱敏，普通成员不得导出超出数据范围的客户、金额或联系方式。
+3. 导出前复用报表查询条件和后端数据范围，不接受前端传入任意 SQL 字段。
+4. 脱敏规则覆盖手机号、邮箱、金额、附件路径和内部备注。
 
 ## 建议当前领取步骤
 
-### 1.4 报表明细钻取
+### 2.1 导出权限与字段脱敏
 
 执行入口：
 
-- 扩展 `TenantReportCenterService` 的 `detailRows` 结构，补充 `detailType`、`objectType`、`objectId`、`drillReason` 和目标跳转路径。
-- 金额类明细继续复用 `crm.metrics.amount.view` 动作权限口径；无权限时前端不得展示未脱敏金额。
-- 前端 `TenantReportCenter.vue` 支持点击指标卡、分布行或明细动作进入对应明细上下文。
-- 明细跳转仍走现有客户、商机、合同、工单或拜访页面路径，不在前端绕过后端鉴权。
+- 新增或扩展 `TenantReportExportPermissionService`，集中处理报表导出动作权限和字段脱敏。
+- 复用 `TenantActionPermissionService` 的动作权限口径，覆盖导出明细、导出金额字段和导出客户联系方式。
+- 导出字段白名单必须由后端维护，前端不得传入任意 SQL 字段或敏感字段名。
+- 字段脱敏不得输出密码、Token、密钥、本地绝对路径、`storageKey` 或其他敏感配置。
 
 验证命令：
 
 ```powershell
-mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantReportCenterServiceTest,TenantActionPermissionServiceTest" test
-node web-admin/tests/tenantReportCenter.test.js
+mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantReportExportPermissionServiceTest,TenantActionPermissionServiceTest" test
 ```
 
 预期结果：
 
-- 本步骤完成测试编写后，测试应先因钻取字段或前端动作尚未实现而失败。
-- 实现完成后，测试应证明明细钻取字段、金额权限口径和前端跳转动作稳定存在。
+- 本步骤完成测试编写后，测试应先因导出权限或脱敏服务尚未实现而失败。
+- 实现完成后，测试应证明金额、联系方式、附件路径、内部备注等导出字段按权限稳定脱敏。
 
 ## 后续建议
 
-- 完成 `1.4` 后推进 `2.1 导出权限与字段脱敏`。
-- 之后按 `procedure.md` 顺序推进 CSV/Excel 导出、导出审计、保存视图、经营目标和风险验收。
+- 完成 `2.1` 后推进 `2.2 CSV 或 Excel 导出服务`。
+- 之后按 `procedure.md` 顺序推进导出审计、保存视图、经营目标和风险验收。
 - 若新增 MySQL 脚本变动，任务完成前必须同步应用到本地 `application-dev.yml` 指向的开发数据库并验证。
 - 涉及 Git 提交时提交信息必须使用中文。

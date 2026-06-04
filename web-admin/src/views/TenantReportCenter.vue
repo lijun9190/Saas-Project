@@ -67,11 +67,17 @@
 
     <div v-loading="loading" class="report-center-grid">
       <section class="metric-strip">
-        <div v-for="metric in metricCards" :key="metric.metricCode" class="metric-cell">
+        <button
+          v-for="metric in metricCards"
+          :key="metric.metricCode"
+          class="metric-cell"
+          type="button"
+          @click="openMetricDrill(metric)"
+        >
           <span>{{ metric.displayName }}</span>
           <strong>{{ metricValue(metric) }}</strong>
           <small>{{ metric.calculationRule }}</small>
-        </div>
+        </button>
         <el-empty v-if="!metricCards.length && !loading" description="暂无报表指标" />
       </section>
 
@@ -95,11 +101,17 @@
           <span>{{ activeReportLabel }}</span>
         </div>
         <div v-if="distributionRows.length" class="distribution-list">
-          <div v-for="(row, index) in distributionRows" :key="index" class="distribution-row">
+          <button
+            v-for="(row, index) in distributionRows"
+            :key="index"
+            class="distribution-row"
+            type="button"
+            @click="openDistributionDrill(row)"
+          >
             <span>{{ distributionLabel(row) }}</span>
             <strong>{{ row.count || 0 }}</strong>
             <em v-if="row.amountCent">{{ formatMoney(row.amountCent) }}</em>
-          </div>
+          </button>
         </div>
         <el-empty v-else description="暂无分布数据" />
       </section>
@@ -107,7 +119,7 @@
       <section class="report-panel detail-panel">
         <div class="panel-head">
           <h2>明细</h2>
-          <span>{{ detailRows.length }} 条</span>
+          <span>{{ drillContextText }}</span>
         </div>
         <el-table :data="detailRows" size="small" border empty-text="暂无报表明细">
           <el-table-column prop="name" label="名称" min-width="150">
@@ -119,9 +131,14 @@
             </template>
           </el-table-column>
           <el-table-column prop="amountCent" label="金额" width="120">
-            <template slot-scope="{ row }">{{ formatMoney(row.amountCent) }}</template>
+            <template slot-scope="{ row }">{{ detailAmountText(row) }}</template>
           </el-table-column>
           <el-table-column prop="ownerUserId" label="负责人" width="100" />
+          <el-table-column label="操作" width="96" fixed="right">
+            <template slot-scope="{ row }">
+              <el-button type="text" size="mini" @click="openDetailRow(row)">查看</el-button>
+            </template>
+          </el-table-column>
         </el-table>
       </section>
     </div>
@@ -139,6 +156,11 @@ export default {
       errorMessage: '',
       activeReportType: 'sales',
       reportData: {},
+      drillContext: {
+        sourceType: '',
+        title: '',
+        drillReason: ''
+      },
       filters: {
         rangeType: 'month',
         ownerUserId: '',
@@ -178,6 +200,12 @@ export default {
     normalizedFilterText() {
       const filters = this.reportData.filters || {}
       return `${filters.startDate || '-'} 至 ${filters.endDate || '-'}`
+    },
+    drillContextText() {
+      if (!this.drillContext.title) {
+        return `${this.detailRows.length} 条`
+      }
+      return `${this.drillContext.title} · ${this.detailRows.length} 条`
     }
   },
   created() {
@@ -191,6 +219,7 @@ export default {
       try {
         const response = await fetchTenantReportCenter(this.activeReportType, this.filters)
         this.reportData = response.data.data || {}
+        this.drillContext = { sourceType: '', title: '', drillReason: '' }
       } catch (error) {
         this.reportData = {}
         this.errorMessage = '报表中心加载失败，请稍后重试'
@@ -223,6 +252,47 @@ export default {
     },
     distributionLabel(row) {
       return row.stage || row.healthStatus || row.contractStatus || row.ticketStatus || row.visitStatus || row.name || '未分类'
+    },
+    // 指标卡钻取只切换当前明细上下文，明细数据仍来自后端权限过滤后的 detailRows。
+    openMetricDrill(metric) {
+      this.drillContext = {
+        sourceType: 'metric',
+        title: metric.displayName || metric.metricCode || '指标明细',
+        drillReason: metric.metricCode || ''
+      }
+    },
+    // 分布行钻取保留分布维度，帮助管理者确认当前明细列表对应的筛选来源。
+    openDistributionDrill(row) {
+      this.drillContext = {
+        sourceType: 'distribution',
+        title: this.distributionLabel(row),
+        drillReason: row.stage || row.healthStatus || row.contractStatus || row.ticketStatus || row.visitStatus || row.name || ''
+      }
+    },
+    // 明细跳转复用后端返回的业务路径，页面侧只附带对象和钻取来源，不绕过目标页面鉴权。
+    openDetailRow(row) {
+      if (!row.path) {
+        return
+      }
+      this.$router.push({
+        path: row.path,
+        query: {
+          objectType: row.objectType,
+          objectId: row.objectId,
+          detailType: row.detailType,
+          drillReason: row.drillReason || this.drillContext.drillReason || ''
+        }
+      })
+    },
+    // 金额明细必须带 crm.metrics.amount.view 权限标记；后端未返回金额时前端展示脱敏占位。
+    detailAmountText(row) {
+      if (row.amountPermissionCode === 'crm.metrics.amount.view') {
+        return this.formatMoney(row.amountCent)
+      }
+      if (row.amountCent !== undefined && row.amountCent !== null) {
+        return '需金额权限'
+      }
+      return '-'
     },
     formatMoney(amountCent) {
       if (amountCent === undefined || amountCent === null || amountCent === '') {
@@ -276,11 +346,20 @@ export default {
 }
 
 .metric-cell {
+  width: 100%;
   min-height: 132px;
   padding: 16px;
+  text-align: left;
+  font: inherit;
   background: #ffffff;
   border: 1px solid #e5e7eb;
   border-radius: 8px;
+  cursor: pointer;
+}
+
+.metric-cell:hover,
+.distribution-row:hover {
+  border-color: #2563eb;
 }
 
 .metric-cell span,
@@ -333,7 +412,13 @@ export default {
 .trend-row,
 .distribution-row {
   padding: 10px 0;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  background: transparent;
+  border: 0;
   border-bottom: 1px solid #f1f5f9;
+  cursor: pointer;
 }
 
 .distribution-row em {

@@ -53,3 +53,21 @@ test('报表中心页面覆盖筛选、核心指标、状态和移动端布局',
   assert(source.includes('@media (max-width: 900px)'))
 })
 
+test('报表中心页面支持指标、分布和明细钻取动作', () => {
+  const source = readProjectFile('src/views/TenantReportCenter.vue')
+
+  assert(source.includes('drillContext'))
+  assert(source.includes('openMetricDrill(metric)'))
+  assert(source.includes('openDistributionDrill(row)'))
+  assert(source.includes('openDetailRow(row)'))
+  assert(source.includes('@click="openMetricDrill(metric)"'))
+  assert(source.includes('@click="openDistributionDrill(row)"'))
+  assert(source.includes('@click="openDetailRow(row)"'))
+  assert(source.includes('row.path'))
+  assert(source.includes('objectType: row.objectType'))
+  assert(source.includes('objectId: row.objectId'))
+  assert(source.includes('detailType: row.detailType'))
+  assert(source.includes('drillReason'))
+  assert(source.includes('amountPermissionCode'))
+  assert(source.includes('crm.metrics.amount.view'))
+})

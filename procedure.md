@@ -63,18 +63,9 @@
 
 - 已完成统一报表中心页面、API、租户菜单和懒加载路由，覆盖销售、客户成功、合同、工单、拜访/跟进报表筛选、指标、趋势、分布、明细、错误/空状态和移动端布局；验证：`tenantReportCenter.test.js`、`tenantReports.test.js`、`tenantRouteButtonIntegrity.test.js` 和前端构建通过。
 
-### 1.4 `[ ]` 报表明细钻取
+### 1.4 `[x]` 报表明细钻取
 
-范围：
-
-- 指标卡和图表支持钻取到明细列表，例如高风险客户、临期合同、未解决工单、未跟进客户。
-- 明细列表字段必须与当前用户权限匹配，金额字段按动作权限控制。
-- 明细跳转到客户 360、商机、合同、工单或拜访详情时沿用原有鉴权。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantReportCenterServiceTest,TenantActionPermissionServiceTest" test`
-- `node web-admin/tests/tenantReportCenter.test.js`
+- 已完成报表指标、分布和明细钻取，补充明细对象类型、对象 ID、钻取原因、跳转路径和金额权限标记，前端复用后端路径进入现有鉴权页面并对无权限金额展示脱敏占位；验证：`TenantReportCenterServiceTest,TenantActionPermissionServiceTest` 和 `tenantReportCenter.test.js` 通过。
 
 ---
 

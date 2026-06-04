@@ -198,7 +198,10 @@ public class TenantReportCenterService {
         }
         for (Opportunity opportunity : scopedOpportunities(tenantId, filters)) {
             rows.add(row("id", opportunity.getId(), "name", opportunity.getName(), "stage", opportunity.getStage(),
-                    "amountCent", safeAmountCent(opportunity), "ownerUserId", opportunity.getOwnerUserId()));
+                    "amountCent", safeAmountCent(opportunity), "ownerUserId", opportunity.getOwnerUserId(),
+                    "detailType", "sales_funnel", "objectType", "opportunity", "objectId", opportunity.getId(),
+                    "drillReason", "查看商机阶段和金额明细", "path", "/tenant/crm/opportunities",
+                    "amountPermissionCode", "crm.metrics.amount.view"));
         }
         return rows;
     }
@@ -435,7 +438,10 @@ public class TenantReportCenterService {
         for (Contract contract : scopedContracts(tenantId, filters)) {
             rows.add(row("id", contract.getId(), "contractName", contract.getContractName(),
                     "contractStatus", contract.getContractStatus(), "amountCent", contract.getAmountCent(),
-                    "ownerUserId", contract.getCreatedByUserId()));
+                    "ownerUserId", contract.getCreatedByUserId(),
+                    "detailType", "contract_receivable", "objectType", "contract", "objectId", contract.getId(),
+                    "drillReason", "查看合同应收规模明细", "path", "/tenant/crm/customers",
+                    "amountPermissionCode", "crm.metrics.amount.view"));
         }
         return rows;
     }
@@ -444,7 +450,9 @@ public class TenantReportCenterService {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Ticket ticket : scopedTickets(tenantId, filters)) {
             rows.add(row("id", ticket.getId(), "title", ticket.getTitle(), "ticketStatus", ticket.getTicketStatus(),
-                    "priority", ticket.getPriority(), "slaMet", isTicketSlaMet(ticket), "ownerUserId", ticket.getOwnerUserId()));
+                    "priority", ticket.getPriority(), "slaMet", isTicketSlaMet(ticket), "ownerUserId", ticket.getOwnerUserId(),
+                    "detailType", "ticket_sla", "objectType", "ticket", "objectId", ticket.getId(),
+                    "drillReason", "查看工单 SLA 处理明细", "path", "/tenant/crm/customers"));
         }
         return rows;
     }
@@ -453,7 +461,9 @@ public class TenantReportCenterService {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (VisitPlan plan : scopedVisitPlans(tenantId, filters)) {
             rows.add(row("id", plan.getId(), "customerId", plan.getCustomerId(),
-                    "visitStatus", plan.getVisitStatus(), "ownerUserId", plan.getOwnerUserId()));
+                    "visitStatus", plan.getVisitStatus(), "ownerUserId", plan.getOwnerUserId(),
+                    "detailType", "visit_coverage", "objectType", "visit", "objectId", plan.getId(),
+                    "drillReason", "查看拜访计划和签到明细", "path", "/tenant/crm/customers"));
         }
         return rows;
     }
