@@ -9,8 +9,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -23,6 +25,48 @@ import static org.mockito.Mockito.when;
  * 自定义报表指标服务测试，验证指标白名单和租户边界。
  */
 class TenantReportMetricServiceTest {
+
+    /**
+     * 验证报表中心核心指标口径以稳定编码暴露给后续查询、看板和导出复用。
+     */
+    @Test
+    void shouldReturnCoreMetricDefinitions() {
+        TenantReportMetricService service = new TenantReportMetricService(missingProvider(), missingProvider());
+
+        List<Map<String, Object>> definitions = service.coreMetricDefinitions();
+
+        assertEquals(7, definitions.size());
+        Set<String> metricCodes = new LinkedHashSet<>();
+        for (Map<String, Object> definition : definitions) {
+            metricCodes.add(String.valueOf(definition.get("metricCode")));
+        }
+        assertEquals(new LinkedHashSet<>(Arrays.asList(
+                "sales_funnel_conversion",
+                "customer_health_score",
+                "renewal_risk_customers",
+                "contract_receivable_amount",
+                "ticket_sla_compliance",
+                "visit_coverage_rate",
+                "follow_completion_rate"
+        )), metricCodes);
+
+        Map<String, Object> salesFunnel = findDefinition(definitions, "sales_funnel_conversion");
+        assertEquals("销售漏斗转化率", salesFunnel.get("displayName"));
+        assertEquals(Arrays.asList("timeRange", "departmentId", "ownerUserId", "leadSource", "opportunityStage"),
+                salesFunnel.get("filterDimensions"));
+        assertEquals(Arrays.asList("crm.report.view", "crm.opportunity.view"),
+                salesFunnel.get("permissionRequirements"));
+        assertEquals("基于 crm_lead 与 crm_opportunity 的租户内线索、商机阶段数据，按阶段人数和金额计算阶段转化率。",
+                salesFunnel.get("calculationRule"));
+
+        Map<String, Object> receivable = findDefinition(definitions, "contract_receivable_amount");
+        assertEquals("合同应收回款金额", receivable.get("displayName"));
+        assertEquals(Arrays.asList("crm_contract", "crm_payment_record"), receivable.get("dataSources"));
+        assertEquals(Arrays.asList("crm.report.view", "crm.contract.view", "crm.metrics.amount.view"),
+                receivable.get("permissionRequirements"));
+        assertEquals("基于 crm_contract 与 crm_payment_record 的已签约合同金额、已回款金额和未回款差额，金额字段按动作权限控制。",
+                receivable.get("calculationRule"));
+    }
 
     /**
      * 验证保存合同金额求和指标时限制对象、计算类型和字段白名单。
@@ -104,5 +148,14 @@ class TenantReportMetricServiceTest {
             data.put(String.valueOf(values[i]), values[i + 1]);
         }
         return data;
+    }
+
+    private Map<String, Object> findDefinition(List<Map<String, Object>> definitions, String metricCode) {
+        for (Map<String, Object> definition : definitions) {
+            if (metricCode.equals(definition.get("metricCode"))) {
+                return definition;
+            }
+        }
+        throw new AssertionError("未找到指标口径：" + metricCode);
     }
 }

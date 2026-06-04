@@ -71,6 +71,49 @@ public class TenantReportMetricService {
         return result;
     }
 
+    /**
+     * 返回报表中心第一版核心指标口径，后续查询、看板和导出都以 metricCode 作为稳定契约。
+     */
+    public List<Map<String, Object>> coreMetricDefinitions() {
+        List<Map<String, Object>> definitions = new ArrayList<>();
+        definitions.add(coreMetric("sales_funnel_conversion", "销售漏斗转化率",
+                "基于 crm_lead 与 crm_opportunity 的租户内线索、商机阶段数据，按阶段人数和金额计算阶段转化率。",
+                fields("crm_lead", "crm_opportunity"),
+                fields("timeRange", "departmentId", "ownerUserId", "leadSource", "opportunityStage"),
+                fields("crm.report.view", "crm.opportunity.view")));
+        definitions.add(coreMetric("customer_health_score", "客户健康评分",
+                "基于客户健康度读模型的活跃度、合同状态、工单、拜访和跟进数据，按租户统一规则输出健康等级和评分。",
+                fields("crm_customer", "crm_contract", "crm_ticket", "crm_visit_plan", "crm_follow_task"),
+                fields("timeRange", "departmentId", "ownerUserId", "customerLevel", "healthLevel"),
+                fields("crm.report.view", "crm.customer.view")));
+        definitions.add(coreMetric("renewal_risk_customers", "续约风险客户数",
+                "基于续约风险服务识别的临期合同、高风险健康等级和未处理风险记录，统计当前筛选范围内风险客户数量。",
+                fields("crm_customer", "crm_contract", "crm_renewal_risk_record"),
+                fields("timeRange", "departmentId", "ownerUserId", "customerLevel", "riskLevel"),
+                fields("crm.report.view", "crm.customer.view", "crm.contract.view")));
+        definitions.add(coreMetric("contract_receivable_amount", "合同应收回款金额",
+                "基于 crm_contract 与 crm_payment_record 的已签约合同金额、已回款金额和未回款差额，金额字段按动作权限控制。",
+                fields("crm_contract", "crm_payment_record"),
+                fields("timeRange", "departmentId", "ownerUserId", "customerLevel", "contractStatus"),
+                fields("crm.report.view", "crm.contract.view", "crm.metrics.amount.view")));
+        definitions.add(coreMetric("ticket_sla_compliance", "工单 SLA 达标率",
+                "基于租户工单 SLA 规则和工单响应、解决时间，统计按期响应、按期解决和逾期工单占比。",
+                fields("crm_ticket", "crm_ticket_sla_rule"),
+                fields("timeRange", "departmentId", "ownerUserId", "ticketStatus", "priority"),
+                fields("crm.report.view", "crm.ticket.view")));
+        definitions.add(coreMetric("visit_coverage_rate", "拜访覆盖率",
+                "基于拜访计划、签到和客户负责人数据，计算筛选范围内已拜访客户数占应覆盖客户数的比例。",
+                fields("crm_customer", "crm_visit_plan", "crm_visit_checkin"),
+                fields("timeRange", "departmentId", "ownerUserId", "customerLevel", "visitStatus"),
+                fields("crm.report.view", "crm.visit.view")));
+        definitions.add(coreMetric("follow_completion_rate", "跟进完成率",
+                "基于跟进任务计划完成时间和实际完成状态，统计筛选范围内已完成任务占应完成任务的比例。",
+                fields("crm_follow_task"),
+                fields("timeRange", "departmentId", "ownerUserId", "customerLevel", "followStatus"),
+                fields("crm.report.view", "crm.follow.view")));
+        return definitions;
+    }
+
     private String normalizeObjectType(Object value) {
         String objectType = requiredString(value, "指标对象不能为空");
         if (Arrays.asList("lead", "customer", "opportunity", "contract", "ticket").contains(objectType)) {
@@ -113,6 +156,18 @@ public class TenantReportMetricService {
         return row("id", metric.getId(), "tenantId", metric.getTenantId(), "metricName", metric.getMetricName(),
                 "objectType", metric.getObjectType(), "calcType", metric.getCalcType(),
                 "fieldCode", metric.getFieldCode(), "filterConfig", metric.getFilterConfig());
+    }
+
+    private Map<String, Object> coreMetric(String metricCode, String displayName, String calculationRule,
+                                           List<String> dataSources,
+                                           List<String> filterDimensions, List<String> permissionRequirements) {
+        return row("metricCode", metricCode, "displayName", displayName, "calculationRule", calculationRule,
+                "dataSources", dataSources, "filterDimensions", filterDimensions,
+                "permissionRequirements", permissionRequirements);
+    }
+
+    private List<String> fields(String... values) {
+        return Arrays.asList(values);
     }
 
     private String requiredString(Object value, String message) {
