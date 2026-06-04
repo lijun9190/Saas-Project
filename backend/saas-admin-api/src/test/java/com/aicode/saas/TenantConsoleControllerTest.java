@@ -33,6 +33,7 @@ import com.aicode.saas.service.TenantOpportunityCommandService;
 import com.aicode.saas.service.TenantOpportunityQueryService;
 import com.aicode.saas.service.TenantProfileService;
 import com.aicode.saas.service.TenantReportCenterService;
+import com.aicode.saas.service.TenantReportExportAuditService;
 import com.aicode.saas.service.TenantReportExportService;
 import com.aicode.saas.service.TenantSalesWorkbenchQueryService;
 import com.aicode.saas.service.TenantTagService;
@@ -1896,6 +1897,26 @@ class TenantConsoleControllerTest {
                 "2026-05-01 至 2026-05-31", "10",
                 Collections.singletonList("导出字段按当前权限和敏感信息脱敏口径生成"),
                 Arrays.asList("customerName", "amountCent"), backendRows);
+    }
+
+    /**
+     * 验证导出记录入口按当前租户、用户和角色查询任务摘要。
+     */
+    @Test
+    void shouldLoadReportExportTasksFromAuditService() {
+        TenantProfileService tenantProfileService = mock(TenantProfileService.class);
+        TenantReportExportAuditService exportAuditService = mock(TenantReportExportAuditService.class);
+        List<Map<String, Object>> tasks = Collections.singletonList(map("status", "success", "filename", "sales.csv"));
+        when(exportAuditService.exportTasks(88L, 10L, "tenant_admin")).thenReturn(tasks);
+        TenantConsoleController controller = tenantOperationsController(mock(RbacPermissionService.class),
+                tenantProfileService, mock(TenantMemberSalesTargetService.class), mock(TenantAutomationService.class));
+        controller.setTenantReportExportAuditService(exportAuditService);
+
+        ApiResponse<List<Map<String, Object>>> response = controller.reportExportTasks(tenantAuthentication());
+
+        assertEquals(tasks, response.getData());
+        verify(tenantProfileService).ensureTenantActive(88L);
+        verify(exportAuditService).exportTasks(88L, 10L, "tenant_admin");
     }
 
     /**

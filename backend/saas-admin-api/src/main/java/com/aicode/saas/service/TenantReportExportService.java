@@ -21,22 +21,33 @@ public class TenantReportExportService {
     private static final int MAX_DETAIL_EXPORT_ROWS = 5000;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final TenantReportExportPermissionService reportExportPermissionService;
+    private final TenantReportExportAuditService reportExportAuditService;
 
     /**
      * 注入审计 Mapper，报表导出属于敏感读操作，成功导出必须留痕。
      */
     public TenantReportExportService(ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
-        this(auditLogMapperProvider, null);
+        this(auditLogMapperProvider, null, null);
     }
 
     /**
      * 注入审计 Mapper 和字段权限服务，明细导出必须先完成后端权限脱敏。
      */
-    @Autowired
     public TenantReportExportService(ObjectProvider<AuditLogMapper> auditLogMapperProvider,
                                      TenantReportExportPermissionService reportExportPermissionService) {
+        this(auditLogMapperProvider, reportExportPermissionService, null);
+    }
+
+    /**
+     * 注入审计 Mapper、字段权限服务和导出审计服务，完整导出链路同时生成文件和任务摘要。
+     */
+    @Autowired
+    public TenantReportExportService(ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                     TenantReportExportPermissionService reportExportPermissionService,
+                                     TenantReportExportAuditService reportExportAuditService) {
         this.auditLogMapperProvider = auditLogMapperProvider;
         this.reportExportPermissionService = reportExportPermissionService;
+        this.reportExportAuditService = reportExportAuditService;
     }
 
     /**
@@ -66,7 +77,9 @@ public class TenantReportExportService {
                                                   List<Map<String, Object>> rawRows) {
         List<Map<String, Object>> sourceRows = rawRows == null ? new ArrayList<>() : rawRows;
         if (sourceRows.size() > MAX_DETAIL_EXPORT_ROWS) {
-            throw new IllegalArgumentException("报表导出明细超过 5000 行，请缩小筛选范围后重试");
+            String message = "报表导出明细超过 5000 行，请缩小筛选范围后重试";
+            recordFailure(tenantId, actorUserId, reportName, scopeDescription, message);
+            throw new IllegalArgumentException(message);
         }
         Map<String, Object> sanitized = reportExportPermissionService.sanitizeRowsForExport(tenantId, actorUserId,
                 roleCode, requestedFields, sourceRows);
@@ -78,14 +91,17 @@ public class TenantReportExportService {
         }
         String csv = ConsoleCsvExporter.reportCsv(reportName, scopeDescription, operatorName,
                 metricDefinitions, headers, csvRows);
-        writeAudit(tenantId, actorUserId, reportName, scopeDescription);
+        Map<String, Object> task = recordSuccess(tenantId, actorUserId, reportName, scopeDescription,
+                "tenant-report-" + LocalDate.now() + ".csv", sanitizedRows.size(),
+                castStringList(sanitized.get("maskedFields")));
         return row(
-                "filename", "tenant-report-" + LocalDate.now() + ".csv",
+                "filename", task.get("filename"),
                 "content", csv,
                 "scopeDescription", scopeDescription,
                 "metricDefinitions", metricDefinitions,
                 "count", sanitizedRows.size(),
-                "maskedFields", sanitized.get("maskedFields")
+                "maskedFields", sanitized.get("maskedFields"),
+                "task", task
         );
     }
 
@@ -97,6 +113,31 @@ public class TenantReportExportService {
         if (mapper != null) {
             mapper.insert(new AuditLog(null, tenantId, actorUserId, "tenant_report.exported",
                     "导出租户报表：" + reportName + "，范围：" + scopeDescription));
+        }
+    }
+
+    /**
+     * 记录成功导出任务；旧构造路径没有审计服务时沿用原有审计写法保持兼容。
+     */
+    private Map<String, Object> recordSuccess(Long tenantId, Long actorUserId, String reportName,
+                                              String scopeDescription, String filename, int rowCount,
+                                              List<String> maskedFields) {
+        if (reportExportAuditService != null) {
+            return reportExportAuditService.recordSuccess(tenantId, actorUserId, reportName,
+                    scopeDescription, filename, rowCount, maskedFields);
+        }
+        writeAudit(tenantId, actorUserId, reportName, scopeDescription);
+        return row("status", "success", "reportType", reportName, "scopeDescription", scopeDescription,
+                "filename", filename, "rowCount", rowCount, "maskedFields", maskedFields);
+    }
+
+    /**
+     * 记录失败导出任务；没有审计服务时不影响原始业务异常向外抛出。
+     */
+    private void recordFailure(Long tenantId, Long actorUserId, String reportName,
+                               String scopeDescription, String reason) {
+        if (reportExportAuditService != null) {
+            reportExportAuditService.recordFailure(tenantId, actorUserId, reportName, scopeDescription, reason);
         }
     }
 

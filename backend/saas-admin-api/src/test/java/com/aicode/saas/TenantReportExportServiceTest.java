@@ -2,6 +2,7 @@ package com.aicode.saas;
 
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.service.TenantReportExportAuditService;
 import com.aicode.saas.service.TenantReportExportPermissionService;
 import com.aicode.saas.service.TenantReportExportService;
 import org.junit.jupiter.api.Test;
@@ -115,6 +116,30 @@ class TenantReportExportServiceTest {
                         "管理员", Collections.singletonList("口径"), Collections.singletonList("customerName"), rows));
 
         assertEquals("报表导出明细超过 5000 行，请缩小筛选范围后重试", error.getMessage());
+        verifyNoInteractions(permissionService);
+    }
+
+    /**
+     * 验证超限失败会写入导出失败任务记录，便于租户侧追踪失败原因。
+     */
+    @Test
+    void shouldRecordFailedTaskWhenDetailRowsExceedLimit() {
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantReportExportPermissionService permissionService = mock(TenantReportExportPermissionService.class);
+        TenantReportExportAuditService auditService = mock(TenantReportExportAuditService.class);
+        TenantReportExportService service = new TenantReportExportService(provider(auditLogMapper),
+                permissionService, auditService);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (int i = 0; i < 5001; i++) {
+            rows.add(row("customerName", "客户" + i));
+        }
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.exportDetailReport(88L, 10L, "member", "经营报表", "当前可见范围",
+                        "管理员", Collections.singletonList("口径"), Collections.singletonList("customerName"), rows));
+
+        verify(auditService).recordFailure(88L, 10L, "经营报表", "当前可见范围",
+                "报表导出明细超过 5000 行，请缩小筛选范围后重试");
         verifyNoInteractions(permissionService);
     }
 

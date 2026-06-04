@@ -81,24 +81,9 @@
 
 - 已完成报表明细 CSV 导出服务和现有报表导出入口接入，导出内容包含报表元数据、指标口径和后端查询明细，导出前复用字段权限脱敏并限制 5000 行，拒绝前端伪造明细和敏感字段原文；验证：`TenantReportExportServiceTest,TenantReportExportPermissionServiceTest,TenantConsoleControllerTest#shouldExportReportDetailsFromBackendReportCenterRows` 通过。
 
-### 2.3 `[ ]` 导出任务记录与审计
+### 2.3 `[x]` 导出任务记录与审计
 
-范围：
-
-- 记录导出任务：报表类型、筛选摘要、导出人、行数、字段集合、状态、失败原因和时间。
-- 成功导出、失败导出和越权导出都写入审计。
-- 审计详情不得记录完整客户联系方式、绝对路径或敏感配置。
-- 支持用户查看自己的导出记录，管理员查看租户内导出记录。
-
-建议文件：
-
-- `backend/saas-admin-api/src/main/resources/db/schema.sql`
-- `TenantReportExportAuditService.java`
-- `TenantReportExportAuditServiceTest.java`
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=DatabaseSchemaTest,TenantReportExportAuditServiceTest,ConsoleAuditDetailSanitizerTest" test`
+- 已完成报表导出成功/失败任务摘要、租户内/本人任务查询和脱敏审计，导出记录包含报表类型、范围、导出人、行数、状态、文件名、脱敏字段和失败原因摘要，审计不保存手机号、邮箱、Token、`storageKey`、本地路径或明细原文；验证：`TenantReportExportServiceTest,TenantReportExportAuditServiceTest,TenantReportExportPermissionServiceTest,TenantConsoleControllerTest#shouldExportReportDetailsFromBackendReportCenterRows+shouldLoadReportExportTasksFromAuditService` 通过。
 
 ### 2.4 `[ ]` 前端导出入口
 

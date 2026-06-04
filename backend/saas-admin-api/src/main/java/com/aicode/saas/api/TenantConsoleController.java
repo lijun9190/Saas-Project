@@ -70,6 +70,7 @@ import com.aicode.saas.service.TenantIndustryTemplateService;
 import com.aicode.saas.service.TenantRevenueForecastService;
 import com.aicode.saas.service.TenantRecycleBinService;
 import com.aicode.saas.service.TenantReportExportService;
+import com.aicode.saas.service.TenantReportExportAuditService;
 import com.aicode.saas.service.TenantReportFilterService;
 import com.aicode.saas.service.TenantReportMetricService;
 import com.aicode.saas.service.TenantReportCenterService;
@@ -162,6 +163,7 @@ public class TenantConsoleController {
     private TenantDataQualityService tenantDataQualityService;
     private TenantReportFilterService tenantReportFilterService;
     private TenantReportExportService tenantReportExportService;
+    private TenantReportExportAuditService tenantReportExportAuditService;
     private TenantReportViewService tenantReportViewService;
     private TenantReportMetricService tenantReportMetricService;
     private TenantReportCenterService tenantReportCenterService;
@@ -633,6 +635,14 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantReportExportService(TenantReportExportService tenantReportExportService) {
         this.tenantReportExportService = tenantReportExportService;
+    }
+
+    /**
+     * 注入报表导出审计服务，用于查询最近导出任务摘要。
+     */
+    @Autowired(required = false)
+    public void setTenantReportExportAuditService(TenantReportExportAuditService tenantReportExportAuditService) {
+        this.tenantReportExportAuditService = tenantReportExportAuditService;
     }
 
     /**
@@ -4811,6 +4821,16 @@ public class TenantConsoleController {
                 context.getUserId(), context.getRoleCode(), reportName, scopeDescription,
                 String.valueOf(context.getUserId()), metricDefinitions, reportExportFields(body),
                 reportDetailRows(report)));
+    }
+
+    /**
+     * 查询报表导出任务记录，普通成员只看自己的记录，管理员可看租户内记录。
+     */
+    @GetMapping("/crm/reports/exports")
+    public ApiResponse<List<Map<String, Object>>> reportExportTasks(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantReportExportAuditService.exportTasks(context.getTenantId(),
+                context.getUserId(), context.getRoleCode()));
     }
 
     /**
