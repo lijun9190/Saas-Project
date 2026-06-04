@@ -1034,6 +1034,28 @@ export function fetchTenantReportFilters(params = {}) {
   return request.get('/api/tenant/crm/reports/filters', { params })
 }
 
+// 查询报表中心统一数据，报表类型和筛选字段由后端白名单校验。
+export function fetchTenantReportCenter(reportType, params = {}) {
+  return request.get(`/api/tenant/crm/reports/center/${reportType}`, {
+    params: {
+      rangeType: params.rangeType,
+      startDate: params.startDate,
+      endDate: params.endDate,
+      departmentId: params.departmentId,
+      ownerUserId: params.ownerUserId,
+      customerLevel: params.customerLevel,
+      healthLevel: params.healthLevel,
+      opportunityStage: params.opportunityStage,
+      contractStatus: params.contractStatus,
+      ticketStatus: params.ticketStatus,
+      visitStatus: params.visitStatus,
+      followStatus: params.followStatus,
+      sortField: params.sortField,
+      sortDirection: params.sortDirection
+    }
+  })
+}
+
 // 查询当前租户可用报表视图，包含我的视图和团队共享视图。
 export function fetchTenantReportViews() {
   return request.get('/api/tenant/crm/reports/views')

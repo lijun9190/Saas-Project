@@ -59,26 +59,9 @@
 
 - 已完成报表中心统一查询服务和租户接口入口，覆盖销售、客户成功、合同、工单、拜访/跟进指标卡、分布、明细、成员范围收敛、报表类型/排序白名单和专属筛选聚合；验证：`TenantReportCenterServiceTest,TenantDataScopeServiceTest,TenantReportMetricServiceTest,TenantReportFilterServiceTest,TenantConsoleControllerTest` 通过。
 
-### 1.3 `[ ]` 报表中心前端页面
+### 1.3 `[x]` 报表中心前端页面
 
-范围：
-
-- 新增报表中心页面，展示销售漏斗、客户健康、续约风险、合同回款、工单 SLA 和拜访覆盖率。
-- 支持筛选、刷新、空状态、加载状态和错误状态。
-- 页面入口遵循现有菜单、路由懒加载和按钮权限风格。
-- 移动端宽度下筛选栏、图表和表格不得遮挡。
-
-建议文件：
-
-- `web-admin/src/views/TenantReportCenter.vue`
-- `web-admin/src/api/tenant.js`
-- `web-admin/src/router/index.js`
-- `web-admin/tests/tenantReportCenter.test.js`
-
-验证：
-
-- `node web-admin/tests/tenantReportCenter.test.js`
-- `cd web-admin && npm run build`
+- 已完成统一报表中心页面、API、租户菜单和懒加载路由，覆盖销售、客户成功、合同、工单、拜访/跟进报表筛选、指标、趋势、分布、明细、错误/空状态和移动端布局；验证：`tenantReportCenter.test.js`、`tenantReports.test.js`、`tenantRouteButtonIntegrity.test.js` 和前端构建通过。
 
 ### 1.4 `[ ]` 报表明细钻取
 

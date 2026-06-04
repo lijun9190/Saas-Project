@@ -1,0 +1,55 @@
+const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
+
+function readProjectFile(relativePath) {
+  return fs.readFileSync(path.resolve(__dirname, '..', relativePath), 'utf8')
+}
+
+function test(name, fn) {
+  try {
+    fn()
+    console.log(`PASS ${name}`)
+  } catch (error) {
+    console.error(`FAIL ${name}`)
+    throw error
+  }
+}
+
+test('报表中心 API 使用后端统一查询入口且不提交租户编号', () => {
+  const api = readProjectFile('src/api/tenant.js')
+
+  assert(api.includes('fetchTenantReportCenter'))
+  assert(api.includes("`/api/tenant/crm/reports/center/${reportType}`"))
+  assert(api.includes('params: {'))
+  assert(!api.includes('tenantId: params.tenantId'))
+})
+
+test('报表中心页面注册租户路由和侧边栏入口', () => {
+  const router = readProjectFile('src/router/index.js')
+  const app = readProjectFile('src/App.vue')
+
+  assert(router.includes("path: '/tenant/crm/report-center'"))
+  assert(router.includes("component: view('TenantReportCenter')"))
+  assert(router.includes("space: 'tenant'"))
+  assert(app.includes("path: '/tenant/crm/report-center'"))
+  assert(app.includes("label: '报表中心'"))
+})
+
+test('报表中心页面覆盖筛选、核心指标、状态和移动端布局', () => {
+  const source = readProjectFile('src/views/TenantReportCenter.vue')
+
+  assert(source.includes('fetchTenantReportCenter'))
+  assert(source.includes('reportTypes'))
+  assert(source.includes('metricCards'))
+  assert(source.includes('trendRows'))
+  assert(source.includes('distributionRows'))
+  assert(source.includes('detailRows'))
+  assert(source.includes('filter-panel'))
+  assert(source.includes('report-center-grid'))
+  assert(source.includes('empty-text="暂无报表明细"'))
+  assert(source.includes('errorMessage'))
+  assert(source.includes('v-loading="loading"'))
+  assert(source.includes('@media (max-width: 900px)'))
+})
+

@@ -1,0 +1,359 @@
+<template>
+  <section class="tenant-report-center">
+    <div class="page-header report-center-header">
+      <div>
+        <h1>报表中心</h1>
+        <p>销售漏斗、客户健康、续约风险、合同回款、工单 SLA、拜访覆盖率和跟进完成率</p>
+      </div>
+      <el-button icon="el-icon-refresh" :loading="loading" @click="loadReportCenter">刷新</el-button>
+    </div>
+
+    <section class="filter-panel">
+      <el-form inline size="small">
+        <el-form-item label="报表">
+          <el-select v-model="activeReportType" @change="loadReportCenter">
+            <el-option v-for="item in reportTypes" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="时间">
+          <el-select v-model="filters.rangeType">
+            <el-option label="本月" value="month" />
+            <el-option label="本季度" value="quarter" />
+            <el-option label="自定义" value="custom" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="负责人">
+          <el-input v-model.trim="filters.ownerUserId" placeholder="用户ID" />
+        </el-form-item>
+        <el-form-item label="部门">
+          <el-input v-model.trim="filters.departmentId" placeholder="部门ID" />
+        </el-form-item>
+        <el-form-item label="健康">
+          <el-select v-model="filters.healthLevel" clearable placeholder="全部">
+            <el-option label="健康" value="healthy" />
+            <el-option label="风险" value="risk" />
+            <el-option label="关注" value="warning" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="商机阶段">
+          <el-select v-model="filters.opportunityStage" clearable placeholder="全部">
+            <el-option label="需求确认" value="qualified" />
+            <el-option label="方案报价" value="proposal" />
+            <el-option label="赢单" value="won" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="合同状态">
+          <el-select v-model="filters.contractStatus" clearable placeholder="全部">
+            <el-option label="生效" value="active" />
+            <el-option label="待审批" value="pending" />
+            <el-option label="已终止" value="terminated" />
+          </el-select>
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" icon="el-icon-search" @click="loadReportCenter">筛选</el-button>
+          <el-button icon="el-icon-refresh-left" @click="resetFilters">重置</el-button>
+        </el-form-item>
+      </el-form>
+    </section>
+
+    <el-alert
+      v-if="errorMessage"
+      class="report-state"
+      :title="errorMessage"
+      type="error"
+      show-icon
+      :closable="false"
+    />
+
+    <div v-loading="loading" class="report-center-grid">
+      <section class="metric-strip">
+        <div v-for="metric in metricCards" :key="metric.metricCode" class="metric-cell">
+          <span>{{ metric.displayName }}</span>
+          <strong>{{ metricValue(metric) }}</strong>
+          <small>{{ metric.calculationRule }}</small>
+        </div>
+        <el-empty v-if="!metricCards.length && !loading" description="暂无报表指标" />
+      </section>
+
+      <section class="report-panel">
+        <div class="panel-head">
+          <h2>趋势</h2>
+          <span>{{ normalizedFilterText }}</span>
+        </div>
+        <div v-if="trendRows.length" class="trend-list">
+          <div v-for="row in trendRows" :key="row.bucket || row.name" class="trend-row">
+            <span>{{ row.bucket || row.name }}</span>
+            <strong>{{ row.value || row.count || row.amountCent || 0 }}</strong>
+          </div>
+        </div>
+        <el-empty v-else description="暂无趋势数据" />
+      </section>
+
+      <section class="report-panel">
+        <div class="panel-head">
+          <h2>分布</h2>
+          <span>{{ activeReportLabel }}</span>
+        </div>
+        <div v-if="distributionRows.length" class="distribution-list">
+          <div v-for="(row, index) in distributionRows" :key="index" class="distribution-row">
+            <span>{{ distributionLabel(row) }}</span>
+            <strong>{{ row.count || 0 }}</strong>
+            <em v-if="row.amountCent">{{ formatMoney(row.amountCent) }}</em>
+          </div>
+        </div>
+        <el-empty v-else description="暂无分布数据" />
+      </section>
+
+      <section class="report-panel detail-panel">
+        <div class="panel-head">
+          <h2>明细</h2>
+          <span>{{ detailRows.length }} 条</span>
+        </div>
+        <el-table :data="detailRows" size="small" border empty-text="暂无报表明细">
+          <el-table-column prop="name" label="名称" min-width="150">
+            <template slot-scope="{ row }">{{ row.name || row.contractName || row.title || row.id }}</template>
+          </el-table-column>
+          <el-table-column prop="stage" label="阶段/状态" min-width="120">
+            <template slot-scope="{ row }">
+              {{ row.stage || row.contractStatus || row.ticketStatus || row.visitStatus || '-' }}
+            </template>
+          </el-table-column>
+          <el-table-column prop="amountCent" label="金额" width="120">
+            <template slot-scope="{ row }">{{ formatMoney(row.amountCent) }}</template>
+          </el-table-column>
+          <el-table-column prop="ownerUserId" label="负责人" width="100" />
+        </el-table>
+      </section>
+    </div>
+  </section>
+</template>
+
+<script>
+import { fetchTenantReportCenter } from '../api/tenant'
+
+export default {
+  name: 'TenantReportCenter',
+  data() {
+    return {
+      loading: false,
+      errorMessage: '',
+      activeReportType: 'sales',
+      reportData: {},
+      filters: {
+        rangeType: 'month',
+        ownerUserId: '',
+        departmentId: '',
+        healthLevel: '',
+        opportunityStage: '',
+        contractStatus: '',
+        sortField: 'createdAt',
+        sortDirection: 'desc'
+      },
+      reportTypes: [
+        { value: 'sales', label: '销售漏斗' },
+        { value: 'customer_success', label: '客户健康与续约风险' },
+        { value: 'contract', label: '合同回款' },
+        { value: 'ticket', label: '工单 SLA' },
+        { value: 'visit', label: '拜访与跟进' }
+      ]
+    }
+  },
+  computed: {
+    metricCards() {
+      return this.reportData.metricCards || []
+    },
+    trendRows() {
+      return this.reportData.trendRows || []
+    },
+    distributionRows() {
+      return this.reportData.distributionRows || []
+    },
+    detailRows() {
+      return this.reportData.detailRows || []
+    },
+    activeReportLabel() {
+      const current = this.reportTypes.find(item => item.value === this.activeReportType)
+      return current ? current.label : '报表'
+    },
+    normalizedFilterText() {
+      const filters = this.reportData.filters || {}
+      return `${filters.startDate || '-'} 至 ${filters.endDate || '-'}`
+    }
+  },
+  created() {
+    this.loadReportCenter()
+  },
+  methods: {
+    // 加载统一报表中心数据，租户、权限和字段白名单都由后端执行。
+    async loadReportCenter() {
+      this.loading = true
+      this.errorMessage = ''
+      try {
+        const response = await fetchTenantReportCenter(this.activeReportType, this.filters)
+        this.reportData = response.data.data || {}
+      } catch (error) {
+        this.reportData = {}
+        this.errorMessage = '报表中心加载失败，请稍后重试'
+      } finally {
+        this.loading = false
+      }
+    },
+    // 重置筛选后重新加载当前报表类型，避免保留跨报表无效筛选。
+    resetFilters() {
+      this.filters = {
+        rangeType: 'month',
+        ownerUserId: '',
+        departmentId: '',
+        healthLevel: '',
+        opportunityStage: '',
+        contractStatus: '',
+        sortField: 'createdAt',
+        sortDirection: 'desc'
+      }
+      this.loadReportCenter()
+    },
+    metricValue(metric) {
+      if (metric.ratePercent !== undefined) {
+        return `${metric.ratePercent}%`
+      }
+      if (metric.amountCent !== undefined) {
+        return this.formatMoney(metric.amountCent)
+      }
+      return metric.count || metric.riskCount || metric.plannedCount || metric.taskCount || 0
+    },
+    distributionLabel(row) {
+      return row.stage || row.healthStatus || row.contractStatus || row.ticketStatus || row.visitStatus || row.name || '未分类'
+    },
+    formatMoney(amountCent) {
+      if (amountCent === undefined || amountCent === null || amountCent === '') {
+        return '-'
+      }
+      const amount = Number(amountCent || 0) / 100
+      return `${amount.toLocaleString('zh-CN', { maximumFractionDigits: 0 })} 元`
+    }
+  }
+}
+</script>
+
+<style scoped>
+.tenant-report-center {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.report-center-header {
+  align-items: flex-start;
+}
+
+.filter-panel,
+.report-panel {
+  padding: 16px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+}
+
+.filter-panel {
+  overflow-x: auto;
+}
+
+.report-state {
+  margin: 0;
+}
+
+.report-center-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.metric-strip {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.metric-cell {
+  min-height: 132px;
+  padding: 16px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+}
+
+.metric-cell span,
+.panel-head span,
+.trend-row span,
+.distribution-row span,
+.metric-cell small {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.metric-cell strong {
+  display: block;
+  margin: 8px 0;
+  color: #111827;
+  font-size: 24px;
+}
+
+.metric-cell small {
+  display: block;
+  line-height: 1.45;
+}
+
+.panel-head,
+.trend-row,
+.distribution-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.panel-head {
+  margin-bottom: 12px;
+}
+
+.panel-head h2 {
+  margin: 0;
+  color: #111827;
+  font-size: 18px;
+}
+
+.trend-list,
+.distribution-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.trend-row,
+.distribution-row {
+  padding: 10px 0;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.distribution-row em {
+  color: #64748b;
+  font-style: normal;
+}
+
+.detail-panel {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 900px) {
+  .report-center-grid,
+  .metric-strip {
+    grid-template-columns: 1fr;
+  }
+
+  .filter-panel :deep(.el-form-item) {
+    display: block;
+    margin-right: 0;
+  }
+}
+</style>

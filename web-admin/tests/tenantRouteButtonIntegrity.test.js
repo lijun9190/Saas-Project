@@ -57,11 +57,16 @@ test('路由组件 import 均指向真实页面文件', () => {
   const routerSource = readProjectFile('src/router/index.js')
   const imports = Array.from(routerSource.matchAll(/import\s+\w+\s+from\s+'([^']+)'/g)).map(match => match[1])
   const viewImports = imports.filter(importPath => importPath.indexOf('../views/') === 0)
+  const lazyViews = Array.from(routerSource.matchAll(/component:\s*view\('([^']+)'\)/g)).map(match => match[1])
 
-  assert(viewImports.length > 0)
+  assert(viewImports.length > 0 || lazyViews.length > 0)
   viewImports.forEach(importPath => {
     const absolutePath = path.resolve(projectRoot, 'src/router', importPath)
     assert(fs.existsSync(absolutePath), `路由组件文件不存在：${importPath}`)
+  })
+  lazyViews.forEach(viewName => {
+    const absolutePath = path.resolve(projectRoot, 'src/views', `${viewName}.vue`)
+    assert(fs.existsSync(absolutePath), `懒加载路由组件文件不存在：${viewName}.vue`)
   })
 })
 
