@@ -4,43 +4,44 @@
 
 - 来源：`procedure.md`
 - 当前阶段：报表导出与经营分析闭环。
-- 本轮目标：领取 `1.2 报表中心查询服务`。
+- 本轮目标：领取 `1.3 报表中心前端页面`。
 - 暂缓范围：外部 BI、Redis 缓存、真实支付、外部消息、邮件推送、第三方报表平台、财务结算、生产部署。
 
 ## 本轮目标
 
-1. 新增报表中心查询服务。
-2. 支持按报表类型返回指标卡、趋势、分布和明细列表。
-3. 支持时间范围、部门、负责人、客户等级、健康等级、商机阶段、合同状态等筛选。
-4. 查询复用租户隔离、组织数据范围和动作权限。
-5. 动态排序和维度字段使用白名单，禁止拼接任意 SQL 字段。
+1. 新增报表中心页面。
+2. 展示销售漏斗、客户健康、续约风险、合同回款、工单 SLA、拜访覆盖率和跟进完成率。
+3. 支持筛选、刷新、空状态、加载状态和错误状态。
+4. 页面入口遵循现有菜单、路由懒加载和按钮权限风格。
+5. 移动端宽度下筛选栏、图表和表格不得遮挡。
 
 ## 建议当前领取步骤
 
-### 1.2 报表中心查询服务
+### 1.3 报表中心前端页面
 
 执行入口：
 
-- 新增 `TenantReportCenterService` 和 `TenantReportCenterServiceTest`。
-- 复用 `TenantReportMetricService.coreMetricDefinitions()` 的指标编码、口径、筛选维度和权限要求。
-- 查询入口按报表类型组织指标卡、趋势、分布和明细列表。
-- 普通成员数据范围必须收敛到本人或后端授权对象，部门主管和管理员按组织数据范围读取。
-- 动态排序、报表类型、维度字段必须使用服务端白名单。
+- 新增 `web-admin/src/views/TenantReportCenter.vue`。
+- 在 `web-admin/src/api/tenant.js` 接入报表中心查询接口。
+- 在 `web-admin/src/router/index.js` 增加报表中心懒加载路由和菜单入口。
+- 新增 `web-admin/tests/tenantReportCenter.test.js` 覆盖 API、路由、筛选、加载/错误/空状态和移动端结构关键文本。
+- 页面第一版复用后端 `GET /api/tenant/crm/reports/center/{reportType}`，不接外部 BI 或第三方图表平台。
 
 验证命令：
 
 ```powershell
-mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantReportCenterServiceTest,TenantDataScopeServiceTest" test
+node web-admin/tests/tenantReportCenter.test.js
+cd web-admin && npm run build
 ```
 
 预期结果：
 
-- 本步骤完成测试编写后，测试应先因报表中心查询服务尚未实现而失败。
-- 实现完成后，测试应证明报表类型、指标卡、趋势、分布、明细、数据范围和白名单排序可被稳定查询。
+- 本步骤完成测试编写后，测试应先因页面和 API 尚未实现而失败。
+- 实现完成后，测试应证明报表中心入口、查询参数、核心指标展示、状态处理和移动端布局类名稳定存在。
 
 ## 后续建议
 
-- 完成 `1.2` 后推进 `1.3 报表中心前端页面`。
-- 之后按 `procedure.md` 顺序推进报表明细钻取、安全导出、导出审计、保存视图、经营目标和风险验收。
+- 完成 `1.3` 后推进 `1.4 报表明细钻取`。
+- 之后按 `procedure.md` 顺序推进安全导出、导出审计、保存视图、经营目标和风险验收。
 - 若新增 MySQL 脚本变动，任务完成前必须同步应用到本地 `application-dev.yml` 指向的开发数据库并验证。
 - 涉及 Git 提交时提交信息必须使用中文。

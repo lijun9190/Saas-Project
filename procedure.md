@@ -55,24 +55,9 @@
 
 - 已完成销售漏斗、客户健康、续约风险、合同回款、工单 SLA、拜访覆盖率和跟进完成率 7 个核心指标口径基线，覆盖指标编码、展示名称、计算口径、数据来源、筛选维度和权限要求；验证：`TenantReportMetricServiceTest` 通过。
 
-### 1.2 `[ ]` 报表中心查询服务
+### 1.2 `[x]` 报表中心查询服务
 
-范围：
-
-- 新增报表中心服务，支持按报表类型返回指标卡、趋势、分布和明细列表。
-- 支持时间范围、部门、负责人、客户等级、健康等级、商机阶段、合同状态等筛选。
-- 查询必须复用租户隔离、组织数据范围和动作权限。
-- 动态排序和维度字段必须使用白名单，禁止拼接任意 SQL 字段。
-
-建议文件：
-
-- `TenantReportCenterService.java`
-- `TenantReportCenterServiceTest.java`
-- `TenantConsoleController.java` 或聚焦报表 Controller
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantReportCenterServiceTest,TenantDataScopeServiceTest" test`
+- 已完成报表中心统一查询服务和租户接口入口，覆盖销售、客户成功、合同、工单、拜访/跟进指标卡、分布、明细、成员范围收敛、报表类型/排序白名单和专属筛选聚合；验证：`TenantReportCenterServiceTest,TenantDataScopeServiceTest,TenantReportMetricServiceTest,TenantReportFilterServiceTest,TenantConsoleControllerTest` 通过。
 
 ### 1.3 `[ ]` 报表中心前端页面
 

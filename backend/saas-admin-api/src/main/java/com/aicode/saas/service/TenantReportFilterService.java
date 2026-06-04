@@ -35,7 +35,14 @@ public class TenantReportFilterService {
                 "departmentId", longValue(input.get("departmentId")),
                 "source", stringValue(input.get("source")),
                 "stage", stringValue(input.get("stage")),
-                "customerType", stringValue(input.get("customerType"))
+                "opportunityStage", firstText(input.get("opportunityStage"), input.get("stage")),
+                "customerType", stringValue(input.get("customerType")),
+                "customerLevel", firstText(input.get("customerLevel"), input.get("customerType")),
+                "healthLevel", stringValue(input.get("healthLevel")),
+                "contractStatus", stringValue(input.get("contractStatus")),
+                "ticketStatus", stringValue(input.get("ticketStatus")),
+                "visitStatus", stringValue(input.get("visitStatus")),
+                "followStatus", stringValue(input.get("followStatus"))
         );
     }
 
@@ -66,6 +73,11 @@ public class TenantReportFilterService {
         }
         String text = String.valueOf(value).trim();
         return text.isEmpty() ? null : text;
+    }
+
+    private String firstText(Object first, Object fallback) {
+        String text = stringValue(first);
+        return text == null ? stringValue(fallback) : text;
     }
 
     private Long longValue(Object value) {

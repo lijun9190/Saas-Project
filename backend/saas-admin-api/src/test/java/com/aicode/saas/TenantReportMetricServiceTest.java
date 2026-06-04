@@ -61,10 +61,10 @@ class TenantReportMetricServiceTest {
 
         Map<String, Object> receivable = findDefinition(definitions, "contract_receivable_amount");
         assertEquals("合同应收回款金额", receivable.get("displayName"));
-        assertEquals(Arrays.asList("crm_contract", "crm_payment_record"), receivable.get("dataSources"));
+        assertEquals(Arrays.asList("crm_contract"), receivable.get("dataSources"));
         assertEquals(Arrays.asList("crm.report.view", "crm.contract.view", "crm.metrics.amount.view"),
                 receivable.get("permissionRequirements"));
-        assertEquals("基于 crm_contract 与 crm_payment_record 的已签约合同金额、已回款金额和未回款差额，金额字段按动作权限控制。",
+        assertEquals("基于 crm_contract 的已签约合同金额统计当前应收规模，金额字段按动作权限控制；真实回款表接入前不计算已回款差额。",
                 receivable.get("calculationRule"));
     }
 

@@ -72,6 +72,7 @@ import com.aicode.saas.service.TenantRecycleBinService;
 import com.aicode.saas.service.TenantReportExportService;
 import com.aicode.saas.service.TenantReportFilterService;
 import com.aicode.saas.service.TenantReportMetricService;
+import com.aicode.saas.service.TenantReportCenterService;
 import com.aicode.saas.service.TenantPivotReportService;
 import com.aicode.saas.service.TenantReportSnapshotService;
 import com.aicode.saas.service.TenantGoalVarianceReportService;
@@ -163,6 +164,7 @@ public class TenantConsoleController {
     private TenantReportExportService tenantReportExportService;
     private TenantReportViewService tenantReportViewService;
     private TenantReportMetricService tenantReportMetricService;
+    private TenantReportCenterService tenantReportCenterService;
     private TenantPivotReportService tenantPivotReportService;
     private TenantReportSnapshotService tenantReportSnapshotService;
     private TenantGoalVarianceReportService tenantGoalVarianceReportService;
@@ -647,6 +649,14 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantReportMetricService(TenantReportMetricService tenantReportMetricService) {
         this.tenantReportMetricService = tenantReportMetricService;
+    }
+
+    /**
+     * 注入报表中心服务，用统一查询入口承接核心指标卡、趋势、分布和明细。
+     */
+    @Autowired(required = false)
+    public void setTenantReportCenterService(TenantReportCenterService tenantReportCenterService) {
+        this.tenantReportCenterService = tenantReportCenterService;
     }
 
     /**
@@ -4651,6 +4661,18 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(tenantReportFilterService.normalizeFilters(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), params));
+    }
+
+    /**
+     * 查询报表中心统一数据，服务层负责报表类型和动态字段白名单校验。
+     */
+    @GetMapping("/crm/reports/center/{reportType}")
+    public ApiResponse<Map<String, Object>> reportCenter(Authentication authentication,
+                                                         @PathVariable String reportType,
+                                                         @RequestParam Map<String, Object> params) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantReportCenterService.queryReport(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), reportType, params));
     }
 
     /**

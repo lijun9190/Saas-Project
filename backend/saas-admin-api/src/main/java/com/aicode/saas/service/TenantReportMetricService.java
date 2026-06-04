@@ -92,8 +92,8 @@ public class TenantReportMetricService {
                 fields("timeRange", "departmentId", "ownerUserId", "customerLevel", "riskLevel"),
                 fields("crm.report.view", "crm.customer.view", "crm.contract.view")));
         definitions.add(coreMetric("contract_receivable_amount", "合同应收回款金额",
-                "基于 crm_contract 与 crm_payment_record 的已签约合同金额、已回款金额和未回款差额，金额字段按动作权限控制。",
-                fields("crm_contract", "crm_payment_record"),
+                "基于 crm_contract 的已签约合同金额统计当前应收规模，金额字段按动作权限控制；真实回款表接入前不计算已回款差额。",
+                fields("crm_contract"),
                 fields("timeRange", "departmentId", "ownerUserId", "customerLevel", "contractStatus"),
                 fields("crm.report.view", "crm.contract.view", "crm.metrics.amount.view")));
         definitions.add(coreMetric("ticket_sla_compliance", "工单 SLA 达标率",

@@ -32,6 +32,7 @@ import com.aicode.saas.service.TenantMemberSalesTargetService;
 import com.aicode.saas.service.TenantOpportunityCommandService;
 import com.aicode.saas.service.TenantOpportunityQueryService;
 import com.aicode.saas.service.TenantProfileService;
+import com.aicode.saas.service.TenantReportCenterService;
 import com.aicode.saas.service.TenantSalesWorkbenchQueryService;
 import com.aicode.saas.service.TenantTagService;
 import org.junit.jupiter.api.Test;
@@ -1837,6 +1838,27 @@ class TenantConsoleControllerTest {
         assertEquals(logs, response.getData());
         verify(tenantProfileService).ensureTenantActive(88L);
         verify(automationService).tenantAutomationExecutionLogs(88L, "priority_customer_follow_task");
+    }
+
+    /**
+     * 验证报表中心入口直接委托统一报表查询服务，并携带当前登录租户、用户和角色上下文。
+     */
+    @Test
+    void shouldLoadReportCenterFromDedicatedReportCenterService() {
+        TenantProfileService tenantProfileService = mock(TenantProfileService.class);
+        TenantReportCenterService reportCenterService = mock(TenantReportCenterService.class);
+        Map<String, Object> params = map("sortField", "amountCent");
+        Map<String, Object> report = map("reportType", "sales", "metricCards", Collections.emptyList());
+        when(reportCenterService.queryReport(88L, 10L, "tenant_admin", "sales", params)).thenReturn(report);
+        TenantConsoleController controller = tenantOperationsController(mock(RbacPermissionService.class),
+                tenantProfileService, mock(TenantMemberSalesTargetService.class), mock(TenantAutomationService.class));
+        controller.setTenantReportCenterService(reportCenterService);
+
+        ApiResponse<Map<String, Object>> response = controller.reportCenter(tenantAuthentication(), "sales", params);
+
+        assertEquals(report, response.getData());
+        verify(tenantProfileService).ensureTenantActive(88L);
+        verify(reportCenterService).queryReport(88L, 10L, "tenant_admin", "sales", params);
     }
 
     /**
