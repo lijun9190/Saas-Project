@@ -731,10 +731,32 @@ class DatabaseSchemaTest {
                         Pattern.CASE_INSENSITIVE).matcher(view).find());
         assertTrue(Pattern.compile("group_config\\s+TEXT\\s+NULL\\s+COMMENT\\s+'分组配置JSON'",
                         Pattern.CASE_INSENSITIVE).matcher(view).find());
+        assertTrue(Pattern.compile("field_config\\s+TEXT\\s+NULL\\s+COMMENT\\s+'字段偏好JSON'",
+                        Pattern.CASE_INSENSITIVE).matcher(view).find());
         assertTrue(Pattern.compile("calc_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'计算类型'",
                         Pattern.CASE_INSENSITIVE).matcher(metric).find());
         assertTrue(Pattern.compile("field_code\\s+VARCHAR\\(128\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'指标字段编码'",
                         Pattern.CASE_INSENSITIVE).matcher(metric).find());
+    }
+
+    /**
+     * 验证报表视图字段偏好补丁只补列，不包含清空或删除数据的高风险语句。
+     */
+    @Test
+    void shouldPatchReportViewFieldConfigWithoutDataLoss() throws IOException {
+        String patchSql = resourceSql("db/report_view_field_config_schema_patch.sql");
+
+        assertTrue(Pattern.compile("ALTER\\s+TABLE\\s+crm_report_view", Pattern.CASE_INSENSITIVE)
+                .matcher(patchSql)
+                .find());
+        assertTrue(Pattern.compile("ADD\\s+COLUMN\\s+field_config\\s+TEXT\\s+NULL\\s+COMMENT\\s+'字段偏好JSON'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(patchSql)
+                .find());
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(patchSql)
+                .find());
     }
 
     /**

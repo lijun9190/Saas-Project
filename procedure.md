@@ -95,23 +95,9 @@
 
 目标：让管理者保存常用分析视图，并设置经营目标跟踪达成率。
 
-### 3.1 `[ ]` 可保存报表视图
+### 3.1 `[x]` 可保存报表视图
 
-范围：
-
-- 支持保存报表类型、筛选条件、排序、字段偏好和视图名称。
-- 视图归属当前用户，可设置租户内共享但必须受权限控制。
-- 保存视图不保存查询结果快照，打开时实时按权限重新查询。
-- 删除或修改视图必须校验创建人或管理权限。
-
-建议文件：
-
-- `TenantReportViewService.java`
-- `TenantReportViewServiceTest.java`
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantReportViewServiceTest,TenantReportCenterServiceTest" test`
+- 已完成报表视图保存、字段偏好、结果快照剔除、共享视图更新/删除权限和本地库 `field_config` 字段同步；验证：`TenantReportViewServiceTest,TenantReportCenterServiceTest,DatabaseSchemaTest` 通过。
 
 ### 3.2 `[ ]` 报表视图前端接入
 

@@ -4706,6 +4706,29 @@ public class TenantConsoleController {
     }
 
     /**
+     * 更新报表视图配置，创建人或租户管理角色可维护共享视图。
+     */
+    @PatchMapping("/crm/reports/views/{viewId}")
+    public ApiResponse<Map<String, Object>> updateReportView(Authentication authentication,
+                                                             @PathVariable Long viewId,
+                                                             @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantReportViewService.updateView(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), viewId, body));
+    }
+
+    /**
+     * 删除报表视图配置，删除权限由服务层按创建人和管理角色校验。
+     */
+    @DeleteMapping("/crm/reports/views/{viewId}")
+    public ApiResponse<Map<String, Object>> deleteReportView(Authentication authentication,
+                                                             @PathVariable Long viewId) {
+        TenantContext context = tenantContext(authentication);
+        tenantReportViewService.deleteView(context.getTenantId(), context.getUserId(), context.getRoleCode(), viewId);
+        return ApiResponse.success(row("deleted", true, "id", viewId));
+    }
+
+    /**
      * 查询自定义报表指标。
      */
     @GetMapping("/crm/reports/metrics")
