@@ -29,7 +29,11 @@ public class TenantActionPermissionService {
         register("contract.amount.edit", "crm.contract.amount.edit");
         register("contract.void", "crm.contract.void");
         register("approval.approve", "crm.approval.approve");
+        register("report.view", "crm.report.view");
         register("metrics.amount.view", "crm.metrics.amount.view");
+        register("report.export.detail", "crm.report.export.detail");
+        register("report.export.amount", "crm.report.export.amount");
+        register("report.export.contact", "crm.report.export.contact");
     }
 
     /**

@@ -33,6 +33,26 @@ class TenantActionPermissionServiceTest {
     }
 
     /**
+     * 验证报表查看和导出细分动作映射到独立权限编码，便于后续按字段做脱敏和拒绝。
+     */
+    @Test
+    void shouldRequireStablePermissionsForReportExportActions() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantActionPermissionService service = new TenantActionPermissionService(rbacPermissionService, auditLogMapper);
+
+        service.requireAction(88L, 20L, "tenant_manager", "report.view", "report", null);
+        service.requireAction(88L, 20L, "tenant_manager", "report.export.detail", "report", null);
+        service.requireAction(88L, 20L, "tenant_manager", "report.export.amount", "report", null);
+        service.requireAction(88L, 20L, "tenant_manager", "report.export.contact", "report", null);
+
+        verify(rbacPermissionService).requirePermission("tenant", "tenant_manager", "crm.report.view");
+        verify(rbacPermissionService).requirePermission("tenant", "tenant_manager", "crm.report.export.detail");
+        verify(rbacPermissionService).requirePermission("tenant", "tenant_manager", "crm.report.export.amount");
+        verify(rbacPermissionService).requirePermission("tenant", "tenant_manager", "crm.report.export.contact");
+    }
+
+    /**
      * 验证权限拒绝会写入风险审计，并继续向调用方返回稳定拒绝异常。
      */
     @Test

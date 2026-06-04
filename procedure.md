@@ -73,24 +73,9 @@
 
 目标：让管理者可以安全导出经营数据，同时防止越权批量导出、敏感字段泄露和导出行为无审计。
 
-### 2.1 `[ ]` 导出权限与字段脱敏
+### 2.1 `[x]` 导出权限与字段脱敏
 
-范围：
-
-- 建立报表导出动作权限，区分查看报表、导出明细、导出金额字段和导出客户联系方式。
-- 导出字段按权限脱敏，普通成员不得导出超出数据范围的客户、金额或联系方式。
-- 导出前复用报表查询条件和后端数据范围，不接受前端传入任意 SQL 字段。
-- 脱敏规则必须覆盖手机号、邮箱、金额、附件路径和内部备注。
-
-建议文件：
-
-- `TenantReportExportPermissionService.java`
-- `TenantReportExportPermissionServiceTest.java`
-- `TenantActionPermissionService.java`
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantReportExportPermissionServiceTest,TenantActionPermissionServiceTest" test`
+- 已完成报表导出明细、金额和联系方式动作权限编码，以及后端导出字段白名单、金额/联系方式权限脱敏、附件路径/内部备注强制脱敏和 `storageKey`/密码/Token/SQL 字段阻断；验证：`TenantReportExportPermissionServiceTest,TenantActionPermissionServiceTest` 通过。
 
 ### 2.2 `[ ]` CSV 或 Excel 导出服务
 
