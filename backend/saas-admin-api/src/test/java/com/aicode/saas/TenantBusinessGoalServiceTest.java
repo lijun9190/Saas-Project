@@ -114,6 +114,43 @@ class TenantBusinessGoalServiceTest {
         assertTrue(sqlSegment.contains("status"));
     }
 
+    /**
+     * 验证更新经营目标时必须限定当前租户，并保留同周期同维度唯一约束。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUpdateBusinessGoalWithinTenant() {
+        BusinessGoalMapper goalMapper = mock(BusinessGoalMapper.class);
+        when(goalMapper.selectById(900L)).thenReturn(new BusinessGoal(900L, 88L, "visit_count",
+                "month", "2026-06", "owner", null, 11L, 20L, 10L));
+        when(goalMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        TenantBusinessGoalService service = new TenantBusinessGoalService(provider(goalMapper), missingProvider());
+
+        Map<String, Object> row = service.updateGoal(88L, 10L, 900L, map("targetValue", 30L));
+
+        assertEquals(30L, row.get("targetValue"));
+        ArgumentCaptor<BusinessGoal> captor = ArgumentCaptor.forClass(BusinessGoal.class);
+        verify(goalMapper).updateById(captor.capture());
+        assertEquals(88L, captor.getValue().getTenantId());
+        assertEquals(900L, captor.getValue().getId());
+    }
+
+    /**
+     * 验证停用经营目标只修改当前租户目标状态，避免删除历史目标导致复盘不可追溯。
+     */
+    @Test
+    void shouldDisableBusinessGoalWithinTenant() {
+        BusinessGoalMapper goalMapper = mock(BusinessGoalMapper.class);
+        when(goalMapper.selectById(901L)).thenReturn(new BusinessGoal(901L, 88L, "payment_amount",
+                "quarter", "2026-Q2", "tenant", null, null, 1000000L, 10L));
+        TenantBusinessGoalService service = new TenantBusinessGoalService(provider(goalMapper), missingProvider());
+
+        Map<String, Object> row = service.updateGoalStatus(88L, 10L, 901L, "disabled");
+
+        assertEquals("disabled", row.get("status"));
+        verify(goalMapper).updateById(any(BusinessGoal.class));
+    }
+
     @SuppressWarnings("unchecked")
     private <T> ObjectProvider<T> provider(T value) {
         ObjectProvider<T> provider = mock(ObjectProvider.class);

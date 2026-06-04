@@ -1101,6 +1101,64 @@ export function fetchTenantGoalVarianceReport(params = {}) {
   return request.get('/api/tenant/crm/reports/goal-variance', { params })
 }
 
+// 查询当前租户经营目标，筛选条件只描述周期、指标和维度，不提交租户编号。
+export function fetchTenantBusinessGoals(params = {}) {
+  return request.get('/api/tenant/crm/business-goals', {
+    params: {
+      periodType: params.periodType,
+      periodKey: params.periodKey,
+      metricCode: params.metricCode,
+      dimensionType: params.dimensionType,
+      status: params.status
+    }
+  })
+}
+
+// 查询经营目标达成率，金额类结果由后端按 crm.metrics.amount.view 权限脱敏。
+export function fetchTenantBusinessGoalProgress(params = {}) {
+  return request.get('/api/tenant/crm/business-goals/progress', {
+    params: {
+      periodType: params.periodType,
+      periodKey: params.periodKey,
+      metricCode: params.metricCode,
+      dimensionType: params.dimensionType
+    }
+  })
+}
+
+// 创建当前租户经营目标，租户和创建人由后端登录态写入。
+export function createTenantBusinessGoal(data) {
+  return request.post('/api/tenant/crm/business-goals', {
+    metricCode: data.metricCode,
+    periodType: data.periodType,
+    periodKey: data.periodKey,
+    dimensionType: data.dimensionType,
+    departmentId: data.departmentId || null,
+    ownerUserId: data.ownerUserId || null,
+    targetValue: data.targetValue
+  })
+}
+
+// 编辑经营目标，后端会校验目标属于当前租户并保护 active 目标唯一口径。
+export function updateTenantBusinessGoal(goalId, data) {
+  return request.patch(`/api/tenant/crm/business-goals/${goalId}`, {
+    metricCode: data.metricCode,
+    periodType: data.periodType,
+    periodKey: data.periodKey,
+    dimensionType: data.dimensionType,
+    departmentId: data.departmentId || null,
+    ownerUserId: data.ownerUserId || null,
+    targetValue: data.targetValue
+  })
+}
+
+// 停用经营目标，不做物理删除，便于后续复盘。
+export function disableTenantBusinessGoal(goalId) {
+  return request.patch(`/api/tenant/crm/business-goals/${goalId}/status`, {
+    status: 'disabled'
+  })
+}
+
 // 钻取销售漏斗阶段商机明细，阶段和筛选范围都由服务端统一处理。
 export function fetchTenantFunnelStageDrillDown(stage, params = {}) {
   return request.get(`/api/tenant/crm/reports/funnel/stages/${stage}/opportunities`, { params })

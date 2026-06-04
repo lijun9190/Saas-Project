@@ -59,6 +59,16 @@ test('真实 CRM 风险登记表保留风险、触发信号和处置口径', () 
   assert(riskRegister.includes('Conditional Go'))
   assert(riskRegister.includes('后续优化'))
   assert(riskRegister.includes('真实外部沟通系统暂缓'))
+  ;['越权导出', '导出敏感字段', '跨租户统计', '金额口径不一致', '动态维度 SQL 注入', '保存视图越权共享', '目标达成率误导'].forEach(keyword => {
+    assert(riskRegister.includes(keyword))
+  })
+  ;['导出审计', '字段脱敏', '动作权限', '指标口径测试'].forEach(keyword => {
+    assert(riskRegister.includes(keyword))
+  })
+  assert(riskRegister.includes('影响'))
+  assert(riskRegister.includes('触发场景'))
+  assert(riskRegister.includes('缓解措施'))
+  assert(riskRegister.includes('验收方式'))
 })
 
 test('真实 CRM 风险登记表记录本轮评审修复的触发条件和回归验证', () => {

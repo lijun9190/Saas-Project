@@ -42,6 +42,20 @@
 | 动态查询字段绕过 | 任意排序字段、报表维度或收入聚合维度进入查询、导出或统计结构 | 客户和商机排序使用固定服务端字段，报表维度和收入维度使用白名单；回归 `TenantPivotReportServiceTest`、`TenantGoalVarianceReportServiceTest` 和 `PlatformMetricsAggregationServiceTest` | 是 |
 | 前端大组件拆分回归 | 路由懒加载后登录跳转、租户空间或关键 CRM 页面不可访问，或客户、线索、销售工作台拆分后按钮权限和筛选行为丢失 | 保留服务端鉴权和原接口路径，使用客户/线索/销售工作台 Node 行为测试与前端构建复验；回归 `tenantCustomers.test.js`、`tenantLeads.test.js`、`salesWorkbench.test.js` 和 `npm run build` | 否 |
 
+## 报表导出与经营分析闭环风险
+
+| 风险 | 影响 | 触发场景 | 缓解措施 | 验收方式 | No-Go |
+| --- | --- | --- | --- | --- | --- |
+| 越权导出 | 普通成员获得团队或跨部门经营明细，造成客户资料和金额数据泄露 | 前端传 ownerUserId、departmentId 或伪造明细行后导出团队全量报表 | 导出服务只接收筛选和字段偏好，明细由后端按登录态数据范围实时查询；导出动作使用服务端权限门禁和导出审计 | 回归 `TenantReportExportServiceTest`、`TenantReportExportPermissionServiceTest` 和普通成员导出手工脚本 | 是 |
+| 导出敏感字段 | CSV、任务记录或审计泄露密码、Token、密钥、联系方式、`storageKey` 或本地路径 | 导出字段白名单缺失、错误摘要直接写入异常堆栈或前端提交敏感字段 | 字段白名单、字段脱敏、错误摘要脱敏和敏感字段阻断必须在后端执行；最近导出任务只保留脱敏摘要 | 回归 `TenantReportExportServiceTest`、`TenantReportExportAuditServiceTest` 和导出文件人工抽检 | 是 |
+| 跨租户统计 | 报表中心、导出或经营目标进度混入其他租户合同、工单、拜访或目标 | 动态聚合缺少 tenant_id 条件，或目标进度读取 CRM 数据源时只按周期筛选 | 所有报表、导出、保存视图和目标进度查询都以登录态 tenantId 为第一条件；禁止前端提交 tenantId | 回归 `TenantReportCenterServiceTest`、`TenantBusinessGoalProgressServiceTest` 和 schema/SQL 复查 | 是 |
+| 金额口径不一致 | 报表中心、导出文件和经营目标展示金额不同，管理者基于错误数据决策 | 合同应收、续约风险金额、目标达成率使用不同来源或状态过滤 | 金额类目标和报表指标复用统一指标口径说明；真实回款表未落地前明确使用合同金额第一版口径 | 回归 `TenantReportMetricServiceTest`、`TenantBusinessGoalProgressServiceTest` 和手工核对导出指标口径 | 否 |
+| 动态维度 SQL 注入 | 报表维度、排序、目标筛选或导出字段进入拼接 SQL，导致任意字段读取或跨租户查询 | 前端提交 sortField、metricCode、dimensionType、fieldConfig 后后端未经白名单使用 | 报表类型、排序字段、导出字段、目标指标和维度全部使用服务端白名单；不接收任意 SQL 或表达式 | 回归 `TenantReportCenterServiceTest`、`TenantPivotReportServiceTest`、`TenantBusinessGoalServiceTest` 和指标口径测试 | 是 |
+| 保存视图越权共享 | 普通成员修改或删除他人共享视图，影响团队常用报表口径 | 前端隐藏按钮但接口缺少创建人或管理角色校验 | 视图更新和删除必须校验创建人、`tenant_admin` 或 `tenant_manager`；视图不保存查询结果快照 | 回归 `TenantReportViewServiceTest` 和 `tenantReportViews.test.js` | 是 |
+| 目标达成率误导 | 目标进度、差距或排名误导经营复盘，完成率超过 100% 被截断或金额无权限仍展示 | 目标值为 0、实际值超过目标、无金额权限用户查看金额目标、重复 active 目标 | 完成率超过 100% 不截断；金额类目标按动作权限脱敏；同周期同维度同指标 active 目标唯一；停用不物理删除 | 回归 `TenantBusinessGoalServiceTest`、`TenantBusinessGoalProgressServiceTest` 和 `tenantBusinessGoals.test.js` | 否 |
+
+本轮关键门禁：导出审计、字段脱敏、动作权限和指标口径测试必须作为报表导出与经营分析闭环的准商业放行条件；任一门禁失败时不得进入 Go。
+
 ## 当前暂缓风险
 
 - 真实支付暂缓：当前只保留站内订单和模拟支付记录，不对接真实收款渠道。

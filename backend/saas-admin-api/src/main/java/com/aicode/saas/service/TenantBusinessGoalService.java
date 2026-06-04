@@ -86,6 +86,58 @@ public class TenantBusinessGoalService {
     }
 
     /**
+     * 更新经营目标，租户边界由已有目标归属校验，active 目标继续执行重复口径保护。
+     */
+    public Map<String, Object> updateGoal(Long tenantId, Long userId, Long goalId, Map<String, Object> body) {
+        BusinessGoal existing = requireGoal(tenantId, goalId);
+        String metricCode = optionalString(body.get("metricCode"), existing.getMetricCode());
+        String periodType = normalizePeriodType(optionalString(body.get("periodType"), existing.getPeriodType()));
+        String periodKey = optionalString(body.get("periodKey"), existing.getPeriodKey());
+        String dimensionType = normalizeDimensionType(optionalString(body.get("dimensionType"), existing.getDimensionType()));
+        Long departmentId = body.containsKey("departmentId") ? nullableLong(body.get("departmentId")) : existing.getDepartmentId();
+        Long ownerUserId = body.containsKey("ownerUserId") ? nullableLong(body.get("ownerUserId")) : existing.getOwnerUserId();
+        if ("tenant".equals(dimensionType)) {
+            departmentId = null;
+            ownerUserId = null;
+        } else if ("department".equals(dimensionType)) {
+            ownerUserId = null;
+            if (departmentId == null) {
+                throw new IllegalArgumentException("部门目标必须选择部门");
+            }
+        } else if ("owner".equals(dimensionType)) {
+            departmentId = null;
+            if (ownerUserId == null) {
+                throw new IllegalArgumentException("负责人目标必须选择负责人");
+            }
+        }
+        Long targetValue = body.containsKey("targetValue") ? requiredLong(body.get("targetValue"), "目标值不能为空") : existing.getTargetValue();
+        if ("active".equals(existing.getStatus())) {
+            ensureNoDuplicateActiveGoalExcept(tenantId, metricCode, periodType, periodKey, dimensionType,
+                    departmentId, ownerUserId, existing.getId());
+        }
+        BusinessGoal updated = new BusinessGoal(existing.getId(), tenantId, metricCode, periodType, periodKey,
+                dimensionType, departmentId, ownerUserId, targetValue, existing.getStatus(), existing.getCreatedBy());
+        requireBusinessGoalMapper().updateById(updated);
+        writeAudit(tenantId, userId, "business_goal.updated", "更新经营目标 " + metricCode + " " + periodKey);
+        return goalRow(updated);
+    }
+
+    /**
+     * 更新经营目标状态，停用不物理删除目标，便于后续复盘和审计。
+     */
+    public Map<String, Object> updateGoalStatus(Long tenantId, Long userId, Long goalId, String status) {
+        BusinessGoal existing = requireGoal(tenantId, goalId);
+        String normalizedStatus = normalizeStatus(status);
+        BusinessGoal updated = new BusinessGoal(existing.getId(), tenantId, existing.getMetricCode(),
+                existing.getPeriodType(), existing.getPeriodKey(), existing.getDimensionType(),
+                existing.getDepartmentId(), existing.getOwnerUserId(), existing.getTargetValue(),
+                normalizedStatus, existing.getCreatedBy());
+        requireBusinessGoalMapper().updateById(updated);
+        writeAudit(tenantId, userId, "business_goal.status_updated", "更新经营目标状态 " + normalizedStatus);
+        return goalRow(updated);
+    }
+
+    /**
      * 重复目标校验必须包含租户、指标、周期、维度和 active 状态，避免同口径目标冲突。
      */
     private void ensureNoDuplicateActiveGoal(Long tenantId, String metricCode, String periodType, String periodKey,
@@ -112,6 +164,46 @@ public class TenantBusinessGoalService {
         }
     }
 
+    /**
+     * 更新目标时排除自身后执行重复校验，避免同一个目标原样保存被误判重复。
+     */
+    private void ensureNoDuplicateActiveGoalExcept(Long tenantId, String metricCode, String periodType, String periodKey,
+                                                   String dimensionType, Long departmentId, Long ownerUserId,
+                                                   Long excludeGoalId) {
+        QueryWrapper<BusinessGoal> wrapper = new QueryWrapper<BusinessGoal>()
+                .eq("tenant_id", tenantId)
+                .eq("metric_code", metricCode)
+                .eq("period_type", periodType)
+                .eq("period_key", periodKey)
+                .eq("dimension_type", dimensionType)
+                .eq("status", "active")
+                .ne("id", excludeGoalId);
+        if (departmentId == null) {
+            wrapper.isNull("department_id");
+        } else {
+            wrapper.eq("department_id", departmentId);
+        }
+        if (ownerUserId == null) {
+            wrapper.isNull("owner_user_id");
+        } else {
+            wrapper.eq("owner_user_id", ownerUserId);
+        }
+        if (requireBusinessGoalMapper().selectOne(wrapper) != null) {
+            throw new IllegalArgumentException("同一周期同一维度已存在有效经营目标");
+        }
+    }
+
+    /**
+     * 读取并校验经营目标归属当前租户，避免跨租户编辑或停用。
+     */
+    private BusinessGoal requireGoal(Long tenantId, Long goalId) {
+        BusinessGoal goal = requireBusinessGoalMapper().selectById(goalId);
+        if (goal == null || !tenantId.equals(goal.getTenantId())) {
+            throw new IllegalArgumentException("经营目标不存在");
+        }
+        return goal;
+    }
+
     private Map<String, Object> goalRow(BusinessGoal goal) {
         return row("id", goal.getId(), "tenantId", goal.getTenantId(), "metricCode", goal.getMetricCode(),
                 "periodType", goal.getPeriodType(), "periodKey", goal.getPeriodKey(),
@@ -134,6 +226,13 @@ public class TenantBusinessGoalService {
         throw new IllegalArgumentException("目标维度不支持");
     }
 
+    private String normalizeStatus(String value) {
+        if ("active".equals(value) || "disabled".equals(value)) {
+            return value;
+        }
+        throw new IllegalArgumentException("目标状态不支持");
+    }
+
     private String requiredString(Object value, String message) {
         String text = optionalString(value, null);
         if (text == null) {
@@ -152,6 +251,13 @@ public class TenantBusinessGoalService {
     private Long requiredLong(Object value, String message) {
         if (value == null || String.valueOf(value).trim().isEmpty()) {
             throw new IllegalArgumentException(message);
+        }
+        return Long.valueOf(String.valueOf(value));
+    }
+
+    private Long nullableLong(Object value) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return null;
         }
         return Long.valueOf(String.valueOf(value));
     }

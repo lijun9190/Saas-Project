@@ -37,6 +37,16 @@ public class BusinessGoal {
     public BusinessGoal(Long id, Long tenantId, String metricCode, String periodType, String periodKey,
                         String dimensionType, Long departmentId, Long ownerUserId, Long targetValue,
                         Long createdBy) {
+        this(id, tenantId, metricCode, periodType, periodKey, dimensionType, departmentId, ownerUserId,
+                targetValue, "active", createdBy);
+    }
+
+    /**
+     * 创建指定状态的经营目标，用于编辑和停用时保留历史目标状态。
+     */
+    public BusinessGoal(Long id, Long tenantId, String metricCode, String periodType, String periodKey,
+                        String dimensionType, Long departmentId, Long ownerUserId, Long targetValue,
+                        String status, Long createdBy) {
         this.id = id;
         this.tenantId = tenantId;
         this.metricCode = metricCode;
@@ -46,7 +56,7 @@ public class BusinessGoal {
         this.departmentId = departmentId;
         this.ownerUserId = ownerUserId;
         this.targetValue = targetValue;
-        this.status = "active";
+        this.status = status == null ? "active" : status;
         this.createdBy = createdBy;
         this.createdAt = LocalDateTime.now();
         this.updatedAt = this.createdAt;

@@ -78,6 +78,8 @@ import com.aicode.saas.service.TenantPivotReportService;
 import com.aicode.saas.service.TenantReportSnapshotService;
 import com.aicode.saas.service.TenantGoalVarianceReportService;
 import com.aicode.saas.service.TenantReportViewService;
+import com.aicode.saas.service.TenantBusinessGoalProgressService;
+import com.aicode.saas.service.TenantBusinessGoalService;
 import com.aicode.saas.service.TenantSalesProcessService;
 import com.aicode.saas.service.TenantSalesTrendReportService;
 import com.aicode.saas.service.TenantSalesWorkbenchQueryService;
@@ -170,6 +172,8 @@ public class TenantConsoleController {
     private TenantPivotReportService tenantPivotReportService;
     private TenantReportSnapshotService tenantReportSnapshotService;
     private TenantGoalVarianceReportService tenantGoalVarianceReportService;
+    private TenantBusinessGoalService tenantBusinessGoalService;
+    private TenantBusinessGoalProgressService tenantBusinessGoalProgressService;
     private TenantFunnelReportService tenantFunnelReportService;
     private TenantSalesTrendReportService tenantSalesTrendReportService;
     private TenantTeamReportService tenantTeamReportService;
@@ -691,6 +695,22 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantGoalVarianceReportService(TenantGoalVarianceReportService tenantGoalVarianceReportService) {
         this.tenantGoalVarianceReportService = tenantGoalVarianceReportService;
+    }
+
+    /**
+     * 注入经营目标服务，用于租户内目标创建、编辑和停用。
+     */
+    @Autowired(required = false)
+    public void setTenantBusinessGoalService(TenantBusinessGoalService tenantBusinessGoalService) {
+        this.tenantBusinessGoalService = tenantBusinessGoalService;
+    }
+
+    /**
+     * 注入经营目标达成率服务，用于目标进度、差距和排名展示。
+     */
+    @Autowired(required = false)
+    public void setTenantBusinessGoalProgressService(TenantBusinessGoalProgressService tenantBusinessGoalProgressService) {
+        this.tenantBusinessGoalProgressService = tenantBusinessGoalProgressService;
     }
 
     /**
@@ -4778,6 +4798,65 @@ public class TenantConsoleController {
                                                               @RequestParam Map<String, Object> params) {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(tenantGoalVarianceReportService.variance(context.getTenantId(), params));
+    }
+
+    /**
+     * 查询当前租户经营目标，目标范围只由登录态租户决定。
+     */
+    @GetMapping("/crm/business-goals")
+    public ApiResponse<List<Map<String, Object>>> businessGoals(Authentication authentication,
+                                                                @RequestParam Map<String, Object> params) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantBusinessGoalService.goals(context.getTenantId(), params));
+    }
+
+    /**
+     * 查询经营目标达成率，金额展示由服务层按角色权限脱敏。
+     */
+    @GetMapping("/crm/business-goals/progress")
+    public ApiResponse<List<Map<String, Object>>> businessGoalProgress(Authentication authentication,
+                                                                       @RequestParam Map<String, Object> params) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantBusinessGoalProgressService.progress(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), params));
+    }
+
+    /**
+     * 创建当前租户经营目标，租户编号和创建人来自登录态。
+     */
+    @PostMapping("/crm/business-goals")
+    public ApiResponse<Map<String, Object>> createBusinessGoal(Authentication authentication,
+                                                               @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(tenantBusinessGoalService.createGoal(context.getTenantId(), context.getUserId(), body));
+    }
+
+    /**
+     * 编辑当前租户经营目标，服务层校验目标归属并执行重复 active 目标保护。
+     */
+    @PatchMapping("/crm/business-goals/{goalId}")
+    public ApiResponse<Map<String, Object>> updateBusinessGoal(Authentication authentication,
+                                                               @PathVariable Long goalId,
+                                                               @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(tenantBusinessGoalService.updateGoal(context.getTenantId(),
+                context.getUserId(), goalId, body));
+    }
+
+    /**
+     * 停用或恢复当前租户经营目标，不物理删除历史目标。
+     */
+    @PatchMapping("/crm/business-goals/{goalId}/status")
+    public ApiResponse<Map<String, Object>> updateBusinessGoalStatus(Authentication authentication,
+                                                                     @PathVariable Long goalId,
+                                                                     @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        String status = body == null || body.get("status") == null ? "disabled" : String.valueOf(body.get("status"));
+        return ApiResponse.success(tenantBusinessGoalService.updateGoalStatus(context.getTenantId(),
+                context.getUserId(), goalId, status));
     }
 
     /**

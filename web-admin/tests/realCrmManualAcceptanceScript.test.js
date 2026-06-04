@@ -62,6 +62,17 @@ test('准商业手工验收脚本覆盖核心 CRM 流程和 No-Go 条件', () =>
   assert(source.includes('Go'))
   assert(source.includes('Conditional Go'))
   assert(source.includes('No-Go'))
+  ;['安全导出', '保存视图', '经营目标', '目标达成率', '字段脱敏', '导出审计'].forEach(keyword => {
+    assert(source.includes(keyword))
+  })
+  ;['外部 BI', '外部邮件推送', 'Redis 缓存', '财务结算'].forEach(keyword => {
+    assert(source.includes(keyword))
+  })
+  ;['销售漏斗转化率', '客户健康评分', '续约风险客户数', '合同应收回款金额', '工单 SLA 达标率', '拜访覆盖率', '跟进完成率'].forEach(keyword => {
+    assert(source.includes(keyword))
+  })
+  assert(source.includes('视图不保存查询结果快照'))
+  assert(source.includes('完成率超过 100% 不截断'))
 })
 
 test('准商业手工验收脚本不包含敏感凭证或生产连接信息', () => {

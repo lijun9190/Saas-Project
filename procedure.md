@@ -44,6 +44,7 @@
 - 客户成功与续约经营闭环：已完成客户健康度、续约风险预警、客户成功工作台、客户交接、经营指标、风险验收和全量收口，覆盖客户成功 1.1-4.4。
 - 组织权限与协作升级：已完成部门团队、成员归属、数据范围、动作权限、对象协作、站内审批、客户转移、公海领取回收和全量收口，覆盖组织协作 1.1-4.4。
 - 评审问题修复：已完成前端大组件拆分、路由懒加载、JWT 会话版本、后端入口拆分、客户备注软删除、动态查询安全复查、风险登记和全量测试收口，覆盖评审修复 1.1-5.3。
+- 本次连续执行四轮已完成：3.5、4.1、4.2、4.3。
 
 ---
 
@@ -111,19 +112,9 @@
 
 - 已完成经营目标达成率服务，按合同金额、拜访、工单和跟进完成率计算完成值、差距和排名，金额类目标按 `crm.metrics.amount.view` 脱敏且完成率不截断；验证：`TenantBusinessGoalProgressServiceTest,TenantReportMetricServiceTest` 通过。
 
-### 3.5 `[ ]` 经营目标前端页面
+### 3.5 `[x]` 经营目标前端页面
 
-范围：
-
-- 新增经营目标页面或报表中心目标标签页，展示目标、达成率、差距和排名。
-- 支持创建、编辑、停用和筛选目标。
-- 金额展示按动作权限控制。
-- 页面必须覆盖空状态、加载状态、错误状态和移动端布局。
-
-验证：
-
-- `node web-admin/tests/tenantBusinessGoals.test.js`
-- `cd web-admin && npm run build`
+- 已完成经营目标 API、租户菜单、页面、创建/编辑/停用、周期/指标/维度筛选、达成率/差距/排名和金额脱敏展示；验证：`tenantBusinessGoals.test.js` 和前端构建通过。
 
 ---
 
@@ -131,54 +122,14 @@
 
 目标：把报表、导出、保存视图和经营目标纳入准商业验收，明确安全边界和指标口径。
 
-### 4.1 `[ ]` 报表口径文档和手工验收脚本更新
+### 4.1 `[x]` 报表口径文档和手工验收脚本更新
 
-范围：
+- 已完成手工验收脚本更新，覆盖核心指标口径、安全导出、保存视图、经营目标、目标达成率和暂缓边界；验证：`realCrmManualAcceptanceScript.test.js` 通过。
 
-- 手工验收脚本覆盖销售漏斗、客户健康、续约风险、合同回款、工单 SLA、拜访覆盖率、导出、保存视图和经营目标。
-- 明确每个核心指标的统计口径、筛选条件和边界情况。
-- 记录本轮不承诺外部 BI、外部邮件推送、Redis 缓存、生产部署或财务结算。
+### 4.2 `[x]` 风险登记更新
 
-建议文件：
+- 已完成本轮风险登记，新增越权导出、导出敏感字段、跨租户统计、金额口径不一致、动态维度 SQL 注入、保存视图越权共享和目标达成率误导，并明确导出审计、字段脱敏、动作权限和指标口径测试门禁；验证：`realCrmRiskRegister.test.js` 通过。
 
-- `docs/real-crm-manual-acceptance-script.md`
-- `web-admin/tests/realCrmManualAcceptanceScript.test.js`
+### 4.3 `[x]` 后端全量测试和前端构建收口
 
-验证：
-
-- `node web-admin/tests/realCrmManualAcceptanceScript.test.js`
-
-### 4.2 `[ ]` 风险登记更新
-
-范围：
-
-- 风险登记新增越权导出、导出敏感字段、跨租户统计、金额口径不一致、动态维度 SQL 注入、保存视图越权共享和目标达成率误导风险。
-- 每个风险必须包含影响、触发场景、缓解措施和验收方式。
-- 明确导出审计、字段脱敏、动作权限和指标口径测试是本轮关键门禁。
-
-建议文件：
-
-- `docs/real-crm-risk-register.md`
-- `web-admin/tests/realCrmRiskRegister.test.js`
-
-验证：
-
-- `node web-admin/tests/realCrmRiskRegister.test.js`
-
-### 4.3 `[ ]` 后端全量测试和前端构建收口
-
-范围：
-
-- 跑报表查询、导出、视图、经营目标相关后端窄测。
-- 跑后端全量测试。
-- 跑前端构建和报表相关 Node 行为测试。
-- 完成后将本轮完成项精简写入“已完成任务”，并将 `plan.md` 更新到下一轮待领取步骤或全部完成状态。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantReportCenterServiceTest,TenantReportExportServiceTest,TenantReportViewServiceTest,TenantBusinessGoalServiceTest,TenantBusinessGoalProgressServiceTest" test`
-- `mvn -f pom.xml -pl backend/saas-admin-api test`
-- `node web-admin/tests/tenantReportCenter.test.js`
-- `node web-admin/tests/tenantReportExport.test.js`
-- `node web-admin/tests/tenantBusinessGoals.test.js`
-- `cd web-admin && npm run build`
+- 已完成报表查询、导出、视图、经营目标后端窄测、后端全量测试、报表/导出/经营目标/验收/风险 Node 行为测试和前端构建收口；验证：后端全量 997 tests、0 failures、6 skipped，前端构建通过且仅保留既有体积 warning。
