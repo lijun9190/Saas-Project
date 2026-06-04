@@ -85,19 +85,9 @@
 
 - 已完成报表导出成功/失败任务摘要、租户内/本人任务查询和脱敏审计，导出记录包含报表类型、范围、导出人、行数、状态、文件名、脱敏字段和失败原因摘要，审计不保存手机号、邮箱、Token、`storageKey`、本地路径或明细原文；验证：`TenantReportExportServiceTest,TenantReportExportAuditServiceTest,TenantReportExportPermissionServiceTest,TenantConsoleControllerTest#shouldExportReportDetailsFromBackendReportCenterRows+shouldLoadReportExportTasksFromAuditService` 通过。
 
-### 2.4 `[ ]` 前端导出入口
+### 2.4 `[x]` 前端导出入口
 
-范围：
-
-- 报表中心支持按当前筛选条件导出。
-- 导出按钮按权限展示或禁用，并显示脱敏或行数限制提示。
-- 导出失败展示后端业务错误，不泄露内部异常。
-- 导出记录入口展示最近导出任务状态。
-
-验证：
-
-- `node web-admin/tests/tenantReportExport.test.js`
-- `cd web-admin && npm run build`
+- 已完成报表中心前端导出入口、导出任务记录展示、导出错误脱敏提示和 CSV 下载触发，前端只提交当前筛选、字段偏好与指标口径，不提交明细原文、`storageKey`、Token 或敏感配置；验证：`tenantReportExport.test.js`、`tenantReportCenter.test.js` 和前端构建通过。
 
 ---
 

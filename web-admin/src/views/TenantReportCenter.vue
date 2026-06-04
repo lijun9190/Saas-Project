@@ -5,7 +5,10 @@
         <h1>报表中心</h1>
         <p>销售漏斗、客户健康、续约风险、合同回款、工单 SLA、拜访覆盖率和跟进完成率</p>
       </div>
-      <el-button icon="el-icon-refresh" :loading="loading" @click="loadReportCenter">刷新</el-button>
+      <div class="header-actions">
+        <el-button icon="el-icon-download" type="primary" :loading="exporting" @click="exportReportCenter">导出</el-button>
+        <el-button icon="el-icon-refresh" :loading="loading" @click="loadReportCenter">刷新</el-button>
+      </div>
     </div>
 
     <section class="filter-panel">
@@ -61,6 +64,15 @@
       class="report-state"
       :title="errorMessage"
       type="error"
+      show-icon
+      :closable="false"
+    />
+
+    <el-alert
+      v-if="exportErrorMessage"
+      class="report-state"
+      :title="exportErrorMessage"
+      type="warning"
       show-icon
       :closable="false"
     />
@@ -141,21 +153,40 @@
           </el-table-column>
         </el-table>
       </section>
+
+      <section class="report-panel export-panel">
+        <div class="panel-head">
+          <h2>最近导出</h2>
+          <el-button type="text" size="mini" :loading="exportTasksLoading" @click="loadExportTasks">刷新记录</el-button>
+        </div>
+        <div v-if="exportTasks.length" class="export-task-list">
+          <div v-for="task in exportTasks" :key="task.createdAt + task.reportType" class="export-task-row">
+            <span>{{ task.reportType || '报表' }}</span>
+            <strong>{{ exportTaskStatus(task.status) }}</strong>
+            <em>{{ task.filename || task.errorMessage || task.scopeDescription || '-' }}</em>
+          </div>
+        </div>
+        <el-empty v-else description="暂无导出记录" />
+      </section>
     </div>
   </section>
 </template>
 
 <script>
-import { fetchTenantReportCenter } from '../api/tenant'
+import { exportTenantReport, fetchTenantReportCenter, fetchTenantReportExportTasks } from '../api/tenant'
 
 export default {
   name: 'TenantReportCenter',
   data() {
     return {
       loading: false,
+      exporting: false,
+      exportTasksLoading: false,
       errorMessage: '',
+      exportErrorMessage: '',
       activeReportType: 'sales',
       reportData: {},
+      exportTasks: [],
       drillContext: {
         sourceType: '',
         title: '',
@@ -206,10 +237,17 @@ export default {
         return `${this.detailRows.length} 条`
       }
       return `${this.drillContext.title} · ${this.detailRows.length} 条`
+    },
+    exportFields() {
+      return ['customerName', 'name', 'contractName', 'title', 'stage', 'contractStatus', 'ticketStatus', 'visitStatus', 'ownerUserId', 'amountCent']
+    },
+    metricDefinitions() {
+      return this.metricCards.map(metric => `${metric.displayName || metric.metricCode}=${metric.calculationRule || '按当前报表口径计算'}`)
     }
   },
   created() {
     this.loadReportCenter()
+    this.loadExportTasks()
   },
   methods: {
     // 加载统一报表中心数据，租户、权限和字段白名单都由后端执行。
@@ -226,6 +264,59 @@ export default {
       } finally {
         this.loading = false
       }
+    },
+    // 加载最近导出任务，普通成员和管理员的可见范围由后端按登录态控制。
+    async loadExportTasks() {
+      this.exportTasksLoading = true
+      try {
+        const response = await fetchTenantReportExportTasks()
+        this.exportTasks = response.data.data || []
+      } catch (error) {
+        this.exportTasks = []
+      } finally {
+        this.exportTasksLoading = false
+      }
+    },
+    // 按当前筛选导出报表，前端不提交明细原文，避免绕过后端数据范围和字段脱敏。
+    async exportReportCenter() {
+      this.exporting = true
+      this.exportErrorMessage = ''
+      try {
+        const response = await exportTenantReport(this.activeReportType, {
+          filters: { ...this.filters },
+          fields: this.exportFields,
+          metricDefinitions: this.metricDefinitions
+        })
+        const result = response.data.data || {}
+        this.downloadExportContent(result)
+        this.exportTasks = result.task ? [result.task].concat(this.exportTasks) : this.exportTasks
+        this.loadExportTasks()
+      } catch (error) {
+        this.exportErrorMessage = this.safeExportError(error)
+      } finally {
+        this.exporting = false
+      }
+    },
+    // 将后端返回的 CSV 内容触发浏览器下载，不在页面中展开敏感明细。
+    downloadExportContent(result) {
+      if (!result || !result.content) {
+        return
+      }
+      const blob = new Blob([result.content], { type: 'text/csv;charset=utf-8;' })
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(blob)
+      link.download = result.filename || 'tenant-report.csv'
+      link.click()
+      URL.revokeObjectURL(link.href)
+    },
+    // 导出失败只展示业务错误摘要，避免把后端堆栈、路径或凭据暴露给用户。
+    safeExportError(error) {
+      const message = error && error.response && error.response.data && error.response.data.message
+        ? error.response.data.message : '报表导出失败，请缩小筛选范围或稍后重试'
+      return String(message)
+        .replace(/[A-Za-z]:\\[^，,\s]+/g, '[本地路径已脱敏]')
+        .replace(/storageKey\s*=\s*[^，,\s]+/ig, 'storageKey=[已脱敏]')
+        .replace(/(token|apiKey|secret|password)\s*=\s*[^，,\s]+/ig, '$1=[已脱敏]')
     },
     // 重置筛选后重新加载当前报表类型，避免保留跨报表无效筛选。
     resetFilters() {
@@ -294,6 +385,15 @@ export default {
       }
       return '-'
     },
+    exportTaskStatus(status) {
+      if (status === 'success') {
+        return '成功'
+      }
+      if (status === 'failed') {
+        return '失败'
+      }
+      return status || '处理中'
+    },
     formatMoney(amountCent) {
       if (amountCent === undefined || amountCent === null || amountCent === '') {
         return '-'
@@ -314,6 +414,11 @@ export default {
 
 .report-center-header {
   align-items: flex-start;
+}
+
+.header-actions {
+  display: flex;
+  gap: 8px;
 }
 
 .filter-panel,
@@ -430,9 +535,54 @@ export default {
   grid-column: 1 / -1;
 }
 
+.export-panel {
+  grid-column: 1 / -1;
+}
+
+.export-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.export-task-row {
+  display: grid;
+  grid-template-columns: 160px 80px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.export-task-row span,
+.export-task-row em {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.export-task-row strong {
+  color: #111827;
+  font-size: 13px;
+}
+
+.export-task-row em {
+  overflow: hidden;
+  font-style: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (max-width: 900px) {
   .report-center-grid,
   .metric-strip {
+    grid-template-columns: 1fr;
+  }
+
+  .header-actions {
+    flex-direction: column;
+  }
+
+  .export-task-row {
     grid-template-columns: 1fr;
   }
 
