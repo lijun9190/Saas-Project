@@ -33,6 +33,7 @@ import com.aicode.saas.service.TenantOpportunityCommandService;
 import com.aicode.saas.service.TenantOpportunityQueryService;
 import com.aicode.saas.service.TenantProfileService;
 import com.aicode.saas.service.TenantReportCenterService;
+import com.aicode.saas.service.TenantReportExportService;
 import com.aicode.saas.service.TenantSalesWorkbenchQueryService;
 import com.aicode.saas.service.TenantTagService;
 import org.junit.jupiter.api.Test;
@@ -42,6 +43,7 @@ import org.springframework.security.core.Authentication;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Collections;
 import java.util.List;
@@ -1859,6 +1861,41 @@ class TenantConsoleControllerTest {
         assertEquals(report, response.getData());
         verify(tenantProfileService).ensureTenantActive(88L);
         verify(reportCenterService).queryReport(88L, 10L, "tenant_admin", "sales", params);
+    }
+
+    /**
+     * 验证报表导出入口复用后端报表中心明细和数据范围，不接受前端伪造的导出明细。
+     */
+    @Test
+    void shouldExportReportDetailsFromBackendReportCenterRows() {
+        TenantProfileService tenantProfileService = mock(TenantProfileService.class);
+        TenantReportCenterService reportCenterService = mock(TenantReportCenterService.class);
+        TenantReportExportService reportExportService = mock(TenantReportExportService.class);
+        Map<String, Object> filters = map("startDate", "2026-05-01", "endDate", "2026-05-31");
+        List<Map<String, Object>> backendRows = Collections.singletonList(map("customerName", "后端客户",
+                "amountCent", 120000L));
+        Map<String, Object> report = map("reportType", "sales", "detailRows", backendRows);
+        Map<String, Object> exported = map("filename", "tenant-report.csv", "count", 1);
+        when(reportCenterService.queryReport(88L, 10L, "tenant_admin", "sales", filters)).thenReturn(report);
+        when(reportExportService.exportDetailReport(88L, 10L, "tenant_admin", "经营报表",
+                "2026-05-01 至 2026-05-31", "10",
+                Collections.singletonList("导出字段按当前权限和敏感信息脱敏口径生成"),
+                Arrays.asList("customerName", "amountCent"), backendRows)).thenReturn(exported);
+        TenantConsoleController controller = tenantOperationsController(mock(RbacPermissionService.class),
+                tenantProfileService, mock(TenantMemberSalesTargetService.class), mock(TenantAutomationService.class));
+        controller.setTenantReportCenterService(reportCenterService);
+        controller.setTenantReportExportService(reportExportService);
+
+        ApiResponse<Map<String, Object>> response = controller.exportTenantReport(tenantAuthentication(), "sales",
+                map("filters", filters, "fields", Arrays.asList("customerName", "amountCent"),
+                        "detailRows", Collections.singletonList(map("storageKey", "tenant/88/secret.pdf"))));
+
+        assertEquals(exported, response.getData());
+        verify(reportCenterService).queryReport(88L, 10L, "tenant_admin", "sales", filters);
+        verify(reportExportService).exportDetailReport(88L, 10L, "tenant_admin", "经营报表",
+                "2026-05-01 至 2026-05-31", "10",
+                Collections.singletonList("导出字段按当前权限和敏感信息脱敏口径生成"),
+                Arrays.asList("customerName", "amountCent"), backendRows);
     }
 
     /**

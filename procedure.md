@@ -77,24 +77,9 @@
 
 - 已完成报表导出明细、金额和联系方式动作权限编码，以及后端导出字段白名单、金额/联系方式权限脱敏、附件路径/内部备注强制脱敏和 `storageKey`/密码/Token/SQL 字段阻断；验证：`TenantReportExportPermissionServiceTest,TenantActionPermissionServiceTest` 通过。
 
-### 2.2 `[ ]` CSV 或 Excel 导出服务
+### 2.2 `[x]` CSV 或 Excel 导出服务
 
-范围：
-
-- 第一版实现 CSV 或 Excel 之一，优先选择项目现有依赖可支持的方案。
-- 导出内容包含报表名称、筛选条件摘要、导出时间、导出人和明细数据。
-- 大数据量第一版设置最大导出行数，超限返回明确错误。
-- 导出文件不得包含本地绝对路径、`storageKey`、Token、密钥或敏感配置。
-
-建议文件：
-
-- `TenantReportExportService.java`
-- `TenantReportExportServiceTest.java`
-- 报表导出 Controller 或现有报表 Controller
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantReportExportServiceTest" test`
+- 已完成报表明细 CSV 导出服务和现有报表导出入口接入，导出内容包含报表元数据、指标口径和后端查询明细，导出前复用字段权限脱敏并限制 5000 行，拒绝前端伪造明细和敏感字段原文；验证：`TenantReportExportServiceTest,TenantReportExportPermissionServiceTest,TenantConsoleControllerTest#shouldExportReportDetailsFromBackendReportCenterRows` 通过。
 
 ### 2.3 `[ ]` 导出任务记录与审计
 

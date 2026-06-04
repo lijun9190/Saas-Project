@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,14 +18,25 @@ import java.util.Map;
  */
 @Service
 public class TenantReportExportService {
+    private static final int MAX_DETAIL_EXPORT_ROWS = 5000;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private final TenantReportExportPermissionService reportExportPermissionService;
 
     /**
      * 注入审计 Mapper，报表导出属于敏感读操作，成功导出必须留痕。
      */
-    @Autowired
     public TenantReportExportService(ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
+        this(auditLogMapperProvider, null);
+    }
+
+    /**
+     * 注入审计 Mapper 和字段权限服务，明细导出必须先完成后端权限脱敏。
+     */
+    @Autowired
+    public TenantReportExportService(ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                     TenantReportExportPermissionService reportExportPermissionService) {
         this.auditLogMapperProvider = auditLogMapperProvider;
+        this.reportExportPermissionService = reportExportPermissionService;
     }
 
     /**
@@ -46,6 +58,38 @@ public class TenantReportExportService {
     }
 
     /**
+     * 导出报表明细 CSV，先按动作权限清洗字段，再写入包含元数据和明细行的受控文件内容。
+     */
+    public Map<String, Object> exportDetailReport(Long tenantId, Long actorUserId, String roleCode,
+                                                  String reportName, String scopeDescription, String operatorName,
+                                                  List<String> metricDefinitions, List<String> requestedFields,
+                                                  List<Map<String, Object>> rawRows) {
+        List<Map<String, Object>> sourceRows = rawRows == null ? new ArrayList<>() : rawRows;
+        if (sourceRows.size() > MAX_DETAIL_EXPORT_ROWS) {
+            throw new IllegalArgumentException("报表导出明细超过 5000 行，请缩小筛选范围后重试");
+        }
+        Map<String, Object> sanitized = reportExportPermissionService.sanitizeRowsForExport(tenantId, actorUserId,
+                roleCode, requestedFields, sourceRows);
+        List<String> headers = castStringList(sanitized.get("headers"));
+        List<Map<String, Object>> sanitizedRows = castRowList(sanitized.get("rows"));
+        List<List<Object>> csvRows = new ArrayList<>();
+        for (Map<String, Object> row : sanitizedRows) {
+            csvRows.add(csvRow(headers, row));
+        }
+        String csv = ConsoleCsvExporter.reportCsv(reportName, scopeDescription, operatorName,
+                metricDefinitions, headers, csvRows);
+        writeAudit(tenantId, actorUserId, reportName, scopeDescription);
+        return row(
+                "filename", "tenant-report-" + LocalDate.now() + ".csv",
+                "content", csv,
+                "scopeDescription", scopeDescription,
+                "metricDefinitions", metricDefinitions,
+                "count", sanitizedRows.size(),
+                "maskedFields", sanitized.get("maskedFields")
+        );
+    }
+
+    /**
      * 写入租户报表导出审计，只记录报表名称和筛选范围，不记录导出明细里的敏感字段。
      */
     private void writeAudit(Long tenantId, Long actorUserId, String reportName, String scopeDescription) {
@@ -54,6 +98,33 @@ public class TenantReportExportService {
             mapper.insert(new AuditLog(null, tenantId, actorUserId, "tenant_report.exported",
                     "导出租户报表：" + reportName + "，范围：" + scopeDescription));
         }
+    }
+
+    /**
+     * 按清洗后的表头顺序组装 CSV 行，避免 Map 遍历顺序变化影响导出字段顺序。
+     */
+    private List<Object> csvRow(List<String> headers, Map<String, Object> row) {
+        List<Object> values = new ArrayList<>();
+        for (String header : headers) {
+            values.add(row == null ? null : row.get(header));
+        }
+        return values;
+    }
+
+    /**
+     * 转换权限服务返回的表头列表，调用方异常结构会被视为空表头导出。
+     */
+    @SuppressWarnings("unchecked")
+    private List<String> castStringList(Object value) {
+        return value instanceof List ? (List<String>) value : new ArrayList<>();
+    }
+
+    /**
+     * 转换权限服务返回的明细行列表，调用方异常结构会被视为空明细导出。
+     */
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> castRowList(Object value) {
+        return value instanceof List ? (List<Map<String, Object>>) value : new ArrayList<>();
     }
 
     /**

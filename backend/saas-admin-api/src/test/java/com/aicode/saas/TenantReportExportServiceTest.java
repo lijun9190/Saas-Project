@@ -2,17 +2,24 @@ package com.aicode.saas;
 
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.service.TenantReportExportPermissionService;
 import com.aicode.saas.service.TenantReportExportService;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -46,6 +53,77 @@ class TenantReportExportServiceTest {
         assertEquals(88L, auditCaptor.getValue().getTenantId());
         assertEquals(10L, auditCaptor.getValue().getActorUserId());
         assertEquals("tenant_report.exported", auditCaptor.getValue().getAction());
+    }
+
+    /**
+     * 验证明细导出必须使用权限服务清洗后的字段生成 CSV，并保留报表元数据和脱敏说明。
+     */
+    @Test
+    void shouldExportSanitizedDetailRowsWithMetadata() {
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantReportExportPermissionService permissionService = mock(TenantReportExportPermissionService.class);
+        TenantReportExportService service = new TenantReportExportService(provider(auditLogMapper), permissionService);
+        Map<String, Object> rawRow = row("customerName", "未来客户", "phone", "13800000001",
+                "amountCent", 120000L, "storageKey", "tenant/88/secret.pdf", "token", "secret-token",
+                "attachmentPath", "D:\\secret\\contract.pdf");
+        when(permissionService.sanitizeRowsForExport(88L, 10L, "member",
+                Arrays.asList("customerName", "phone", "amountCent", "attachmentPath", "storageKey", "token"),
+                Collections.singletonList(rawRow))).thenReturn(row(
+                "headers", Arrays.asList("customerName", "phone", "amountCent", "attachmentPath"),
+                "rows", Collections.singletonList(row("customerName", "未来客户",
+                        "phone", "需联系方式导出权限",
+                        "amountCent", "需金额导出权限",
+                        "attachmentPath", "[已脱敏]")),
+                "maskedFields", Arrays.asList("phone", "amountCent", "attachmentPath")));
+
+        Map<String, Object> result = service.exportDetailReport(88L, 10L, "member", "经营报表",
+                "2026-05-01 至 2026-05-31", "管理员",
+                Collections.singletonList("导出字段按当前权限和敏感信息脱敏口径生成"),
+                Arrays.asList("customerName", "phone", "amountCent", "attachmentPath", "storageKey", "token"),
+                Collections.singletonList(rawRow));
+
+        String content = String.valueOf(result.get("content"));
+        assertEquals(1, result.get("count"));
+        assertEquals(Arrays.asList("phone", "amountCent", "attachmentPath"), result.get("maskedFields"));
+        assertTrue(content.contains("报表名称,经营报表"));
+        assertTrue(content.contains("筛选条件,2026-05-01 至 2026-05-31"));
+        assertTrue(content.contains("customerName,phone,amountCent,attachmentPath"));
+        assertTrue(content.contains("未来客户,需联系方式导出权限,需金额导出权限,[已脱敏]"));
+        assertFalse(content.contains("tenant/88/secret.pdf"));
+        assertFalse(content.contains("secret-token"));
+        assertFalse(content.contains("D:\\secret"));
+        verify(permissionService).sanitizeRowsForExport(88L, 10L, "member",
+                Arrays.asList("customerName", "phone", "amountCent", "attachmentPath", "storageKey", "token"),
+                Collections.singletonList(rawRow));
+    }
+
+    /**
+     * 验证明细导出设置最大行数，避免一次性导出过多数据拖垮服务。
+     */
+    @Test
+    void shouldRejectDetailExportWhenRowsExceedLimit() {
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantReportExportPermissionService permissionService = mock(TenantReportExportPermissionService.class);
+        TenantReportExportService service = new TenantReportExportService(provider(auditLogMapper), permissionService);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (int i = 0; i < 5001; i++) {
+            rows.add(row("customerName", "客户" + i));
+        }
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> service.exportDetailReport(88L, 10L, "member", "经营报表", "当前可见范围",
+                        "管理员", Collections.singletonList("口径"), Collections.singletonList("customerName"), rows));
+
+        assertEquals("报表导出明细超过 5000 行，请缩小筛选范围后重试", error.getMessage());
+        verifyNoInteractions(permissionService);
+    }
+
+    private Map<String, Object> row(Object... values) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        for (int i = 0; i < values.length; i += 2) {
+            row.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return row;
     }
 
     @SuppressWarnings("unchecked")

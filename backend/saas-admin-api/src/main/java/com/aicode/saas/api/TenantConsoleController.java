@@ -4803,13 +4803,14 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         String reportName = "team".equals(reportType) ? "团队报表" : "经营报表";
         String scopeDescription = reportExportScope(body);
+        Map<String, Object> filters = reportExportFilters(body);
+        Map<String, Object> report = tenantReportCenterService.queryReport(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), reportType, filters);
         List<String> metricDefinitions = stringList(body == null ? null : body.get("metricDefinitions"));
-        List<String> headers = java.util.Arrays.asList("报表", "范围", "说明");
-        List<List<String>> rows = java.util.Collections.singletonList(java.util.Arrays.asList(reportName,
-                scopeDescription, "导出字段已按权限和脱敏口径处理"));
-        return ApiResponse.success(tenantReportExportService.exportReport(context.getTenantId(),
-                context.getUserId(), reportName, scopeDescription, String.valueOf(context.getUserId()),
-                metricDefinitions, headers, rows));
+        return ApiResponse.success(tenantReportExportService.exportDetailReport(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), reportName, scopeDescription,
+                String.valueOf(context.getUserId()), metricDefinitions, reportExportFields(body),
+                reportDetailRows(report)));
     }
 
     /**
@@ -5284,6 +5285,42 @@ public class TenantConsoleController {
             }
         }
         return "当前可见范围";
+    }
+
+    /**
+     * 提取报表导出筛选条件，导出前必须交给报表中心服务重新执行租户和数据范围过滤。
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> reportExportFilters(Map<String, Object> body) {
+        Object filters = body == null ? null : body.get("filters");
+        return filters instanceof Map ? (Map<String, Object>) filters : java.util.Collections.emptyMap();
+    }
+
+    /**
+     * 提取导出字段偏好，字段白名单和敏感字段阻断仍由后端导出权限服务最终裁决。
+     */
+    private List<String> reportExportFields(Map<String, Object> body) {
+        Object fields = body == null ? null : body.get("fields");
+        if (!(fields instanceof List)) {
+            return null;
+        }
+        List<?> raw = (List<?>) fields;
+        List<String> result = new ArrayList<>();
+        for (Object item : raw) {
+            if (item != null && !String.valueOf(item).trim().isEmpty()) {
+                result.add(String.valueOf(item).trim());
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 只读取后端报表中心返回的明细行，拒绝使用请求体里可能伪造的导出明细。
+     */
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> reportDetailRows(Map<String, Object> report) {
+        Object rows = report == null ? null : report.get("detailRows");
+        return rows instanceof List ? (List<Map<String, Object>>) rows : java.util.Collections.emptyList();
     }
 
     /**
