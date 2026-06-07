@@ -81,18 +81,9 @@
 
 已完成：新增客户导入服务和测试，支持通用模板预检叠加客户名称/主联系人手机号/邮箱去重、负责人校验和默认跳过重复导入；`TenantCustomerImportServiceTest,TenantCustomerQueryServiceTest` 13 测通过。
 
-### 2.2 `[ ]` 联系人导入与客户关联
+### 2.2 `[x]` 联系人导入与客户关联
 
-范围：
-
-- 支持按客户名称或客户编号关联联系人。
-- 客户不存在时预检报错，不自动创建客户。
-- 同一客户下联系人按姓名、手机号、邮箱去重。
-- 联系人导入必须受当前租户数据范围和动作权限控制。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantContactImportServiceTest,TenantCustomerImportServiceTest" test`
+已完成：新增联系人导入服务和测试，支持客户编号/名称关联、客户不存在报错、同客户联系人姓名/手机号/邮箱去重、成员负责人范围校验和默认跳过重复导入；`TenantContactImportServiceTest,TenantCustomerImportServiceTest` 6 测通过。
 
 ### 2.3 `[ ]` 线索导入与分配规则兼容
 
