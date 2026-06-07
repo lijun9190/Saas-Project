@@ -77,18 +77,9 @@
 
 目标：先覆盖 CRM 上线最常见的基础数据迁入，并建立去重、关联和分配规则。
 
-### 2.1 `[ ]` 客户导入预检与去重
+### 2.1 `[x]` 客户导入预检与去重
 
-范围：
-
-- 支持客户名称、等级、来源、负责人、生命周期、手机号、邮箱、地址和备注等字段导入。
-- 去重规则第一版按客户名称、手机号、邮箱和租户范围判断。
-- 支持预检重复提示，正式导入默认跳过重复，后续可扩展更新策略。
-- 客户导入必须沿用租户字典、字段必填和负责人有效性校验。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantCustomerImportServiceTest,TenantCustomerQueryServiceTest" test`
+已完成：新增客户导入服务和测试，支持通用模板预检叠加客户名称/主联系人手机号/邮箱去重、负责人校验和默认跳过重复导入；`TenantCustomerImportServiceTest,TenantCustomerQueryServiceTest` 13 测通过。
 
 ### 2.2 `[ ]` 联系人导入与客户关联
 
