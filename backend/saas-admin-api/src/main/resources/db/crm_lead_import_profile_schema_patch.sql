@@ -1,0 +1,3 @@
+ALTER TABLE crm_lead
+  ADD COLUMN company VARCHAR(128) NULL COMMENT '线索公司' AFTER name,
+  ADD COLUMN remark VARCHAR(500) NULL COMMENT '线索备注' AFTER email;

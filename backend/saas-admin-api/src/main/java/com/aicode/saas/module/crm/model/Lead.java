@@ -14,9 +14,11 @@ public class Lead {
     private Long id;
     private Long tenantId;
     private String name;
+    private String company;
     private String source;
     private String phone;
     private String email;
+    private String remark;
     private String channel;
     private String campaign;
     private String utmSource;
@@ -73,6 +75,14 @@ public class Lead {
     }
 
     /**
+     * 更新线索导入扩展信息，公司和备注来自受控模板，用于保留历史迁入时的背景说明。
+     */
+    public void updateImportProfile(String company, String remark) {
+        this.company = company;
+        this.remark = remark;
+    }
+
+    /**
      * 更新线索渠道归因字段，公开表单、广告投放和导入线索可复用同一归因口径。
      */
     public void updateAttribution(String channel, String campaign, String utmSource, String utmMedium,
@@ -103,9 +113,11 @@ public class Lead {
     public Long getId() { return id; }
     public Long getTenantId() { return tenantId; }
     public String getName() { return name; }
+    public String getCompany() { return company; }
     public String getSource() { return source; }
     public String getPhone() { return phone; }
     public String getEmail() { return email; }
+    public String getRemark() { return remark; }
     public String getChannel() { return channel; }
     public String getCampaign() { return campaign; }
     public String getUtmSource() { return utmSource; }

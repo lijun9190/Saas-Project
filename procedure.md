@@ -85,18 +85,9 @@
 
 已完成：新增联系人导入服务和测试，支持客户编号/名称关联、客户不存在报错、同客户联系人姓名/手机号/邮箱去重、成员负责人范围校验和默认跳过重复导入；`TenantContactImportServiceTest,TenantCustomerImportServiceTest` 6 测通过。
 
-### 2.3 `[ ]` 线索导入与分配规则兼容
+### 2.3 `[x]` 线索导入与分配规则兼容
 
-范围：
-
-- 支持线索姓名、公司、来源、手机号、邮箱、负责人和备注导入。
-- 负责人为空时可按租户线索分配规则处理，或预检提示需要选择分配策略。
-- 导入线索不得绕过重复线索校验和租户数据范围。
-- 导入触发自动化时必须保留幂等保护。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantLeadImportServiceTest,TenantLeadAssignmentServiceTest,TenantAutomationExecutionServiceTest" test`
+已完成：新增线索导入服务、公司/备注字段、重复/负责人/分配策略校验和空负责人自动化触发；指定 25 测、线索命令/查询 11 测、schema 84 测通过，开发库字段已同步验证。
 
 ### 2.4 `[ ]` 导入错误报告与重试
 

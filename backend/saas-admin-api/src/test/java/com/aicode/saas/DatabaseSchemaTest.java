@@ -1552,6 +1552,12 @@ class DatabaseSchemaTest {
         assertTrue(Pattern.compile("email\\s+VARCHAR\\(128\\)\\s+NULL\\s+COMMENT\\s+'联系邮箱'", Pattern.CASE_INSENSITIVE)
                 .matcher(leadDefinition)
                 .find());
+        assertTrue(Pattern.compile("company\\s+VARCHAR\\(128\\)\\s+NULL\\s+COMMENT\\s+'线索公司'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition)
+                .find());
+        assertTrue(Pattern.compile("remark\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'线索备注'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition)
+                .find());
         assertTrue(Pattern.compile("INDEX\\s+idx_tenant_phone\\s+\\(tenant_id,\\s*phone\\)", Pattern.CASE_INSENSITIVE)
                 .matcher(leadDefinition)
                 .find());
