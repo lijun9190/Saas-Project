@@ -42,7 +42,7 @@ class PlatformOpsReadApiTest {
                         "suggestedAction", "无需处理"
                 ))
         );
-        when(healthService.systemHealth()).thenReturn(health);
+        when(healthService.systemHealth(2L)).thenReturn(health);
         PlatformOpsHealthController controller = new PlatformOpsHealthController(healthService);
 
         ApiResponse<Map<String, Object>> response = controller.health(platformAuthentication());
@@ -55,7 +55,7 @@ class PlatformOpsReadApiTest {
         assertFalse(serialized.contains("password"));
         assertFalse(serialized.contains("token"));
         assertFalse(serialized.contains("exception"));
-        verify(healthService).systemHealth();
+        verify(healthService).systemHealth(2L);
     }
 
     /**

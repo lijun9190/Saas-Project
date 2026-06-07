@@ -39,6 +39,7 @@
 
 - 1.1 系统健康检查服务基线：新增平台系统健康检查服务，聚合数据库、本地存储、自动化执行、导出失败和租户初始化状态并完成脱敏；`PlatformSystemHealthServiceTest` 通过。
 - 1.2 平台只读健康 API：新增 `/api/platform/ops/health` 平台只读入口，租户和匿名身份被拒绝，响应只返回健康脱敏摘要；`PlatformOpsReadApiTest` 通过。
+- 1.3 健康检查结果脱敏与审计：平台健康查看写入只含查看人和模块等级的平台审计，健康异常摘要保持脱敏；`PlatformSystemHealthServiceTest` 和 `ConsoleAuditDetailSanitizerTest` 通过。
 
 ---
 
@@ -54,17 +55,9 @@
 
 已完成：新增 `/api/platform/ops/health` 平台只读健康摘要接口，控制器显式拒绝租户和匿名身份，响应复用系统健康脱敏摘要；`PlatformOpsReadApiTest` 通过。
 
-### 1.3 `[ ]` 健康检查结果脱敏与审计
+### 1.3 `[x]` 健康检查结果脱敏与审计
 
-范围：
-
-- 平台用户查看健康检查时写入平台审计或访问记录。
-- 审计详情只记录检查模块、健康等级和查看人，不记录敏感配置。
-- 健康异常摘要统一脱敏，避免输出绝对路径、SQL、堆栈和凭据。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=PlatformSystemHealthServiceTest,ConsoleAuditDetailSanitizerTest" test`
+已完成：平台用户查看健康检查时写入平台审计，审计详情只记录查看人、整体等级和模块等级，不包含连接串、路径、SQL、堆栈或凭据；`PlatformSystemHealthServiceTest` 和 `ConsoleAuditDetailSanitizerTest` 通过。
 
 ---
 

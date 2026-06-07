@@ -4,6 +4,8 @@ import com.aicode.saas.module.crm.mapper.AutomationExecutionLogMapper;
 import com.aicode.saas.module.crm.mapper.TenantInitializationStatusMapper;
 import com.aicode.saas.module.crm.model.AutomationExecutionLog;
 import com.aicode.saas.module.crm.model.TenantInitializationStatus;
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
 import com.aicode.saas.service.PlatformSystemHealthService;
 import com.aicode.saas.service.StorageProperties;
@@ -11,6 +13,7 @@ import com.aicode.saas.service.TenantReportExportAuditService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.nio.file.Path;
@@ -26,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -115,6 +119,56 @@ class PlatformSystemHealthServiceTest {
         assertFalse(serialized.contains("secret"));
         assertFalse(serialized.contains("select *"));
         assertTrue(serialized.contains("[redacted]"));
+    }
+
+    /**
+     * 验证平台用户查看健康检查时会写入平台审计，审计详情只记录查看人、模块和等级。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteSanitizedAuditWhenPlatformUserViewsSystemHealth() {
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        AutomationExecutionLogMapper automationExecutionLogMapper = mock(AutomationExecutionLogMapper.class);
+        TenantInitializationStatusMapper initializationStatusMapper = mock(TenantInitializationStatusMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        StorageProperties storageProperties = new StorageProperties();
+        storageProperties.setRootPath(storageRoot.toString());
+        when(tenantMapper.selectCount(any(QueryWrapper.class))).thenThrow(new RuntimeException(
+                "连接失败 jdbc:mysql://127.0.0.1:3306/app?password=secret select * from sys_user"));
+        when(automationExecutionLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(
+                new AutomationExecutionLog(null, 88L, "rule_1", "高风险规则", "lead_created",
+                        "assign_lead", "lead", 9001L, 10L, "failed", 0, 0,
+                        "执行失败 token=secret", LocalDateTime.of(2026, 6, 7, 9, 30))));
+        when(initializationStatusMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(
+                new TenantInitializationStatus(null, 88L, "crm-v1", "success", 1, 0, null, "初始化完成")));
+        PlatformSystemHealthService service = new PlatformSystemHealthService(provider(tenantMapper),
+                provider(automationExecutionLogMapper), provider(initializationStatusMapper), storageProperties,
+                null, provider(auditLogMapper));
+
+        service.systemHealth(2L);
+
+        ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditCaptor.capture());
+        AuditLog auditLog = auditCaptor.getValue();
+        assertEquals(null, auditLog.getTenantId());
+        assertEquals(2L, auditLog.getActorUserId());
+        assertEquals("platform.ops_health_viewed", auditLog.getAction());
+        assertEquals("normal", auditLog.getRiskLevel());
+        String detail = auditLog.getDetail();
+        assertTrue(detail.contains("actorUserId=2"));
+        assertTrue(detail.contains("database=异常"));
+        assertTrue(detail.contains("automation_executor=异常"));
+        assertTrue(detail.contains("local_storage=正常"));
+        String lowerDetail = detail.toLowerCase();
+        assertFalse(lowerDetail.contains("jdbc:mysql"));
+        assertFalse(lowerDetail.contains("password"));
+        assertFalse(lowerDetail.contains("secret"));
+        assertFalse(lowerDetail.contains("token"));
+        assertFalse(lowerDetail.contains("select *"));
+        assertFalse(lowerDetail.contains("exception"));
+        assertFalse(lowerDetail.contains("9001"));
+        assertFalse(lowerDetail.contains("tenantid"));
+        assertFalse(lowerDetail.contains(storageRoot.toString().toLowerCase()));
     }
 
     /**

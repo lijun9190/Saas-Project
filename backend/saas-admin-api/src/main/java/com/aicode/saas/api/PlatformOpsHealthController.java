@@ -32,14 +32,14 @@ public class PlatformOpsHealthController {
      */
     @GetMapping("/health")
     public ApiResponse<Map<String, Object>> health(Authentication authentication) {
-        requirePlatformUser(authentication);
-        return ApiResponse.success(platformSystemHealthService.systemHealth());
+        LoginUser user = requirePlatformUser(authentication);
+        return ApiResponse.success(platformSystemHealthService.systemHealth(user.getUserId()));
     }
 
     /**
      * 校验调用方必须来自平台后台，避免租户用户绕过前端入口直接访问运维健康摘要。
      */
-    private void requirePlatformUser(Authentication authentication) {
+    private LoginUser requirePlatformUser(Authentication authentication) {
         if (authentication == null || authentication.getPrincipal() == null) {
             throw new AccessDeniedException("当前角色无权访问平台安全运维健康摘要");
         }
@@ -52,5 +52,6 @@ public class PlatformOpsHealthController {
         if (user == null || !"platform".equals(user.getUserType())) {
             throw new AccessDeniedException("当前角色无权访问平台安全运维健康摘要");
         }
+        return user;
     }
 }

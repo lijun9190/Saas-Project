@@ -4,8 +4,10 @@ import com.aicode.saas.module.crm.mapper.AutomationExecutionLogMapper;
 import com.aicode.saas.module.crm.mapper.TenantInitializationStatusMapper;
 import com.aicode.saas.module.crm.model.AutomationExecutionLog;
 import com.aicode.saas.module.crm.model.TenantInitializationStatus;
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
 import com.aicode.saas.module.tenant.model.Tenant;
+import com.aicode.saas.service.support.PlatformAuditWriter;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -48,21 +50,36 @@ public class PlatformSystemHealthService {
     private final ObjectProvider<TenantInitializationStatusMapper> tenantInitializationStatusMapperProvider;
     private final StorageProperties storageProperties;
     private final TenantReportExportAuditService tenantReportExportAuditService;
+    private final PlatformAuditWriter platformAuditWriter;
 
     /**
      * 注入健康检查依赖，所有检查只读取聚合状态并对异常摘要做脱敏处理。
+     */
+    public PlatformSystemHealthService(ObjectProvider<TenantMapper> tenantMapperProvider,
+                                       ObjectProvider<AutomationExecutionLogMapper> automationExecutionLogMapperProvider,
+                                       ObjectProvider<TenantInitializationStatusMapper> tenantInitializationStatusMapperProvider,
+                                       StorageProperties storageProperties,
+                                       TenantReportExportAuditService tenantReportExportAuditService) {
+        this(tenantMapperProvider, automationExecutionLogMapperProvider, tenantInitializationStatusMapperProvider,
+                storageProperties, tenantReportExportAuditService, null);
+    }
+
+    /**
+     * 注入健康检查和平台审计依赖，查看健康摘要时只写入模块等级和查看人。
      */
     @Autowired
     public PlatformSystemHealthService(ObjectProvider<TenantMapper> tenantMapperProvider,
                                        ObjectProvider<AutomationExecutionLogMapper> automationExecutionLogMapperProvider,
                                        ObjectProvider<TenantInitializationStatusMapper> tenantInitializationStatusMapperProvider,
                                        StorageProperties storageProperties,
-                                       TenantReportExportAuditService tenantReportExportAuditService) {
+                                       TenantReportExportAuditService tenantReportExportAuditService,
+                                       ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
         this.tenantMapperProvider = tenantMapperProvider;
         this.automationExecutionLogMapperProvider = automationExecutionLogMapperProvider;
         this.tenantInitializationStatusMapperProvider = tenantInitializationStatusMapperProvider;
         this.storageProperties = storageProperties;
         this.tenantReportExportAuditService = tenantReportExportAuditService;
+        this.platformAuditWriter = auditLogMapperProvider == null ? null : new PlatformAuditWriter(auditLogMapperProvider);
     }
 
     /**
@@ -80,6 +97,15 @@ public class PlatformSystemHealthService {
                 "checkedAt", LocalDateTime.now().toString(),
                 "items", items
         );
+    }
+
+    /**
+     * 生成平台系统健康摘要并写入查看审计，审计只保留查看人、整体等级和模块等级。
+     */
+    public Map<String, Object> systemHealth(Long actorUserId) {
+        Map<String, Object> health = systemHealth();
+        writeHealthViewedAudit(actorUserId, health);
+        return health;
     }
 
     /**
@@ -256,6 +282,39 @@ public class PlatformSystemHealthService {
             }
         }
         return attention ? LEVEL_ATTENTION : LEVEL_NORMAL;
+    }
+
+    /**
+     * 写入平台健康查看审计，不拼接错误摘要、建议动作或底层配置，避免敏感诊断信息二次落库。
+     */
+    private void writeHealthViewedAudit(Long actorUserId, Map<String, Object> health) {
+        if (platformAuditWriter == null || actorUserId == null || health == null) {
+            return;
+        }
+        platformAuditWriter.write(actorUserId, "platform.ops_health_viewed",
+                "平台查看系统健康检查，actorUserId=" + actorUserId
+                        + "，overallLevel=" + health.get("overallLevel")
+                        + "，modules=" + healthModuleLevelSummary(health.get("items")));
+    }
+
+    /**
+     * 生成模块等级摘要，只取模块编码和等级字段，不读取 summary、errorSummary 或建议动作。
+     */
+    @SuppressWarnings("unchecked")
+    private String healthModuleLevelSummary(Object itemsValue) {
+        if (!(itemsValue instanceof List)) {
+            return "none";
+        }
+        List<?> items = (List<?>) itemsValue;
+        List<String> summaries = new ArrayList<>();
+        for (Object itemValue : items) {
+            if (!(itemValue instanceof Map)) {
+                continue;
+            }
+            Map<String, Object> item = (Map<String, Object>) itemValue;
+            summaries.add(stringValue(item.get("module")) + "=" + stringValue(item.get("level")));
+        }
+        return summaries.isEmpty() ? "none" : String.join("|", summaries);
     }
 
     /**
