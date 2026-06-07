@@ -1,5 +1,6 @@
 package com.aicode.saas.module.crm.model;
 
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 
@@ -20,6 +21,7 @@ public class TenantFieldConfig {
     private Boolean visible;
     private Integer sortOrder;
     private Boolean defaultHidden;
+    @TableField("sensitive_field")
     private Boolean sensitive;
     private String scope;
     private LocalDateTime createdAt;

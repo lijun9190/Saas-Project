@@ -259,7 +259,7 @@ class DatabaseSchemaTest {
         assertTrue(stageDefinition.contains("default_stage TINYINT NOT NULL DEFAULT 0 COMMENT '是否默认阶段'"));
         assertTrue(fieldDefinition.contains("field_code VARCHAR(128) NOT NULL COMMENT '字段编码'"));
         assertTrue(fieldDefinition.contains("default_hidden TINYINT NOT NULL DEFAULT 0 COMMENT '是否默认隐藏'"));
-        assertTrue(fieldDefinition.contains("sensitive TINYINT NOT NULL DEFAULT 0 COMMENT '是否敏感字段'"));
+        assertTrue(fieldDefinition.contains("sensitive_field TINYINT NOT NULL DEFAULT 0 COMMENT '是否敏感字段'"));
     }
 
     /**
