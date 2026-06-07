@@ -67,19 +67,9 @@
 
 已完成：新增 CSV 导入预检服务，复用模板白名单完成表头、必填、类型、字典、阶段和异常脱敏校验；`TenantImportPreviewServiceTest,TenantImportTemplateServiceTest` 10 测通过。
 
-### 1.4 `[ ]` 导入中心前端基线
+### 1.4 `[x]` 导入中心前端基线
 
-范围：
-
-- 新增租户导入中心页面，支持选择对象类型、下载模板、上传文件、查看预检结果和行级错误摘要。
-- 导入入口按动作权限展示。
-- 前端不得展示本地绝对路径、`storageKey` 或后端异常堆栈。
-- 移动端下文件名、错误摘要和操作按钮不得遮挡。
-
-验证：
-
-- `node web-admin/tests/tenantImportCenter.test.js`
-- `cd web-admin && npm run build`
+已完成：新增租户导入中心页面、模板下载、CSV 文件读取、新版预检 API、权限入口、错误脱敏和移动端布局；`tenantImportCenter.test.js` 4 测、路由完整性测试和前端构建通过。
 
 ---
 

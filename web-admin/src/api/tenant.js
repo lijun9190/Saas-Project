@@ -928,6 +928,21 @@ export function previewTenantCrmImport(data) {
   return request.post('/api/tenant/crm/import/preview', data)
 }
 
+// 查询当前租户导入中心受控模板，模板字段由后端白名单和租户配置共同生成。
+export function fetchTenantImportTemplates() {
+  return request.get('/api/tenant/crm/import/templates')
+}
+
+// 预检当前租户导入中心 CSV 内容，前端只提交对象类型、内容和字段映射。
+export function previewTenantImportCsv(data) {
+  return request.post('/api/tenant/crm/import/preview-csv', {
+    objectType: data.objectType,
+    content: data.content,
+    fileName: data.fileName,
+    fieldMapping: data.fieldMapping || {}
+  })
+}
+
 // 查询当前租户指定对象类型的导入字段映射模板。
 export function fetchTenantImportMappingTemplates(params = {}) {
   return request.get('/api/tenant/crm/import-mapping-templates', { params })

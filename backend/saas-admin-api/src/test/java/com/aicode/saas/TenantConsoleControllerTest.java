@@ -27,6 +27,8 @@ import com.aicode.saas.service.TenantLeadFormService;
 import com.aicode.saas.service.TenantLeadMergeService;
 import com.aicode.saas.service.TenantLeadOwnerLoadService;
 import com.aicode.saas.service.TenantLeadService;
+import com.aicode.saas.service.TenantImportPreviewService;
+import com.aicode.saas.service.TenantImportTemplateService;
 import com.aicode.saas.service.TenantMemberService;
 import com.aicode.saas.service.TenantMemberSalesTargetService;
 import com.aicode.saas.service.TenantOpportunityCommandService;
@@ -416,6 +418,36 @@ class TenantConsoleControllerTest {
         assertEquals(members, response.getData());
         verify(tenantProfileService).ensureTenantActive(88L);
         verify(tenantMemberService).tenantMembers(88L);
+    }
+
+    /**
+     * 验证导入中心直接调用导入模板和 CSV 预检服务，控制器层保留租户状态与导入权限校验。
+     */
+    @Test
+    void shouldExposeImportCenterTemplateAndPreviewEndpointsFromDedicatedServices() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        TenantProfileService tenantProfileService = mock(TenantProfileService.class);
+        TenantImportTemplateService templateService = mock(TenantImportTemplateService.class);
+        TenantImportPreviewService previewService = mock(TenantImportPreviewService.class);
+        List<Map<String, Object>> templates = Collections.singletonList(map("objectType", "customer"));
+        Map<String, Object> body = map("objectType", "customer", "content", "客户名称\n未来科技");
+        Map<String, Object> preview = map("imported", false, "summary", map("totalRows", 1));
+        when(templateService.templates(88L)).thenReturn(templates);
+        when(previewService.previewCsv(88L, "customer", body)).thenReturn(preview);
+        TenantConsoleController controller = new TenantConsoleController(rbacPermissionService,
+                mock(SecurityUsers.class), tenantProfileService);
+        controller.setTenantImportTemplateService(templateService);
+        controller.setTenantImportPreviewService(previewService);
+
+        ApiResponse<List<Map<String, Object>>> templateResponse = controller.importTemplates(tenantAuthentication());
+        ApiResponse<Map<String, Object>> previewResponse = controller.previewImportCsv(tenantAuthentication(), body);
+
+        assertEquals(templates, templateResponse.getData());
+        assertEquals(preview, previewResponse.getData());
+        verify(tenantProfileService, times(2)).ensureTenantActive(88L);
+        verify(rbacPermissionService, times(2)).requirePermission("tenant", "tenant_admin", "crm.customer.manage");
+        verify(templateService).templates(88L);
+        verify(previewService).previewCsv(88L, "customer", body);
     }
 
     /**

@@ -43,6 +43,8 @@ import com.aicode.saas.service.TenantLeadFormService;
 import com.aicode.saas.service.TenantLeadMergeService;
 import com.aicode.saas.service.TenantLeadOwnerLoadService;
 import com.aicode.saas.service.TenantImportMappingTemplateService;
+import com.aicode.saas.service.TenantImportPreviewService;
+import com.aicode.saas.service.TenantImportTemplateService;
 import com.aicode.saas.service.TenantLeadService;
 import com.aicode.saas.service.TenantMemberService;
 import com.aicode.saas.service.TenantMemberSalesTargetService;
@@ -201,6 +203,8 @@ public class TenantConsoleController {
     private TenantContractRenewalService tenantContractRenewalService;
     private TenantCrmImportPreviewService tenantCrmImportPreviewService;
     private TenantImportMappingTemplateService tenantImportMappingTemplateService;
+    private TenantImportTemplateService tenantImportTemplateService;
+    private TenantImportPreviewService tenantImportPreviewService;
     private TenantVisitPlanService tenantVisitPlanService;
     private TenantVisitCheckinService tenantVisitCheckinService;
     private TenantVisitResultService tenantVisitResultService;
@@ -1015,6 +1019,22 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantImportMappingTemplateService(TenantImportMappingTemplateService tenantImportMappingTemplateService) {
         this.tenantImportMappingTemplateService = tenantImportMappingTemplateService;
+    }
+
+    /**
+     * 注入新版导入模板服务，用于导入中心读取八类 CRM 对象字段白名单。
+     */
+    @Autowired(required = false)
+    public void setTenantImportTemplateService(TenantImportTemplateService tenantImportTemplateService) {
+        this.tenantImportTemplateService = tenantImportTemplateService;
+    }
+
+    /**
+     * 注入新版导入预检服务，用于导入中心执行不落库 CSV 预检。
+     */
+    @Autowired(required = false)
+    public void setTenantImportPreviewService(TenantImportPreviewService tenantImportPreviewService) {
+        this.tenantImportPreviewService = tenantImportPreviewService;
     }
 
     /**
@@ -2688,6 +2708,20 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询导入中心受控字段模板，模板服务负责字段白名单和租户配置合并。
+     */
+    private List<Map<String, Object>> tenantImportTemplates(Long tenantId) {
+        return tenantImportTemplateService.templates(tenantId);
+    }
+
+    /**
+     * 执行新版 CSV 预检，预检服务负责解析、行级校验和错误脱敏。
+     */
+    private Map<String, Object> previewTenantImportCsv(Long tenantId, String objectType, Map<String, Object> body) {
+        return tenantImportPreviewService.previewCsv(tenantId, objectType, body);
+    }
+
+    /**
      * 导出导入预览错误行，便于运营修正原始文件。
      */
     private Map<String, Object> tenantImportErrorsCsv(Long tenantId, Map<String, Object> body) {
@@ -3169,6 +3203,32 @@ public class TenantConsoleController {
         requireTenantPermission(context, "crm.customer.manage");
         return ApiResponse.success(previewTenantCrmImport(context.getTenantId(),
                 String.valueOf(body.get("objectType")), body));
+    }
+
+    /**
+     * 查询导入中心受控模板，字段白名单和租户字典阶段配置均由后端输出。
+     */
+    @GetMapping("/crm/import/templates")
+    public ApiResponse<List<Map<String, Object>>> importTemplates(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(tenantImportTemplates(context.getTenantId()));
+    }
+
+    /**
+     * 执行导入中心 CSV 预检，只返回表头、行级错误和统计摘要，不写业务数据。
+     */
+    @PostMapping("/crm/import/preview-csv")
+    public ApiResponse<Map<String, Object>> previewImportCsv(Authentication authentication,
+                                                             @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        Map<String, Object> input = requiredBody(body);
+        String objectType = optionalString(input.get("objectType"));
+        if (objectType == null) {
+            throw new IllegalArgumentException("导入对象类型不能为空");
+        }
+        return ApiResponse.success(previewTenantImportCsv(context.getTenantId(), objectType, input));
     }
 
     /**

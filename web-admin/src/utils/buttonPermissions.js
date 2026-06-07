@@ -17,6 +17,7 @@ const BUTTON_PERMISSION_FALLBACKS = {
   'crm.metrics.amount.view': ['crm.metrics.amount.view', 'crm.manage'],
   'crm.contact.manage': ['crm.customer.manage', 'crm.manage'],
   'crm.contact.import': ['crm.customer.manage', 'crm.manage'],
+  'crm.data.import': ['crm.customer.manage', 'crm.manage'],
   'crm.contact.export': ['customer.export'],
   'crm.opportunity.create': ['crm.opportunity.manage', 'crm.manage'],
   'crm.opportunity.stage': ['crm.opportunity.manage', 'crm.manage']

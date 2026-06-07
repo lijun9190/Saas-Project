@@ -125,6 +125,7 @@ export default {
         { path: '/tenant/crm/customer-success', label: '客户成功', permission: 'crm.customer.manage' },
         { path: '/tenant/crm/configuration', label: 'CRM 配置', permission: 'crm.settings.manage' },
         { path: '/tenant/crm/business-config', label: '配置中心', permission: 'crm.config.view' },
+        { path: '/tenant/crm/import-center', label: '导入中心', permission: 'crm.customer.manage' },
         { path: '/tenant/crm/priority-customers', label: '重点客户', permission: 'crm.customer.manage' },
         { path: '/tenant/crm/report-center', label: '报表中心', permission: 'crm.opportunity.manage' },
         { path: '/tenant/crm/business-goals', label: '经营目标', permission: 'crm.opportunity.manage' },
