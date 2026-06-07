@@ -43,6 +43,7 @@
 - 2.1 平台异常事件模型：新增平台异常事件表、补丁脚本、模型和聚合服务，重复事件按脱敏摘要指纹计数，状态枚举和摘要脱敏可测；`DatabaseSchemaTest` 和 `PlatformOpsEventServiceTest` 通过，本地开发库结构已校验。
 - 2.2 任务失败记录聚合：新增任务失败聚合服务，自动化、报表导出、租户初始化和文件清理失败统一写入脱敏异常事件，并支持按租户、模块、时间窗口和严重级别查询；`PlatformOpsTaskFailureServiceTest` 和 `PlatformOpsEventServiceTest` 通过。
 - 2.3 异常事件处理状态：新增平台异常事件处置字段、服务和 API，平台权限校验后可标记处理中、已处理或忽略并写入脱敏审计；`PlatformOpsEventServiceTest`、`PlatformOpsReadApiTest` 和 `DatabaseSchemaTest` 通过，本地开发库结构已校验。
+- 3.1 租户容量和限额摘要：新增平台容量摘要服务，聚合附件容量、成员、客户、导出、自动化和异常事件数量并输出阈值等级与建议动作；`PlatformOpsCapacityServiceTest` 和 `TenantAttachmentQuotaServiceTest` 通过。
 
 ---
 
@@ -86,23 +87,9 @@
 
 目标：在不接触租户业务明细的前提下，给平台侧提供容量、限额和高风险操作摘要。
 
-### 3.1 `[ ]` 租户容量和限额摘要
+### 3.1 `[x]` 租户容量和限额摘要
 
-范围：
-
-- 汇总租户附件容量、成员数、客户数、导出次数、自动化执行次数和异常事件数。
-- 超过配置阈值时输出关注或异常等级。
-- 容量统计优先使用已有元数据，不读取真实文件内容。
-- 响应只返回聚合数量和建议动作。
-
-建议文件：
-
-- `PlatformOpsCapacityService.java`
-- `PlatformOpsCapacityServiceTest.java`
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=PlatformOpsCapacityServiceTest,TenantAttachmentQuotaServiceTest" test`
+已完成：平台容量摘要服务已汇总附件容量、成员、客户、导出、自动化和异常事件数量，按阈值输出正常、关注或异常等级，并只返回聚合数量和建议动作。
 
 ### 3.2 `[ ]` 安全运营摘要
 
