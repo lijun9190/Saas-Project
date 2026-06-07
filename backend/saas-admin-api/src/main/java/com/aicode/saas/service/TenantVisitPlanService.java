@@ -11,6 +11,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -25,6 +26,7 @@ public class TenantVisitPlanService {
     private final ObjectProvider<CustomerMapper> customerMapperProvider;
     private final ObjectProvider<VisitPlanMapper> visitPlanMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private TenantNumberingRuleService tenantNumberingRuleService;
 
     /**
      * 注入拜访计划依赖，计划创建前必须校验客户属于当前租户和当前可见范围。
@@ -39,6 +41,14 @@ public class TenantVisitPlanService {
     }
 
     /**
+     * 注入编号规则服务，用于拜访计划创建前生成租户内唯一拜访编号。
+     */
+    @Autowired(required = false)
+    public void setTenantNumberingRuleService(TenantNumberingRuleService tenantNumberingRuleService) {
+        this.tenantNumberingRuleService = tenantNumberingRuleService;
+    }
+
+    /**
      * 创建拜访计划，负责人缺省时优先使用客户负责人，便于客户详情直接发起拜访。
      */
     public Map<String, Object> createPlan(Long tenantId, Long actorUserId, String roleCode, Map<String, Object> body) {
@@ -48,7 +58,12 @@ public class TenantVisitPlanService {
         if (ownerUserId == null) {
             ownerUserId = customer.getOwnerUserId() == null ? actorUserId : customer.getOwnerUserId();
         }
-        VisitPlan plan = new VisitPlan(null, tenantId, customerId, optionalLong(body.get("contactId")), ownerUserId,
+        String visitNo = optionalString(body.get("visitNo"));
+        if (visitNo == null) {
+            visitNo = nextBusinessNumber(tenantId, "visit_plan");
+        }
+        visitNo = requiredString(visitNo, "拜访计划编号不能为空");
+        VisitPlan plan = new VisitPlan(null, tenantId, visitNo, customerId, optionalLong(body.get("contactId")), ownerUserId,
                 requiredDateTime(body.get("plannedAt"), "计划时间不能为空"),
                 requiredString(body.get("purpose"), "拜访目的不能为空"), "planned", actorUserId);
         requireVisitPlanMapper().insert(plan);
@@ -113,7 +128,8 @@ public class TenantVisitPlanService {
     }
 
     private Map<String, Object> planRow(VisitPlan plan) {
-        return row("id", plan.getId(), "tenantId", plan.getTenantId(), "customerId", plan.getCustomerId(),
+        return row("id", plan.getId(), "tenantId", plan.getTenantId(), "visitNo", plan.getVisitNo(),
+                "customerId", plan.getCustomerId(),
                 "contactId", plan.getContactId(), "ownerUserId", plan.getOwnerUserId(),
                 "plannedAt", plan.getPlannedAt(), "purpose", plan.getPurpose(),
                 "visitStatus", plan.getVisitStatus(), "createdByUserId", plan.getCreatedByUserId());
@@ -142,6 +158,16 @@ public class TenantVisitPlanService {
         }
     }
 
+    /**
+     * 生成业务对象编号，编号服务未注入时仍允许旧调用方显式传入编号。
+     */
+    private String nextBusinessNumber(Long tenantId, String objectType) {
+        if (tenantNumberingRuleService == null) {
+            return null;
+        }
+        return tenantNumberingRuleService.nextNumber(tenantId, objectType, LocalDate.now());
+    }
+
     private Long requiredLong(Object value, String message) {
         Long parsed = optionalLong(value);
         if (parsed == null) {
@@ -164,6 +190,16 @@ public class TenantVisitPlanService {
     private String requiredString(Object value, String message) {
         if (value == null || String.valueOf(value).trim().isEmpty()) {
             throw new IllegalArgumentException(message);
+        }
+        return String.valueOf(value).trim();
+    }
+
+    /**
+     * 读取可选文本参数，空白值统一转换为 null。
+     */
+    private String optionalString(Object value) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return null;
         }
         return String.valueOf(value).trim();
     }

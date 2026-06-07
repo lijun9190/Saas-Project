@@ -4,8 +4,12 @@ import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.security.TenantContext;
 import com.aicode.saas.service.RbacPermissionService;
 import com.aicode.saas.service.TenantBusinessConfigService;
+import com.aicode.saas.service.TenantBusinessRuleConfigService;
+import com.aicode.saas.service.TenantConfigHistoryService;
 import com.aicode.saas.service.TenantDictionaryConfigService;
 import com.aicode.saas.service.TenantFieldConfigService;
+import com.aicode.saas.service.TenantInitializationTemplateService;
+import com.aicode.saas.service.TenantNumberingRuleService;
 import com.aicode.saas.service.TenantProfileService;
 import com.aicode.saas.service.TenantStageConfigService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,6 +38,10 @@ public class TenantBusinessConfigController {
     private final TenantDictionaryConfigService dictionaryConfigService;
     private final TenantStageConfigService stageConfigService;
     private final TenantFieldConfigService fieldConfigService;
+    private final TenantNumberingRuleService numberingRuleService;
+    private final TenantBusinessRuleConfigService businessRuleConfigService;
+    private final TenantInitializationTemplateService initializationTemplateService;
+    private final TenantConfigHistoryService configHistoryService;
 
     /**
      * 注入配置中心依赖，控制器只负责登录态、权限断言和响应包装。
@@ -44,13 +52,77 @@ public class TenantBusinessConfigController {
                                           TenantBusinessConfigService businessConfigService,
                                           TenantDictionaryConfigService dictionaryConfigService,
                                           TenantStageConfigService stageConfigService,
-                                          TenantFieldConfigService fieldConfigService) {
+                                          TenantFieldConfigService fieldConfigService,
+                                          TenantNumberingRuleService numberingRuleService,
+                                          TenantBusinessRuleConfigService businessRuleConfigService,
+                                          TenantInitializationTemplateService initializationTemplateService,
+                                          TenantConfigHistoryService configHistoryService) {
         this.rbacPermissionService = rbacPermissionService;
         this.tenantProfileService = tenantProfileService;
         this.businessConfigService = businessConfigService;
         this.dictionaryConfigService = dictionaryConfigService;
         this.stageConfigService = stageConfigService;
         this.fieldConfigService = fieldConfigService;
+        this.numberingRuleService = numberingRuleService;
+        this.businessRuleConfigService = businessRuleConfigService;
+        this.initializationTemplateService = initializationTemplateService;
+        this.configHistoryService = configHistoryService;
+    }
+
+    /**
+     * 查询平台默认初始化模板，租户侧只查看继承结果，不具备维护权限。
+     */
+    @GetMapping("/initialization-template")
+    public ApiResponse<Map<String, Object>> initializationTemplate(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.view");
+        return ApiResponse.success(initializationTemplateService.defaultTemplate("tenant", context.getRoleCode()));
+    }
+
+    /**
+     * 查询当前租户初始化状态，用于租户设置页展示是否已应用默认模板。
+     */
+    @GetMapping("/initialization/status")
+    public ApiResponse<Map<String, Object>> initializationStatus(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.view");
+        return ApiResponse.success(initializationTemplateService.initializationStatus(context.getTenantId()));
+    }
+
+    /**
+     * 手动应用默认初始化模板，服务层保证幂等且不覆盖租户已修改配置。
+     */
+    @PostMapping("/initialization/apply")
+    public ApiResponse<Map<String, Object>> applyInitialization(Authentication authentication,
+                                                               @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.manage");
+        return ApiResponse.success(initializationTemplateService.applyDefaultTemplate(context.getTenantId(),
+                context.getUserId(), stringValue(body == null ? null : body.get("reason"))));
+    }
+
+    /**
+     * 查询配置历史，历史记录按租户、分类和配置键强制过滤。
+     */
+    @GetMapping("/config-history")
+    public ApiResponse<List<Map<String, Object>>> configHistory(Authentication authentication,
+                                                                @RequestParam String configCategory,
+                                                                @RequestParam String configKey) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.view");
+        return ApiResponse.success(configHistoryService.histories(context.getTenantId(), configCategory, configKey));
+    }
+
+    /**
+     * 查询恢复默认值影响范围，前端确认弹窗展示该结果。
+     */
+    @GetMapping("/config-impact")
+    public ApiResponse<Map<String, Object>> configImpact(Authentication authentication,
+                                                         @RequestParam String configCategory,
+                                                         @RequestParam String configKey) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.view");
+        return ApiResponse.success(configHistoryService.impactPreview(configCategory, configKey));
     }
 
     /**
@@ -85,8 +157,30 @@ public class TenantBusinessConfigController {
                                                                          @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.config.restore");
-        return ApiResponse.success(businessConfigService.restoreDefault(context.getTenantId(), context.getUserId(),
-                context.getRoleCode(), stringValue(body.get("configCategory")), stringValue(body.get("configKey"))));
+        return ApiResponse.success(configHistoryService.restoreBusinessConfigDefault(context.getTenantId(),
+                context.getUserId(), stringValue(body.get("configCategory")), stringValue(body.get("configKey")),
+                stringValue(body.get("reason"))));
+    }
+
+    /**
+     * 查询当前租户受控业务规则，返回默认值、边界和业务说明。
+     */
+    @GetMapping("/business-rules")
+    public ApiResponse<List<Map<String, Object>>> businessRules(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.view");
+        return ApiResponse.success(businessRuleConfigService.rules(context.getTenantId()));
+    }
+
+    /**
+     * 保存当前租户受控业务规则，规则值只影响后续计算和新建记录。
+     */
+    @PostMapping("/business-rules")
+    public ApiResponse<Map<String, Object>> saveBusinessRule(Authentication authentication,
+                                                             @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.manage");
+        return ApiResponse.success(businessRuleConfigService.saveRule(context.getTenantId(), context.getUserId(), body));
     }
 
     /**
@@ -181,6 +275,27 @@ public class TenantBusinessConfigController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.config.manage");
         return ApiResponse.success(fieldConfigService.saveListFields(context.getTenantId(), context.getUserId(), body));
+    }
+
+    /**
+     * 查询当前租户自动编号规则，未覆盖对象展示平台默认规则。
+     */
+    @GetMapping("/numbering-rules")
+    public ApiResponse<List<Map<String, Object>>> numberingRules(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.view");
+        return ApiResponse.success(numberingRuleService.rules(context.getTenantId()));
+    }
+
+    /**
+     * 保存当前租户自动编号规则，规则对象和日期格式由服务层白名单校验。
+     */
+    @PostMapping("/numbering-rules")
+    public ApiResponse<Map<String, Object>> saveNumberingRule(Authentication authentication,
+                                                              @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.manage");
+        return ApiResponse.success(numberingRuleService.saveRule(context.getTenantId(), context.getUserId(), body));
     }
 
     /**

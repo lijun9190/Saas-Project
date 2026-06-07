@@ -2,6 +2,7 @@ package com.aicode.saas;
 
 import com.aicode.saas.module.crm.mapper.RenewalRiskHandleRecordMapper;
 import com.aicode.saas.module.crm.model.RenewalRiskHandleRecord;
+import com.aicode.saas.service.TenantBusinessRuleConfigService;
 import com.aicode.saas.service.TenantCustomerHealthService;
 import com.aicode.saas.service.TenantAutomationExecutionService;
 import com.aicode.saas.service.TenantRenewalRiskService;
@@ -47,6 +48,27 @@ class TenantRenewalRiskServiceTest {
         assertEquals(1, risks.size());
         assertEquals("high", risks.get(0).get("riskLevel"));
         verify(healthService).renewalRisks(eq(88L), eq(10L), eq("member"), eq(filters));
+    }
+
+    /**
+     * 验证续约风险默认窗口来自租户业务规则，调用方未传窗口时也保持租户隔离口径。
+     */
+    @Test
+    void shouldUseTenantBusinessRuleForRenewalReminderWindow() {
+        TenantCustomerHealthService healthService = mock(TenantCustomerHealthService.class);
+        TenantBusinessRuleConfigService ruleConfigService = mock(TenantBusinessRuleConfigService.class);
+        when(ruleConfigService.intValue(88L, "renewal_reminder_days")).thenReturn(45);
+        when(healthService.renewalRisks(eq(88L), eq(10L), eq("member"), anyMap()))
+                .thenReturn(Collections.emptyList());
+        TenantRenewalRiskService service = new TenantRenewalRiskService(provider(healthService));
+        service.setTenantBusinessRuleConfigService(ruleConfigService);
+
+        service.renewalRisks(88L, 10L, "member", map());
+
+        ArgumentCaptor<Map> filtersCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(healthService).renewalRisks(eq(88L), eq(10L), eq("member"), filtersCaptor.capture());
+        assertEquals(45, filtersCaptor.getValue().get("expireWindowDays"));
+        verify(ruleConfigService).intValue(88L, "renewal_reminder_days");
     }
 
     /**

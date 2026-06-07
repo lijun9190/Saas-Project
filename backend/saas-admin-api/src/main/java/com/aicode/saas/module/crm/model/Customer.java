@@ -13,6 +13,7 @@ public class Customer {
     @TableId
     private Long id;
     private Long tenantId;
+    private String customerNo;
     private String name;
     private Long ownerUserId;
     private Long parentCustomerId;
@@ -42,8 +43,17 @@ public class Customer {
      * 从线索转化为客户，继承租户、负责人和来源线索以保证业务链路完整。
      */
     public Customer(Long id, Long tenantId, String name, Long ownerUserId, Long sourceLeadId, String contactName) {
+        this(id, tenantId, null, name, ownerUserId, sourceLeadId, contactName);
+    }
+
+    /**
+     * 从线索或人工录入创建客户，并写入租户内唯一客户编号用于后续检索和审计。
+     */
+    public Customer(Long id, Long tenantId, String customerNo, String name,
+                    Long ownerUserId, Long sourceLeadId, String contactName) {
         this.id = id;
         this.tenantId = tenantId;
+        this.customerNo = customerNo;
         this.name = name;
         this.ownerUserId = ownerUserId;
         this.sourceLeadId = sourceLeadId;
@@ -115,6 +125,7 @@ public class Customer {
 
     public Long getId() { return id; }
     public Long getTenantId() { return tenantId; }
+    public String getCustomerNo() { return customerNo; }
     public String getName() { return name; }
     public Long getOwnerUserId() { return ownerUserId; }
     public Long getParentCustomerId() { return parentCustomerId; }

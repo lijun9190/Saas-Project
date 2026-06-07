@@ -16,6 +16,7 @@ import java.util.List;
 public class TenantAttachmentQuotaService {
     private final ObjectProvider<AttachmentMapper> attachmentMapperProvider;
     private final StorageProperties storageProperties;
+    private TenantBusinessRuleConfigService tenantBusinessRuleConfigService;
 
     /**
      * 注入附件元数据和存储配置，容量统计不读取真实文件内容。
@@ -28,12 +29,33 @@ public class TenantAttachmentQuotaService {
     }
 
     /**
+     * 注入租户业务规则服务，用于单文件大小限制的租户级覆盖。
+     */
+    @Autowired(required = false)
+    public void setTenantBusinessRuleConfigService(TenantBusinessRuleConfigService tenantBusinessRuleConfigService) {
+        this.tenantBusinessRuleConfigService = tenantBusinessRuleConfigService;
+    }
+
+    /**
      * 校验租户剩余容量是否足够保存本次上传文件。
      */
     public void assertTenantQuotaAvailable(Long tenantId, long uploadSize) {
+        if (uploadSize > singleFileLimitBytes(tenantId)) {
+            throw new IllegalArgumentException("单文件大小超过租户规则限制");
+        }
         if (usedBytes(tenantId) + uploadSize > storageProperties.getTenantQuotaBytes()) {
             throw new IllegalArgumentException("租户附件容量已超限");
         }
+    }
+
+    /**
+     * 读取单文件大小限制，规则服务缺失时沿用存储配置默认值。
+     */
+    private long singleFileLimitBytes(Long tenantId) {
+        if (tenantBusinessRuleConfigService == null) {
+            return storageProperties.getMaxFileSizeBytes();
+        }
+        return tenantBusinessRuleConfigService.intValue(tenantId, "single_file_limit_mb") * 1024L * 1024L;
     }
 
     /**

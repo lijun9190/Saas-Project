@@ -73,6 +73,13 @@ test('准商业手工验收脚本覆盖核心 CRM 流程和 No-Go 条件', () =>
   })
   assert(source.includes('视图不保存查询结果快照'))
   assert(source.includes('完成率超过 100% 不截断'))
+  ;['字典配置', '阶段配置', '字段配置', '编号规则', '业务规则', '初始化模板', '配置历史', '恢复默认值'].forEach(keyword => {
+    assert(source.includes(keyword))
+  })
+  assert(source.includes('新租户初始化验收路径'))
+  assert(source.includes('已有租户配置变更验收路径'))
+  assert(source.includes('低代码表单设计器'))
+  assert(source.includes('外部组织同步'))
 })
 
 test('准商业手工验收脚本不包含敏感凭证或生产连接信息', () => {

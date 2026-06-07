@@ -7,6 +7,21 @@
       </div>
       <el-button icon="el-icon-refresh" :loading="loading" @click="loadAll">刷新</el-button>
     </div>
+    <section class="initialization-panel">
+      <div>
+        <h2>初始化状态</h2>
+        <p>
+          模板版本：{{ initializationStatus.templateVersion || initializationTemplate.templateVersion || '-' }}
+          · 创建 {{ initializationStatus.createdCount || 0 }} 项
+          · 跳过 {{ initializationStatus.skippedCount || 0 }} 项
+        </p>
+      </div>
+      <div class="initialization-actions">
+        <el-tag size="small" :type="initializationStatusTagType">{{ initializationStatusText }}</el-tag>
+        <el-button size="small" icon="el-icon-refresh" :loading="initializationLoading" @click="loadInitializationSummary">刷新状态</el-button>
+        <el-button size="small" type="primary" :loading="initializationLoading" @click="applyInitialization">应用默认模板</el-button>
+      </div>
+    </section>
 
     <el-tabs v-model="activeTab" @tab-click="loadAll">
       <el-tab-pane label="业务规则" name="rules">
@@ -41,14 +56,46 @@
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="170">
+            <el-table-column label="操作" width="230">
               <template slot-scope="{ row }">
                 <el-button type="text" size="mini" :disabled="row.readonly" @click="saveBusinessConfig(row)">保存</el-button>
+                <el-button type="text" size="mini" @click="showConfigHistory(row)">历史</el-button>
                 <el-button type="text" size="mini" @click="restoreConfig(row)">恢复默认</el-button>
               </template>
             </el-table-column>
           </el-table>
           <div class="impact-warning">恢复默认值会影响当前租户后续表单、筛选、报表或自动化判断，并写入配置审计。</div>
+        </section>
+        <section class="config-section">
+          <div class="section-title">
+            <h2>受控业务规则</h2>
+            <el-button icon="el-icon-refresh" size="small" @click="loadBusinessRules">刷新</el-button>
+          </div>
+          <el-table :data="businessRules" size="small" border>
+            <el-table-column prop="ruleKey" label="规则键" min-width="180" />
+            <el-table-column prop="ruleValue" label="规则值" width="140">
+              <template slot-scope="{ row }">
+                <el-input v-model="row.ruleValue" size="mini" />
+              </template>
+            </el-table-column>
+            <el-table-column prop="defaultValue" label="默认值" width="100" />
+            <el-table-column prop="minValue" label="最小值" width="100" />
+            <el-table-column prop="maxValue" label="最大值" width="100" />
+            <el-table-column prop="description" label="说明" min-width="220" />
+            <el-table-column prop="source" label="来源" width="100">
+              <template slot-scope="{ row }">
+                <el-tag size="mini" :type="row.source === 'platform' ? 'info' : 'success'">
+                  {{ row.source === 'platform' ? '平台默认' : '租户覆盖' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="90">
+              <template slot-scope="{ row }">
+                <el-button type="text" size="mini" @click="saveBusinessRule(row)">保存</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div class="impact-warning">业务规则只影响后续计算、新建目标和后续上传，不改写历史审计或历史业务记录。</div>
         </section>
       </el-tab-pane>
 
@@ -136,7 +183,7 @@
             </el-select>
             <el-radio-group v-model="fieldScope" size="small">
               <el-radio-button label="tenant">租户</el-radio-button>
-              <el-radio-button label="user">本人</el-radio-button>
+              <el-radio-button label="user">用户视图</el-radio-button>
             </el-radio-group>
           </div>
           <el-table :data="fieldConfigs" size="small" border>
@@ -158,22 +205,133 @@
               </template>
             </el-table-column>
           </el-table>
+
+          <div class="section-title sub-section-title">
+            <h2>表单规则</h2>
+            <el-button type="primary" size="small" icon="el-icon-plus" @click="addFormRule">新增规则</el-button>
+          </div>
+          <div class="toolbar-line">
+            <el-select v-model="formRuleType" size="small">
+              <el-option label="必填" value="required" />
+              <el-option label="只读提示" value="readonly" />
+            </el-select>
+          </div>
+          <el-table :data="fieldRules" size="small" border>
+            <el-table-column prop="fieldCode" label="字段编码" min-width="150" />
+            <el-table-column prop="ruleType" label="规则" width="120">
+              <template slot-scope="{ row }">
+                <el-tag size="mini" :type="row.ruleType === 'required' ? 'danger' : 'info'">
+                  {{ row.ruleType === 'required' ? '必填' : '只读' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="conditionStatus" label="状态条件" min-width="120" />
+            <el-table-column prop="conditionStage" label="阶段条件" min-width="120" />
+            <el-table-column prop="conditionRole" label="角色条件" min-width="120" />
+          </el-table>
+          <div class="impact-warning">表单规则只提供必填校验和只读提示，字段编码仍由后端白名单控制。</div>
+        </section>
+      </el-tab-pane>
+
+      <el-tab-pane label="编号规则" name="numbering">
+        <section class="config-section">
+          <div class="section-title">
+            <h2>编号规则</h2>
+            <el-button icon="el-icon-refresh" size="small" @click="loadNumberingRules">刷新</el-button>
+          </div>
+          <el-table :data="numberingRules" size="small" border>
+            <el-table-column prop="objectType" label="对象" width="120">
+              <template slot-scope="{ row }">{{ objectTypeName(row.objectType) }}</template>
+            </el-table-column>
+            <el-table-column prop="prefix" label="前缀" min-width="130">
+              <template slot-scope="{ row }">
+                <el-input v-model="row.prefix" size="mini" />
+              </template>
+            </el-table-column>
+            <el-table-column prop="datePattern" label="日期片段" width="150">
+              <template slot-scope="{ row }">
+                <el-select v-model="row.datePattern" size="mini">
+                  <el-option label="年月日" value="yyyyMMdd" />
+                  <el-option label="年月" value="yyyyMM" />
+                  <el-option label="年" value="yyyy" />
+                </el-select>
+              </template>
+            </el-table-column>
+            <el-table-column prop="sequenceValue" label="当前序列" width="130">
+              <template slot-scope="{ row }">
+                <el-input-number v-model="row.sequenceValue" size="mini" :min="0" :step="1" controls-position="right" />
+              </template>
+            </el-table-column>
+            <el-table-column prop="minWidth" label="最小位数" width="130">
+              <template slot-scope="{ row }">
+                <el-input-number v-model="row.minWidth" size="mini" :min="2" :max="12" controls-position="right" />
+              </template>
+            </el-table-column>
+            <el-table-column label="启用" width="90">
+              <template slot-scope="{ row }">
+                <el-switch v-model="row.enabled" />
+              </template>
+            </el-table-column>
+            <el-table-column prop="source" label="来源" width="100">
+              <template slot-scope="{ row }">
+                <el-tag size="mini" :type="row.source === 'platform' ? 'info' : 'success'">
+                  {{ row.source === 'platform' ? '平台默认' : '租户覆盖' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="90">
+              <template slot-scope="{ row }">
+                <el-button type="text" size="mini" @click="saveNumberingRule(row)">保存</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div class="impact-warning">编号规则只影响后续新建客户、合同、工单和拜访计划，历史编号不会被改写。</div>
         </section>
       </el-tab-pane>
     </el-tabs>
+
+    <el-dialog title="配置历史" :visible.sync="historyDialogVisible" width="760px">
+      <div v-if="historyTarget" class="history-target">
+        <span>{{ historyTarget.configCategory }}</span>
+        <strong>{{ historyTarget.configKey }}</strong>
+      </div>
+      <div v-if="impactScope" class="impact-warning">影响范围：{{ impactScope }}</div>
+      <el-table v-loading="historyLoading" :data="configHistoryRows" size="small" border>
+        <el-table-column prop="changeType" label="变更类型" width="110" />
+        <el-table-column prop="beforeValue" label="变更前" min-width="140" />
+        <el-table-column prop="afterValue" label="变更后" min-width="140" />
+        <el-table-column prop="reason" label="原因" min-width="150" />
+        <el-table-column prop="actorUserId" label="操作人" width="100" />
+        <el-table-column prop="createdAt" label="时间" width="170" />
+      </el-table>
+      <span slot="footer">
+        <el-button @click="historyDialogVisible = false">关闭</el-button>
+      </span>
+    </el-dialog>
   </section>
 </template>
 
 <script>
 import {
+  applyTenantInitialization,
+  fetchTenantConfigHistory,
+  fetchTenantConfigImpact,
   fetchTenantBusinessConfigs,
+  fetchTenantBusinessRules,
   fetchTenantDictionaryConfigs,
   fetchTenantFieldConfigs,
+  fetchTenantFieldRules,
+  fetchTenantInitializationStatus,
+  fetchTenantInitializationTemplate,
+  fetchTenantNumberingRules,
   fetchTenantStageConfigs,
   restoreTenantBusinessConfigDefault,
   saveTenantBusinessConfig,
+  saveTenantBusinessRule,
   saveTenantDictionaryConfig,
+  saveTenantFieldRule,
   saveTenantListFieldConfigs,
+  saveTenantNumberingRule,
   saveTenantStageConfig,
   updateTenantDictionaryConfigStatus,
   updateTenantStageConfigStatus
@@ -190,18 +348,43 @@ export default {
       stageGroup: 'opportunity_stage',
       objectType: 'customer',
       fieldScope: 'tenant',
+      formRuleType: 'required',
+      initializationLoading: false,
+      initializationStatus: {},
+      initializationTemplate: {},
+      historyDialogVisible: false,
+      historyLoading: false,
+      historyTarget: null,
+      impactScope: '',
       businessConfigs: [],
+      businessRules: [],
       dictionaryItems: [],
       stageItems: [],
-      fieldConfigs: []
+      fieldConfigs: [],
+      fieldRules: [],
+      configHistoryRows: [],
+      numberingRules: []
     }
   },
   computed: {
     selectedCategoryText() {
       return this.configCategory === 'integration' ? '集成配置' : '业务规则'
+    },
+    initializationStatusText() {
+      const status = this.initializationStatus.status || 'pending'
+      if (status === 'success') return '已初始化'
+      if (status === 'failed') return '初始化失败'
+      return '待初始化'
+    },
+    initializationStatusTagType() {
+      const status = this.initializationStatus.status || 'pending'
+      if (status === 'success') return 'success'
+      if (status === 'failed') return 'danger'
+      return 'warning'
     }
   },
   created() {
+    this.loadInitializationSummary()
     this.loadAll()
   },
   methods: {
@@ -209,12 +392,49 @@ export default {
     async loadAll() {
       if (this.activeTab === 'rules') {
         await this.loadBusinessConfigs()
+        await this.loadBusinessRules()
       } else if (this.activeTab === 'dictionary') {
         await this.loadDictionaryConfigs()
       } else if (this.activeTab === 'stage') {
         await this.loadStageConfigs()
+      } else if (this.activeTab === 'numbering') {
+        await this.loadNumberingRules()
       } else {
         await this.loadFieldConfigs()
+      }
+    },
+    // 加载初始化状态和平台默认模板摘要，供租户侧查看继承结果。
+    async loadInitializationSummary() {
+      this.initializationLoading = true
+      try {
+        const [statusResponse, templateResponse] = await Promise.all([
+          fetchTenantInitializationStatus(),
+          fetchTenantInitializationTemplate()
+        ])
+        this.initializationStatus = statusResponse.data.data || {}
+        this.initializationTemplate = templateResponse.data.data || {}
+      } catch (error) {
+        this.initializationStatus = { status: 'pending' }
+        this.initializationTemplate = {}
+        this.$message.error('初始化状态加载失败')
+      } finally {
+        this.initializationLoading = false
+      }
+    },
+    // 手动应用平台默认模板，后端会幂等跳过已有租户覆盖配置。
+    async applyInitialization() {
+      try {
+        await this.$confirm('将应用平台默认模板，已有租户覆盖配置不会被改写。', '应用默认模板', { type: 'warning' })
+        const response = await applyTenantInitialization({
+          reason: '配置中心手动应用默认模板'
+        })
+        this.initializationStatus = response.data.data || {}
+        this.$message.success('默认模板已应用')
+        await this.loadAll()
+      } catch (error) {
+        if (error !== 'cancel') {
+          this.$message.error('默认模板应用失败')
+        }
       }
     },
     // 加载基础配置，服务端会返回平台默认和租户覆盖结果。
@@ -228,6 +448,32 @@ export default {
         this.$message.error('基础配置加载失败')
       } finally {
         this.loading = false
+      }
+    },
+    // 加载受控业务规则，服务端会返回默认值、范围和业务说明。
+    async loadBusinessRules() {
+      this.loading = true
+      try {
+        const response = await fetchTenantBusinessRules()
+        this.businessRules = response.data.data || []
+      } catch (error) {
+        this.businessRules = []
+        this.$message.error('业务规则加载失败')
+      } finally {
+        this.loading = false
+      }
+    },
+    // 保存受控业务规则，后端会执行范围校验。
+    async saveBusinessRule(row) {
+      try {
+        await saveTenantBusinessRule({
+          ruleKey: row.ruleKey,
+          ruleValue: row.ruleValue
+        })
+        this.$message.success('业务规则已保存')
+        await this.loadBusinessRules()
+      } catch (error) {
+        this.$message.error('业务规则保存失败')
       }
     },
     // 保存当前租户覆盖配置。
@@ -245,17 +491,51 @@ export default {
         this.$message.error('配置保存失败')
       }
     },
-    // 恢复单项配置默认值，操作影响由服务端审计记录。
-    async restoreConfig(row) {
+    // 查看单项配置历史和影响范围，历史按租户和配置键过滤。
+    async showConfigHistory(row) {
+      this.historyTarget = row
+      this.historyDialogVisible = true
+      this.historyLoading = true
+      this.configHistoryRows = []
+      this.impactScope = ''
       try {
-        await restoreTenantBusinessConfigDefault({
+        const params = {
           configCategory: row.configCategory,
           configKey: row.configKey
+        }
+        const [historyResponse, impactResponse] = await Promise.all([
+          fetchTenantConfigHistory(params),
+          fetchTenantConfigImpact(params)
+        ])
+        this.configHistoryRows = historyResponse.data.data || []
+        const impact = impactResponse.data.data || {}
+        this.impactScope = impact.impactScope || ''
+      } catch (error) {
+        this.$message.error('配置历史加载失败')
+      } finally {
+        this.historyLoading = false
+      }
+    },
+    // 恢复单项配置默认值，确认前展示影响范围并写入历史和审计。
+    async restoreConfig(row) {
+      try {
+        const impactResponse = await fetchTenantConfigImpact({
+          configCategory: row.configCategory,
+          configKey: row.configKey
+        })
+        const impact = impactResponse.data.data || {}
+        await this.$confirm(`恢复默认值后，${impact.impactScope || '会影响当前租户后续配置读取'}。`, '恢复默认值', { type: 'warning' })
+        await restoreTenantBusinessConfigDefault({
+          configCategory: row.configCategory,
+          configKey: row.configKey,
+          reason: '配置中心恢复默认值'
         })
         this.$message.success('已恢复默认值')
         await this.loadBusinessConfigs()
       } catch (error) {
-        this.$message.error('恢复默认值失败')
+        if (error !== 'cancel') {
+          this.$message.error('恢复默认值失败')
+        }
       }
     },
     // 加载字典配置，缺失时由后端回退默认项。
@@ -347,10 +627,16 @@ export default {
     async loadFieldConfigs() {
       this.loading = true
       try {
-        const response = await fetchTenantFieldConfigs({ objectType: this.objectType })
+        const [fieldResponse, ruleResponse] = await Promise.all([
+          fetchTenantFieldConfigs({ objectType: this.objectType }),
+          fetchTenantFieldRules({ objectType: this.objectType })
+        ])
+        const response = fieldResponse
         this.fieldConfigs = response.data.data || []
+        this.fieldRules = ruleResponse.data.data || []
       } catch (error) {
         this.fieldConfigs = []
+        this.fieldRules = []
         this.$message.error('字段配置加载失败')
       } finally {
         this.loading = false
@@ -374,6 +660,68 @@ export default {
       } catch (error) {
         this.$message.error('字段配置保存失败')
       }
+    },
+    // 新增表单必填或只读提示规则，规则落库前由后端执行字段白名单和关键字段保护。
+    async addFormRule() {
+      const field = this.fieldConfigs.find(item => item.visible !== false) || this.fieldConfigs[0]
+      if (!field) {
+        this.$message.error('请先加载字段配置')
+        return
+      }
+      try {
+        await saveTenantFieldRule({
+          objectType: this.objectType,
+          ruleType: this.formRuleType,
+          fieldCode: field.fieldCode,
+          ruleConfig: this.formRuleType === 'required'
+            ? JSON.stringify({ required: true, message: `${field.displayName}不能为空` })
+            : JSON.stringify({ readonly: true })
+        })
+        this.$message.success('表单规则已保存')
+        await this.loadFieldConfigs()
+      } catch (error) {
+        this.$message.error('表单规则保存失败')
+      }
+    },
+    // 加载当前租户自动编号规则，默认规则由后端合并后返回。
+    async loadNumberingRules() {
+      this.loading = true
+      try {
+        const response = await fetchTenantNumberingRules()
+        this.numberingRules = response.data.data || []
+      } catch (error) {
+        this.numberingRules = []
+        this.$message.error('编号规则加载失败')
+      } finally {
+        this.loading = false
+      }
+    },
+    // 保存单个对象的自动编号规则，后端负责白名单和序列位数校验。
+    async saveNumberingRule(row) {
+      try {
+        await saveTenantNumberingRule({
+          objectType: row.objectType,
+          prefix: row.prefix,
+          datePattern: row.datePattern,
+          sequenceValue: row.sequenceValue,
+          minWidth: row.minWidth,
+          enabled: row.enabled
+        })
+        this.$message.success('编号规则已保存')
+        await this.loadNumberingRules()
+      } catch (error) {
+        this.$message.error('编号规则保存失败')
+      }
+    },
+    // 转换编号对象展示名，避免模板里堆叠条件判断。
+    objectTypeName(objectType) {
+      const names = {
+        customer: '客户',
+        contract: '合同',
+        ticket: '工单',
+        visit_plan: '拜访计划'
+      }
+      return names[objectType] || objectType
     }
   }
 }
@@ -402,6 +750,33 @@ export default {
   color: #64748b;
 }
 
+.initialization-panel {
+  align-items: center;
+  border: 1px solid #e2e8f0;
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+  padding: 14px 16px;
+}
+
+.initialization-panel h2 {
+  font-size: 16px;
+  margin: 0;
+}
+
+.initialization-panel p {
+  color: #64748b;
+  font-size: 13px;
+  margin: 6px 0 0;
+}
+
+.initialization-actions {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+}
+
 .config-section {
   padding-top: 12px;
 }
@@ -426,12 +801,26 @@ export default {
   line-height: 20px;
 }
 
+.sub-section-title {
+  margin-top: 20px;
+}
+
+.history-target {
+  align-items: center;
+  color: #475569;
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
 @media (max-width: 768px) {
   .business-config-page {
     padding: 16px;
   }
 
   .page-header,
+  .initialization-panel,
+  .initialization-actions,
   .section-title,
   .toolbar-line {
     align-items: stretch;

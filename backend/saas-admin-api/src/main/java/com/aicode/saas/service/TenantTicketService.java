@@ -14,6 +14,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -29,6 +30,7 @@ public class TenantTicketService {
     private final ObjectProvider<TicketMapper> ticketMapperProvider;
     private final ObjectProvider<TicketRecordMapper> ticketRecordMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private TenantNumberingRuleService tenantNumberingRuleService;
 
     /**
      * 注入工单服务依赖，所有工单写入都先校验客户租户边界。
@@ -42,6 +44,14 @@ public class TenantTicketService {
         this.ticketMapperProvider = ticketMapperProvider;
         this.ticketRecordMapperProvider = ticketRecordMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
+    }
+
+    /**
+     * 注入编号规则服务，用于工单创建前生成租户内唯一工单编号。
+     */
+    @Autowired(required = false)
+    public void setTenantNumberingRuleService(TenantNumberingRuleService tenantNumberingRuleService) {
+        this.tenantNumberingRuleService = tenantNumberingRuleService;
     }
 
     /**
@@ -59,7 +69,12 @@ public class TenantTicketService {
         if (ownerUserId == null) {
             ownerUserId = customer.getOwnerUserId() == null ? actorUserId : customer.getOwnerUserId();
         }
-        Ticket ticket = new Ticket(null, tenantId, customerId, optionalLong(body.get("contactId")),
+        String ticketNo = optionalString(body.get("ticketNo"), null);
+        if (ticketNo == null) {
+            ticketNo = nextBusinessNumber(tenantId, "ticket");
+        }
+        ticketNo = stringValue(ticketNo, "工单编号不能为空");
+        Ticket ticket = new Ticket(null, tenantId, ticketNo, customerId, optionalLong(body.get("contactId")),
                 stringValue(body.get("title"), "工单标题不能为空"),
                 optionalString(body.get("issueType"), "general"),
                 optionalString(body.get("priority"), "normal"),
@@ -112,7 +127,7 @@ public class TenantTicketService {
 
     private Map<String, Object> ticketRow(Ticket ticket) {
         return row("id", ticket.getId(), "tenantId", ticket.getTenantId(),
-                "customerId", ticket.getCustomerId(), "contactId", ticket.getContactId(),
+                "ticketNo", ticket.getTicketNo(), "customerId", ticket.getCustomerId(), "contactId", ticket.getContactId(),
                 "title", ticket.getTitle(), "issueType", ticket.getIssueType(),
                 "priority", ticket.getPriority(), "ticketStatus", ticket.getTicketStatus(),
                 "ownerUserId", ticket.getOwnerUserId(), "resolveDueAt", ticket.getResolveDueAt(),
@@ -133,6 +148,16 @@ public class TenantTicketService {
         if (mapper != null) {
             mapper.insert(new AuditLog(null, tenantId, actorUserId, action, detail));
         }
+    }
+
+    /**
+     * 生成业务对象编号，编号服务未注入时仍允许旧调用方显式传入编号。
+     */
+    private String nextBusinessNumber(Long tenantId, String objectType) {
+        if (tenantNumberingRuleService == null) {
+            return null;
+        }
+        return tenantNumberingRuleService.nextNumber(tenantId, objectType, LocalDate.now());
     }
 
     private String normalizeStatus(String status) {

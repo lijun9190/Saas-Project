@@ -263,6 +263,47 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证租户自动编号规则和业务对象编号字段持久化，确保客户、合同、工单和拜访计划编号按租户唯一。
+     */
+    @Test
+    void shouldPersistTenantNumberingRulesAndBusinessNumbers() throws IOException {
+        String customerDefinition = tableDefinition("crm_customer", "CRM客户表");
+        String contractDefinition = tableDefinition("crm_contract", "CRM合同记录表");
+        String ticketDefinition = tableDefinition("crm_ticket", "CRM客户工单表");
+        String visitDefinition = tableDefinition("crm_visit_plan", "CRM拜访计划表");
+        String ruleDefinition = tableDefinition("crm_tenant_numbering_rule", "租户自动编号规则表");
+
+        assertTrue(customerDefinition.contains("customer_no VARCHAR(64) NOT NULL COMMENT '客户编号'"));
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_customer_no\\s+\\(tenant_id,\\s*customer_no\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_contract_no\\s+\\(tenant_id,\\s*contract_no\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(contractDefinition)
+                .find());
+        assertTrue(ticketDefinition.contains("ticket_no VARCHAR(64) NOT NULL COMMENT '工单编号'"));
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_ticket_no\\s+\\(tenant_id,\\s*ticket_no\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(ticketDefinition)
+                .find());
+        assertTrue(visitDefinition.contains("visit_no VARCHAR(64) NOT NULL COMMENT '拜访计划编号'"));
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_visit_no\\s+\\(tenant_id,\\s*visit_no\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(visitDefinition)
+                .find());
+        assertTrue(ruleDefinition.contains("object_type VARCHAR(32) NOT NULL COMMENT '编号对象类型'"));
+        assertTrue(ruleDefinition.contains("prefix VARCHAR(32) NOT NULL COMMENT '编号前缀'"));
+        assertTrue(ruleDefinition.contains("date_pattern VARCHAR(16) NOT NULL COMMENT '日期片段格式'"));
+        assertTrue(ruleDefinition.contains("sequence_value INT NOT NULL DEFAULT 0 COMMENT '当前序列值'"));
+        assertTrue(ruleDefinition.contains("min_width INT NOT NULL DEFAULT 4 COMMENT '序列最小位数'"));
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_numbering_object\\s+\\(tenant_id,\\s*object_type\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(ruleDefinition)
+                .find());
+    }
+
+    /**
      * 验证用户账号表包含会话版本和凭证更新时间，JWT 可用这两个字段主动失效旧会话。
      */
     @Test
@@ -1870,6 +1911,127 @@ class DatabaseSchemaTest {
         assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_tenant_dictionary_item"));
         assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_tenant_stage_config"));
         assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_tenant_field_config"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
+     * 验证编号规则结构补丁只补齐字段、索引和配置表，不包含清空或删除业务数据的高风险语句。
+     */
+    @Test
+    void shouldKeepTenantNumberingRuleSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/crm_tenant_numbering_rule_schema_patch.sql");
+
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_tenant_numbering_rule"));
+        assertTrue(sql.contains("ADD COLUMN customer_no VARCHAR(64) NULL COMMENT '客户编号'"));
+        assertTrue(sql.contains("SET customer_no = CONCAT('CUSTHIS', id)"));
+        assertTrue(sql.contains("MODIFY COLUMN customer_no VARCHAR(64) NOT NULL COMMENT '客户编号'"));
+        assertTrue(sql.contains("ADD COLUMN ticket_no VARCHAR(64) NULL COMMENT '工单编号'"));
+        assertTrue(sql.contains("SET ticket_no = CONCAT('TICKETHIS', id)"));
+        assertTrue(sql.contains("MODIFY COLUMN ticket_no VARCHAR(64) NOT NULL COMMENT '工单编号'"));
+        assertTrue(sql.contains("ADD COLUMN visit_no VARCHAR(64) NULL COMMENT '拜访计划编号'"));
+        assertTrue(sql.contains("SET visit_no = CONCAT('VISITHIS', id)"));
+        assertTrue(sql.contains("MODIFY COLUMN visit_no VARCHAR(64) NOT NULL COMMENT '拜访计划编号'"));
+        assertTrue(sql.contains("ADD UNIQUE KEY uk_tenant_customer_no (tenant_id, customer_no)"));
+        assertTrue(sql.contains("ADD UNIQUE KEY uk_tenant_ticket_no (tenant_id, ticket_no)"));
+        assertTrue(sql.contains("ADD UNIQUE KEY uk_tenant_visit_no (tenant_id, visit_no)"));
+        assertFalse(Pattern.compile("LPAD\\s*\\(\\s*id\\s*,\\s*8\\s*,",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
+     * 验证租户初始化状态表具备租户唯一状态、模板版本、失败原因和幂等计数字段。
+     */
+    @Test
+    void shouldPersistTenantInitializationStatusTable() throws IOException {
+        String definition = tableDefinition("crm_tenant_initialization_status", "租户初始化状态表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("template_version\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'模板版本'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'pending'\\s+COMMENT\\s+'状态：pending待初始化，success成功，failed失败'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("created_count\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'本次创建配置数量'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("skipped_count\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'本次跳过配置数量'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("last_error\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'最近失败错误摘要'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_initialization_status\\s+\\(tenant_id\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+    }
+
+    /**
+     * 验证租户配置历史表结构化记录变更前后值、原因、影响范围和操作者。
+     */
+    @Test
+    void shouldPersistTenantConfigHistoryTable() throws IOException {
+        String definition = tableDefinition("crm_tenant_config_history", "租户配置历史表");
+
+        assertTrue(Pattern.compile("config_category\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'配置分类'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("config_key\\s+VARCHAR\\(128\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'配置键'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("change_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'变更类型：created创建，updated更新，restored恢复默认'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("before_value\\s+TEXT\\s+NULL\\s+COMMENT\\s+'变更前值'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("after_value\\s+TEXT\\s+NULL\\s+COMMENT\\s+'变更后值'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("impact_scope\\s+VARCHAR\\(500\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'影响范围'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_config_history\\s+\\(tenant_id,\\s*config_category,\\s*config_key,\\s*created_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+    }
+
+    /**
+     * 验证初始化与配置历史补丁只创建缺失表，不包含清空或删除业务数据的高风险语句。
+     */
+    @Test
+    void shouldKeepTenantInitializationHistorySchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/crm_tenant_initialization_history_schema_patch.sql");
+
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_tenant_initialization_status"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_tenant_config_history"));
+        assertTrue(sql.contains("UNIQUE KEY uk_tenant_initialization_status (tenant_id)"));
+        assertTrue(sql.contains("INDEX idx_tenant_config_history (tenant_id, config_category, config_key, created_at)"));
         assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(sql)

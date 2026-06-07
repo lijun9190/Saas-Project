@@ -752,6 +752,23 @@ export function saveTenantFieldRule(data) {
   return request.post('/api/tenant/crm/field-rules', data)
 }
 
+// 查询当前租户自动编号规则，未配置对象由后端返回平台默认规则。
+export function fetchTenantNumberingRules() {
+  return request.get('/api/tenant/crm/numbering-rules')
+}
+
+// 保存当前租户自动编号规则，前端不提交租户编号。
+export function saveTenantNumberingRule(data) {
+  return request.post('/api/tenant/crm/numbering-rules', {
+    objectType: data.objectType,
+    prefix: data.prefix,
+    datePattern: data.datePattern,
+    sequenceValue: data.sequenceValue,
+    minWidth: data.minWidth,
+    enabled: data.enabled !== false
+  })
+}
+
 // 查询预置行业模板，模板只包含站内 CRM 配置示例。
 export function fetchTenantIndustryTemplates() {
   return request.get('/api/tenant/crm/industry-templates')
@@ -781,7 +798,48 @@ export function saveTenantBusinessConfig(data) {
 export function restoreTenantBusinessConfigDefault(data) {
   return request.post('/api/tenant/crm/business-configs/restore-default', {
     configCategory: data.configCategory,
-    configKey: data.configKey
+    configKey: data.configKey,
+    reason: data.reason
+  })
+}
+
+// 查询当前租户初始化状态，用于配置中心和租户设置页展示。
+export function fetchTenantInitializationStatus() {
+  return request.get('/api/tenant/crm/initialization/status')
+}
+
+// 查询平台默认初始化模板，租户侧只用于查看继承结果。
+export function fetchTenantInitializationTemplate() {
+  return request.get('/api/tenant/crm/initialization-template')
+}
+
+// 手动应用平台默认模板，后端保证幂等且不覆盖租户覆盖配置。
+export function applyTenantInitialization(data = {}) {
+  return request.post('/api/tenant/crm/initialization/apply', {
+    reason: data.reason
+  })
+}
+
+// 查询单项配置历史，按配置分类和配置键过滤。
+export function fetchTenantConfigHistory(params = {}) {
+  return request.get('/api/tenant/crm/config-history', { params })
+}
+
+// 查询恢复默认值影响范围，前端确认前展示。
+export function fetchTenantConfigImpact(params = {}) {
+  return request.get('/api/tenant/crm/config-impact', { params })
+}
+
+// 查询当前租户受控业务规则，后端返回默认值、范围和说明。
+export function fetchTenantBusinessRules() {
+  return request.get('/api/tenant/crm/business-rules')
+}
+
+// 保存当前租户受控业务规则，规则值只影响后续计算。
+export function saveTenantBusinessRule(data) {
+  return request.post('/api/tenant/crm/business-rules', {
+    ruleKey: data.ruleKey,
+    ruleValue: data.ruleValue
   })
 }
 

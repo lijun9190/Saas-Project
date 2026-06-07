@@ -62,6 +62,7 @@ public class TenantCustomerCommandService {
     private TenantNotificationService tenantNotificationService;
     private TenantFieldRuleService tenantFieldRuleService;
     private TenantApprovalService tenantApprovalService;
+    private TenantNumberingRuleService tenantNumberingRuleService;
 
     /**
      * 注入客户命令所需 Mapper 和套餐权益服务，所有客户写操作都在服务端租户边界内完成。
@@ -143,6 +144,14 @@ public class TenantCustomerCommandService {
     }
 
     /**
+     * 注入编号规则服务，用于客户创建前生成租户内唯一客户编号。
+     */
+    @Autowired(required = false)
+    public void setTenantNumberingRuleService(TenantNumberingRuleService tenantNumberingRuleService) {
+        this.tenantNumberingRuleService = tenantNumberingRuleService;
+    }
+
+    /**
      * 注入审批服务，客户转移可按请求进入审批流程，审批通过前不改变负责人。
      */
     @Autowired(required = false)
@@ -163,7 +172,8 @@ public class TenantCustomerCommandService {
         Long ownerUserId = optionalLongValue(body.get("ownerUserId"), actorUserId);
         ensureCustomerCapacity(tenantId);
         ensureAssignableTenantMember(tenantId, ownerUserId);
-        Customer customer = new Customer(null, tenantId, name, ownerUserId, null, contactName);
+        String customerNo = nextBusinessNumber(tenantId, "customer");
+        Customer customer = new Customer(null, tenantId, customerNo, name, ownerUserId, null, contactName);
         customer.updatePriority(priority);
         customer.updateProfile(profile.industry, profile.region, profile.companySize, profile.customerType,
                 profile.lifecycleStage, profile.source, profile.lastDealAt, profile.healthStatus);
@@ -507,6 +517,7 @@ public class TenantCustomerCommandService {
         return row(
                 "id", customer.getId(),
                 "tenantId", customer.getTenantId(),
+                "customerNo", customer.getCustomerNo(),
                 "name", customer.getName(),
                 "ownerUserId", customer.getOwnerUserId(),
                 "owner", ownerAccount == null ? "用户-" + customer.getOwnerUserId() : ownerAccount.getName(),
@@ -930,6 +941,16 @@ public class TenantCustomerCommandService {
         if (tenantFieldRuleService != null) {
             tenantFieldRuleService.validateRequiredFields(tenantId, objectType, status, stage, roleCode, body);
         }
+    }
+
+    /**
+     * 生成业务对象编号，编号服务缺失时保持旧测试场景兼容，真实 Spring 环境会注入编号服务。
+     */
+    private String nextBusinessNumber(Long tenantId, String objectType) {
+        if (tenantNumberingRuleService == null) {
+            return null;
+        }
+        return tenantNumberingRuleService.nextNumber(tenantId, objectType, LocalDate.now());
     }
 
     /**

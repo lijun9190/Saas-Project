@@ -15,6 +15,7 @@ import com.aicode.saas.service.PlatformTenantCommandService;
 import com.aicode.saas.service.PlatformTenantDemoDataService;
 import com.aicode.saas.service.PlatformPlanQueryService;
 import com.aicode.saas.service.PlatformTenantQueryService;
+import com.aicode.saas.service.TenantInitializationTemplateService;
 import com.aicode.saas.service.support.ConsoleDisplayNameResolver;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -126,6 +127,28 @@ class PlatformTenantCommandServiceTest {
     }
 
     /**
+     * 验证无真实初始化组件的 MockMvc 或演示环境中，平台创建租户仍保持原有成功语义。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSkipInitializationWhenInitializationComponentUnavailableForDemoTenant() {
+        ObjectProvider<TenantMapper> tenantMapperProvider = missingProvider();
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = missingProvider();
+        java.util.List<Map<String, Object>> fallbackTenants = new java.util.ArrayList<>();
+        TenantInitializationTemplateService initializationTemplateService = mock(TenantInitializationTemplateService.class);
+        when(initializationTemplateService.applyDefaultTemplate(3L, null, "平台新租户创建后自动初始化"))
+                .thenThrow(new IllegalStateException("初始化状态组件不可用"));
+        PlatformTenantCommandService service = commandService(tenantMapperProvider, auditLogMapperProvider,
+                fallbackTenants, new AtomicLong(2L), provider(initializationTemplateService));
+
+        Map<String, Object> result = service.createPlatformTenant("新企业", "basic");
+
+        assertEquals(3L, result.get("tenantId"));
+        assertEquals("skipped", result.get("initializationStatus"));
+        assertEquals(1, fallbackTenants.size());
+    }
+
+    /**
      * 创建平台租户命令服务测试实例，复用独立查询服务生成原有响应结构。
      */
     private PlatformTenantCommandService commandService(ObjectProvider<TenantMapper> tenantMapperProvider,
@@ -157,6 +180,30 @@ class PlatformTenantCommandServiceTest {
     }
 
     /**
+     * 创建带初始化服务 Provider 的命令服务测试实例。
+     */
+    private PlatformTenantCommandService commandService(ObjectProvider<TenantMapper> tenantMapperProvider,
+                                                       ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                                       java.util.List<Map<String, Object>> fallbackTenants,
+                                                       AtomicLong tenantIdGenerator,
+                                                       ObjectProvider<TenantInitializationTemplateService> initializationProvider) {
+        ObjectProvider<PlanMapper> planMapperProvider = missingProvider();
+        ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider = missingProvider();
+        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider = missingProvider();
+        ObjectProvider<CustomerMapper> customerMapperProvider = missingProvider();
+        ObjectProvider<LeadMapper> leadMapperProvider = missingProvider();
+        ObjectProvider<OrderMapper> orderMapperProvider = missingProvider();
+        ObjectProvider<UserAccountMapper> userAccountMapperProvider = missingProvider();
+        PlatformTenantQueryService queryService = new PlatformTenantQueryService(planMapperProvider,
+                tenantMapperProvider, tenantMemberMapperProvider, subscriptionMapperProvider,
+                customerMapperProvider, leadMapperProvider, auditLogMapperProvider, orderMapperProvider,
+                new ConsoleDisplayNameResolver(tenantMapperProvider, userAccountMapperProvider), fallbackTenants);
+        return new PlatformTenantCommandService(tenantMapperProvider, auditLogMapperProvider, queryService,
+                new PlatformPlanQueryService(planMapperProvider), fallbackTenants, tenantIdGenerator,
+                initializationProvider);
+    }
+
+    /**
      * 构造测试用 Map，保持和控制台服务测试一致的请求体表达方式。
      */
     private Map<String, Object> map(Object... values) {
@@ -174,6 +221,16 @@ class PlatformTenantCommandServiceTest {
     private <T> ObjectProvider<T> missingProvider() {
         ObjectProvider<T> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(null);
+        return provider;
+    }
+
+    /**
+     * 构造返回固定依赖的 Provider，用于可选初始化服务测试。
+     */
+    @SuppressWarnings("unchecked")
+    private <T> ObjectProvider<T> provider(T value) {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(value);
         return provider;
     }
 }

@@ -7,6 +7,7 @@ import com.aicode.saas.module.crm.model.TenantBusinessConfig;
 import com.aicode.saas.service.TenantActionPermissionService;
 import com.aicode.saas.service.TenantBusinessConfigService;
 import com.aicode.saas.service.TenantConfigAuditService;
+import com.aicode.saas.service.TenantConfigHistoryService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -96,11 +97,13 @@ class TenantBusinessConfigServiceTest {
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
         TenantActionPermissionService actionPermissionService = mock(TenantActionPermissionService.class);
         TenantConfigAuditService auditService = new TenantConfigAuditService(provider(auditLogMapper));
+        TenantConfigHistoryService historyService = mock(TenantConfigHistoryService.class);
         when(configMapper.selectOne(any(QueryWrapper.class))).thenReturn(
                 new TenantBusinessConfig(8L, 88L, "integration", "api_secret", "old", true, 3, "tenant")
         );
         TenantBusinessConfigService service = new TenantBusinessConfigService(provider(configMapper),
-                provider(auditLogMapper), provider(actionPermissionService), provider(auditService));
+                provider(auditLogMapper), provider(actionPermissionService), provider(auditService),
+                provider(historyService));
 
         Map<String, Object> row = service.saveConfig(88L, 20L, "tenant_admin", map(
                 "tenantId", 999L,
@@ -122,6 +125,8 @@ class TenantBusinessConfigServiceTest {
         assertFalse(auditCaptor.getValue().getDetail().contains("sk-live-should-not-appear"));
         assertFalse(auditCaptor.getValue().getDetail().toLowerCase().contains("secret"));
         verify(actionPermissionService).requireAction(88L, 20L, "tenant_admin", "config.update", "tenant_config", 8L);
+        verify(historyService).recordHistory(88L, 20L, "integration", "api_secret", "updated",
+                "old", "sk-live-should-not-appear", "租户覆盖配置变更", "影响当前租户后续配置读取");
     }
 
     /**

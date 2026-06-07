@@ -4,6 +4,7 @@ import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.crm.mapper.BusinessGoalMapper;
 import com.aicode.saas.module.crm.model.BusinessGoal;
+import com.aicode.saas.service.TenantBusinessRuleConfigService;
 import com.aicode.saas.service.TenantBusinessGoalService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -59,6 +60,29 @@ class TenantBusinessGoalServiceTest {
         ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
         verify(auditLogMapper).insert(auditCaptor.capture());
         assertEquals("business_goal.created", auditCaptor.getValue().getAction());
+    }
+
+    /**
+     * 验证未传目标周期类型时读取租户业务规则默认周期，规则变更只影响后续新建目标。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUseTenantBusinessRuleDefaultGoalPeriodWhenCreatingGoal() {
+        BusinessGoalMapper goalMapper = mock(BusinessGoalMapper.class);
+        TenantBusinessRuleConfigService ruleConfigService = mock(TenantBusinessRuleConfigService.class);
+        when(goalMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        when(ruleConfigService.stringValue(88L, "default_goal_period")).thenReturn("quarter");
+        TenantBusinessGoalService service = new TenantBusinessGoalService(provider(goalMapper), missingProvider());
+        service.setTenantBusinessRuleConfigService(ruleConfigService);
+
+        Map<String, Object> row = service.createGoal(88L, 10L, map(
+                "metricCode", "payment_amount",
+                "periodKey", "2026-Q2",
+                "dimensionType", "tenant",
+                "targetValue", 1200000L));
+
+        assertEquals("quarter", row.get("periodType"));
+        verify(ruleConfigService).stringValue(88L, "default_goal_period");
     }
 
     /**

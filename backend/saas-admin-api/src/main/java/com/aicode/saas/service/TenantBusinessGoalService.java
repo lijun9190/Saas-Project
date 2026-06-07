@@ -21,6 +21,7 @@ import java.util.Map;
 public class TenantBusinessGoalService {
     private final ObjectProvider<BusinessGoalMapper> businessGoalMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private TenantBusinessRuleConfigService tenantBusinessRuleConfigService;
 
     /**
      * 注入经营目标依赖，所有写入都以当前登录态租户和创建人为准。
@@ -33,11 +34,19 @@ public class TenantBusinessGoalService {
     }
 
     /**
+     * 注入租户业务规则服务，用于新建经营目标时读取默认周期类型。
+     */
+    @Autowired(required = false)
+    public void setTenantBusinessRuleConfigService(TenantBusinessRuleConfigService tenantBusinessRuleConfigService) {
+        this.tenantBusinessRuleConfigService = tenantBusinessRuleConfigService;
+    }
+
+    /**
      * 创建经营目标，同一租户、周期、指标和维度只允许存在一个 active 目标。
      */
     public Map<String, Object> createGoal(Long tenantId, Long userId, Map<String, Object> body) {
         String metricCode = requiredString(body.get("metricCode"), "目标指标不能为空");
-        String periodType = normalizePeriodType(optionalString(body.get("periodType"), "month"));
+        String periodType = normalizePeriodType(optionalString(body.get("periodType"), defaultGoalPeriod(tenantId)));
         String periodKey = requiredString(body.get("periodKey"), "目标周期不能为空");
         String dimensionType = normalizeDimensionType(optionalString(body.get("dimensionType"), "tenant"));
         Long departmentId = "department".equals(dimensionType) ? requiredLong(body.get("departmentId"), "部门目标必须选择部门") : null;
@@ -217,6 +226,16 @@ public class TenantBusinessGoalService {
             return value;
         }
         throw new IllegalArgumentException("目标周期类型不支持");
+    }
+
+    /**
+     * 读取经营目标默认周期，规则服务缺失时沿用月度目标默认口径。
+     */
+    private String defaultGoalPeriod(Long tenantId) {
+        if (tenantBusinessRuleConfigService == null) {
+            return "month";
+        }
+        return tenantBusinessRuleConfigService.stringValue(tenantId, "default_goal_period");
     }
 
     private String normalizeDimensionType(String value) {

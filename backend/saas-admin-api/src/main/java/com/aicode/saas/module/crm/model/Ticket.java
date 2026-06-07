@@ -13,6 +13,7 @@ public class Ticket {
     @TableId
     private Long id;
     private Long tenantId;
+    private String ticketNo;
     private Long customerId;
     private Long contactId;
     private String title;
@@ -38,8 +39,19 @@ public class Ticket {
     public Ticket(Long id, Long tenantId, Long customerId, Long contactId, String title,
                   String issueType, String priority, String ticketStatus, Long ownerUserId,
                   LocalDateTime resolveDueAt, String source, Long createdByUserId) {
+        this(id, tenantId, null, customerId, contactId, title, issueType, priority, ticketStatus,
+                ownerUserId, resolveDueAt, source, createdByUserId);
+    }
+
+    /**
+     * 创建客户工单并写入租户内唯一工单编号，便于客服沟通和审计追踪。
+     */
+    public Ticket(Long id, Long tenantId, String ticketNo, Long customerId, Long contactId, String title,
+                  String issueType, String priority, String ticketStatus, Long ownerUserId,
+                  LocalDateTime resolveDueAt, String source, Long createdByUserId) {
         this.id = id;
         this.tenantId = tenantId;
+        this.ticketNo = ticketNo;
         this.customerId = customerId;
         this.contactId = contactId;
         this.title = title;
@@ -56,6 +68,7 @@ public class Ticket {
 
     public Long getId() { return id; }
     public Long getTenantId() { return tenantId; }
+    public String getTicketNo() { return ticketNo; }
     public Long getCustomerId() { return customerId; }
     public Long getContactId() { return contactId; }
     public String getTitle() { return title; }

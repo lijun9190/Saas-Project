@@ -8,6 +8,7 @@ import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.service.PlanEntitlementService;
 import com.aicode.saas.service.TenantAutomationExecutionService;
+import com.aicode.saas.service.TenantFieldRuleService;
 import com.aicode.saas.service.TenantLeadCommandService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -18,6 +19,7 @@ import java.util.Collections;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -99,6 +101,31 @@ class TenantLeadCommandServiceTest {
         assertEquals("spring_sale", leadCaptor.getValue().getUtmCampaign());
         assertEquals("banner_a", leadCaptor.getValue().getUtmContent());
         assertEquals("crm系统", leadCaptor.getValue().getUtmTerm());
+    }
+
+    /**
+     * 验证线索创建会执行租户字段必填规则，避免前端绕过表单必填提示。
+     */
+    @Test
+    void shouldValidateFieldRulesWhenCreatingLead() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        TenantFieldRuleService fieldRuleService = mock(TenantFieldRuleService.class);
+        org.mockito.Mockito.doThrow(new IllegalArgumentException("联系电话不能为空"))
+                .when(fieldRuleService).validateRequiredFields(org.mockito.Mockito.eq(88L),
+                        org.mockito.Mockito.eq("lead"), org.mockito.Mockito.eq("new"), org.mockito.Mockito.isNull(),
+                        org.mockito.Mockito.eq("member"), any(Map.class));
+        TenantLeadCommandService service = new TenantLeadCommandService(provider(leadMapper),
+                missingProvider(), missingProvider());
+        service.setTenantFieldRuleService(fieldRuleService);
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> service.createTenantLead(88L, 10L, "member", map(
+                        "name", "官网线索",
+                        "source", "官网"
+                )));
+
+        assertEquals("联系电话不能为空", error.getMessage());
+        verify(leadMapper, never()).insert(any(Lead.class));
     }
 
     /**

@@ -4,6 +4,7 @@ import com.aicode.saas.module.crm.mapper.AttachmentMapper;
 import com.aicode.saas.module.crm.model.Attachment;
 import com.aicode.saas.service.StorageProperties;
 import com.aicode.saas.service.TenantAttachmentQuotaService;
+import com.aicode.saas.service.TenantBusinessRuleConfigService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 
@@ -40,6 +41,24 @@ class TenantAttachmentQuotaServiceTest {
                 () -> service.assertTenantQuotaAvailable(88L, 2L));
 
         assertEquals("租户附件容量已超限", exception.getMessage());
+    }
+
+    /**
+     * 验证单文件大小限制来自租户业务规则，超出限制时不再继续计算容量占用。
+     */
+    @Test
+    void shouldRejectUploadWhenSingleFileExceedsTenantBusinessRule() {
+        AttachmentMapper attachmentMapper = mock(AttachmentMapper.class);
+        StorageProperties properties = new StorageProperties();
+        TenantBusinessRuleConfigService ruleConfigService = mock(TenantBusinessRuleConfigService.class);
+        when(ruleConfigService.intValue(88L, "single_file_limit_mb")).thenReturn(1);
+        TenantAttachmentQuotaService service = new TenantAttachmentQuotaService(provider(attachmentMapper), properties);
+        service.setTenantBusinessRuleConfigService(ruleConfigService);
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.assertTenantQuotaAvailable(88L, 2L * 1024L * 1024L));
+
+        assertEquals("单文件大小超过租户规则限制", exception.getMessage());
     }
 
     @SuppressWarnings("unchecked")

@@ -24,19 +24,33 @@ public class TenantBusinessConfigService {
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final ObjectProvider<TenantActionPermissionService> actionPermissionServiceProvider;
     private final ObjectProvider<TenantConfigAuditService> configAuditServiceProvider;
+    private final ObjectProvider<TenantConfigHistoryService> configHistoryServiceProvider;
 
     /**
      * 注入配置中心依赖，权限和审计均作为服务端安全边界执行。
+     */
+    public TenantBusinessConfigService(ObjectProvider<TenantBusinessConfigMapper> configMapperProvider,
+                                       ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                       ObjectProvider<TenantActionPermissionService> actionPermissionServiceProvider,
+                                       ObjectProvider<TenantConfigAuditService> configAuditServiceProvider) {
+        this(configMapperProvider, auditLogMapperProvider, actionPermissionServiceProvider, configAuditServiceProvider,
+                null);
+    }
+
+    /**
+     * 注入配置中心依赖和可选历史服务，保存配置后写入结构化变更历史。
      */
     @Autowired
     public TenantBusinessConfigService(ObjectProvider<TenantBusinessConfigMapper> configMapperProvider,
                                        ObjectProvider<AuditLogMapper> auditLogMapperProvider,
                                        ObjectProvider<TenantActionPermissionService> actionPermissionServiceProvider,
-                                       ObjectProvider<TenantConfigAuditService> configAuditServiceProvider) {
+                                       ObjectProvider<TenantConfigAuditService> configAuditServiceProvider,
+                                       ObjectProvider<TenantConfigHistoryService> configHistoryServiceProvider) {
         this.configMapperProvider = configMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
         this.actionPermissionServiceProvider = actionPermissionServiceProvider;
         this.configAuditServiceProvider = configAuditServiceProvider;
+        this.configHistoryServiceProvider = configHistoryServiceProvider;
     }
 
     /**
@@ -97,6 +111,8 @@ public class TenantBusinessConfigService {
         }
         writeAudit(tenantId, actorUserId, "tenant_config.updated", category, key, beforeValue, value,
                 "租户覆盖", "影响当前租户后续配置读取");
+        writeHistory(tenantId, actorUserId, category, key, "updated", beforeValue, value,
+                "租户覆盖配置变更", "影响当前租户后续配置读取");
         return configRow(saved);
     }
 
@@ -122,6 +138,8 @@ public class TenantBusinessConfigService {
                 .eq("config_key", normalizedKey));
         writeAudit(tenantId, actorUserId, "tenant_config.restored", normalizedCategory, normalizedKey,
                 "租户覆盖", platformDefault.getConfigValue(), "平台默认", "恢复后影响当前租户后续配置读取");
+        writeHistory(tenantId, actorUserId, normalizedCategory, normalizedKey, "restored",
+                "租户覆盖", platformDefault.getConfigValue(), "恢复平台默认值", "恢复后影响当前租户后续配置读取");
         return configRow(platformDefault);
     }
 
@@ -184,6 +202,16 @@ public class TenantBusinessConfigService {
         if (mapper != null) {
             new TenantConfigAuditService(auditLogMapperProvider).writeConfigAudit(tenantId, actorUserId, action,
                     category, key, beforeValue, afterValue, source, impactScope);
+        }
+    }
+
+    private void writeHistory(Long tenantId, Long actorUserId, String category, String key, String changeType,
+                              Object beforeValue, Object afterValue, String reason, String impactScope) {
+        TenantConfigHistoryService historyService = configHistoryServiceProvider == null
+                ? null : configHistoryServiceProvider.getIfAvailable();
+        if (historyService != null) {
+            historyService.recordHistory(tenantId, actorUserId, category, key, changeType, beforeValue, afterValue,
+                    reason, impactScope);
         }
     }
 

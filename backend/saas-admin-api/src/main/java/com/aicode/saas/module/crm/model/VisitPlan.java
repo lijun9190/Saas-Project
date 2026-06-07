@@ -13,6 +13,7 @@ public class VisitPlan {
     @TableId
     private Long id;
     private Long tenantId;
+    private String visitNo;
     private Long customerId;
     private Long contactId;
     private Long ownerUserId;
@@ -34,8 +35,17 @@ public class VisitPlan {
      */
     public VisitPlan(Long id, Long tenantId, Long customerId, Long contactId, Long ownerUserId,
                      LocalDateTime plannedAt, String purpose, String visitStatus, Long createdByUserId) {
+        this(id, tenantId, null, customerId, contactId, ownerUserId, plannedAt, purpose, visitStatus, createdByUserId);
+    }
+
+    /**
+     * 创建拜访计划并写入租户内唯一拜访编号，方便移动端和客户 360 页面定位计划。
+     */
+    public VisitPlan(Long id, Long tenantId, String visitNo, Long customerId, Long contactId, Long ownerUserId,
+                     LocalDateTime plannedAt, String purpose, String visitStatus, Long createdByUserId) {
         this.id = id;
         this.tenantId = tenantId;
+        this.visitNo = visitNo;
         this.customerId = customerId;
         this.contactId = contactId;
         this.ownerUserId = ownerUserId;
@@ -57,6 +67,7 @@ public class VisitPlan {
 
     public Long getId() { return id; }
     public Long getTenantId() { return tenantId; }
+    public String getVisitNo() { return visitNo; }
     public Long getCustomerId() { return customerId; }
     public Long getContactId() { return contactId; }
     public Long getOwnerUserId() { return ownerUserId; }

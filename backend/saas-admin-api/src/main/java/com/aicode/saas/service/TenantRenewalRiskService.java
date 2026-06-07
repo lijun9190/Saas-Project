@@ -21,6 +21,7 @@ public class TenantRenewalRiskService {
     private final ObjectProvider<TenantCustomerHealthService> customerHealthServiceProvider;
     private TenantAutomationExecutionService automationExecutionService;
     private RenewalRiskHandleRecordMapper renewalRiskHandleRecordMapper;
+    private TenantBusinessRuleConfigService tenantBusinessRuleConfigService;
 
     /**
      * 注入客户健康度服务，续约风险第一版只做站内识别，不接入外部消息或真实支付。
@@ -47,11 +48,34 @@ public class TenantRenewalRiskService {
     }
 
     /**
+     * 注入租户业务规则服务，用于续约风险默认提醒窗口读取。
+     */
+    @Autowired(required = false)
+    public void setTenantBusinessRuleConfigService(TenantBusinessRuleConfigService tenantBusinessRuleConfigService) {
+        this.tenantBusinessRuleConfigService = tenantBusinessRuleConfigService;
+    }
+
+    /**
      * 查询续约风险列表，所有租户和负责人范围由健康度读模型继续收敛。
      */
     public List<Map<String, Object>> renewalRisks(Long tenantId, Long currentUserId,
                                                   String roleCode, Map<String, Object> filters) {
-        return requireCustomerHealthService().renewalRisks(tenantId, currentUserId, roleCode, filters);
+        return requireCustomerHealthService().renewalRisks(tenantId, currentUserId, roleCode,
+                renewalRiskFilters(tenantId, filters));
+    }
+
+    /**
+     * 合并续约风险筛选条件，调用方未传窗口时使用当前租户业务规则默认值。
+     */
+    private Map<String, Object> renewalRiskFilters(Long tenantId, Map<String, Object> filters) {
+        Map<String, Object> merged = new LinkedHashMap<>();
+        if (filters != null) {
+            merged.putAll(filters);
+        }
+        if (!merged.containsKey("expireWindowDays") && tenantBusinessRuleConfigService != null) {
+            merged.put("expireWindowDays", tenantBusinessRuleConfigService.intValue(tenantId, "renewal_reminder_days"));
+        }
+        return merged;
     }
 
     /**

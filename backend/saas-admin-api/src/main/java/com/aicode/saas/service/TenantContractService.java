@@ -34,6 +34,8 @@ public class TenantContractService {
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final ObjectProvider<TenantApprovalService> tenantApprovalServiceProvider;
     private final ObjectProvider<TenantApprovalRuleService> tenantApprovalRuleServiceProvider;
+    private TenantFieldRuleService tenantFieldRuleService;
+    private TenantNumberingRuleService tenantNumberingRuleService;
 
     /**
      * 注入合同服务依赖，合同写入始终绑定当前租户和赢单商机。
@@ -81,6 +83,22 @@ public class TenantContractService {
     }
 
     /**
+     * 注入字段规则服务，用于合同创建前执行租户表单必填校验。
+     */
+    @Autowired(required = false)
+    public void setTenantFieldRuleService(TenantFieldRuleService tenantFieldRuleService) {
+        this.tenantFieldRuleService = tenantFieldRuleService;
+    }
+
+    /**
+     * 注入编号规则服务，用于合同编号缺失时按租户规则自动生成。
+     */
+    @Autowired(required = false)
+    public void setTenantNumberingRuleService(TenantNumberingRuleService tenantNumberingRuleService) {
+        this.tenantNumberingRuleService = tenantNumberingRuleService;
+    }
+
+    /**
      * 从赢单商机生成合同，合同金额优先取确认报价金额，其次取商机金额。
      */
     public Map<String, Object> createContractFromOpportunity(Long tenantId, Long actorUserId, String roleCode,
@@ -101,8 +119,16 @@ public class TenantContractService {
         Map<String, Object> approvalDecision = contractApprovalDecision(tenantId, amountCent);
         boolean approvalRequired = optionalApprovalService() != null
                 && Boolean.TRUE.equals(approvalDecision.get("approvalRequired"));
+        String contractNo = optionalString(body.get("contractNo"), null);
+        if (contractNo == null) {
+            contractNo = nextBusinessNumber(tenantId, "contract");
+        }
+        contractNo = stringValue(contractNo, "合同编号不能为空");
+        Map<String, Object> effectiveBody = new LinkedHashMap<>(body);
+        effectiveBody.put("contractNo", contractNo);
+        validateFieldRules(tenantId, approvalRequired ? "pending_approval" : "active", roleCode, effectiveBody);
         Contract contract = new Contract(null, tenantId, opportunity.getCustomerId(), opportunityId, quoteId,
-                stringValue(body.get("contractNo"), "合同编号不能为空"),
+                contractNo,
                 optionalString(body.get("contractName"), opportunity.getName() + "合同"),
                 amountCent,
                 optionalDate(body.get("signedDate")),
@@ -171,6 +197,25 @@ public class TenantContractService {
         }
         writeAudit(tenantId, actorUserId, "contract.status_changed", "合同 " + contractId + " 状态更新为 " + normalized);
         return row("id", contractId, "tenantId", tenantId, "contractStatus", normalized);
+    }
+
+    /**
+     * 执行合同字段必填规则校验，规则服务缺失时不影响旧合同创建路径。
+     */
+    private void validateFieldRules(Long tenantId, String status, String roleCode, Map<String, Object> body) {
+        if (tenantFieldRuleService != null) {
+            tenantFieldRuleService.validateRequiredFields(tenantId, "contract", status, null, roleCode, body);
+        }
+    }
+
+    /**
+     * 生成业务对象编号，编号服务未注入时保留旧合同创建必须手输编号的行为。
+     */
+    private String nextBusinessNumber(Long tenantId, String objectType) {
+        if (tenantNumberingRuleService == null) {
+            return null;
+        }
+        return tenantNumberingRuleService.nextNumber(tenantId, objectType, LocalDate.now());
     }
 
     private Customer loadTenantCustomer(Long tenantId, Long customerId, Long currentUserId, String roleCode) {

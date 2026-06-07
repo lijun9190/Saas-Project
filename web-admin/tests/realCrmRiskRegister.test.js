@@ -52,6 +52,12 @@ test('真实 CRM 风险登记表保留风险、触发信号和处置口径', () 
   assert(riskRegister.includes('客户备注误删不可恢复'))
   assert(riskRegister.includes('动态查询字段绕过'))
   assert(riskRegister.includes('前端大组件拆分回归'))
+  ;['配置越权', '跨租户配置污染', '字段配置绕过权限', '编号重复', '阶段停用破坏流程', '初始化覆盖已有配置', '恢复默认值误操作'].forEach(keyword => {
+    assert(riskRegister.includes(keyword))
+  })
+  ;['动作权限', '审计', '白名单', '幂等初始化', '恢复确认'].forEach(keyword => {
+    assert(riskRegister.includes(keyword))
+  })
   assert(riskRegister.includes('本轮只使用本地存储'))
   assert(riskRegister.includes('触发信号'))
   assert(riskRegister.includes('处置动作'))
@@ -69,6 +75,7 @@ test('真实 CRM 风险登记表保留风险、触发信号和处置口径', () 
   assert(riskRegister.includes('触发场景'))
   assert(riskRegister.includes('缓解措施'))
   assert(riskRegister.includes('验收方式'))
+  assert(riskRegister.includes('租户业务配置中心与自助初始化闭环风险'))
 })
 
 test('真实 CRM 风险登记表记录本轮评审修复的触发条件和回归验证', () => {

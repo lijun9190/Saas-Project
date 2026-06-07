@@ -18,6 +18,7 @@ import com.aicode.saas.service.PlanEntitlementService;
 import com.aicode.saas.service.TenantCustomerCommandService;
 import com.aicode.saas.service.TenantApprovalService;
 import com.aicode.saas.service.TenantNotificationService;
+import com.aicode.saas.service.TenantNumberingRuleService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -53,6 +54,9 @@ class TenantCustomerCommandServiceTest {
         UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
         PlanEntitlementService entitlementService = mock(PlanEntitlementService.class);
+        TenantNumberingRuleService numberingRuleService = mock(TenantNumberingRuleService.class);
+        when(numberingRuleService.nextNumber(org.mockito.Mockito.eq(88L), org.mockito.Mockito.eq("customer"), any()))
+                .thenReturn("CUST202606070001");
         when(tenantMemberMapper.selectOne(any(QueryWrapper.class)))
                 .thenReturn(new TenantMember(201L, 88L, 10L, "owner"));
         when(userAccountMapper.selectById(10L))
@@ -60,6 +64,7 @@ class TenantCustomerCommandServiceTest {
         TenantCustomerCommandService service = new TenantCustomerCommandService(provider(customerMapper),
                 provider(tenantMemberMapper), provider(userAccountMapper), provider(auditLogMapper),
                 provider(entitlementService));
+        service.setTenantNumberingRuleService(numberingRuleService);
 
         Map<String, Object> result = service.createTenantCustomer(88L, 10L, map(
                 "tenantId", 999L,
@@ -77,6 +82,7 @@ class TenantCustomerCommandServiceTest {
         ));
 
         assertEquals(88L, result.get("tenantId"));
+        assertEquals("CUST202606070001", result.get("customerNo"));
         assertEquals("high", result.get("priority"));
         assertEquals("高优先级", result.get("priorityName"));
         assertEquals("软件服务", result.get("industry"));
@@ -98,6 +104,7 @@ class TenantCustomerCommandServiceTest {
         ArgumentCaptor<Customer> customerCaptor = ArgumentCaptor.forClass(Customer.class);
         verify(customerMapper).insert(customerCaptor.capture());
         assertEquals(88L, customerCaptor.getValue().getTenantId());
+        assertEquals("CUST202606070001", customerCaptor.getValue().getCustomerNo());
         assertEquals(10L, customerCaptor.getValue().getOwnerUserId());
         assertEquals("high", customerCaptor.getValue().getPriority());
         assertEquals("软件服务", customerCaptor.getValue().getIndustry());

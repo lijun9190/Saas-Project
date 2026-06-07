@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +22,8 @@ import java.util.Map;
 public class TenantFieldRuleService {
     private final ObjectProvider<FieldRuleMapper> fieldRuleMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private final Map<String, List<String>> fieldWhitelist = new LinkedHashMap<>();
+    private final Map<String, List<String>> criticalFields = new LinkedHashMap<>();
 
     /**
      * 注入字段规则依赖，规则保存和读取都限定在当前租户。
@@ -30,14 +33,23 @@ public class TenantFieldRuleService {
                                   ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
         this.fieldRuleMapperProvider = fieldRuleMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
+        registerFieldRules();
     }
 
     /**
      * 保存字段规则，规则类型限定为必填或显隐，避免配置任意行为。
      */
     public Map<String, Object> saveRule(Long tenantId, Long actorUserId, Map<String, Object> body) {
-        FieldRule rule = new FieldRule(null, tenantId, normalizeObjectType(body.get("objectType")),
-                normalizeRuleType(body.get("ruleType")), stringValue(body.get("fieldCode"), "字段编码不能为空"),
+        if (body == null) {
+            throw new IllegalArgumentException("字段规则不能为空");
+        }
+        String objectType = normalizeObjectType(body.get("objectType"));
+        String ruleType = normalizeRuleType(body.get("ruleType"));
+        String fieldCode = stringValue(body.get("fieldCode"), "字段编码不能为空");
+        ensureWhitelistedField(objectType, fieldCode);
+        ensureCriticalFieldProtection(objectType, ruleType, fieldCode, optionalString(body.get("ruleConfig")));
+        FieldRule rule = new FieldRule(null, tenantId, objectType,
+                ruleType, fieldCode,
                 optionalString(body.get("conditionStatus")), optionalString(body.get("conditionStage")),
                 optionalString(body.get("conditionRole")), optionalString(body.get("ruleConfig")), "active");
         requireFieldRuleMapper().insert(rule);
@@ -103,6 +115,45 @@ public class TenantFieldRuleService {
         return expected == null || expected.trim().isEmpty() || expected.equals(actual);
     }
 
+    /**
+     * 注册受控对象字段白名单和关键字段集合，字段规则只能作用于已知业务字段。
+     */
+    private void registerFieldRules() {
+        fieldWhitelist.put("customer", Arrays.asList("name", "contactName", "customerLevel", "source",
+                "industry", "region", "companySize", "customerType", "lifecycleStage", "ownerUserId", "phone"));
+        fieldWhitelist.put("lead", Arrays.asList("name", "source", "phone", "email", "status",
+                "channel", "campaign", "ownerUserId"));
+        fieldWhitelist.put("opportunity", Arrays.asList("name", "stage", "status", "amountCent",
+                "expectedCloseDate", "ownerUserId", "lostReview"));
+        fieldWhitelist.put("contract", Arrays.asList("contractNo", "contractName", "customerId",
+                "amountCent", "signedDate", "effectiveDate", "expireDate", "status"));
+        criticalFields.put("customer", Arrays.asList("name"));
+        criticalFields.put("lead", Arrays.asList("name", "source"));
+        criticalFields.put("opportunity", Arrays.asList("name", "stage"));
+        criticalFields.put("contract", Arrays.asList("contractNo", "customerId"));
+    }
+
+    private void ensureWhitelistedField(String objectType, String fieldCode) {
+        List<String> fields = fieldWhitelist.get(objectType);
+        if (fields == null || !fields.contains(fieldCode)) {
+            throw new IllegalArgumentException("字段不在当前对象白名单内");
+        }
+    }
+
+    private void ensureCriticalFieldProtection(String objectType, String ruleType, String fieldCode, String ruleConfig) {
+        List<String> fields = criticalFields.get(objectType);
+        if (fields == null || !fields.contains(fieldCode)) {
+            return;
+        }
+        String config = ruleConfig == null ? "" : ruleConfig.replace(" ", "").toLowerCase();
+        if ("visibility".equals(ruleType) && config.contains("\"visible\":false")) {
+            throw new IllegalArgumentException("系统关键字段不能隐藏或降级必填");
+        }
+        if ("required".equals(ruleType) && config.contains("\"required\":false")) {
+            throw new IllegalArgumentException("系统关键字段不能隐藏或降级必填");
+        }
+    }
+
     private String ruleMessage(FieldRule rule) {
         String config = optionalString(rule.getRuleConfig());
         if (config != null && config.contains("\"message\"")) {
@@ -136,7 +187,7 @@ public class TenantFieldRuleService {
 
     private String normalizeRuleType(Object value) {
         String ruleType = stringValue(value, "规则类型不能为空");
-        if ("required".equals(ruleType) || "visibility".equals(ruleType)) {
+        if ("required".equals(ruleType) || "visibility".equals(ruleType) || "readonly".equals(ruleType)) {
             return ruleType;
         }
         throw new IllegalArgumentException("规则类型不支持");

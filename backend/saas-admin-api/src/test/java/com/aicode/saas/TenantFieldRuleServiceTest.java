@@ -52,6 +52,39 @@ class TenantFieldRuleServiceTest {
     }
 
     /**
+     * 验证字段规则保存时校验字段编码白名单，不能把任意字段名或动态数据库字段写入规则。
+     */
+    @Test
+    void shouldRejectRuleFieldOutsideWhitelist() {
+        TenantFieldRuleService service = new TenantFieldRuleService(missingProvider(), missingProvider());
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> service.saveRule(88L, 10L, map(
+                        "objectType", "customer",
+                        "ruleType", "required",
+                        "fieldCode", "drop table crm_customer")));
+
+        assertEquals("字段不在当前对象白名单内", error.getMessage());
+    }
+
+    /**
+     * 验证系统关键字段不能被配置为隐藏，避免前端配置破坏基础表单保存能力。
+     */
+    @Test
+    void shouldRejectHidingSystemCriticalField() {
+        TenantFieldRuleService service = new TenantFieldRuleService(missingProvider(), missingProvider());
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> service.saveRule(88L, 10L, map(
+                        "objectType", "lead",
+                        "ruleType", "visibility",
+                        "fieldCode", "name",
+                        "ruleConfig", "{\"visible\":false}")));
+
+        assertEquals("系统关键字段不能隐藏或降级必填", error.getMessage());
+    }
+
+    /**
      * 验证必填规则会按状态、阶段和角色匹配，后端写入接口不能只依赖前端校验。
      */
     @Test

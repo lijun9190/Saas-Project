@@ -5,6 +5,7 @@ import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.VisitPlanMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.VisitPlan;
+import com.aicode.saas.service.TenantNumberingRuleService;
 import com.aicode.saas.service.TenantVisitPlanService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -35,6 +36,9 @@ class TenantVisitPlanServiceTest {
         CustomerMapper customerMapper = mock(CustomerMapper.class);
         VisitPlanMapper visitPlanMapper = mock(VisitPlanMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantNumberingRuleService numberingRuleService = mock(TenantNumberingRuleService.class);
+        when(numberingRuleService.nextNumber(org.mockito.Mockito.eq(88L), org.mockito.Mockito.eq("visit_plan"), any()))
+                .thenReturn("VISIT202606070001");
         when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Customer(501L, 88L, "拜访客户", 10L, null, "陈总"));
         when(visitPlanMapper.insert(any(VisitPlan.class))).thenAnswer(invocation -> {
             setId(invocation.getArgument(0), 801L);
@@ -42,12 +46,14 @@ class TenantVisitPlanServiceTest {
         });
         TenantVisitPlanService service = new TenantVisitPlanService(provider(customerMapper),
                 provider(visitPlanMapper), provider(auditLogMapper));
+        service.setTenantNumberingRuleService(numberingRuleService);
 
         Map<String, Object> row = service.createPlan(88L, 10L, "tenant_admin", map(
                 "customerId", 501L, "contactId", 301L, "plannedAt", "2026-06-02T09:30:00",
                 "purpose", "续约沟通", "ownerUserId", 10L));
 
         assertEquals(801L, row.get("id"));
+        assertEquals("VISIT202606070001", row.get("visitNo"));
         assertEquals("planned", row.get("visitStatus"));
         verify(auditLogMapper).insert(any());
     }

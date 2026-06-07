@@ -6,6 +6,7 @@ import com.aicode.saas.module.crm.mapper.TicketMapper;
 import com.aicode.saas.module.crm.mapper.TicketRecordMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Ticket;
+import com.aicode.saas.service.TenantNumberingRuleService;
 import com.aicode.saas.service.TenantTicketService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
@@ -38,6 +39,9 @@ class TenantTicketServiceTest {
         CustomerMapper customerMapper = mock(CustomerMapper.class);
         TicketMapper ticketMapper = mock(TicketMapper.class);
         TicketRecordMapper recordMapper = mock(TicketRecordMapper.class);
+        TenantNumberingRuleService numberingRuleService = mock(TenantNumberingRuleService.class);
+        when(numberingRuleService.nextNumber(org.mockito.Mockito.eq(88L), org.mockito.Mockito.eq("ticket"), any()))
+                .thenReturn("TICKET202606070001");
         when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(
                 new Customer(501L, 88L, "售后客户", 10L, null, "陈总"));
         when(ticketMapper.insert(any(Ticket.class))).thenAnswer(invocation -> {
@@ -46,12 +50,14 @@ class TenantTicketServiceTest {
         });
         TenantTicketService service = new TenantTicketService(provider(customerMapper), provider(ticketMapper),
                 provider(recordMapper), missingProvider());
+        service.setTenantNumberingRuleService(numberingRuleService);
 
         Map<String, Object> row = service.createTicket(88L, 10L, "tenant_admin", map(
                 "customerId", 501L, "title", "交付延期咨询", "issueType", "delivery",
                 "priority", "high", "ownerUserId", 20L, "source", "manual"));
 
         assertEquals(900L, row.get("id"));
+        assertEquals("TICKET202606070001", row.get("ticketNo"));
         assertEquals("open", row.get("ticketStatus"));
         verify(recordMapper).insert(any());
     }

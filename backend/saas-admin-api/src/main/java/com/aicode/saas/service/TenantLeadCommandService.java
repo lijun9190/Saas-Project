@@ -34,6 +34,7 @@ public class TenantLeadCommandService {
     private LeadFollowRecordMapper leadFollowRecordMapper;
     private FollowTaskMapper followTaskMapper;
     private TenantAutomationExecutionService automationExecutionService;
+    private TenantFieldRuleService tenantFieldRuleService;
 
     /**
      * 注入线索命令所需 Mapper 和套餐权益服务，写操作在 Mapper 不可用时按入口语义降级或报错。
@@ -71,9 +72,24 @@ public class TenantLeadCommandService {
     }
 
     /**
+     * 注入字段规则服务，用于线索创建和编辑时执行租户表单必填校验。
+     */
+    @Autowired(required = false)
+    public void setTenantFieldRuleService(TenantFieldRuleService tenantFieldRuleService) {
+        this.tenantFieldRuleService = tenantFieldRuleService;
+    }
+
+    /**
      * 新增租户线索，租户与负责人都来自服务端登录态，写入前执行套餐线索容量校验。
      */
     public Map<String, Object> createTenantLead(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        return createTenantLead(tenantId, actorUserId, null, body);
+    }
+
+    /**
+     * 新增租户线索并携带角色上下文，服务端必填规则按对象、状态和角色执行。
+     */
+    public Map<String, Object> createTenantLead(Long tenantId, Long actorUserId, String roleCode, Map<String, Object> body) {
         String name = stringValue(body.get("name"), "线索名称不能为空");
         String source = stringValue(body.get("source"), "线索来源不能为空");
         String phone = normalizeLeadPhone(body.get("phone"));
@@ -85,6 +101,7 @@ public class TenantLeadCommandService {
         String utmCampaign = optionalString(body.get("utmCampaign"));
         String utmContent = optionalString(body.get("utmContent"));
         String utmTerm = optionalString(body.get("utmTerm"));
+        validateFieldRules(tenantId, "new", roleCode, body);
         ensureLeadCapacity(tenantId, 1);
         Lead lead = new Lead(null, tenantId, name, source, actorUserId);
         lead.updateContactInfo(phone, email);
@@ -121,6 +138,7 @@ public class TenantLeadCommandService {
         String phone = normalizeLeadPhone(body.get("phone"));
         String email = normalizeLeadEmail(body.get("email"));
         String status = normalizeEditableLeadStatus(body.get("status"));
+        validateFieldRules(tenantId, status == null ? "new" : status, null, body);
         LeadMapper leadMapper = requireLeadMapper();
         Lead lead = loadTenantLeadForUpdate(leadMapper, tenantId, leadId);
         String oldStatus = lead.getStatus();
@@ -148,6 +166,15 @@ public class TenantLeadCommandService {
         deleteTenantLeadWithinTenant(leadMapper, tenantId, leadId);
         writeTenantAuditLog(tenantId, actorUserId, "lead.deleted", "线索 " + leadId + " 已删除");
         return row("leadId", leadId, "tenantId", tenantId, "deleted", true);
+    }
+
+    /**
+     * 执行线索字段必填规则校验，规则服务未启用时保持旧写入路径兼容。
+     */
+    private void validateFieldRules(Long tenantId, String status, String roleCode, Map<String, Object> body) {
+        if (tenantFieldRuleService != null) {
+            tenantFieldRuleService.validateRequiredFields(tenantId, "lead", status, null, roleCode, body);
+        }
     }
 
     /**

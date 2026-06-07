@@ -12,6 +12,8 @@ import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.Quote;
 import com.aicode.saas.service.TenantContractService;
 import com.aicode.saas.service.TenantApprovalService;
+import com.aicode.saas.service.TenantFieldRuleService;
+import com.aicode.saas.service.TenantNumberingRuleService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.junit.jupiter.api.Test;
@@ -67,6 +69,88 @@ class TenantContractServiceTest {
         verify(contractMapper).insert(any(Contract.class));
         verify(auditLogMapper).insert(any(AuditLog.class));
         verify(approvalService).startApproval(88L, 10L, "contract", null, "合同审批");
+    }
+
+    /**
+     * 验证合同创建会执行租户字段必填规则，避免前端绕过合同表单必填提示。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldValidateFieldRulesBeforeCreatingContract() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        ContractMapper contractMapper = mock(ContractMapper.class);
+        TenantFieldRuleService fieldRuleService = mock(TenantFieldRuleService.class);
+        when(opportunityMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Opportunity(901L, 88L, 501L, "年度采购", 10L, 500000, "won", LocalDate.of(2026, 7, 1), null));
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Customer(501L, 88L, "合同客户", 10L, null, "陈总"));
+        org.mockito.Mockito.doThrow(new IllegalArgumentException("合同名称不能为空"))
+                .when(fieldRuleService).validateRequiredFields(org.mockito.Mockito.eq(88L),
+                        org.mockito.Mockito.eq("contract"), org.mockito.Mockito.eq("active"), org.mockito.Mockito.isNull(),
+                        org.mockito.Mockito.eq("tenant_admin"), any(Map.class));
+        TenantContractService service = new TenantContractService(provider(customerMapper), provider(opportunityMapper),
+                missingProvider(), provider(contractMapper), missingProvider());
+        service.setTenantFieldRuleService(fieldRuleService);
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> service.createContractFromOpportunity(88L, 10L, "tenant_admin", 901L,
+                        map("contractNo", "HT-2026-001")));
+
+        assertEquals("合同名称不能为空", error.getMessage());
+        verify(contractMapper, org.mockito.Mockito.never()).insert(any(Contract.class));
+    }
+
+    /**
+     * 验证合同编号为空时按租户编号规则自动生成，编号失败时不会创建半成品合同。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldGenerateContractNumberBeforeCreatingContract() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        ContractMapper contractMapper = mock(ContractMapper.class);
+        TenantNumberingRuleService numberingRuleService = mock(TenantNumberingRuleService.class);
+        when(opportunityMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Opportunity(901L, 88L, 501L, "年度采购", 10L, 500000, "won", LocalDate.of(2026, 7, 1), null));
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Customer(501L, 88L, "合同客户", 10L, null, "陈总"));
+        when(numberingRuleService.nextNumber(org.mockito.Mockito.eq(88L), org.mockito.Mockito.eq("contract"), any()))
+                .thenReturn("HT2026060001");
+        TenantContractService service = new TenantContractService(provider(customerMapper), provider(opportunityMapper),
+                missingProvider(), provider(contractMapper), missingProvider());
+        service.setTenantNumberingRuleService(numberingRuleService);
+
+        Map<String, Object> row = service.createContractFromOpportunity(88L, 10L, "tenant_admin", 901L,
+                map("contractName", "年度服务合同"));
+
+        assertEquals("HT2026060001", row.get("contractNo"));
+        verify(contractMapper).insert(any(Contract.class));
+    }
+
+    /**
+     * 验证合同编号生成失败时立即中断创建，避免出现无编号或脏编号的半成品合同。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldNotCreateContractWhenNumberGenerationFails() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        ContractMapper contractMapper = mock(ContractMapper.class);
+        TenantNumberingRuleService numberingRuleService = mock(TenantNumberingRuleService.class);
+        when(opportunityMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Opportunity(901L, 88L, 501L, "年度采购", 10L, 500000, "won", LocalDate.of(2026, 7, 1), null));
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Customer(501L, 88L, "合同客户", 10L, null, "陈总"));
+        when(numberingRuleService.nextNumber(org.mockito.Mockito.eq(88L), org.mockito.Mockito.eq("contract"), any()))
+                .thenThrow(new IllegalStateException("编号生成失败"));
+        TenantContractService service = new TenantContractService(provider(customerMapper), provider(opportunityMapper),
+                missingProvider(), provider(contractMapper), missingProvider());
+        service.setTenantNumberingRuleService(numberingRuleService);
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.createContractFromOpportunity(88L, 10L, "tenant_admin", 901L,
+                        map("contractName", "年度服务合同")));
+
+        assertEquals("编号生成失败", error.getMessage());
+        verify(contractMapper, org.mockito.Mockito.never()).insert(any(Contract.class));
     }
 
     /**

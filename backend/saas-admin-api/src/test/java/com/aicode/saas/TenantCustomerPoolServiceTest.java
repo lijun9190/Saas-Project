@@ -8,6 +8,7 @@ import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.CustomerOwnerHistory;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
+import com.aicode.saas.service.TenantBusinessRuleConfigService;
 import com.aicode.saas.service.TenantCustomerPoolService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -161,5 +162,33 @@ class TenantCustomerPoolServiceTest {
         assertEquals("risk", customerCaptor.getValue().getLifecycleStage());
         verify(auditLogMapper).insert(any(AuditLog.class));
         verify(ownerHistoryMapper, never()).insert(any(CustomerOwnerHistory.class));
+    }
+
+    /**
+     * 验证客户池自动回收入口读取当前租户业务规则，不再依赖调用方手工传入固定天数。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUseTenantBusinessRuleForPublicPoolRecycleDays() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        CustomerOwnerHistoryMapper ownerHistoryMapper = mock(CustomerOwnerHistoryMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantBusinessRuleConfigService ruleConfigService = mock(TenantBusinessRuleConfigService.class);
+        when(ruleConfigService.intValue(88L, "public_pool_recycle_days")).thenReturn(20);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new TenantMember(201L, 88L, 10L, "owner"));
+        Customer staleCustomer = new Customer(503L, 88L, "规则回收客户", 22L, null, "李总");
+        ReflectionTestUtils.setField(staleCustomer, "createdAt", LocalDateTime.now().minusDays(25));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(staleCustomer));
+        TenantCustomerPoolService service = new TenantCustomerPoolService(customerMapper, tenantMemberMapper,
+                ownerHistoryMapper, auditLogMapper);
+        service.setTenantBusinessRuleConfigService(ruleConfigService);
+
+        Map<String, Object> result = service.markStaleCustomersPendingRecycle(88L, 10L);
+
+        assertEquals(1, result.get("markedCount"));
+        assertEquals(20, result.get("staleDays"));
+        verify(ruleConfigService).intValue(88L, "public_pool_recycle_days");
     }
 }

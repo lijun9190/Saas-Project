@@ -23,6 +23,7 @@ public class PlatformTenantCommandService {
     private final PlatformTenantQueryService platformTenantQueryService;
     private final PlatformPlanQueryService platformPlanQueryService;
     private final PlatformAuditWriter platformAuditWriter;
+    private final ObjectProvider<TenantInitializationTemplateService> initializationTemplateServiceProvider;
     private final List<Map<String, Object>> demoTenants;
     private final AtomicLong tenantIdGenerator;
 
@@ -33,20 +34,33 @@ public class PlatformTenantCommandService {
                                         ObjectProvider<AuditLogMapper> auditLogMapperProvider,
                                         PlatformTenantQueryService platformTenantQueryService) {
         this(tenantMapperProvider, auditLogMapperProvider, platformTenantQueryService,
-                null, new ArrayList<>(), new AtomicLong(2L));
+                null, new ArrayList<>(), new AtomicLong(2L), null);
     }
 
     /**
      * 注入平台租户写操作依赖，并复用共享演示租户状态，避免创建和列表读取落在两份内存兜底数据上。
      */
-    @Autowired
     public PlatformTenantCommandService(ObjectProvider<TenantMapper> tenantMapperProvider,
                                         ObjectProvider<AuditLogMapper> auditLogMapperProvider,
                                         PlatformTenantQueryService platformTenantQueryService,
                                         PlatformPlanQueryService platformPlanQueryService,
                                         PlatformTenantDemoDataService demoDataService) {
         this(tenantMapperProvider, auditLogMapperProvider, platformTenantQueryService, platformPlanQueryService,
-                demoDataService.demoTenants(), demoDataService.tenantIdGenerator());
+                demoDataService.demoTenants(), demoDataService.tenantIdGenerator(), null);
+    }
+
+    /**
+     * 注入平台租户写操作依赖和初始化模板服务，供 Spring 在新租户创建后自动应用默认配置。
+     */
+    @Autowired
+    public PlatformTenantCommandService(ObjectProvider<TenantMapper> tenantMapperProvider,
+                                        ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                        PlatformTenantQueryService platformTenantQueryService,
+                                        PlatformPlanQueryService platformPlanQueryService,
+                                        PlatformTenantDemoDataService demoDataService,
+                                        ObjectProvider<TenantInitializationTemplateService> initializationTemplateServiceProvider) {
+        this(tenantMapperProvider, auditLogMapperProvider, platformTenantQueryService, platformPlanQueryService,
+                demoDataService.demoTenants(), demoDataService.tenantIdGenerator(), initializationTemplateServiceProvider);
     }
 
     /**
@@ -58,10 +72,25 @@ public class PlatformTenantCommandService {
                                         PlatformPlanQueryService platformPlanQueryService,
                                         List<Map<String, Object>> demoTenants,
                                         AtomicLong tenantIdGenerator) {
+        this(tenantMapperProvider, auditLogMapperProvider, platformTenantQueryService, platformPlanQueryService,
+                demoTenants, tenantIdGenerator, null);
+    }
+
+    /**
+     * 注入可选初始化模板服务，测试可通过该构造器验证新租户初始化调用链。
+     */
+    public PlatformTenantCommandService(ObjectProvider<TenantMapper> tenantMapperProvider,
+                                        ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                        PlatformTenantQueryService platformTenantQueryService,
+                                        PlatformPlanQueryService platformPlanQueryService,
+                                        List<Map<String, Object>> demoTenants,
+                                        AtomicLong tenantIdGenerator,
+                                        ObjectProvider<TenantInitializationTemplateService> initializationTemplateServiceProvider) {
         this.tenantMapperProvider = tenantMapperProvider;
         this.platformTenantQueryService = platformTenantQueryService;
         this.platformPlanQueryService = platformPlanQueryService;
         this.platformAuditWriter = new PlatformAuditWriter(auditLogMapperProvider);
+        this.initializationTemplateServiceProvider = initializationTemplateServiceProvider;
         this.demoTenants = demoTenants == null ? new ArrayList<>() : demoTenants;
         this.tenantIdGenerator = tenantIdGenerator == null ? new AtomicLong(2L) : tenantIdGenerator;
     }
@@ -102,8 +131,33 @@ public class PlatformTenantCommandService {
                 "status", "active",
                 "usage", "0/" + plan.get("customerLimit")
         );
+        appendInitializationStatus(tenant);
         demoTenants.add(tenant);
         return tenant;
+    }
+
+    /**
+     * 新租户创建后应用默认配置模板，初始化服务缺失时保持旧演示入口行为不变。
+     */
+    private void appendInitializationStatus(Map<String, Object> tenant) {
+        TenantInitializationTemplateService initializationService = initializationTemplateServiceProvider == null
+                ? null : initializationTemplateServiceProvider.getIfAvailable();
+        if (initializationService == null) {
+            return;
+        }
+        try {
+            Map<String, Object> status = initializationService.applyDefaultTemplate((Long) tenant.get("tenantId"),
+                    null, "平台新租户创建后自动初始化");
+            tenant.put("initializationStatus", status.get("status"));
+            tenant.put("initializationCreatedCount", status.get("createdCount"));
+            tenant.put("initializationSkippedCount", status.get("skippedCount"));
+        } catch (IllegalStateException ex) {
+            if (ex.getMessage() == null || !ex.getMessage().contains("组件不可用")) {
+                throw ex;
+            }
+            tenant.put("initializationStatus", "skipped");
+            tenant.put("initializationSkippedReason", "初始化组件不可用");
+        }
     }
 
     /**

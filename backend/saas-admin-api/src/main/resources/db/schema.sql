@@ -146,6 +146,7 @@ CREATE TABLE crm_tenant_lead_form (
 CREATE TABLE crm_customer (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '客户ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  customer_no VARCHAR(64) NOT NULL COMMENT '客户编号',
   name VARCHAR(128) NOT NULL COMMENT '客户名称',
   owner_user_id BIGINT NULL COMMENT '负责人用户ID',
   parent_customer_id BIGINT NULL COMMENT '上级客户ID',
@@ -164,6 +165,7 @@ CREATE TABLE crm_customer (
   last_deal_at DATETIME NULL COMMENT '最近成交时间',
   health_status VARCHAR(32) NULL COMMENT '客户健康状态',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  UNIQUE KEY uk_tenant_customer_no (tenant_id, customer_no),
   INDEX idx_tenant_owner (tenant_id, owner_user_id),
   INDEX idx_tenant_parent_customer (tenant_id, parent_customer_id),
   INDEX idx_tenant_priority (tenant_id, priority),
@@ -545,6 +547,7 @@ CREATE TABLE crm_approval_rule (
 CREATE TABLE crm_ticket (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '工单ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  ticket_no VARCHAR(64) NOT NULL COMMENT '工单编号',
   customer_id BIGINT NOT NULL COMMENT '客户ID',
   contact_id BIGINT NULL COMMENT '联系人ID',
   title VARCHAR(128) NOT NULL COMMENT '工单标题',
@@ -557,6 +560,7 @@ CREATE TABLE crm_ticket (
   created_by_user_id BIGINT NOT NULL COMMENT '创建人用户ID',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_tenant_ticket_no (tenant_id, ticket_no),
   INDEX idx_tenant_customer_ticket (tenant_id, customer_id, created_at),
   INDEX idx_tenant_owner_status_due (tenant_id, owner_user_id, ticket_status, resolve_due_at)
 ) COMMENT='CRM客户工单表';
@@ -605,6 +609,7 @@ CREATE TABLE crm_customer_success_visit (
 CREATE TABLE crm_visit_plan (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '拜访计划ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  visit_no VARCHAR(64) NOT NULL COMMENT '拜访计划编号',
   customer_id BIGINT NOT NULL COMMENT '客户ID',
   contact_id BIGINT NULL COMMENT '联系人ID',
   owner_user_id BIGINT NOT NULL COMMENT '负责人用户ID',
@@ -614,6 +619,7 @@ CREATE TABLE crm_visit_plan (
   created_by_user_id BIGINT NOT NULL COMMENT '创建人用户ID',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_tenant_visit_no (tenant_id, visit_no),
   INDEX idx_tenant_visit_owner_day (tenant_id, owner_user_id, planned_at),
   INDEX idx_tenant_visit_customer (tenant_id, customer_id, planned_at)
 ) COMMENT='CRM拜访计划表';
@@ -794,6 +800,53 @@ CREATE TABLE crm_tenant_field_config (
   UNIQUE KEY uk_tenant_user_object_field (tenant_id, user_id, object_type, field_code, scope),
   INDEX idx_tenant_object_field_sort (tenant_id, object_type, scope, sort_order)
 ) COMMENT='租户字段显示配置表';
+
+CREATE TABLE crm_tenant_numbering_rule (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '编号规则ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  object_type VARCHAR(32) NOT NULL COMMENT '编号对象类型',
+  prefix VARCHAR(32) NOT NULL COMMENT '编号前缀',
+  date_pattern VARCHAR(16) NOT NULL COMMENT '日期片段格式',
+  sequence_value INT NOT NULL DEFAULT 0 COMMENT '当前序列值',
+  min_width INT NOT NULL DEFAULT 4 COMMENT '序列最小位数',
+  enabled TINYINT NOT NULL DEFAULT 1 COMMENT '是否启用',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_tenant_numbering_object (tenant_id, object_type),
+  INDEX idx_tenant_numbering_enabled (tenant_id, enabled)
+) COMMENT='租户自动编号规则表';
+
+CREATE TABLE crm_tenant_initialization_status (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '初始化状态ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  template_version VARCHAR(32) NOT NULL COMMENT '模板版本',
+  status VARCHAR(32) NOT NULL DEFAULT 'pending' COMMENT '状态：pending待初始化，success成功，failed失败',
+  created_count INT NOT NULL DEFAULT 0 COMMENT '本次创建配置数量',
+  skipped_count INT NOT NULL DEFAULT 0 COMMENT '本次跳过配置数量',
+  last_error VARCHAR(500) NULL COMMENT '最近失败错误摘要',
+  reason VARCHAR(255) NULL COMMENT '初始化原因',
+  initialized_at DATETIME NULL COMMENT '初始化成功时间',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_tenant_initialization_status (tenant_id),
+  INDEX idx_initialization_status (status, updated_at)
+) COMMENT='租户初始化状态表';
+
+CREATE TABLE crm_tenant_config_history (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '配置历史ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  config_category VARCHAR(64) NOT NULL COMMENT '配置分类',
+  config_key VARCHAR(128) NOT NULL COMMENT '配置键',
+  change_type VARCHAR(32) NOT NULL COMMENT '变更类型：created创建，updated更新，restored恢复默认',
+  before_value TEXT NULL COMMENT '变更前值',
+  after_value TEXT NULL COMMENT '变更后值',
+  reason VARCHAR(255) NULL COMMENT '变更原因',
+  impact_scope VARCHAR(500) NOT NULL COMMENT '影响范围',
+  actor_user_id BIGINT NULL COMMENT '操作人用户ID',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_tenant_config_history (tenant_id, config_category, config_key, created_at),
+  INDEX idx_tenant_config_actor (tenant_id, actor_user_id, created_at)
+) COMMENT='租户配置历史表';
 
 CREATE TABLE crm_customer_score_history (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '历史ID',

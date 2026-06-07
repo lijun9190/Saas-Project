@@ -9,6 +9,7 @@ import com.aicode.saas.module.crm.model.CustomerOwnerHistory;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -23,11 +24,13 @@ import java.util.Map;
 @Service
 public class TenantCustomerPoolService {
     private static final int DEFAULT_CLAIM_LIMIT = 50;
+    private static final int DEFAULT_PUBLIC_POOL_RECYCLE_DAYS = 15;
 
     private final CustomerMapper customerMapper;
     private final TenantMemberMapper tenantMemberMapper;
     private final CustomerOwnerHistoryMapper customerOwnerHistoryMapper;
     private final AuditLogMapper auditLogMapper;
+    private TenantBusinessRuleConfigService tenantBusinessRuleConfigService;
 
     /**
      * 注入客户池服务依赖，所有写入都复用当前租户边界和负责人历史。
@@ -40,6 +43,14 @@ public class TenantCustomerPoolService {
         this.tenantMemberMapper = tenantMemberMapper;
         this.customerOwnerHistoryMapper = customerOwnerHistoryMapper;
         this.auditLogMapper = auditLogMapper;
+    }
+
+    /**
+     * 注入租户业务规则服务，客户池自动回收天数从当前租户配置读取。
+     */
+    @Autowired(required = false)
+    public void setTenantBusinessRuleConfigService(TenantBusinessRuleConfigService tenantBusinessRuleConfigService) {
+        this.tenantBusinessRuleConfigService = tenantBusinessRuleConfigService;
     }
 
     /**
@@ -104,6 +115,23 @@ public class TenantCustomerPoolService {
                     "recycleStatus", "pending_recycle"));
         }
         return row("markedCount", markedCustomers.size(), "staleDays", staleDays, "customers", markedCustomers);
+    }
+
+    /**
+     * 按当前租户业务规则标记待回收客户，规则变更只影响后续执行结果。
+     */
+    public Map<String, Object> markStaleCustomersPendingRecycle(Long tenantId, Long actorUserId) {
+        return markStaleCustomersPendingRecycle(tenantId, actorUserId, publicPoolRecycleDays(tenantId));
+    }
+
+    /**
+     * 读取公海回收天数，规则服务缺失时回退平台默认值。
+     */
+    private int publicPoolRecycleDays(Long tenantId) {
+        if (tenantBusinessRuleConfigService == null) {
+            return DEFAULT_PUBLIC_POOL_RECYCLE_DAYS;
+        }
+        return tenantBusinessRuleConfigService.intValue(tenantId, "public_pool_recycle_days");
     }
 
     /**
