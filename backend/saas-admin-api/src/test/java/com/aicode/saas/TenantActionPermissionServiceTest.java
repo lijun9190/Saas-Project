@@ -54,7 +54,7 @@ class TenantActionPermissionServiceTest {
     }
 
     /**
-     * 验证导入上传、预检和正式导入动作都映射到后端导入管理权限，避免只靠前端导入入口控制。
+     * 验证导入上传、预检、正式导入、错误报告下载和重试都映射到后端导入管理权限。
      */
     @Test
     void shouldRequireStablePermissionsForImportActions() {
@@ -65,8 +65,10 @@ class TenantActionPermissionServiceTest {
         service.requireAction(88L, 20L, "tenant_manager", "import.upload", "import_job", null);
         service.requireAction(88L, 20L, "tenant_manager", "import.preview", "import_job", 1001L);
         service.requireAction(88L, 20L, "tenant_manager", "import.execute", "import_job", 1001L);
+        service.requireAction(88L, 20L, "tenant_manager", "import.error_report.download", "import_job", 1001L);
+        service.requireAction(88L, 20L, "tenant_manager", "import.retry", "import_job", 1001L);
 
-        verify(rbacPermissionService, times(3)).requirePermission("tenant", "tenant_manager", "crm.import.manage");
+        verify(rbacPermissionService, times(5)).requirePermission("tenant", "tenant_manager", "crm.import.manage");
     }
 
     /**

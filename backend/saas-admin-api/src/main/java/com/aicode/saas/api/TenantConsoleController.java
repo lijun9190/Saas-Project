@@ -43,6 +43,7 @@ import com.aicode.saas.service.TenantLeadFormService;
 import com.aicode.saas.service.TenantLeadMergeService;
 import com.aicode.saas.service.TenantLeadOwnerLoadService;
 import com.aicode.saas.service.TenantImportMappingTemplateService;
+import com.aicode.saas.service.TenantImportErrorReportService;
 import com.aicode.saas.service.TenantImportPreviewService;
 import com.aicode.saas.service.TenantImportTemplateService;
 import com.aicode.saas.service.TenantLeadService;
@@ -203,6 +204,7 @@ public class TenantConsoleController {
     private TenantContractRenewalService tenantContractRenewalService;
     private TenantCrmImportPreviewService tenantCrmImportPreviewService;
     private TenantImportMappingTemplateService tenantImportMappingTemplateService;
+    private TenantImportErrorReportService tenantImportErrorReportService;
     private TenantImportTemplateService tenantImportTemplateService;
     private TenantImportPreviewService tenantImportPreviewService;
     private TenantVisitPlanService tenantVisitPlanService;
@@ -1019,6 +1021,14 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantImportMappingTemplateService(TenantImportMappingTemplateService tenantImportMappingTemplateService) {
         this.tenantImportMappingTemplateService = tenantImportMappingTemplateService;
+    }
+
+    /**
+     * 注入导入错误报告服务，用于按任务下载脱敏错误报告和创建重试任务。
+     */
+    @Autowired(required = false)
+    public void setTenantImportErrorReportService(TenantImportErrorReportService tenantImportErrorReportService) {
+        this.tenantImportErrorReportService = tenantImportErrorReportService;
     }
 
     /**
@@ -2016,6 +2026,16 @@ public class TenantConsoleController {
     }
 
     /**
+     * 获取导入错误报告服务，缺失时显式报错便于定位装配问题。
+     */
+    private TenantImportErrorReportService requireTenantImportErrorReportService() {
+        if (tenantImportErrorReportService == null) {
+            throw new IllegalStateException("导入错误报告组件不可用");
+        }
+        return tenantImportErrorReportService;
+    }
+
+    /**
      * 新增租户线索，生产路径走线索命令服务统一处理容量、字段校验和审计。
      */
     private Map<String, Object> createTenantLead(Long tenantId, Long actorUserId, Map<String, Object> body) {
@@ -2729,6 +2749,21 @@ public class TenantConsoleController {
     }
 
     /**
+     * 下载指定导入任务的错误报告，报告由持久化预检/导入结果摘要生成。
+     */
+    private Map<String, Object> tenantImportErrorReport(Long tenantId, Long actorUserId, String roleCode, Long jobId) {
+        return requireTenantImportErrorReportService().downloadErrorReport(tenantId, actorUserId, roleCode, jobId);
+    }
+
+    /**
+     * 基于失败导入任务创建重试任务，保留源任务和新任务关联关系。
+     */
+    private Map<String, Object> retryTenantImportJob(Long tenantId, Long actorUserId, String roleCode,
+                                                     Long jobId, Map<String, Object> body) {
+        return requireTenantImportErrorReportService().createRetryJob(tenantId, actorUserId, roleCode, jobId, body);
+    }
+
+    /**
      * 查询导入字段映射模板。
      */
     private List<Map<String, Object>> tenantImportMappingTemplates(Long tenantId, String objectType) {
@@ -3240,6 +3275,31 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.customer.manage");
         return ApiResponse.success(tenantImportErrorsCsv(context.getTenantId(), body));
+    }
+
+    /**
+     * 下载指定导入任务的脱敏错误报告，任务编号必须属于当前登录租户。
+     */
+    @GetMapping("/crm/import/jobs/{jobId}/error-report")
+    public ApiResponse<Map<String, Object>> downloadImportErrorReport(Authentication authentication,
+                                                                      @PathVariable Long jobId) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.import.manage");
+        return ApiResponse.success(tenantImportErrorReport(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), jobId));
+    }
+
+    /**
+     * 为失败导入任务创建重试任务，修正文件仍需重新走预检流程。
+     */
+    @PostMapping("/crm/import/jobs/{jobId}/retry")
+    public ApiResponse<Map<String, Object>> retryImportJob(Authentication authentication,
+                                                          @PathVariable Long jobId,
+                                                          @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.import.manage");
+        return ApiResponse.success(retryTenantImportJob(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), jobId, requiredBody(body)));
     }
 
     /**

@@ -40,6 +40,8 @@ public class TenantActionPermissionService {
         register("import.upload", "crm.import.manage");
         register("import.preview", "crm.import.manage");
         register("import.execute", "crm.import.manage");
+        register("import.error_report.download", "crm.import.manage");
+        register("import.retry", "crm.import.manage");
     }
 
     /**

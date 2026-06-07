@@ -24,6 +24,10 @@ test('租户导入中心 API 使用模板和新版 CSV 预检接口', () => {
   assert(source.includes('export function previewTenantImportCsv'))
   assert(source.includes("request.post('/api/tenant/crm/import/preview-csv'"))
   assert(source.includes('fieldMapping: data.fieldMapping || {}'))
+  assert(source.includes('export function downloadTenantImportErrorReport'))
+  assert(source.includes("request.get(`/api/tenant/crm/import/jobs/${jobId}/error-report`)"))
+  assert(source.includes('export function retryTenantImportJob'))
+  assert(source.includes("request.post(`/api/tenant/crm/import/jobs/${jobId}/retry`, data)"))
 })
 
 test('租户导入中心路由和侧边栏入口已注册', () => {
@@ -42,11 +46,15 @@ test('租户导入中心页面覆盖对象选择、模板下载、文件预检�
 
   assert(source.includes('fetchTenantImportTemplates'))
   assert(source.includes('previewTenantImportCsv'))
+  assert(source.includes('downloadTenantImportErrorReport'))
+  assert(source.includes('retryTenantImportJob'))
   assert(source.includes('canUseTenantButton'))
   assert(source.includes("canUseTenantButton('crm.data.import')"))
   assert(source.includes('downloadCurrentTemplate'))
   assert(source.includes('handleCsvFileChange'))
   assert(source.includes('submitPreview'))
+  assert(source.includes('downloadErrorReport'))
+  assert(source.includes('retryImportJob'))
   assert(source.includes('sanitizeFileName'))
   assert(source.includes('sanitizeErrorMessage'))
   assert(source.includes('storageKey'))
@@ -60,6 +68,8 @@ test('租户导入中心页面覆盖对象选择、模板下载、文件预检�
   assert(source.includes('导入中心'))
   assert(source.includes('下载模板'))
   assert(source.includes('开始预检'))
+  assert(source.includes('下载错误报告'))
+  assert(source.includes('重新上传修正文件'))
 })
 
 test('租户导入中心移动端布局避免文件名和操作按钮遮挡', () => {

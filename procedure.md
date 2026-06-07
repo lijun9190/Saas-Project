@@ -89,19 +89,9 @@
 
 已完成：新增线索导入服务、公司/备注字段、重复/负责人/分配策略校验和空负责人自动化触发；指定 25 测、线索命令/查询 11 测、schema 84 测通过，开发库字段已同步验证。
 
-### 2.4 `[ ]` 导入错误报告与重试
+### 2.4 `[x]` 导入错误报告与重试
 
-范围：
-
-- 支持下载导入错误报告，包含行号、字段、错误原因和建议修正方式。
-- 错误报告不得包含敏感配置、堆栈、本地路径或隐藏字段原文。
-- 支持基于失败批次重新上传修正文件并保留关联关系。
-- 错误报告下载写入审计。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantImportErrorReportServiceTest,TenantImportAuditServiceTest" test`
-- `node web-admin/tests/tenantImportCenter.test.js`
+已完成：新增任务级脱敏错误报告、导入审计服务、失败任务重试任务链路、控制器/API 和导入中心入口；指定后端 4 测、导入中心 Node 4 测、控制器/权限 96 测和前端构建通过。
 
 ---
 

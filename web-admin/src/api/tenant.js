@@ -943,6 +943,16 @@ export function previewTenantImportCsv(data) {
   })
 }
 
+// 下载指定导入任务的脱敏错误报告，后端按任务租户边界校验。
+export function downloadTenantImportErrorReport(jobId) {
+  return request.get(`/api/tenant/crm/import/jobs/${jobId}/error-report`)
+}
+
+// 基于失败导入任务创建重试任务，修正文件仍需重新走预检流程。
+export function retryTenantImportJob(jobId, data = {}) {
+  return request.post(`/api/tenant/crm/import/jobs/${jobId}/retry`, data)
+}
+
 // 查询当前租户指定对象类型的导入字段映射模板。
 export function fetchTenantImportMappingTemplates(params = {}) {
   return request.get('/api/tenant/crm/import-mapping-templates', { params })

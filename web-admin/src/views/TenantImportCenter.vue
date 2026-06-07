@@ -99,6 +99,20 @@
         <span>已识别字段</span>
         <el-tag v-for="field in recognizedFields" :key="field" size="mini">{{ fieldLabel(field) }}</el-tag>
       </div>
+      <div v-if="previewResult.jobId" class="import-center__result-actions">
+        <el-button
+          size="small"
+          icon="el-icon-download"
+          :loading="reportLoading"
+          @click="downloadErrorReport(previewResult.jobId)"
+        >下载错误报告</el-button>
+        <el-button
+          size="small"
+          icon="el-icon-refresh"
+          :loading="retryLoading"
+          @click="retryImportJob(previewResult.jobId)"
+        >重新上传修正文件</el-button>
+      </div>
       <el-tabs v-model="resultTab">
         <el-tab-pane :label="`行级错误 ${rowErrors.length}`" name="rows">
           <el-table :data="rowErrors" size="small" border empty-text="暂无行级错误">
@@ -125,7 +139,12 @@
 </template>
 
 <script>
-import { fetchTenantImportTemplates, previewTenantImportCsv } from '../api/tenant'
+import {
+  downloadTenantImportErrorReport,
+  fetchTenantImportTemplates,
+  previewTenantImportCsv,
+  retryTenantImportJob
+} from '../api/tenant'
 import buttonPermissionHelper from '../utils/buttonPermissions'
 import { downloadCsvFile } from '../utils/csvDownload'
 
@@ -135,6 +154,8 @@ export default {
     return {
       templatesLoading: false,
       previewLoading: false,
+      reportLoading: false,
+      retryLoading: false,
       selectedObjectType: 'customer',
       selectedFileName: '',
       csvContent: '',
@@ -273,6 +294,43 @@ export default {
         this.previewError = this.sanitizeErrorMessage((data && (data.message || data.error)) || (error && error.message))
       } finally {
         this.previewLoading = false
+      }
+    },
+    // 下载持久化导入任务的错误报告，并复用 CSV 下载工具保存脱敏内容。
+    async downloadErrorReport(jobId) {
+      if (!jobId) {
+        return
+      }
+      this.reportLoading = true
+      try {
+        const response = await downloadTenantImportErrorReport(jobId)
+        const data = response.data.data || {}
+        downloadCsvFile(data.filename || 'import-errors.csv', data.content || '', 'import-errors.csv')
+      } catch (error) {
+        const data = error && error.response && error.response.data
+        this.previewError = this.sanitizeErrorMessage((data && (data.message || data.error)) || (error && error.message))
+      } finally {
+        this.reportLoading = false
+      }
+    },
+    // 基于失败任务创建重试任务，修正文件仍按导入中心预检流程重新提交。
+    async retryImportJob(jobId) {
+      if (!jobId) {
+        return
+      }
+      this.retryLoading = true
+      try {
+        await retryTenantImportJob(jobId, {
+          fileName: this.selectedFileName || `${this.selectedObjectType}-retry.csv`,
+          fileSize: this.csvContent.length,
+          fileDigest: ''
+        })
+        this.$message && this.$message.success('已创建重试任务')
+      } catch (error) {
+        const data = error && error.response && error.response.data
+        this.previewError = this.sanitizeErrorMessage((data && (data.message || data.error)) || (error && error.message))
+      } finally {
+        this.retryLoading = false
       }
     },
     // 下载当前对象的 CSV 模板，表头和示例值均来自后端模板字段。
@@ -471,6 +529,13 @@ export default {
   gap: 8px;
   margin-bottom: 14px;
   color: #64748b;
+}
+
+.import-center__result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 14px;
 }
 
 @media (max-width: 960px) {
