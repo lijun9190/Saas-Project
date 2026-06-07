@@ -59,23 +59,9 @@
 
 已完成：新增导入任务/批次模型、Mapper、服务、schema/patch 与导入动作权限；`DatabaseSchemaTest,TenantImportJobServiceTest` 89 测通过，开发库表/字段/索引已同步验证。
 
-### 1.2 `[ ]` 导入模板与字段映射
+### 1.2 `[x]` 导入模板与字段映射
 
-范围：
-
-- 为客户、联系人、线索、商机、合同、工单、拜访和跟进记录定义受控模板。
-- 模板字段包含字段编码、显示名称、是否必填、数据类型、字典来源、示例值和说明。
-- 字段映射只允许映射到后端白名单字段，不接受任意字段名。
-- 模板规则应读取租户业务配置中心的字典、阶段和必填规则。
-
-建议文件：
-
-- `TenantImportTemplateService.java`
-- `TenantImportTemplateServiceTest.java`
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantImportTemplateServiceTest,TenantDictionaryConfigServiceTest,TenantFieldConfigServiceTest" test`
+已完成：新增八类 CRM 对象受控导入模板、字段元数据、白名单映射校验和租户字典/阶段/字段/必填配置读取；`TenantImportTemplateServiceTest,TenantDictionaryConfigServiceTest,TenantFieldConfigServiceTest` 14 测通过。
 
 ### 1.3 `[ ]` 文件解析与预检服务
 
