@@ -2183,6 +2183,79 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证平台异常事件独立成表，并通过摘要指纹唯一约束支撑重复事件聚合。
+     */
+    @Test
+    void shouldPersistPlatformOpsEventTableForAggregatedEvents() throws IOException {
+        String eventDefinition = tableDefinition("platform_ops_event", "平台异常事件表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(eventDefinition)
+                .find());
+        assertTrue(Pattern.compile("module\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'事件模块'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(eventDefinition)
+                .find());
+        assertTrue(Pattern.compile("event_type\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'事件类型'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(eventDefinition)
+                .find());
+        assertTrue(Pattern.compile("severity\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'warning'\\s+COMMENT\\s+'严重级别：info提示，warning关注，critical异常'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(eventDefinition)
+                .find());
+        assertTrue(Pattern.compile("status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'pending'\\s+COMMENT\\s+'状态：pending待处理，processing处理中，resolved已处理，ignored忽略'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(eventDefinition)
+                .find());
+        assertTrue(Pattern.compile("summary\\s+VARCHAR\\(500\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'脱敏事件摘要'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(eventDefinition)
+                .find());
+        assertTrue(Pattern.compile("summary_fingerprint\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'脱敏摘要指纹'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(eventDefinition)
+                .find());
+        assertTrue(Pattern.compile("first_occurred_at\\s+DATETIME\\s+NOT\\s+NULL\\s+COMMENT\\s+'首次发生时间'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(eventDefinition)
+                .find());
+        assertTrue(Pattern.compile("last_occurred_at\\s+DATETIME\\s+NOT\\s+NULL\\s+COMMENT\\s+'最近发生时间'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(eventDefinition)
+                .find());
+        assertTrue(Pattern.compile("occurrence_count\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+1\\s+COMMENT\\s+'发生次数'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(eventDefinition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_platform_ops_event_fingerprint\\s+\\(tenant_id,\\s*module,\\s*event_type,\\s*summary_fingerprint\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(eventDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_platform_ops_event_tenant_status\\s+\\(tenant_id,\\s*status,\\s*severity,\\s*last_occurred_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(eventDefinition)
+                .find());
+    }
+
+    /**
+     * 验证平台异常事件补丁只创建异常事件表，不包含清空或删除业务数据的高风险语句。
+     */
+    @Test
+    void shouldKeepPlatformOpsEventSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/platform_ops_event_schema_patch.sql");
+
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS platform_ops_event"));
+        assertTrue(sql.contains("UNIQUE KEY uk_platform_ops_event_fingerprint (tenant_id, module, event_type, summary_fingerprint)"));
+        assertTrue(sql.contains("INDEX idx_platform_ops_event_tenant_status (tenant_id, status, severity, last_occurred_at)"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
      * 截取租户表定义块，让测试只约束 tenant，避免其他表的状态字段干扰。
      */
     private String tenantDefinition() throws IOException {

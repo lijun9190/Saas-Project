@@ -40,6 +40,7 @@
 - 1.1 系统健康检查服务基线：新增平台系统健康检查服务，聚合数据库、本地存储、自动化执行、导出失败和租户初始化状态并完成脱敏；`PlatformSystemHealthServiceTest` 通过。
 - 1.2 平台只读健康 API：新增 `/api/platform/ops/health` 平台只读入口，租户和匿名身份被拒绝，响应只返回健康脱敏摘要；`PlatformOpsReadApiTest` 通过。
 - 1.3 健康检查结果脱敏与审计：平台健康查看写入只含查看人和模块等级的平台审计，健康异常摘要保持脱敏；`PlatformSystemHealthServiceTest` 和 `ConsoleAuditDetailSanitizerTest` 通过。
+- 2.1 平台异常事件模型：新增平台异常事件表、补丁脚本、模型和聚合服务，重复事件按脱敏摘要指纹计数，状态枚举和摘要脱敏可测；`DatabaseSchemaTest` 和 `PlatformOpsEventServiceTest` 通过，本地开发库结构已校验。
 
 ---
 
@@ -65,25 +66,9 @@
 
 目标：统一收敛自动化、导出、初始化、文件清理等失败事件，形成可查询、可处理的异常运营底座。
 
-### 2.1 `[ ]` 平台异常事件模型
+### 2.1 `[x]` 平台异常事件模型
 
-范围：
-
-- 新增平台异常事件模型，包含租户 ID、模块、事件类型、严重级别、状态、摘要、首次发生时间、最近发生时间和发生次数。
-- 事件摘要不得保存完整堆栈、明细原文、文件路径、Token、密钥或外部凭据。
-- 同一租户、模块、事件类型和摘要指纹的重复事件应聚合计数。
-- 状态支持待处理、处理中、已处理、忽略。
-
-建议文件：
-
-- `backend/saas-admin-api/src/main/resources/db/schema.sql`
-- `backend/saas-admin-api/src/main/resources/db/*ops_event*_schema_patch.sql`
-- `backend/saas-admin-api/src/main/java/com/aicode/saas/service/PlatformOpsEventService.java`
-- `backend/saas-admin-api/src/test/java/com/aicode/saas/PlatformOpsEventServiceTest.java`
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=DatabaseSchemaTest,PlatformOpsEventServiceTest" test`
+已完成：平台异常事件表、补丁脚本、模型和聚合服务已落地，重复事件按脱敏摘要指纹聚合计数，状态枚举和摘要脱敏可测，本地开发库结构已校验。
 
 ### 2.2 `[ ]` 任务失败记录聚合
 
