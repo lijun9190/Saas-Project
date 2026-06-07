@@ -27,6 +27,9 @@ public class PlatformOpsEvent {
     private LocalDateTime firstOccurredAt;
     private LocalDateTime lastOccurredAt;
     private Integer occurrenceCount;
+    private Long handledByUserId;
+    private LocalDateTime handledAt;
+    private String handlingRemark;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
@@ -78,6 +81,17 @@ public class PlatformOpsEvent {
     }
 
     /**
+     * 记录平台运营对异常事件的处置状态、处理人和脱敏备注。
+     */
+    public void handle(String status, Long handledByUserId, String handlingRemark, LocalDateTime handledAt) {
+        LocalDateTime eventTime = handledAt == null ? LocalDateTime.now() : handledAt;
+        markStatus(status, eventTime);
+        this.handledByUserId = handledByUserId;
+        this.handledAt = eventTime;
+        this.handlingRemark = handlingRemark;
+    }
+
+    /**
      * 判断状态是否属于平台异常事件受控枚举。
      */
     public static boolean isSupportedStatus(String status) {
@@ -120,6 +134,9 @@ public class PlatformOpsEvent {
     public LocalDateTime getFirstOccurredAt() { return firstOccurredAt; }
     public LocalDateTime getLastOccurredAt() { return lastOccurredAt; }
     public Integer getOccurrenceCount() { return occurrenceCount; }
+    public Long getHandledByUserId() { return handledByUserId; }
+    public LocalDateTime getHandledAt() { return handledAt; }
+    public String getHandlingRemark() { return handlingRemark; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }
 }

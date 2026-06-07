@@ -2229,6 +2229,18 @@ class DatabaseSchemaTest {
                         Pattern.CASE_INSENSITIVE)
                 .matcher(eventDefinition)
                 .find());
+        assertTrue(Pattern.compile("handled_by_user_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'处理人用户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(eventDefinition)
+                .find());
+        assertTrue(Pattern.compile("handled_at\\s+DATETIME\\s+NULL\\s+COMMENT\\s+'处理时间'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(eventDefinition)
+                .find());
+        assertTrue(Pattern.compile("handling_remark\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'脱敏处理备注'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(eventDefinition)
+                .find());
         assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_platform_ops_event_fingerprint\\s+\\(tenant_id,\\s*module,\\s*event_type,\\s*summary_fingerprint\\)",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(eventDefinition)
@@ -2249,6 +2261,22 @@ class DatabaseSchemaTest {
         assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS platform_ops_event"));
         assertTrue(sql.contains("UNIQUE KEY uk_platform_ops_event_fingerprint (tenant_id, module, event_type, summary_fingerprint)"));
         assertTrue(sql.contains("INDEX idx_platform_ops_event_tenant_status (tenant_id, status, severity, last_occurred_at)"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
+     * 验证平台异常事件处理状态补丁补齐处置字段，且不包含清空或删除业务数据的高风险语句。
+     */
+    @Test
+    void shouldKeepPlatformOpsEventStatusSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/platform_ops_event_status_schema_patch.sql");
+
+        assertTrue(sql.contains("ADD COLUMN handled_by_user_id BIGINT NULL COMMENT '处理人用户ID'"));
+        assertTrue(sql.contains("ADD COLUMN handled_at DATETIME NULL COMMENT '处理时间'"));
+        assertTrue(sql.contains("ADD COLUMN handling_remark VARCHAR(500) NULL COMMENT '脱敏处理备注'"));
         assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(sql)

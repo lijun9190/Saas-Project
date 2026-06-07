@@ -2,18 +2,24 @@ package com.aicode.saas;
 
 import com.aicode.saas.module.tenant.mapper.PlatformOpsEventMapper;
 import com.aicode.saas.module.tenant.model.PlatformOpsEvent;
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.service.PlatformOpsEventService;
+import com.aicode.saas.service.RbacPermissionService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.security.access.AccessDeniedException;
 
 import java.lang.reflect.Field;
 import java.time.LocalDateTime;
 import java.util.Locale;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -117,6 +123,91 @@ class PlatformOpsEventServiceTest {
         assertEquals("processing", event.getStatus());
         assertThrows(IllegalArgumentException.class,
                 () -> event.markStatus("closed", LocalDateTime.parse("2026-06-07T10:00:00")));
+    }
+
+    /**
+     * 验证平台角色可处理异常事件，处理人、处理时间、脱敏备注和平台审计都会落地。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldHandleOpsEventStatusWithPermissionAuditAndSanitizedRemark() {
+        PlatformOpsEventMapper eventMapper = mock(PlatformOpsEventMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformOpsEvent event = new PlatformOpsEvent(701L, 88L, "automation", "job_failed", "critical",
+                "pending", "自动化失败", "abc",
+                LocalDateTime.parse("2026-06-07T09:00:00"),
+                LocalDateTime.parse("2026-06-07T09:00:00"),
+                1);
+        when(eventMapper.selectById(701L)).thenReturn(event);
+        PlatformOpsEventService service = new PlatformOpsEventService(provider(eventMapper), provider(auditLogMapper),
+                rbacPermissionService);
+
+        Map<String, Object> row = service.handleEvent(2L, "platform", "platform_operator", 701L,
+                "resolved", "已完成人工处理，原因=自动化规则超时");
+
+        assertEquals("resolved", row.get("status"));
+        assertEquals(2L, row.get("handledByUserId"));
+        assertNotNull(row.get("handledAt"));
+        assertEquals("已完成人工处理，原因=自动化规则超时", row.get("handlingRemark"));
+        verify(rbacPermissionService).requirePermission("platform", "platform_operator", "platform.tenant.manage");
+        ArgumentCaptor<PlatformOpsEvent> eventCaptor = ArgumentCaptor.forClass(PlatformOpsEvent.class);
+        verify(eventMapper).updateById(eventCaptor.capture());
+        assertEquals("resolved", eventCaptor.getValue().getStatus());
+        assertEquals(2L, eventCaptor.getValue().getHandledByUserId());
+        assertNotNull(eventCaptor.getValue().getHandledAt());
+        assertEquals("已完成人工处理，原因=自动化规则超时", eventCaptor.getValue().getHandlingRemark());
+        ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditCaptor.capture());
+        assertEquals("platform.ops_event_handled", auditCaptor.getValue().getAction());
+        assertEquals(null, auditCaptor.getValue().getTenantId());
+        assertEquals(2L, auditCaptor.getValue().getActorUserId());
+        assertEquals("platform_ops_event", auditCaptor.getValue().getObjectType());
+        assertEquals(701L, auditCaptor.getValue().getObjectId());
+        assertFalse(auditCaptor.getValue().getDetail().contains("自动化失败"));
+    }
+
+    /**
+     * 验证租户角色不能处理平台异常事件，服务必须在触碰数据前拒绝。
+     */
+    @Test
+    void shouldRejectTenantScopeBeforeHandlingOpsEvent() {
+        PlatformOpsEventMapper eventMapper = mock(PlatformOpsEventMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformOpsEventService service = new PlatformOpsEventService(provider(eventMapper), provider(auditLogMapper),
+                rbacPermissionService);
+
+        AccessDeniedException exception = assertThrows(AccessDeniedException.class,
+                () -> service.handleEvent(10L, "tenant", "tenant_admin", 701L, "processing", "租户误操作"));
+
+        assertEquals("当前角色无权处理平台异常事件", exception.getMessage());
+        verify(eventMapper, never()).selectById(any());
+        verify(eventMapper, never()).updateById(any(PlatformOpsEvent.class));
+        verify(auditLogMapper, never()).insert(any(AuditLog.class));
+    }
+
+    /**
+     * 验证处理备注命中连接串、路径、密码或 Token 时拒绝落库。
+     */
+    @Test
+    void shouldRejectSensitiveHandlingRemarkBeforeUpdatingOpsEvent() {
+        PlatformOpsEventMapper eventMapper = mock(PlatformOpsEventMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        when(eventMapper.selectById(701L)).thenReturn(new PlatformOpsEvent(701L, 88L, "automation",
+                "job_failed", "critical", "pending", "自动化失败", "abc",
+                LocalDateTime.parse("2026-06-07T09:00:00"),
+                LocalDateTime.parse("2026-06-07T09:00:00"), 1));
+        PlatformOpsEventService service = new PlatformOpsEventService(provider(eventMapper), provider(auditLogMapper),
+                rbacPermissionService);
+
+        assertThrows(IllegalArgumentException.class, () -> service.handleEvent(2L, "platform",
+                "platform_operator", 701L, "ignored",
+                "忽略，token=abc jdbc:mysql://127.0.0.1/app?password=secret C:\\tenant\\88\\secret.txt"));
+
+        verify(eventMapper, never()).updateById(any(PlatformOpsEvent.class));
+        verify(auditLogMapper, never()).insert(any(AuditLog.class));
     }
 
     /**

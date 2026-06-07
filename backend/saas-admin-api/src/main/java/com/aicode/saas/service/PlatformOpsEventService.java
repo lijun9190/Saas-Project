@@ -1,11 +1,14 @@
 package com.aicode.saas.service;
 
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.tenant.mapper.PlatformOpsEventMapper;
 import com.aicode.saas.module.tenant.model.PlatformOpsEvent;
 import com.aicode.saas.service.support.ConsoleAuditDetailSanitizer;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -13,7 +16,11 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * 平台异常事件服务，负责将失败明细收敛为脱敏、可聚合的运营异常事件。
@@ -22,15 +29,29 @@ import java.util.Locale;
 public class PlatformOpsEventService {
     private static final int SUMMARY_LIMIT = 500;
     private static final int CODE_LIMIT = 64;
+    private static final List<String> HANDLE_STATUSES = Arrays.asList("processing", "resolved", "ignored");
 
     private final ObjectProvider<PlatformOpsEventMapper> eventMapperProvider;
+    private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private final RbacPermissionService rbacPermissionService;
 
     /**
      * 注入平台异常事件服务依赖，Mapper 缺失时通过显式异常暴露配置问题。
      */
-    @Autowired
     public PlatformOpsEventService(ObjectProvider<PlatformOpsEventMapper> eventMapperProvider) {
+        this(eventMapperProvider, null, null);
+    }
+
+    /**
+     * 注入平台异常事件服务完整依赖，处理状态变更时需要权限校验和平台审计。
+     */
+    @Autowired
+    public PlatformOpsEventService(ObjectProvider<PlatformOpsEventMapper> eventMapperProvider,
+                                   ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                   RbacPermissionService rbacPermissionService) {
         this.eventMapperProvider = eventMapperProvider;
+        this.auditLogMapperProvider = auditLogMapperProvider;
+        this.rbacPermissionService = rbacPermissionService;
     }
 
     /**
@@ -71,6 +92,33 @@ public class PlatformOpsEventService {
                 "pending", summary, fingerprint, eventTime, eventTime, 1);
         eventMapper.insert(event);
         return event;
+    }
+
+    /**
+     * 平台运营处理异常事件，状态、处理人、处理时间和脱敏备注会写回事件表并记录平台审计。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> handleEvent(Long actorUserId, String actorRoleScope, String actorRoleCode,
+                                           Long eventId, String status, String remark) {
+        requirePlatformOpsManagePermission(actorRoleScope, actorRoleCode);
+        if (actorUserId == null) {
+            throw new IllegalArgumentException("处理人不能为空");
+        }
+        if (eventId == null) {
+            throw new IllegalArgumentException("异常事件ID不能为空");
+        }
+        String safeStatus = normalizeHandleStatus(status);
+        String safeRemark = safeHandlingRemark(remark);
+        PlatformOpsEventMapper eventMapper = requireEventMapper();
+        AuditLogMapper auditLogMapper = requireAuditLogMapper();
+        PlatformOpsEvent event = eventMapper.selectById(eventId);
+        if (event == null) {
+            throw new IllegalArgumentException("异常事件不存在");
+        }
+        event.handle(safeStatus, actorUserId, safeRemark, LocalDateTime.now());
+        eventMapper.updateById(event);
+        writeHandleAudit(auditLogMapper, actorUserId, event);
+        return eventRow(event);
     }
 
     /**
@@ -116,6 +164,83 @@ public class PlatformOpsEventService {
         } catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException("摘要指纹算法不可用", ex);
         }
+    }
+
+    /**
+     * 校验调用方必须来自平台后台并具备平台运营处置权限。
+     */
+    private void requirePlatformOpsManagePermission(String actorRoleScope, String actorRoleCode) {
+        if (!"platform".equals(optionalString(actorRoleScope))) {
+            throw new AccessDeniedException("当前角色无权处理平台异常事件");
+        }
+        if (rbacPermissionService == null) {
+            throw new IllegalStateException("权限服务不可用");
+        }
+        rbacPermissionService.requirePermission("platform", optionalString(actorRoleCode), "platform.tenant.manage");
+    }
+
+    /**
+     * 处理状态只允许处理中、已处理和忽略，pending 只作为新事件默认状态。
+     */
+    private String normalizeHandleStatus(String status) {
+        String value = optionalString(status);
+        if (!HANDLE_STATUSES.contains(value)) {
+            throw new IllegalArgumentException("异常事件处理状态不支持");
+        }
+        return value;
+    }
+
+    /**
+     * 校验处理备注必须存在且不包含连接串、路径、密码、Token、密钥或外部凭据。
+     */
+    private String safeHandlingRemark(String remark) {
+        String text = optionalString(remark);
+        if (text == null) {
+            throw new IllegalArgumentException("处理备注不能为空");
+        }
+        String lowered = text.toLowerCase(Locale.ROOT);
+        if (ConsoleAuditDetailSanitizer.containsSensitiveCredential(text)
+                || lowered.contains("jdbc:")
+                || text.matches(".*[A-Za-z]:\\\\.*")
+                || lowered.matches(".*(?<![a-z0-9])/(home|var|tmp|opt|usr|etc|data|mnt|tenant|storage|upload|uploads)/?.*")) {
+            throw new IllegalArgumentException("处理备注不得包含密码、Token、密钥、连接串、本地路径或外部凭据");
+        }
+        return text.length() > SUMMARY_LIMIT ? text.substring(0, SUMMARY_LIMIT) : text;
+    }
+
+    /**
+     * 写入平台异常事件处置审计，审计只包含事件 ID、状态和处理人，不拼接异常原摘要。
+     */
+    private void writeHandleAudit(AuditLogMapper auditLogMapper, Long actorUserId, PlatformOpsEvent event) {
+        AuditLog auditLog = new AuditLog(null, null, actorUserId, "platform.ops_event_handled",
+                "eventId=" + event.getId()
+                        + "，status=" + event.getStatus()
+                        + "，handledByUserId=" + actorUserId
+                        + "，handledAt=" + event.getHandledAt()
+                        + "，handlingRemark=" + ConsoleAuditDetailSanitizer.sanitize(event.getHandlingRemark()));
+        auditLog.markObject("platform_ops_event", event.getId(), "normal");
+        auditLogMapper.insert(auditLog);
+    }
+
+    /**
+     * 将平台异常事件转换为处置返回行，不返回摘要指纹和原始失败明细。
+     */
+    private Map<String, Object> eventRow(PlatformOpsEvent event) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("eventId", event.getId());
+        row.put("tenantId", event.getTenantId());
+        row.put("module", event.getModule());
+        row.put("eventType", event.getEventType());
+        row.put("severity", event.getSeverity());
+        row.put("status", event.getStatus());
+        row.put("summary", event.getSummary());
+        row.put("firstOccurredAt", event.getFirstOccurredAt());
+        row.put("lastOccurredAt", event.getLastOccurredAt());
+        row.put("occurrenceCount", event.getOccurrenceCount());
+        row.put("handledByUserId", event.getHandledByUserId());
+        row.put("handledAt", event.getHandledAt());
+        row.put("handlingRemark", event.getHandlingRemark());
+        return row;
     }
 
     /**
@@ -180,5 +305,27 @@ public class PlatformOpsEventService {
             throw new IllegalStateException("平台异常事件组件不可用");
         }
         return mapper;
+    }
+
+    /**
+     * 获取审计 Mapper，异常事件处理必须形成平台审计记录。
+     */
+    private AuditLogMapper requireAuditLogMapper() {
+        AuditLogMapper mapper = auditLogMapperProvider == null ? null : auditLogMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("平台审计组件不可用");
+        }
+        return mapper;
+    }
+
+    /**
+     * 读取可选字符串参数，空字符串统一视为未传。
+     */
+    private String optionalString(String value) {
+        if (value == null) {
+            return null;
+        }
+        String text = value.trim();
+        return text.isEmpty() ? null : text;
     }
 }

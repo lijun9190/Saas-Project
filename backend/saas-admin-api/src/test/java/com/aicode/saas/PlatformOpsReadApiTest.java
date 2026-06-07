@@ -3,6 +3,7 @@ package com.aicode.saas;
 import com.aicode.saas.api.PlatformOpsHealthController;
 import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.security.LoginUser;
+import com.aicode.saas.service.PlatformOpsEventService;
 import com.aicode.saas.service.PlatformSystemHealthService;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
@@ -85,6 +86,50 @@ class PlatformOpsReadApiTest {
                 () -> controller.health(null));
 
         assertEquals("当前角色无权访问平台安全运维健康摘要", exception.getMessage());
+        verifyNoInteractions(healthService);
+    }
+
+    /**
+     * 验证平台用户可通过运维 API 处理异常事件，控制器只传递登录态和受控请求字段。
+     */
+    @Test
+    void shouldAllowPlatformUserToHandleOpsEventStatus() {
+        PlatformSystemHealthService healthService = mock(PlatformSystemHealthService.class);
+        PlatformOpsEventService eventService = mock(PlatformOpsEventService.class);
+        Map<String, Object> result = map(
+                "eventId", 701L,
+                "status", "processing",
+                "handledByUserId", 2L,
+                "handlingRemark", "处理中"
+        );
+        when(eventService.handleEvent(2L, "platform", "platform_admin", 701L, "processing", "处理中"))
+                .thenReturn(result);
+        PlatformOpsHealthController controller = new PlatformOpsHealthController(healthService, eventService);
+
+        ApiResponse<Map<String, Object>> response = controller.handleEventStatus(701L,
+                map("status", "processing", "remark", "处理中"), platformAuthentication());
+
+        assertEquals(0, response.getCode());
+        assertEquals(result, response.getData());
+        verify(eventService).handleEvent(2L, "platform", "platform_admin", 701L, "processing", "处理中");
+        verifyNoInteractions(healthService);
+    }
+
+    /**
+     * 验证租户用户不能通过平台运维 API 处理异常事件，控制器在服务调用前拒绝。
+     */
+    @Test
+    void shouldRejectTenantUserBeforeHandlingOpsEventStatus() {
+        PlatformSystemHealthService healthService = mock(PlatformSystemHealthService.class);
+        PlatformOpsEventService eventService = mock(PlatformOpsEventService.class);
+        PlatformOpsHealthController controller = new PlatformOpsHealthController(healthService, eventService);
+
+        AccessDeniedException exception = assertThrows(AccessDeniedException.class,
+                () -> controller.handleEventStatus(701L, map("status", "ignored", "remark", "误报"),
+                        tenantAuthentication()));
+
+        assertEquals("当前角色无权处理平台异常事件", exception.getMessage());
+        verifyNoInteractions(eventService);
         verifyNoInteractions(healthService);
     }
 

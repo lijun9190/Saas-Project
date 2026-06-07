@@ -42,6 +42,7 @@
 - 1.3 健康检查结果脱敏与审计：平台健康查看写入只含查看人和模块等级的平台审计，健康异常摘要保持脱敏；`PlatformSystemHealthServiceTest` 和 `ConsoleAuditDetailSanitizerTest` 通过。
 - 2.1 平台异常事件模型：新增平台异常事件表、补丁脚本、模型和聚合服务，重复事件按脱敏摘要指纹计数，状态枚举和摘要脱敏可测；`DatabaseSchemaTest` 和 `PlatformOpsEventServiceTest` 通过，本地开发库结构已校验。
 - 2.2 任务失败记录聚合：新增任务失败聚合服务，自动化、报表导出、租户初始化和文件清理失败统一写入脱敏异常事件，并支持按租户、模块、时间窗口和严重级别查询；`PlatformOpsTaskFailureServiceTest` 和 `PlatformOpsEventServiceTest` 通过。
+- 2.3 异常事件处理状态：新增平台异常事件处置字段、服务和 API，平台权限校验后可标记处理中、已处理或忽略并写入脱敏审计；`PlatformOpsEventServiceTest`、`PlatformOpsReadApiTest` 和 `DatabaseSchemaTest` 通过，本地开发库结构已校验。
 
 ---
 
@@ -75,18 +76,9 @@
 
 已完成：任务失败聚合服务已支持自动化、报表导出、租户初始化和文件清理失败的脱敏写入，并可按租户、模块、时间窗口和严重级别查询聚合记录。
 
-### 2.3 `[ ]` 异常事件处理状态
+### 2.3 `[x]` 异常事件处理状态
 
-范围：
-
-- 平台运营人员可将异常事件标记为处理中、已处理或忽略。
-- 状态变更必须记录处理人、处理时间和备注。
-- 备注不得包含密码、Token、密钥、连接串或外部凭据。
-- 租户用户不得读取或处理平台异常事件。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=PlatformOpsEventServiceTest,PlatformOpsReadApiTest" test`
+已完成：平台异常事件可在权限校验后标记处理中、已处理或忽略，处置人、处置时间和脱敏备注写入事件表并记录平台审计，租户身份在 API 和服务层被拒绝。
 
 ---
 

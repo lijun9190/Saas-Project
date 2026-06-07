@@ -178,6 +178,9 @@ public class PlatformOpsTaskFailureService {
         row.put("firstOccurredAt", event.getFirstOccurredAt());
         row.put("lastOccurredAt", event.getLastOccurredAt());
         row.put("occurrenceCount", event.getOccurrenceCount());
+        row.put("handledByUserId", event.getHandledByUserId());
+        row.put("handledAt", event.getHandledAt());
+        row.put("handlingRemark", event.getHandlingRemark());
         return row;
     }
 
