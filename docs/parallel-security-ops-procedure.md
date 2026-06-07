@@ -41,6 +41,7 @@
 - 1.2 平台只读健康 API：新增 `/api/platform/ops/health` 平台只读入口，租户和匿名身份被拒绝，响应只返回健康脱敏摘要；`PlatformOpsReadApiTest` 通过。
 - 1.3 健康检查结果脱敏与审计：平台健康查看写入只含查看人和模块等级的平台审计，健康异常摘要保持脱敏；`PlatformSystemHealthServiceTest` 和 `ConsoleAuditDetailSanitizerTest` 通过。
 - 2.1 平台异常事件模型：新增平台异常事件表、补丁脚本、模型和聚合服务，重复事件按脱敏摘要指纹计数，状态枚举和摘要脱敏可测；`DatabaseSchemaTest` 和 `PlatformOpsEventServiceTest` 通过，本地开发库结构已校验。
+- 2.2 任务失败记录聚合：新增任务失败聚合服务，自动化、报表导出、租户初始化和文件清理失败统一写入脱敏异常事件，并支持按租户、模块、时间窗口和严重级别查询；`PlatformOpsTaskFailureServiceTest` 和 `PlatformOpsEventServiceTest` 通过。
 
 ---
 
@@ -70,23 +71,9 @@
 
 已完成：平台异常事件表、补丁脚本、模型和聚合服务已落地，重复事件按脱敏摘要指纹聚合计数，状态枚举和摘要脱敏可测，本地开发库结构已校验。
 
-### 2.2 `[ ]` 任务失败记录聚合
+### 2.2 `[x]` 任务失败记录聚合
 
-范围：
-
-- 聚合自动化执行失败、报表导出失败、租户初始化失败和文件清理失败。
-- 失败记录按租户、模块、时间窗口和严重级别可查询。
-- 失败摘要必须脱敏，不保存租户业务明细或本地路径。
-- 第一版只记录和查询，不做自动重试。
-
-建议文件：
-
-- `PlatformOpsTaskFailureService.java`
-- `PlatformOpsTaskFailureServiceTest.java`
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=PlatformOpsTaskFailureServiceTest,PlatformOpsEventServiceTest" test`
+已完成：任务失败聚合服务已支持自动化、报表导出、租户初始化和文件清理失败的脱敏写入，并可按租户、模块、时间窗口和严重级别查询聚合记录。
 
 ### 2.3 `[ ]` 异常事件处理状态
 
