@@ -38,6 +38,7 @@
 ## 已完成任务
 
 - 1.1 系统健康检查服务基线：新增平台系统健康检查服务，聚合数据库、本地存储、自动化执行、导出失败和租户初始化状态并完成脱敏；`PlatformSystemHealthServiceTest` 通过。
+- 1.2 平台只读健康 API：新增 `/api/platform/ops/health` 平台只读入口，租户和匿名身份被拒绝，响应只返回健康脱敏摘要；`PlatformOpsReadApiTest` 通过。
 
 ---
 
@@ -49,23 +50,9 @@
 
 已完成：系统健康服务返回正常、关注、异常三级脱敏摘要，覆盖数据库、本地存储、自动化执行、导出失败和租户初始化状态；`PlatformSystemHealthServiceTest` 通过。
 
-### 1.2 `[ ]` 平台只读健康 API
+### 1.2 `[x]` 平台只读健康 API
 
-范围：
-
-- 新增平台只读健康摘要接口，仅允许平台有权限用户访问。
-- 租户用户访问必须被拒绝。
-- API 响应不得包含本地绝对路径、数据库连接信息、配置密钥或异常堆栈。
-- 接口路径避免复用租户运营工作台前端入口，降低并行冲突。
-
-建议文件：
-
-- `backend/saas-admin-api/src/main/java/com/aicode/saas/api/PlatformOpsHealthController.java`
-- `backend/saas-admin-api/src/test/java/com/aicode/saas/PlatformOpsReadApiTest.java`
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=PlatformSystemHealthServiceTest,PlatformOpsReadApiTest" test`
+已完成：新增 `/api/platform/ops/health` 平台只读健康摘要接口，控制器显式拒绝租户和匿名身份，响应复用系统健康脱敏摘要；`PlatformOpsReadApiTest` 通过。
 
 ### 1.3 `[ ]` 健康检查结果脱敏与审计
 

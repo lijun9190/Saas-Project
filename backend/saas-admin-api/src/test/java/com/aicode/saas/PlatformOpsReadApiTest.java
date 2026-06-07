@@ -1,0 +1,117 @@
+package com.aicode.saas;
+
+import com.aicode.saas.api.PlatformOpsHealthController;
+import com.aicode.saas.common.ApiResponse;
+import com.aicode.saas.security.LoginUser;
+import com.aicode.saas.service.PlatformSystemHealthService;
+import org.junit.jupiter.api.Test;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+
+import java.util.Collections;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+/**
+ * 平台运维只读 API 测试，验证安全运维入口只允许平台身份读取脱敏摘要。
+ */
+class PlatformOpsReadApiTest {
+
+    /**
+     * 验证平台用户可以读取健康摘要，控制器不向响应追加路径、连接串、密钥或异常堆栈。
+     */
+    @Test
+    void shouldAllowPlatformUserToReadSanitizedHealthSummary() {
+        PlatformSystemHealthService healthService = mock(PlatformSystemHealthService.class);
+        Map<String, Object> health = map(
+                "overallLevel", "正常",
+                "items", Collections.singletonList(map(
+                        "module", "database",
+                        "level", "正常",
+                        "summary", "数据库连接正常",
+                        "checkedAt", "2026-06-07T10:00:00",
+                        "lastSeenAt", null,
+                        "suggestedAction", "无需处理"
+                ))
+        );
+        when(healthService.systemHealth()).thenReturn(health);
+        PlatformOpsHealthController controller = new PlatformOpsHealthController(healthService);
+
+        ApiResponse<Map<String, Object>> response = controller.health(platformAuthentication());
+
+        assertEquals(0, response.getCode());
+        assertEquals(health, response.getData());
+        String serialized = String.valueOf(response.getData()).toLowerCase();
+        assertFalse(serialized.contains("jdbc:mysql"));
+        assertFalse(serialized.contains("d:\\"));
+        assertFalse(serialized.contains("password"));
+        assertFalse(serialized.contains("token"));
+        assertFalse(serialized.contains("exception"));
+        verify(healthService).systemHealth();
+    }
+
+    /**
+     * 验证租户用户直接调用平台运维健康 API 会被拒绝，不能触发健康服务读取。
+     */
+    @Test
+    void shouldRejectTenantUserBeforeReadingPlatformHealth() {
+        PlatformSystemHealthService healthService = mock(PlatformSystemHealthService.class);
+        PlatformOpsHealthController controller = new PlatformOpsHealthController(healthService);
+
+        AccessDeniedException exception = assertThrows(AccessDeniedException.class,
+                () -> controller.health(tenantAuthentication()));
+
+        assertEquals("当前角色无权访问平台安全运维健康摘要", exception.getMessage());
+        verifyNoInteractions(healthService);
+    }
+
+    /**
+     * 验证缺失认证上下文时直接拒绝访问，避免匿名调用绕过平台身份边界。
+     */
+    @Test
+    void shouldRejectMissingAuthenticationBeforeReadingPlatformHealth() {
+        PlatformSystemHealthService healthService = mock(PlatformSystemHealthService.class);
+        PlatformOpsHealthController controller = new PlatformOpsHealthController(healthService);
+
+        AccessDeniedException exception = assertThrows(AccessDeniedException.class,
+                () -> controller.health(null));
+
+        assertEquals("当前角色无权访问平台安全运维健康摘要", exception.getMessage());
+        verifyNoInteractions(healthService);
+    }
+
+    /**
+     * 构造平台用户认证对象，平台 API 必须基于服务端登录态识别身份。
+     */
+    private Authentication platformAuthentication() {
+        return new UsernamePasswordAuthenticationToken(
+                new LoginUser(2L, null, "platform@example.com", "platform", "platform_admin"), "N/A");
+    }
+
+    /**
+     * 构造租户用户认证对象，用于验证平台只读接口拒绝租户后台身份。
+     */
+    private Authentication tenantAuthentication() {
+        return new UsernamePasswordAuthenticationToken(
+                new LoginUser(10L, 88L, "tenant@example.com", "tenant", "tenant_admin"), "N/A");
+    }
+
+    /**
+     * 构造测试 Map，保持响应断言清晰。
+     */
+    private Map<String, Object> map(Object... values) {
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        for (int i = 0; i + 1 < values.length; i += 2) {
+            data.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return data;
+    }
+}
