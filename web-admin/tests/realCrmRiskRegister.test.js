@@ -145,3 +145,32 @@ test('真实 CRM 风险登记表覆盖平台安全运维关键风险和验收方
   assert(riskRegister.includes('PlatformSecurityOpsSummaryServiceTest'))
   assert(riskRegister.includes('platformSecurityOps.test.js'))
 })
+
+test('真实 CRM 风险登记表覆盖导入治理风险和审计门禁', () => {
+  const riskRegister = readDoc('docs/real-crm-risk-register.md')
+
+  ;[
+    '越权导入',
+    '字段绕过',
+    '重复数据污染',
+    '错误报告泄露',
+    '批次回滚误删',
+    '历史活动误触发自动化'
+  ].forEach(keyword => {
+    assert(riskRegister.includes(keyword))
+  })
+  ;[
+    '导入上传',
+    '预检',
+    '正式导入',
+    '错误报告下载',
+    '重试',
+    '回滚'
+  ].forEach(keyword => {
+    assert(riskRegister.includes(keyword))
+  })
+  assert(riskRegister.includes('TenantImportJobServiceTest'))
+  assert(riskRegister.includes('TenantImportRollbackServiceTest'))
+  assert(riskRegister.includes('TenantImportAuditServiceTest'))
+  assert(riskRegister.includes('tenantImportCenter.test.js'))
+})

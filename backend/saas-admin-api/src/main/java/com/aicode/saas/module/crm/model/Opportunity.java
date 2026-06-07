@@ -28,6 +28,8 @@ public class Opportunity {
     private Long sourceContractId;
     private Long sourceCustomerId;
     private String suggestionReason;
+    private String source;
+    private String remark;
     private LocalDate expectedCloseDate;
     private LocalDateTime nextFollowAt;
     private LocalDateTime createdAt;
@@ -112,6 +114,15 @@ public class Opportunity {
     }
 
     /**
+     * 更新导入画像字段，来源和备注只承接受控模板字段，避免前端写入任意导入外数据。
+     */
+    public void updateImportProfile(String source, String remark) {
+        this.source = source;
+        this.remark = remark;
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    /**
      * 更新商机阶段、状态和输单原因，非输单阶段会清空原因，避免旧原因污染当前漏斗统计。
      */
     public void changeStage(String stage, String status, String lossReason) {
@@ -166,6 +177,8 @@ public class Opportunity {
     public Long getSourceContractId() { return sourceContractId; }
     public Long getSourceCustomerId() { return sourceCustomerId; }
     public String getSuggestionReason() { return suggestionReason; }
+    public String getSource() { return source; }
+    public String getRemark() { return remark; }
     public LocalDate getExpectedCloseDate() { return expectedCloseDate; }
     public LocalDateTime getNextFollowAt() { return nextFollowAt; }
     public LocalDateTime getCreatedAt() { return createdAt; }

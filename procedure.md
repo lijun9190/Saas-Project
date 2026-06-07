@@ -48,6 +48,7 @@
 - 租户业务配置中心与自助初始化闭环：已完成字典阶段配置、字段显示、业务规则、自动编号、初始化模板、恢复默认值、配置风险验收和全量收口，覆盖租户配置 1.1-4.3。
 - 租户运营后台与准商业交付闭环：已完成租户交付状态、初始化完成度、使用健康度、运维检查、生命周期、运营备注、跟进待办、风险验收和全量收口，覆盖租户运营 1.1-4.3。
 - 准商业安全与运维保障闭环：已完成系统健康检查、异常事件聚合、任务失败记录、容量限额摘要、安全运营摘要、平台安全运维页面、风险验收和全量收口，覆盖安全运维 1.1-4.4。
+- 本次连续执行已完成：3.1、3.2、3.3、3.4、4.1、4.2、4.3、4.4。
 
 ---
 
@@ -99,58 +100,21 @@
 
 目标：覆盖租户历史业务过程迁移，保证对象依赖、阶段字典和权限边界一致。
 
-### 3.1 `[ ]` 商机导入
+### 3.1 `[x]` 商机导入
 
-范围：
+已完成：新增商机导入服务、来源/备注字段和销售管道模板字段，支持客户唯一关联、负责人账号、成员范围、阶段和金额校验；商机导入 3 测、商机命令/查询/通用预检 23 测、模板/schema 93 测通过，开发库字段已同步验证。
 
-- 支持商机名称、客户、负责人、阶段、金额、预计成交日期、来源和备注导入。
-- 客户必须能通过客户编号或名称唯一关联。
-- 阶段必须来自租户阶段配置，金额字段受权限和格式校验。
-- 导入商机不得绕过销售管道和负责人有效性校验。
+### 3.2 `[x]` 合同导入
 
-验证：
+已完成：新增合同导入服务、合同类型/负责人/备注字段和客户编号模板字段，支持合同编号唯一、空编号自动生成、客户关联、负责人范围、状态和金额校验；合同导入/合同服务/编号规则/模板/schema 104 测通过，开发库字段已同步验证。
 
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantOpportunityImportServiceTest,TenantOpportunityServiceTest" test`
+### 3.3 `[x]` 工单、拜访和跟进记录导入
 
-### 3.2 `[ ]` 合同导入
+已完成：新增工单、拜访和跟进记录导入服务，支持客户/联系人/负责人关联、租户字典状态类型校验、历史时间写入和历史活动无通知落库；工单/拜访/跟进导入 4 测通过。
 
-范围：
+### 3.4 `[x]` 跨对象依赖顺序与引用校验
 
-- 支持合同编号、客户、合同类型、金额、开始日期、结束日期、状态和负责人导入。
-- 合同编号必须按租户唯一，若为空可按租户自动编号规则生成。
-- 合同金额字段按动作权限脱敏展示，但导入校验必须在后端执行。
-- 合同附件本轮不做批量文件导入。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantContractImportServiceTest,TenantContractServiceTest,TenantNumberingRuleServiceTest" test`
-
-### 3.3 `[ ]` 工单、拜访和跟进记录导入
-
-范围：
-
-- 支持工单标题、客户、类型、状态、负责人、创建时间和处理结果导入。
-- 支持拜访计划、拜访结果和跟进记录导入，需关联客户或联系人。
-- 状态和类型必须来自租户配置。
-- 历史活动导入不得触发不必要的当前待办或外部通知。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantTicketImportServiceTest,TenantVisitImportServiceTest,TenantFollowTaskImportServiceTest" test`
-
-### 3.4 `[ ]` 跨对象依赖顺序与引用校验
-
-范围：
-
-- 支持同一批次内按客户、联系人、线索、商机、合同、工单、活动顺序执行。
-- 跨对象引用失败时必须在预检阶段提示，正式导入不创建孤儿数据。
-- 批次部分成功必须记录每个对象类型的成功、跳过和失败数量。
-- 导入结果应能回到前端导入中心查看。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantImportDependencyServiceTest,TenantImportJobServiceTest" test`
-- `node web-admin/tests/tenantImportCenter.test.js`
+已完成：新增同批多对象导入依赖编排服务，按客户、联系人、线索、商机、合同、工单、拜访和跟进顺序预检/导入，支持同批客户/联系人引用消解、孤儿对象跳过、对象级成功/跳过/失败统计和任务结果回写；后端 8 测、导入中心 Node 4 测通过。
 
 ---
 
@@ -158,66 +122,18 @@
 
 目标：让导入后的数据可治理、可追溯、可按批次撤销，降低真实上线迁移风险。
 
-### 4.1 `[ ]` 重复数据治理
+### 4.1 `[x]` 重复数据治理
 
-范围：
+已完成：扩展数据质量服务，新增客户、同客户联系人和线索重复候选检测，覆盖名称/手机号/邮箱原因、候选记录、人工处理建议、影响范围、只检测不合并标记和租户隔离；数据质量/客户导入 5 测通过。
 
-- 提供客户、联系人、线索的重复数据检测服务。
-- 输出重复原因、候选记录、建议处理方式和影响范围。
-- 第一版只做检测和标记，不自动合并。
-- 重复检测必须按租户隔离，不跨租户比较。
+### 4.2 `[x]` 导入批次回滚
 
-验证：
+已完成：新增导入批次回滚服务和回滚审计，支持按任务结果识别本批新建记录、预览影响数量、阻止被联系人/业务对象引用的数据删除、只回滚可撤销记录并同步任务/批次 rolled_back 状态；回滚/审计 5 测通过。
 
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantDataQualityServiceTest,TenantCustomerImportServiceTest" test`
+### 4.3 `[x]` 导入审计、权限与风险登记
 
-### 4.2 `[ ]` 导入批次回滚
+已完成：补齐导入上传、预检、正式导入、错误报告、重试和回滚审计，风险登记新增越权导入、字段绕过、重复数据污染、错误报告泄露、批次回滚误删和历史活动误触发自动化风险，手工验收覆盖导入中心、错误报告、重试和回滚；审计/任务后端 10 测、风险和手工验收 Node 11 测通过。
 
-范围：
+### 4.4 `[x]` 后端全量测试和前端构建收口
 
-- 支持按导入批次撤销本批次新建的数据。
-- 回滚前展示影响对象数量和不可回滚原因。
-- 已被后续业务引用的数据不得直接删除，需标记不可回滚并给出原因。
-- 回滚操作必须写入审计。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantImportRollbackServiceTest,TenantImportAuditServiceTest" test`
-
-### 4.3 `[ ]` 导入审计、权限与风险登记
-
-范围：
-
-- 导入上传、预检、正式导入、错误报告下载、重试和回滚都写入审计。
-- 风险登记新增越权导入、字段绕过、重复数据污染、错误报告泄露、批次回滚误删和历史活动误触发自动化风险。
-- 手工验收脚本覆盖模板下载、预检、客户/联系人/线索导入、商机/合同/工单导入、错误报告和回滚。
-
-建议文件：
-
-- `docs/real-crm-risk-register.md`
-- `docs/real-crm-manual-acceptance-script.md`
-- `web-admin/tests/realCrmRiskRegister.test.js`
-- `web-admin/tests/realCrmManualAcceptanceScript.test.js`
-
-验证：
-
-- `node web-admin/tests/realCrmRiskRegister.test.js`
-- `node web-admin/tests/realCrmManualAcceptanceScript.test.js`
-
-### 4.4 `[ ]` 后端全量测试和前端构建收口
-
-范围：
-
-- 跑导入底座、业务对象导入、数据质量、回滚和审计相关后端窄测。
-- 跑后端全量测试。
-- 跑导入中心相关 Node 行为测试和前端构建。
-- 完成后将本轮完成项精简写入“已完成任务”，并将 `plan.md` 更新到下一轮待领取步骤或全部完成状态。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantImportJobServiceTest,TenantImportTemplateServiceTest,TenantImportPreviewServiceTest,TenantCustomerImportServiceTest,TenantLeadImportServiceTest,TenantImportRollbackServiceTest,TenantDataQualityServiceTest" test`
-- `mvn -f pom.xml -pl backend/saas-admin-api test`
-- `node web-admin/tests/tenantImportCenter.test.js`
-- `node web-admin/tests/realCrmRiskRegister.test.js`
-- `node web-admin/tests/realCrmManualAcceptanceScript.test.js`
-- `cd web-admin && npm run build`
+已完成：完成导入治理后端窄测 26 测、后端全量 1173 测、导入中心 Node 4 测、风险登记 Node 5 测、手工验收 Node 6 测和前端生产构建；构建仅保留既有体积 warning，`plan.md` 已更新为全部完成状态。

@@ -22,6 +22,39 @@ public class TenantImportAuditService {
     }
 
     /**
+     * 记录导入上传审计，只保存脱敏文件名和对象类型，不记录本地路径或存储键。
+     */
+    public void recordImportUpload(Long tenantId, Long actorUserId, Long jobId,
+                                   String objectType, String fileName) {
+        AuditLog log = new AuditLog(null, tenantId, actorUserId, "import.uploaded",
+                "上传导入文件，对象=" + safeObjectType(objectType) + "，文件=" + safeFileName(fileName));
+        log.markObject("import_job", jobId, "normal");
+        requireAuditLogMapper().insert(log);
+    }
+
+    /**
+     * 记录导入预检审计，只保留预检状态，不写入行级错误明细。
+     */
+    public void recordImportPreview(Long tenantId, Long actorUserId, Long jobId,
+                                    String objectType, String status) {
+        AuditLog log = new AuditLog(null, tenantId, actorUserId, "import.preview.completed",
+                "完成导入预检，对象=" + safeObjectType(objectType) + "，状态=" + safeStatus(status));
+        log.markObject("import_job", jobId, "normal");
+        requireAuditLogMapper().insert(log);
+    }
+
+    /**
+     * 记录正式导入审计，只保留导入状态，不写入客户明细或错误详情。
+     */
+    public void recordImportExecute(Long tenantId, Long actorUserId, Long jobId,
+                                    String objectType, String status) {
+        AuditLog log = new AuditLog(null, tenantId, actorUserId, "import.execute.completed",
+                "完成正式导入，对象=" + safeObjectType(objectType) + "，状态=" + safeStatus(status));
+        log.markObject("import_job", jobId, "normal");
+        requireAuditLogMapper().insert(log);
+    }
+
+    /**
      * 记录错误报告下载审计，只保留错误数量，不写入行级敏感错误详情。
      */
     public void recordErrorReportDownload(Long tenantId, Long actorUserId, Long jobId,
@@ -45,6 +78,18 @@ public class TenantImportAuditService {
     }
 
     /**
+     * 记录导入批次回滚审计，回滚属于高风险撤销动作，需要标记已回滚和被阻止数量。
+     */
+    public void recordImportRollback(Long tenantId, Long actorUserId, Long jobId,
+                                     int rolledBackCount, int blockedCount) {
+        AuditLog log = new AuditLog(null, tenantId, actorUserId, "import.rollback.executed",
+                "执行导入批次回滚，已回滚=" + Math.max(rolledBackCount, 0)
+                        + "，阻止=" + Math.max(blockedCount, 0));
+        log.markObject("import_job", jobId, "high");
+        requireAuditLogMapper().insert(log);
+    }
+
+    /**
      * 清理对象类型显示文本，避免空值或超长文本污染审计详情。
      */
     private String safeObjectType(String objectType) {
@@ -52,6 +97,36 @@ public class TenantImportAuditService {
             return "unknown";
         }
         String text = objectType.trim();
+        return text.length() > 64 ? text.substring(0, 64) : text;
+    }
+
+    /**
+     * 清理文件名，只保留客户端文件名末段，避免审计出现本机绝对路径。
+     */
+    private String safeFileName(String fileName) {
+        if (fileName == null || fileName.trim().isEmpty()) {
+            return "unknown";
+        }
+        String text = fileName.trim().replace('\u0000', ' ');
+        int slashIndex = Math.max(text.lastIndexOf('/'), text.lastIndexOf('\\'));
+        if (slashIndex >= 0 && slashIndex + 1 < text.length()) {
+            text = text.substring(slashIndex + 1);
+        }
+        text = text.replace("..", "").trim();
+        if (text.isEmpty()) {
+            return "unknown";
+        }
+        return text.length() > 128 ? text.substring(text.length() - 128) : text;
+    }
+
+    /**
+     * 清理状态文本，避免异常状态字符串污染审计详情。
+     */
+    private String safeStatus(String status) {
+        if (status == null || status.trim().isEmpty()) {
+            return "unknown";
+        }
+        String text = status.trim();
         return text.length() > 64 ? text.substring(0, 64) : text;
     }
 

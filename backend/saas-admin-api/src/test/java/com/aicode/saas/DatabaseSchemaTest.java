@@ -282,6 +282,18 @@ class DatabaseSchemaTest {
                         Pattern.CASE_INSENSITIVE)
                 .matcher(contractDefinition)
                 .find());
+        assertTrue(Pattern.compile("contract_type\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'合同类型编码'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(contractDefinition)
+                .find());
+        assertTrue(Pattern.compile("owner_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'负责人用户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(contractDefinition)
+                .find());
+        assertTrue(Pattern.compile("remark\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'合同备注'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(contractDefinition)
+                .find());
         assertTrue(ticketDefinition.contains("ticket_no VARCHAR(64) NOT NULL COMMENT '工单编号'"));
         assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_ticket_no\\s+\\(tenant_id,\\s*ticket_no\\)",
                         Pattern.CASE_INSENSITIVE)
@@ -1429,9 +1441,28 @@ class DatabaseSchemaTest {
         assertTrue(Pattern.compile("suggestion_reason\\s+VARCHAR\\(255\\)\\s+NULL\\s+COMMENT\\s+'续约商机建议原因'", Pattern.CASE_INSENSITIVE)
                 .matcher(opportunityDefinition)
                 .find());
+        assertTrue(Pattern.compile("source\\s+VARCHAR\\(64\\)\\s+NULL\\s+COMMENT\\s+'商机来源编码'", Pattern.CASE_INSENSITIVE)
+                .matcher(opportunityDefinition)
+                .find());
+        assertTrue(Pattern.compile("remark\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'商机备注'", Pattern.CASE_INSENSITIVE)
+                .matcher(opportunityDefinition)
+                .find());
         assertTrue(Pattern.compile("INDEX\\s+idx_tenant_source_contract\\s+\\(tenant_id,\\s*source_contract_id\\)", Pattern.CASE_INSENSITIVE)
                 .matcher(opportunityDefinition)
                 .find());
+    }
+
+    /**
+     * 验证旧库商机导入画像字段有受控补丁，避免来源和备注只能停留在导入模板中。
+     */
+    @Test
+    void shouldPatchOpportunityImportProfileColumns() throws IOException {
+        String patchSql = resourceSql("db/crm_opportunity_import_profile_schema_patch.sql");
+
+        assertTrue(Pattern.compile("ADD\\s+COLUMN\\s+source\\s+VARCHAR\\(64\\)\\s+NULL\\s+COMMENT\\s+'商机来源编码'",
+                Pattern.CASE_INSENSITIVE).matcher(patchSql).find());
+        assertTrue(Pattern.compile("ADD\\s+COLUMN\\s+remark\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'商机备注'",
+                Pattern.CASE_INSENSITIVE).matcher(patchSql).find());
     }
 
     /**

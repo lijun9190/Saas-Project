@@ -96,6 +96,19 @@
 
 本轮平台安全运维关键门禁：系统健康、活动异常事件、容量限额和安全运营摘要必须只读汇总，平台安全运维页面不得展示租户业务明细、附件路径、凭据或异常堆栈；任一 No-Go 风险失败时不得开放平台安全运维入口。
 
+## 数据导入、迁移与质量治理闭环风险
+
+| 风险 | 影响 | 触发场景 | 缓解措施 | 验收方式 | No-Go |
+| --- | --- | --- | --- | --- | --- |
+| 越权导入 | 普通成员或无导入权限角色批量写入客户、联系人、线索、商机、合同、工单或历史活动，破坏租户数据范围 | 前端隐藏导入按钮但后端上传、预检、正式导入或回滚接口未校验动作权限和当前租户 | 导入上传、预检、正式导入、错误报告下载、重试和回滚都必须走服务端权限门禁和导入审计；前端只作为入口 | 回归 `TenantImportJobServiceTest`、`TenantImportRollbackServiceTest`、`TenantImportAuditServiceTest` 和 `tenantImportCenter.test.js` | 是 |
+| 字段绕过 | CSV 字段映射绕过模板白名单，写入未开放字段、敏感字段或跨对象引用字段 | 用户伪造 fieldMapping、中文表头或隐藏列，把任意字段写入业务表 | 导入模板、通用预检和对象导入服务统一使用后端字段白名单；未知表头进入预检错误，不执行正式导入 | 回归 `TenantImportTemplateServiceTest`、`TenantImportPreviewServiceTest` 和对象导入服务测试 | 是 |
+| 重复数据污染 | 导入客户、联系人或线索时重复名称、手机号或邮箱未被识别，后续治理成本上升 | 存量数据和导入文件内重复值没有统一标准化，或联系人跨客户误判重复 | 客户、联系人和线索导入预检叠加租户内重复校验；数据质量服务只检测不自动合并，输出候选、原因和影响范围 | 回归 `TenantDataQualityServiceTest`、`TenantCustomerImportServiceTest`、`TenantContactImportServiceTest` 和 `TenantLeadImportServiceTest` | 否 |
+| 错误报告泄露 | 错误报告或导入审计泄露本机绝对路径、storageKey、数据库连接、Token、密钥、堆栈或租户敏感明细 | 预检异常、错误下载或重试任务直接输出原始异常和文件路径 | 错误报告只保留行号、字段、脱敏原因和修正建议；审计只记录对象、任务、状态和数量，不记录行级敏感内容 | 回归 `TenantImportErrorReportServiceTest`、`TenantImportAuditServiceTest` 和导入中心错误脱敏测试 | 是 |
+| 批次回滚误删 | 回滚导入批次时删除已经被后续联系人、商机、合同、工单、拜访或跟进引用的数据 | 回滚只按对象 ID 删除，未先预览影响范围和引用状态 | 回滚前展示影响对象数量和不可回滚原因；执行回滚只删除本批新建且未被引用的数据，并将任务/批次标记为 `rolled_back` | 回归 `TenantImportRollbackServiceTest` 和 `TenantImportAuditServiceTest`，手工执行批次回滚预览后再执行回滚 | 是 |
+| 历史活动误触发自动化 | 导入拜访结果、工单处理结果或跟进记录时生成当前待办、外部通知或自动化动作，干扰真实运营 | 历史活动导入复用当前业务创建服务，触发通知、自动化、分配或提醒 | 历史活动导入只写历史记录，不调用通知、自动化或当前跟进任务生成服务；执行摘要写入导入审计 | 回归 `TenantTicketImportServiceTest`、`TenantVisitImportServiceTest` 和 `TenantFollowTaskImportServiceTest` | 是 |
+
+本轮导入治理关键门禁：导入上传、预检、正式导入、错误报告下载、重试和回滚均需审计；字段白名单、租户隔离、重复检测、错误脱敏和批次回滚预览必须作为准商业放行条件。
+
 ## 当前暂缓风险
 
 - 真实支付暂缓：当前只保留站内订单和模拟支付记录，不对接真实收款渠道。

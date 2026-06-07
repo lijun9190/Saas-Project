@@ -19,11 +19,14 @@ public class Contract {
     private Long quoteId;
     private String contractNo;
     private String contractName;
+    private String contractType;
     private Long amountCent;
     private LocalDate signedDate;
     private LocalDate effectiveDate;
     private LocalDate expireDate;
     private String contractStatus;
+    private Long ownerUserId;
+    private String remark;
     private Long createdByUserId;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
@@ -47,6 +50,7 @@ public class Contract {
         this.quoteId = quoteId;
         this.contractNo = contractNo;
         this.contractName = contractName;
+        this.ownerUserId = createdByUserId;
         this.amountCent = amountCent == null ? 0L : amountCent;
         this.signedDate = signedDate;
         this.effectiveDate = effectiveDate;
@@ -57,6 +61,16 @@ public class Contract {
         this.updatedAt = this.createdAt;
     }
 
+    /**
+     * 更新导入合同画像字段，合同类型、负责人和备注均来自受控导入模板。
+     */
+    public void updateImportProfile(String contractType, Long ownerUserId, String remark) {
+        this.contractType = contractType;
+        this.ownerUserId = ownerUserId == null ? this.createdByUserId : ownerUserId;
+        this.remark = remark;
+        this.updatedAt = LocalDateTime.now();
+    }
+
     public Long getId() { return id; }
     public Long getTenantId() { return tenantId; }
     public Long getCustomerId() { return customerId; }
@@ -64,11 +78,14 @@ public class Contract {
     public Long getQuoteId() { return quoteId; }
     public String getContractNo() { return contractNo; }
     public String getContractName() { return contractName; }
+    public String getContractType() { return contractType; }
     public Long getAmountCent() { return amountCent; }
     public LocalDate getSignedDate() { return signedDate; }
     public LocalDate getEffectiveDate() { return effectiveDate; }
     public LocalDate getExpireDate() { return expireDate; }
     public String getContractStatus() { return contractStatus; }
+    public Long getOwnerUserId() { return ownerUserId; }
+    public String getRemark() { return remark; }
     public Long getCreatedByUserId() { return createdByUserId; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }

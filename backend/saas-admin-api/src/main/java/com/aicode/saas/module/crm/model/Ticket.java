@@ -66,6 +66,17 @@ public class Ticket {
         this.updatedAt = this.createdAt;
     }
 
+    /**
+     * 标记导入历史创建时间，历史工单迁移不应被当前导入时间污染。
+     */
+    public void markImportedAt(LocalDateTime createdAt) {
+        if (createdAt == null) {
+            return;
+        }
+        this.createdAt = createdAt;
+        this.updatedAt = createdAt;
+    }
+
     public Long getId() { return id; }
     public Long getTenantId() { return tenantId; }
     public String getTicketNo() { return ticketNo; }

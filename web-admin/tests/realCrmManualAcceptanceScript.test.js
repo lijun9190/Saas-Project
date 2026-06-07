@@ -162,3 +162,25 @@ test('准商业手工验收脚本覆盖平台安全运维只读汇总和暂缓�
   assert(source.includes('PlatformSecurityOpsSummaryServiceTest'))
   assert(source.includes('platformSecurityOps.test.js'))
 })
+
+test('准商业手工验收脚本覆盖导入治理和批次回滚验收路径', () => {
+  const source = readDoc('docs/real-crm-manual-acceptance-script.md')
+
+  ;[
+    '导入中心',
+    '模板下载',
+    'CSV 预检',
+    '客户、联系人和线索导入',
+    '商机、合同和工单导入',
+    '错误报告下载',
+    '重新上传修正文件',
+    '批次回滚预览',
+    '执行回滚'
+  ].forEach(keyword => {
+    assert(source.includes(keyword))
+  })
+  assert(source.includes('导入上传、预检、正式导入、错误报告下载、重试和回滚均写入审计'))
+  assert(source.includes('历史活动导入不得触发当前待办、外部通知或自动化动作'))
+  assert(source.includes('TenantImportRollbackServiceTest'))
+  assert(source.includes('tenantImportCenter.test.js'))
+})

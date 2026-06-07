@@ -5,11 +5,13 @@ import com.aicode.saas.module.crm.mapper.TenantImportJobMapper;
 import com.aicode.saas.module.crm.model.TenantImportBatch;
 import com.aicode.saas.module.crm.model.TenantImportJob;
 import com.aicode.saas.service.TenantActionPermissionService;
+import com.aicode.saas.service.TenantImportAuditService;
 import com.aicode.saas.service.TenantImportJobService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.security.access.AccessDeniedException;
 
 import java.util.Arrays;
@@ -21,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -162,6 +165,38 @@ class TenantImportJobServiceTest {
 
         assertEquals("导入状态不受支持", error.getMessage());
         verify(jobMapper, never()).updateById(any(TenantImportJob.class));
+    }
+
+    /**
+     * 验证上传、预检和正式导入都会写入导入审计，不能只依赖前端流程记录。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldWriteAuditForUploadPreviewAndImportLifecycle() {
+        TenantImportJobMapper jobMapper = mock(TenantImportJobMapper.class);
+        TenantImportBatchMapper batchMapper = mock(TenantImportBatchMapper.class);
+        TenantActionPermissionService actionPermissionService = mock(TenantActionPermissionService.class);
+        TenantImportAuditService auditService = mock(TenantImportAuditService.class);
+        doAnswer(invocation -> {
+            TenantImportJob job = invocation.getArgument(0);
+            ReflectionTestUtils.setField(job, "id", 77L);
+            return 1;
+        }).when(jobMapper).insert(any(TenantImportJob.class));
+        when(jobMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new TenantImportJob(77L, 88L, "customer", "customers.csv", 2048L,
+                        "sha256:abc", "preview_passed", null, null, 10L));
+        TenantImportJobService service = new TenantImportJobService(provider(jobMapper), provider(batchMapper),
+                provider(actionPermissionService));
+        service.setImportAuditService(provider(auditService));
+
+        service.createJob(88L, 10L, "admin", map(
+                "objectType", "customer", "fileName", "customers.csv", "fileSize", 2048L));
+        service.markPreviewResult(88L, 10L, "admin", 77L, "preview_passed", "{\"total\":1}");
+        service.markImportResult(88L, 10L, "admin", 77L, "import_success", "{\"success\":1}");
+
+        verify(auditService).recordImportUpload(88L, 10L, 77L, "customer", "customers.csv");
+        verify(auditService).recordImportPreview(88L, 10L, 77L, "customer", "preview_passed");
+        verify(auditService).recordImportExecute(88L, 10L, 77L, "customer", "import_success");
     }
 
     /**

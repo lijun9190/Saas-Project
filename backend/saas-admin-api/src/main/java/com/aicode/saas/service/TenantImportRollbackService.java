@@ -1,0 +1,602 @@
+package com.aicode.saas.service;
+
+import com.aicode.saas.module.crm.mapper.ContactMapper;
+import com.aicode.saas.module.crm.mapper.ContractMapper;
+import com.aicode.saas.module.crm.mapper.CustomerMapper;
+import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
+import com.aicode.saas.module.crm.mapper.LeadMapper;
+import com.aicode.saas.module.crm.mapper.OpportunityMapper;
+import com.aicode.saas.module.crm.mapper.TenantImportBatchMapper;
+import com.aicode.saas.module.crm.mapper.TenantImportJobMapper;
+import com.aicode.saas.module.crm.mapper.TicketMapper;
+import com.aicode.saas.module.crm.mapper.VisitPlanMapper;
+import com.aicode.saas.module.crm.model.Contact;
+import com.aicode.saas.module.crm.model.Contract;
+import com.aicode.saas.module.crm.model.Customer;
+import com.aicode.saas.module.crm.model.FollowTask;
+import com.aicode.saas.module.crm.model.Lead;
+import com.aicode.saas.module.crm.model.Opportunity;
+import com.aicode.saas.module.crm.model.TenantImportBatch;
+import com.aicode.saas.module.crm.model.TenantImportJob;
+import com.aicode.saas.module.crm.model.Ticket;
+import com.aicode.saas.module.crm.model.VisitPlan;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * 租户导入批次回滚服务，负责按导入任务撤销本批新建且未被后续引用的数据。
+ */
+@Service
+public class TenantImportRollbackService {
+    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+    private static final List<String> ROLLBACK_OBJECT_TYPES = Arrays.asList(
+            "follow_record", "visit", "ticket", "contract", "opportunity", "lead", "contact", "customer");
+
+    private final ObjectProvider<TenantImportJobMapper> jobMapperProvider;
+    private final ObjectProvider<TenantImportBatchMapper> batchMapperProvider;
+    private final ObjectProvider<CustomerMapper> customerMapperProvider;
+    private final ObjectProvider<ContactMapper> contactMapperProvider;
+    private final ObjectProvider<LeadMapper> leadMapperProvider;
+    private final ObjectProvider<OpportunityMapper> opportunityMapperProvider;
+    private final ObjectProvider<ContractMapper> contractMapperProvider;
+    private final ObjectProvider<TicketMapper> ticketMapperProvider;
+    private final ObjectProvider<VisitPlanMapper> visitPlanMapperProvider;
+    private final ObjectProvider<FollowTaskMapper> followTaskMapperProvider;
+    private final ObjectProvider<TenantImportAuditService> importAuditServiceProvider;
+
+    /**
+     * 注入任务、批次、CRM 对象 Mapper 和导入审计服务，回滚必须保持租户边界和审计链路。
+     */
+    @Autowired
+    public TenantImportRollbackService(ObjectProvider<TenantImportJobMapper> jobMapperProvider,
+                                       ObjectProvider<TenantImportBatchMapper> batchMapperProvider,
+                                       ObjectProvider<CustomerMapper> customerMapperProvider,
+                                       ObjectProvider<ContactMapper> contactMapperProvider,
+                                       ObjectProvider<LeadMapper> leadMapperProvider,
+                                       ObjectProvider<OpportunityMapper> opportunityImportServiceProvider,
+                                       ObjectProvider<ContractMapper> contractMapperProvider,
+                                       ObjectProvider<TicketMapper> ticketMapperProvider,
+                                       ObjectProvider<VisitPlanMapper> visitPlanMapperProvider,
+                                       ObjectProvider<FollowTaskMapper> followTaskMapperProvider,
+                                       ObjectProvider<TenantImportAuditService> importAuditServiceProvider) {
+        this.jobMapperProvider = jobMapperProvider;
+        this.batchMapperProvider = batchMapperProvider;
+        this.customerMapperProvider = customerMapperProvider;
+        this.contactMapperProvider = contactMapperProvider;
+        this.leadMapperProvider = leadMapperProvider;
+        this.opportunityMapperProvider = opportunityImportServiceProvider;
+        this.contractMapperProvider = contractMapperProvider;
+        this.ticketMapperProvider = ticketMapperProvider;
+        this.visitPlanMapperProvider = visitPlanMapperProvider;
+        this.followTaskMapperProvider = followTaskMapperProvider;
+        this.importAuditServiceProvider = importAuditServiceProvider;
+    }
+
+    /**
+     * 预览导入任务回滚影响，返回可回滚对象、阻止数量和不可回滚原因。
+     */
+    public Map<String, Object> previewRollback(Long tenantId, Long actorUserId, String roleCode, Long jobId) {
+        requirePositive(tenantId, "租户ID不能为空");
+        requirePositive(actorUserId, "操作人不能为空");
+        requirePositive(jobId, "导入任务不能为空");
+        TenantImportJob job = loadJob(tenantId, jobId);
+        RollbackPlan plan = rollbackPlan(job);
+        return rollbackPreviewResult(job, plan);
+    }
+
+    /**
+     * 执行导入任务回滚，只删除预检确认可回滚的对象，并同步任务、批次状态和审计。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> rollbackJob(Long tenantId, Long actorUserId, String roleCode, Long jobId) {
+        requirePositive(tenantId, "租户ID不能为空");
+        requirePositive(actorUserId, "操作人不能为空");
+        requirePositive(jobId, "导入任务不能为空");
+        TenantImportJob job = loadJob(tenantId, jobId);
+        RollbackPlan plan = rollbackPlan(job);
+        for (ImportedRecord record : plan.rollbackableRecords) {
+            deleteRecord(tenantId, record);
+        }
+        Map<String, Object> result = rollbackExecuteResult(job, plan);
+        String resultJson = toJson(result);
+        job.markImportResult(TenantImportJobService.STATUS_ROLLED_BACK, resultJson);
+        requireJobMapper().updateById(job);
+        syncBatches(tenantId, job.getId(), resultJson);
+        requireImportAuditService().recordImportRollback(tenantId, actorUserId, job.getId(),
+                plan.rollbackableRecords.size(), plan.blockedRecords.size());
+        return result;
+    }
+
+    /**
+     * 根据导入任务构造回滚计划，逐条判断对象是否被后续业务引用。
+     */
+    private RollbackPlan rollbackPlan(TenantImportJob job) {
+        ensureRollbackableJob(job);
+        RollbackPlan plan = new RollbackPlan();
+        for (ImportedRecord record : importedRecords(job)) {
+            String reason = nonRollbackReason(job.getTenantId(), record);
+            if (reason == null) {
+                plan.rollbackableRecords.add(record);
+            } else {
+                plan.blockedRecords.add(record);
+                plan.nonRollbackReasons.add(row("objectType", record.objectType,
+                        "objectId", record.objectId,
+                        "reason", reason));
+            }
+            plan.incrementObjectCount(record.objectType);
+        }
+        return plan;
+    }
+
+    /**
+     * 构造回滚预览结果。
+     */
+    private Map<String, Object> rollbackPreviewResult(TenantImportJob job, RollbackPlan plan) {
+        return row("tenantId", job.getTenantId(),
+                "jobId", job.getId(),
+                "objectType", job.getObjectType(),
+                "totalCount", plan.totalCount(),
+                "rollbackableCount", plan.rollbackableRecords.size(),
+                "blockedCount", plan.blockedRecords.size(),
+                "objectCounts", plan.objectCounts,
+                "nonRollbackReasons", plan.nonRollbackReasons);
+    }
+
+    /**
+     * 构造回滚执行结果，状态固定为 rolled_back 并保留被阻止原因。
+     */
+    private Map<String, Object> rollbackExecuteResult(TenantImportJob job, RollbackPlan plan) {
+        return row("tenantId", job.getTenantId(),
+                "jobId", job.getId(),
+                "status", TenantImportJobService.STATUS_ROLLED_BACK,
+                "rolledBackCount", plan.rollbackableRecords.size(),
+                "blockedCount", plan.blockedRecords.size(),
+                "objectCounts", plan.objectCounts,
+                "nonRollbackReasons", plan.nonRollbackReasons);
+    }
+
+    /**
+     * 从任务导入结果 JSON 中提取本批新建记录，支持 createdRecords 和 objectResults.createdIds 两种结构。
+     */
+    @SuppressWarnings("unchecked")
+    private List<ImportedRecord> importedRecords(TenantImportJob job) {
+        Map<String, Object> root = jsonMap(job.getImportResultJson());
+        List<ImportedRecord> records = new ArrayList<>();
+        addCreatedRecords(records, root.get("createdRecords"));
+        addCreatedIdsFromObjectResults(records, root.get("objectResults"));
+        Object nestedSummary = root.get("summary");
+        if (nestedSummary instanceof Map) {
+            Map<String, Object> summary = (Map<String, Object>) nestedSummary;
+            addCreatedRecords(records, summary.get("createdRecords"));
+            addCreatedIdsFromObjectResults(records, summary.get("objectResults"));
+        }
+        return records;
+    }
+
+    /**
+     * 解析 createdRecords 列表中的对象类型和对象编号。
+     */
+    @SuppressWarnings("unchecked")
+    private void addCreatedRecords(List<ImportedRecord> records, Object value) {
+        if (!(value instanceof List)) {
+            return;
+        }
+        for (Object item : (List<Object>) value) {
+            if (!(item instanceof Map)) {
+                continue;
+            }
+            Map<String, Object> row = (Map<String, Object>) item;
+            String objectType = normalizeObjectType(row.get("objectType"));
+            Long objectId = optionalLong(row.get("objectId"));
+            if (objectId != null) {
+                records.add(new ImportedRecord(objectType, objectId));
+            }
+        }
+    }
+
+    /**
+     * 解析 objectResults 中的 createdIds，便于批量编排导入结果被回滚服务读取。
+     */
+    @SuppressWarnings("unchecked")
+    private void addCreatedIdsFromObjectResults(List<ImportedRecord> records, Object value) {
+        if (!(value instanceof List)) {
+            return;
+        }
+        for (Object item : (List<Object>) value) {
+            if (!(item instanceof Map)) {
+                continue;
+            }
+            Map<String, Object> objectResult = (Map<String, Object>) item;
+            String objectType = normalizeObjectType(objectResult.get("objectType"));
+            Object idsValue = objectResult.get("createdIds");
+            if (!(idsValue instanceof List)) {
+                continue;
+            }
+            for (Object idValue : (List<Object>) idsValue) {
+                Long objectId = optionalLong(idValue);
+                if (objectId != null) {
+                    records.add(new ImportedRecord(objectType, objectId));
+                }
+            }
+        }
+    }
+
+    /**
+     * 判断记录是否被后续业务引用；被引用对象只返回阻止原因，不执行删除。
+     */
+    private String nonRollbackReason(Long tenantId, ImportedRecord record) {
+        if ("customer".equals(record.objectType)) {
+            if (hasRows(requireContactMapper().selectList(new QueryWrapper<Contact>()
+                    .eq("tenant_id", tenantId).eq("customer_id", record.objectId)))) {
+                return "客户已有联系人引用，不能直接回滚";
+            }
+            if (hasRows(requireOpportunityMapper().selectList(new QueryWrapper<Opportunity>()
+                    .eq("tenant_id", tenantId).eq("customer_id", record.objectId)))) {
+                return "客户已有商机引用，不能直接回滚";
+            }
+            if (hasRows(requireContractMapper().selectList(new QueryWrapper<Contract>()
+                    .eq("tenant_id", tenantId).eq("customer_id", record.objectId)))) {
+                return "客户已有合同引用，不能直接回滚";
+            }
+            if (hasRows(requireTicketMapper().selectList(new QueryWrapper<Ticket>()
+                    .eq("tenant_id", tenantId).eq("customer_id", record.objectId)))) {
+                return "客户已有工单引用，不能直接回滚";
+            }
+            if (hasRows(requireVisitPlanMapper().selectList(new QueryWrapper<VisitPlan>()
+                    .eq("tenant_id", tenantId).eq("customer_id", record.objectId)))) {
+                return "客户已有拜访引用，不能直接回滚";
+            }
+            if (hasRows(requireFollowTaskMapper().selectList(new QueryWrapper<FollowTask>()
+                    .eq("tenant_id", tenantId).eq("source_type", "customer").eq("source_id", record.objectId)))) {
+                return "客户已有跟进记录引用，不能直接回滚";
+            }
+        }
+        if ("contact".equals(record.objectType)) {
+            if (hasRows(requireVisitPlanMapper().selectList(new QueryWrapper<VisitPlan>()
+                    .eq("tenant_id", tenantId).eq("contact_id", record.objectId)))) {
+                return "联系人已有拜访引用，不能直接回滚";
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 删除单条可回滚记录，所有删除条件都带租户和对象编号。
+     */
+    private void deleteRecord(Long tenantId, ImportedRecord record) {
+        if ("customer".equals(record.objectType)) {
+            requireCustomerMapper().delete(new QueryWrapper<Customer>().eq("tenant_id", tenantId).eq("id", record.objectId));
+            return;
+        }
+        if ("contact".equals(record.objectType)) {
+            requireContactMapper().delete(new QueryWrapper<Contact>().eq("tenant_id", tenantId).eq("id", record.objectId));
+            return;
+        }
+        if ("lead".equals(record.objectType)) {
+            requireLeadMapper().delete(new QueryWrapper<Lead>().eq("tenant_id", tenantId).eq("id", record.objectId));
+            return;
+        }
+        if ("opportunity".equals(record.objectType)) {
+            requireOpportunityMapper().delete(new QueryWrapper<Opportunity>().eq("tenant_id", tenantId).eq("id", record.objectId));
+            return;
+        }
+        if ("contract".equals(record.objectType)) {
+            requireContractMapper().delete(new QueryWrapper<Contract>().eq("tenant_id", tenantId).eq("id", record.objectId));
+            return;
+        }
+        if ("ticket".equals(record.objectType)) {
+            requireTicketMapper().delete(new QueryWrapper<Ticket>().eq("tenant_id", tenantId).eq("id", record.objectId));
+            return;
+        }
+        if ("visit".equals(record.objectType)) {
+            requireVisitPlanMapper().delete(new QueryWrapper<VisitPlan>().eq("tenant_id", tenantId).eq("id", record.objectId));
+            return;
+        }
+        if ("follow_record".equals(record.objectType)) {
+            requireFollowTaskMapper().delete(new QueryWrapper<FollowTask>().eq("tenant_id", tenantId).eq("id", record.objectId));
+        }
+    }
+
+    /**
+     * 同步当前任务下所有批次的回滚状态。
+     */
+    private void syncBatches(Long tenantId, Long jobId, String resultJson) {
+        List<TenantImportBatch> batches = requireBatchMapper().selectList(new QueryWrapper<TenantImportBatch>()
+                .eq("tenant_id", tenantId).eq("job_id", jobId));
+        if (batches == null) {
+            return;
+        }
+        for (TenantImportBatch batch : batches) {
+            if (batch != null && tenantId.equals(batch.getTenantId()) && jobId.equals(batch.getJobId())) {
+                batch.markImportResult(TenantImportJobService.STATUS_ROLLED_BACK, resultJson);
+                requireBatchMapper().updateById(batch);
+            }
+        }
+    }
+
+    /**
+     * 读取当前租户导入任务。
+     */
+    private TenantImportJob loadJob(Long tenantId, Long jobId) {
+        TenantImportJob job = requireJobMapper().selectOne(new QueryWrapper<TenantImportJob>()
+                .eq("tenant_id", tenantId).eq("id", jobId));
+        if (job == null || !tenantId.equals(job.getTenantId())) {
+            throw new IllegalArgumentException("导入任务不存在");
+        }
+        return job;
+    }
+
+    /**
+     * 校验导入任务状态允许回滚，已回滚或尚未成功导入的任务不能重复撤销。
+     */
+    private void ensureRollbackableJob(TenantImportJob job) {
+        String status = job.getStatus();
+        if (TenantImportJobService.STATUS_IMPORT_SUCCESS.equals(status)
+                || TenantImportJobService.STATUS_PARTIAL_SUCCESS.equals(status)) {
+            return;
+        }
+        throw new IllegalArgumentException("导入任务当前状态不可回滚");
+    }
+
+    /**
+     * 将 JSON 字符串解析为 Map，空摘要按空 Map 处理。
+     */
+    private Map<String, Object> jsonMap(String json) {
+        if (json == null || json.trim().isEmpty()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            return JSON_MAPPER.readValue(json, new TypeReference<Map<String, Object>>() {
+            });
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("导入结果摘要格式无效");
+        }
+    }
+
+    /**
+     * 序列化回滚结果摘要。
+     */
+    private String toJson(Map<String, Object> result) {
+        try {
+            return JSON_MAPPER.writeValueAsString(result);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("回滚结果摘要序列化失败");
+        }
+    }
+
+    /**
+     * 判断查询结果是否有数据。
+     */
+    private boolean hasRows(List<?> rows) {
+        return rows != null && !rows.isEmpty();
+    }
+
+    /**
+     * 规范化回滚对象类型。
+     */
+    private String normalizeObjectType(Object value) {
+        String objectType = requiredString(value, "回滚对象类型不能为空").toLowerCase(Locale.ROOT);
+        if ("follow".equals(objectType) || "follow_task".equals(objectType)) {
+            objectType = "follow_record";
+        }
+        if (!ROLLBACK_OBJECT_TYPES.contains(objectType)) {
+            throw new IllegalArgumentException("回滚对象类型无效");
+        }
+        return objectType;
+    }
+
+    /**
+     * 读取必填字符串。
+     */
+    private String requiredString(Object value, String message) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            throw new IllegalArgumentException(message);
+        }
+        return String.valueOf(value).trim();
+    }
+
+    /**
+     * 读取可选 Long。
+     */
+    private Long optionalLong(Object value) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return null;
+        }
+        return value instanceof Number ? ((Number) value).longValue() : Long.valueOf(String.valueOf(value).trim());
+    }
+
+    /**
+     * 校验正整数参数。
+     */
+    private void requirePositive(Long value, String message) {
+        if (value == null || value <= 0L) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+
+    /**
+     * 构造接口返回 Map。
+     */
+    private Map<String, Object> row(Object... values) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        for (int i = 0; i < values.length; i += 2) {
+            row.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return row;
+    }
+
+    /**
+     * 获取导入任务 Mapper。
+     */
+    private TenantImportJobMapper requireJobMapper() {
+        TenantImportJobMapper mapper = jobMapperProvider == null ? null : jobMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("导入任务组件不可用");
+        }
+        return mapper;
+    }
+
+    /**
+     * 获取导入批次 Mapper。
+     */
+    private TenantImportBatchMapper requireBatchMapper() {
+        TenantImportBatchMapper mapper = batchMapperProvider == null ? null : batchMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("导入批次组件不可用");
+        }
+        return mapper;
+    }
+
+    /**
+     * 获取客户 Mapper。
+     */
+    private CustomerMapper requireCustomerMapper() {
+        CustomerMapper mapper = customerMapperProvider == null ? null : customerMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("客户组件不可用");
+        }
+        return mapper;
+    }
+
+    /**
+     * 获取联系人 Mapper。
+     */
+    private ContactMapper requireContactMapper() {
+        ContactMapper mapper = contactMapperProvider == null ? null : contactMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("联系人组件不可用");
+        }
+        return mapper;
+    }
+
+    /**
+     * 获取线索 Mapper。
+     */
+    private LeadMapper requireLeadMapper() {
+        LeadMapper mapper = leadMapperProvider == null ? null : leadMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("线索组件不可用");
+        }
+        return mapper;
+    }
+
+    /**
+     * 获取商机 Mapper。
+     */
+    private OpportunityMapper requireOpportunityMapper() {
+        OpportunityMapper mapper = opportunityMapperProvider == null ? null : opportunityMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("商机组件不可用");
+        }
+        return mapper;
+    }
+
+    /**
+     * 获取合同 Mapper。
+     */
+    private ContractMapper requireContractMapper() {
+        ContractMapper mapper = contractMapperProvider == null ? null : contractMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("合同组件不可用");
+        }
+        return mapper;
+    }
+
+    /**
+     * 获取工单 Mapper。
+     */
+    private TicketMapper requireTicketMapper() {
+        TicketMapper mapper = ticketMapperProvider == null ? null : ticketMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("工单组件不可用");
+        }
+        return mapper;
+    }
+
+    /**
+     * 获取拜访 Mapper。
+     */
+    private VisitPlanMapper requireVisitPlanMapper() {
+        VisitPlanMapper mapper = visitPlanMapperProvider == null ? null : visitPlanMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("拜访组件不可用");
+        }
+        return mapper;
+    }
+
+    /**
+     * 获取跟进任务 Mapper。
+     */
+    private FollowTaskMapper requireFollowTaskMapper() {
+        FollowTaskMapper mapper = followTaskMapperProvider == null ? null : followTaskMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("跟进任务组件不可用");
+        }
+        return mapper;
+    }
+
+    /**
+     * 获取导入审计服务。
+     */
+    private TenantImportAuditService requireImportAuditService() {
+        TenantImportAuditService service = importAuditServiceProvider == null
+                ? null : importAuditServiceProvider.getIfAvailable();
+        if (service == null) {
+            throw new IllegalStateException("导入审计组件不可用");
+        }
+        return service;
+    }
+
+    /**
+     * 已导入新建记录。
+     */
+    private static class ImportedRecord {
+        private final String objectType;
+        private final Long objectId;
+
+        /**
+         * 创建已导入记录。
+         */
+        private ImportedRecord(String objectType, Long objectId) {
+            this.objectType = objectType;
+            this.objectId = objectId;
+        }
+    }
+
+    /**
+     * 回滚计划，区分可回滚和被引用阻止的记录。
+     */
+    private static class RollbackPlan {
+        private final List<ImportedRecord> rollbackableRecords = new ArrayList<>();
+        private final List<ImportedRecord> blockedRecords = new ArrayList<>();
+        private final List<Map<String, Object>> nonRollbackReasons = new ArrayList<>();
+        private final Map<String, Integer> objectCounts = new LinkedHashMap<>();
+
+        /**
+         * 统计对象类型数量。
+         */
+        private void incrementObjectCount(String objectType) {
+            objectCounts.put(objectType, objectCounts.getOrDefault(objectType, 0) + 1);
+        }
+
+        /**
+         * 返回本批涉及记录总数。
+         */
+        private int totalCount() {
+            return rollbackableRecords.size() + blockedRecords.size();
+        }
+    }
+}

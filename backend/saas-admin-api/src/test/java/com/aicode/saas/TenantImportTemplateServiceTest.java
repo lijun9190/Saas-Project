@@ -50,6 +50,15 @@ class TenantImportTemplateServiceTest {
                 && field.containsKey("dataType")
                 && field.containsKey("exampleValue")
                 && field.containsKey("description")));
+        Map<String, Object> opportunity = templateByType(templates, "opportunity");
+        List<Map<String, Object>> opportunityFields = castRows(opportunity.get("fields"));
+        assertTrue(opportunityFields.stream().anyMatch(field -> "pipelineCode".equals(field.get("fieldCode"))
+                && "销售管道".equals(field.get("displayName"))
+                && "string".equals(field.get("dataType"))));
+        Map<String, Object> contract = templateByType(templates, "contract");
+        assertTrue(castRows(contract.get("fields")).stream()
+                .anyMatch(field -> "customerNo".equals(field.get("fieldCode"))
+                        && "客户编号".equals(field.get("displayName"))));
     }
 
     /**

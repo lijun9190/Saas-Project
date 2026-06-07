@@ -40,6 +40,27 @@ class TenantImportAuditServiceTest {
     }
 
     /**
+     * 验证上传、预检和正式导入审计覆盖导入任务主流程。
+     */
+    @Test
+    void shouldRecordImportLifecycleAudits() {
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantImportAuditService service = new TenantImportAuditService(provider(auditLogMapper));
+
+        service.recordImportUpload(88L, 10L, 77L, "customer", "customers.csv");
+        service.recordImportPreview(88L, 10L, 77L, "customer", "preview_passed");
+        service.recordImportExecute(88L, 10L, 77L, "customer", "import_success");
+
+        ArgumentCaptor<AuditLog> captor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, org.mockito.Mockito.times(3)).insert(captor.capture());
+        assertEquals("import.uploaded", captor.getAllValues().get(0).getAction());
+        assertEquals("import.preview.completed", captor.getAllValues().get(1).getAction());
+        assertEquals("import.execute.completed", captor.getAllValues().get(2).getAction());
+        assertEquals("import_job", captor.getAllValues().get(0).getObjectType());
+        assertFalse(captor.getAllValues().get(0).getDetail().contains("D:\\"));
+    }
+
+    /**
      * 验证重试任务审计保留源任务和新任务关联，便于后续追溯失败批次修正链路。
      */
     @Test
@@ -54,6 +75,24 @@ class TenantImportAuditServiceTest {
         assertEquals("import_job", log.getObjectType());
         assertEquals(78L, log.getObjectId());
         assertEquals("基于失败导入任务 77 创建重试任务 78，对象=lead", log.getDetail());
+    }
+
+    /**
+     * 验证导入批次回滚审计记录已回滚和阻止数量，便于追溯高风险撤销动作。
+     */
+    @Test
+    void shouldRecordImportRollbackAudit() {
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantImportAuditService service = new TenantImportAuditService(provider(auditLogMapper));
+
+        service.recordImportRollback(88L, 10L, 77L, 2, 1);
+
+        AuditLog log = capturedLog(auditLogMapper);
+        assertEquals("import.rollback.executed", log.getAction());
+        assertEquals("import_job", log.getObjectType());
+        assertEquals(77L, log.getObjectId());
+        assertEquals("high", log.getRiskLevel());
+        assertEquals("执行导入批次回滚，已回滚=2，阻止=1", log.getDetail());
     }
 
     /**

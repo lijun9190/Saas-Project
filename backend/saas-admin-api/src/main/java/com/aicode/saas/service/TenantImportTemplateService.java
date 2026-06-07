@@ -295,6 +295,7 @@ public class TenantImportTemplateService {
                 field("customerName", "客户名称", true, "string", null, null, "未来科技有限公司", "用于关联已有客户"),
                 field("customerNo", "客户编号", false, "string", null, null, "CUST-001", "客户编号，可替代客户名称关联"),
                 field("ownerUserId", "负责人", true, "user_id", null, null, "1001", "商机负责人"),
+                field("pipelineCode", "销售管道", false, "string", null, null, "default", "销售管道编码，未填写时使用默认管道"),
                 field("stage", "阶段", true, "stage", null, "opportunity_stage", "qualified", "商机阶段编码"),
                 field("amountCent", "金额", false, "amount_cent", null, null, "1200000", "商机金额，单位为分"),
                 field("expectedCloseDate", "预计成交日期", false, "date", null, null, "2026-06-30", "预计成交日期"),
@@ -303,6 +304,7 @@ public class TenantImportTemplateService {
         register(new ImportObjectDefinition("contract", "合同", "合同历史数据导入", Arrays.asList(
                 field("contractNo", "合同编号", false, "string", null, null, "HT-2026-001", "为空时后续可按编号规则生成"),
                 field("customerName", "客户名称", true, "string", null, null, "未来科技有限公司", "用于关联已有客户"),
+                field("customerNo", "客户编号", false, "string", null, null, "CUST-001", "客户编号，可替代客户名称关联"),
                 field("contractType", "合同类型", false, "dictionary", "contract_type", null, "new_sale", "合同类型字典编码"),
                 field("amountCent", "金额", false, "amount_cent", null, null, "1200000", "合同金额，单位为分"),
                 field("startDate", "开始日期", false, "date", null, null, "2026-01-01", "合同开始日期"),

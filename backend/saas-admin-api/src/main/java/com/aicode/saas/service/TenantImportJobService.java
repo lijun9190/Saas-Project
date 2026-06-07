@@ -47,6 +47,7 @@ public class TenantImportJobService {
     private final ObjectProvider<TenantImportJobMapper> jobMapperProvider;
     private final ObjectProvider<TenantImportBatchMapper> batchMapperProvider;
     private final ObjectProvider<TenantActionPermissionService> actionPermissionServiceProvider;
+    private ObjectProvider<TenantImportAuditService> importAuditServiceProvider;
 
     /**
      * 注入导入任务、批次和动作权限依赖，服务层负责最终租户边界和权限校验。
@@ -58,6 +59,14 @@ public class TenantImportJobService {
         this.jobMapperProvider = jobMapperProvider;
         this.batchMapperProvider = batchMapperProvider;
         this.actionPermissionServiceProvider = actionPermissionServiceProvider;
+    }
+
+    /**
+     * 注入导入审计服务，上传、预检和正式导入主流程都需要可追溯记录。
+     */
+    @Autowired(required = false)
+    public void setImportAuditService(ObjectProvider<TenantImportAuditService> importAuditServiceProvider) {
+        this.importAuditServiceProvider = importAuditServiceProvider;
     }
 
     /**
@@ -80,6 +89,7 @@ public class TenantImportJobService {
         TenantImportBatch batch = new TenantImportBatch(null, tenantId, job.getId(), batchNo, objectType,
                 fileName, fileSize, fileDigest, STATUS_PENDING_PREVIEW, actorUserId);
         requireBatchMapper().insert(batch);
+        recordImportUpload(tenantId, actorUserId, job.getId(), objectType, fileName);
         Map<String, Object> row = jobRow(job);
         row.put("batchNo", batchNo);
         return row;
@@ -122,6 +132,7 @@ public class TenantImportJobService {
         job.markPreviewResult(normalizedStatus, previewResultJson);
         requireJobMapper().updateById(job);
         syncBatchPreviewResult(tenantId, jobId, normalizedStatus, previewResultJson);
+        recordImportPreview(tenantId, actorUserId, jobId, job.getObjectType(), normalizedStatus);
         return jobRow(job);
     }
 
@@ -140,7 +151,48 @@ public class TenantImportJobService {
         job.markImportResult(normalizedStatus, importResultJson);
         requireJobMapper().updateById(job);
         syncBatchImportResult(tenantId, jobId, normalizedStatus, importResultJson);
+        recordImportExecute(tenantId, actorUserId, jobId, job.getObjectType(), normalizedStatus);
         return jobRow(job);
+    }
+
+    /**
+     * 写入导入上传审计，测试或轻量环境未注入审计服务时保持主流程可运行。
+     */
+    private void recordImportUpload(Long tenantId, Long actorUserId, Long jobId,
+                                    String objectType, String fileName) {
+        TenantImportAuditService service = importAuditService();
+        if (service != null) {
+            service.recordImportUpload(tenantId, actorUserId, jobId, objectType, fileName);
+        }
+    }
+
+    /**
+     * 写入导入预检审计。
+     */
+    private void recordImportPreview(Long tenantId, Long actorUserId, Long jobId,
+                                     String objectType, String status) {
+        TenantImportAuditService service = importAuditService();
+        if (service != null) {
+            service.recordImportPreview(tenantId, actorUserId, jobId, objectType, status);
+        }
+    }
+
+    /**
+     * 写入正式导入审计。
+     */
+    private void recordImportExecute(Long tenantId, Long actorUserId, Long jobId,
+                                     String objectType, String status) {
+        TenantImportAuditService service = importAuditService();
+        if (service != null) {
+            service.recordImportExecute(tenantId, actorUserId, jobId, objectType, status);
+        }
+    }
+
+    /**
+     * 获取可选导入审计服务。
+     */
+    private TenantImportAuditService importAuditService() {
+        return importAuditServiceProvider == null ? null : importAuditServiceProvider.getIfAvailable();
     }
 
     /**
