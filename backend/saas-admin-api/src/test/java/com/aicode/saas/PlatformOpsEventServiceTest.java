@@ -14,6 +14,8 @@ import org.springframework.security.access.AccessDeniedException;
 
 import java.lang.reflect.Field;
 import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -168,6 +170,66 @@ class PlatformOpsEventServiceTest {
     }
 
     /**
+     * 验证平台只读异常事件摘要只返回聚合字段，不暴露异常摘要、指纹、路径、连接串或处置备注。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildActiveOpsEventSummaryRowsWithoutSensitiveDetails() {
+        PlatformOpsEventMapper eventMapper = mock(PlatformOpsEventMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformOpsEvent first = new PlatformOpsEvent(701L, 88L, "automation", "job_failed", "critical",
+                "pending", "任务失败 jdbc:mysql://127.0.0.1/app token=abc /tenant/88/export.csv", "fingerprint-1",
+                LocalDateTime.parse("2026-06-08T08:00:00"),
+                LocalDateTime.parse("2026-06-08T09:00:00"), 2);
+        PlatformOpsEvent second = new PlatformOpsEvent(702L, 88L, "automation", "job_failed", "critical",
+                "pending", "任务失败 password=secret", "fingerprint-2",
+                LocalDateTime.parse("2026-06-08T08:30:00"),
+                LocalDateTime.parse("2026-06-08T09:30:00"), 3);
+        PlatformOpsEvent resolved = new PlatformOpsEvent(703L, 88L, "export", "report_export_failed", "warning",
+                "resolved", "已关闭异常 secret=closed", "fingerprint-3",
+                LocalDateTime.parse("2026-06-08T07:00:00"),
+                LocalDateTime.parse("2026-06-08T07:30:00"), 1);
+        when(eventMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(first, second, resolved));
+        PlatformOpsEventService service = new PlatformOpsEventService(provider(eventMapper), provider(auditLogMapper),
+                rbacPermissionService);
+
+        List<Map<String, Object>> rows = service.eventSummaryRows("platform", "platform_operator");
+
+        assertEquals(1, rows.size());
+        Map<String, Object> row = rows.get(0);
+        assertEquals(88L, row.get("tenantId"));
+        assertEquals("automation", row.get("module"));
+        assertEquals("critical", row.get("severity"));
+        assertEquals("pending", row.get("status"));
+        assertEquals(2L, row.get("eventCount"));
+        assertEquals(5L, row.get("occurrenceCount"));
+        assertEquals("2026-06-08T09:30", row.get("latestAt"));
+        assertEquals("increasing", row.get("trend"));
+        assertEquals("优先处理高严重级别异常事件并跟进重复发生原因", row.get("suggestedAction"));
+        String serialized = String.valueOf(rows).toLowerCase(Locale.ROOT);
+        assertFalse(serialized.contains("jdbc:mysql"));
+        assertFalse(serialized.contains("/tenant/88"));
+        assertFalse(serialized.contains("token"));
+        assertFalse(serialized.contains("password"));
+        assertFalse(serialized.contains("secret"));
+        assertFalse(serialized.contains("fingerprint"));
+        assertFalse(serialized.contains("summary"));
+        assertFalse(serialized.contains("remark"));
+        assertFalse(serialized.contains("resolved"));
+        verify(rbacPermissionService).requirePermission("platform", "platform_operator", "platform.tenant.manage");
+
+        ArgumentCaptor<QueryWrapper<PlatformOpsEvent>> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(eventMapper).selectList(queryCaptor.capture());
+        String sql = queryCaptor.getValue().getTargetSql().toLowerCase(Locale.ROOT);
+        assertTrue(sql.contains("status"));
+        assertTrue(sql.contains("severity"));
+        assertTrue(sql.contains("last_occurred_at"));
+        assertTrue(sql.contains("order by"));
+        assertTrue(sql.contains("limit"));
+    }
+
+    /**
      * 验证租户角色不能处理平台异常事件，服务必须在触碰数据前拒绝。
      */
     @Test
@@ -185,6 +247,25 @@ class PlatformOpsEventServiceTest {
         verify(eventMapper, never()).selectById(any());
         verify(eventMapper, never()).updateById(any(PlatformOpsEvent.class));
         verify(auditLogMapper, never()).insert(any(AuditLog.class));
+    }
+
+    /**
+     * 验证租户角色不能读取平台异常事件摘要，服务必须在触碰数据前拒绝。
+     */
+    @Test
+    void shouldRejectTenantScopeBeforeReadingOpsEventSummary() {
+        PlatformOpsEventMapper eventMapper = mock(PlatformOpsEventMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        PlatformOpsEventService service = new PlatformOpsEventService(provider(eventMapper), provider(auditLogMapper),
+                rbacPermissionService);
+
+        AccessDeniedException exception = assertThrows(AccessDeniedException.class,
+                () -> service.eventSummaryRows("tenant", "tenant_admin"));
+
+        assertEquals("当前角色无权访问平台异常事件摘要", exception.getMessage());
+        verify(eventMapper, never()).selectList(any(QueryWrapper.class));
+        verify(rbacPermissionService, never()).requirePermission(any(), any(), any());
     }
 
     /**

@@ -45,6 +45,7 @@
 - 2.3 异常事件处理状态：新增平台异常事件处置字段、服务和 API，平台权限校验后可标记处理中、已处理或忽略并写入脱敏审计；`PlatformOpsEventServiceTest`、`PlatformOpsReadApiTest` 和 `DatabaseSchemaTest` 通过，本地开发库结构已校验。
 - 3.1 租户容量和限额摘要：新增平台容量摘要服务，聚合附件容量、成员、客户、导出、自动化和异常事件数量并输出阈值等级与建议动作；`PlatformOpsCapacityServiceTest` 和 `TenantAttachmentQuotaServiceTest` 通过。
 - 3.2 安全运营摘要：新增平台安全运营摘要服务，聚合高风险登录、越权访问失败、敏感导出、配置变更和平台管理员操作审计，只返回风险等级、趋势、数量和最近时间；`PlatformSecurityOpsSummaryServiceTest` 和 `ConsoleAuditDetailSanitizerTest` 通过。
+- 3.3 平台运维只读汇总 API：新增 `/api/platform/ops/summary` 平台汇总入口，聚合健康、活动异常事件、容量和安全运营摘要并保持平台身份边界；`PlatformOpsReadApiTest`、`PlatformOpsCapacityServiceTest`、`PlatformSecurityOpsSummaryServiceTest` 和 `PlatformOpsEventServiceTest` 通过。
 
 ---
 
@@ -96,18 +97,9 @@
 
 已完成：平台安全运营摘要服务已按租户、模块、风险级别和时间窗口聚合安全事件，响应只包含风险等级、趋势、数量、最近时间和建议动作，不输出账号、IP、UA、审计详情或配置原文。
 
-### 3.3 `[ ]` 平台运维只读汇总 API
+### 3.3 `[x]` 平台运维只读汇总 API
 
-范围：
-
-- 新增平台只读汇总接口，返回健康摘要、异常事件摘要、容量摘要和安全运营摘要。
-- 接口仅允许平台有权限用户访问。
-- 不新增平台菜单或前端页面，避免与主线租户运营后台冲突。
-- API 响应不得包含租户业务明细、附件路径、凭据或异常堆栈。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=PlatformOpsReadApiTest,PlatformOpsCapacityServiceTest,PlatformSecurityOpsSummaryServiceTest" test`
+已完成：新增 `/api/platform/ops/summary` 只读汇总入口，平台身份校验后返回健康摘要、活动异常事件摘要、容量摘要和安全运营摘要，响应不包含租户业务明细、附件路径、凭据或异常堆栈。
 
 ---
 

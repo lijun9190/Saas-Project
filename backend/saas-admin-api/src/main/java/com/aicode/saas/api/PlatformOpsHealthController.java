@@ -3,7 +3,9 @@ package com.aicode.saas.api;
 import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.security.CurrentUser;
 import com.aicode.saas.security.LoginUser;
+import com.aicode.saas.service.PlatformOpsCapacityService;
 import com.aicode.saas.service.PlatformOpsEventService;
+import com.aicode.saas.service.PlatformSecurityOpsSummaryService;
 import com.aicode.saas.service.PlatformSystemHealthService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
@@ -15,6 +17,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -25,22 +29,36 @@ import java.util.Map;
 public class PlatformOpsHealthController {
     private final PlatformSystemHealthService platformSystemHealthService;
     private final PlatformOpsEventService platformOpsEventService;
+    private final PlatformOpsCapacityService platformOpsCapacityService;
+    private final PlatformSecurityOpsSummaryService platformSecurityOpsSummaryService;
 
     /**
      * 注入系统健康服务，控制器只负责平台身份校验和统一响应包装。
      */
     public PlatformOpsHealthController(PlatformSystemHealthService platformSystemHealthService) {
-        this(platformSystemHealthService, null);
+        this(platformSystemHealthService, null, null, null);
     }
 
     /**
      * 注入平台运维服务依赖，异常事件处理复用服务层权限和审计逻辑。
      */
-    @Autowired
     public PlatformOpsHealthController(PlatformSystemHealthService platformSystemHealthService,
                                        PlatformOpsEventService platformOpsEventService) {
+        this(platformSystemHealthService, platformOpsEventService, null, null);
+    }
+
+    /**
+     * 注入平台运维汇总所需服务，汇总接口只编排只读摘要，不读取租户业务明细。
+     */
+    @Autowired
+    public PlatformOpsHealthController(PlatformSystemHealthService platformSystemHealthService,
+                                       PlatformOpsEventService platformOpsEventService,
+                                       PlatformOpsCapacityService platformOpsCapacityService,
+                                       PlatformSecurityOpsSummaryService platformSecurityOpsSummaryService) {
         this.platformSystemHealthService = platformSystemHealthService;
         this.platformOpsEventService = platformOpsEventService;
+        this.platformOpsCapacityService = platformOpsCapacityService;
+        this.platformSecurityOpsSummaryService = platformSecurityOpsSummaryService;
     }
 
     /**
@@ -50,6 +68,28 @@ public class PlatformOpsHealthController {
     public ApiResponse<Map<String, Object>> health(Authentication authentication) {
         LoginUser user = requirePlatformUser(authentication, "当前角色无权访问平台安全运维健康摘要");
         return ApiResponse.success(platformSystemHealthService.systemHealth(user.getUserId()));
+    }
+
+    /**
+     * 查询平台运维汇总摘要，按健康、异常事件、容量和安全运营四类返回只读聚合结果。
+     */
+    @GetMapping("/summary")
+    public ApiResponse<Map<String, Object>> summary(Authentication authentication) {
+        LoginUser user = requirePlatformUser(authentication, "当前角色无权访问平台运维汇总");
+        requireSummaryServices();
+        List<Map<String, Object>> security = platformSecurityOpsSummaryService.securityOpsRows(user.getUserType(),
+                user.getRoleCode(), null, null, null, null, null);
+        List<Map<String, Object>> capacity = platformOpsCapacityService.capacityRows(user.getUserType(),
+                user.getRoleCode());
+        List<Map<String, Object>> events = platformOpsEventService.eventSummaryRows(user.getUserType(),
+                user.getRoleCode());
+        Map<String, Object> health = platformSystemHealthService.systemHealth(user.getUserId());
+        return ApiResponse.success(row(
+                "health", health,
+                "events", events,
+                "capacity", capacity,
+                "security", security
+        ));
     }
 
     /**
@@ -94,5 +134,26 @@ public class PlatformOpsHealthController {
             return null;
         }
         return String.valueOf(body.get(key));
+    }
+
+    /**
+     * 汇总接口依赖全部只读服务，缺失时直接暴露装配错误，避免返回半截运维摘要。
+     */
+    private void requireSummaryServices() {
+        if (platformSystemHealthService == null || platformOpsEventService == null
+                || platformOpsCapacityService == null || platformSecurityOpsSummaryService == null) {
+            throw new IllegalStateException("平台运维汇总服务不可用");
+        }
+    }
+
+    /**
+     * 构造有序响应 Map，保持汇总接口字段顺序稳定。
+     */
+    private Map<String, Object> row(Object... values) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        for (int i = 0; i + 1 < values.length; i += 2) {
+            data.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return data;
     }
 }

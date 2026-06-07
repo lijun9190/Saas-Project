@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,6 +31,7 @@ public class PlatformOpsEventService {
     private static final int SUMMARY_LIMIT = 500;
     private static final int CODE_LIMIT = 64;
     private static final List<String> HANDLE_STATUSES = Arrays.asList("processing", "resolved", "ignored");
+    private static final List<String> ACTIVE_STATUSES = Arrays.asList("pending", "processing");
 
     private final ObjectProvider<PlatformOpsEventMapper> eventMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
@@ -122,6 +124,37 @@ public class PlatformOpsEventService {
     }
 
     /**
+     * 查询平台异常事件只读摘要，只输出租户、模块、状态、严重级别、数量和最近时间。
+     */
+    public List<Map<String, Object>> eventSummaryRows(String actorRoleScope, String actorRoleCode) {
+        requirePlatformOpsViewPermission(actorRoleScope, actorRoleCode);
+        PlatformOpsEventMapper mapper = eventMapper();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (mapper == null) {
+            return rows;
+        }
+        List<PlatformOpsEvent> events = mapper.selectList(new QueryWrapper<PlatformOpsEvent>()
+                .in("status", ACTIVE_STATUSES)
+                .orderByDesc("severity")
+                .orderByDesc("last_occurred_at")
+                .last("limit 500"));
+        Map<String, EventSummaryBucket> buckets = new LinkedHashMap<>();
+        if (events != null) {
+            for (PlatformOpsEvent event : events) {
+                if (event == null || !ACTIVE_STATUSES.contains(event.getStatus())) {
+                    continue;
+                }
+                addSummaryEvent(buckets, event);
+            }
+        }
+        for (EventSummaryBucket bucket : buckets.values()) {
+            rows.add(bucket.toRow());
+        }
+        rows.sort(this::compareSummaryRow);
+        return rows;
+    }
+
+    /**
      * 脱敏异常摘要，移除堆栈、连接串、本地路径、SQL 明细和凭据值后再限制长度。
      */
     public String sanitizeSummary(String rawSummary) {
@@ -172,6 +205,19 @@ public class PlatformOpsEventService {
     private void requirePlatformOpsManagePermission(String actorRoleScope, String actorRoleCode) {
         if (!"platform".equals(optionalString(actorRoleScope))) {
             throw new AccessDeniedException("当前角色无权处理平台异常事件");
+        }
+        if (rbacPermissionService == null) {
+            throw new IllegalStateException("权限服务不可用");
+        }
+        rbacPermissionService.requirePermission("platform", optionalString(actorRoleCode), "platform.tenant.manage");
+    }
+
+    /**
+     * 校验调用方必须来自平台后台并具备平台租户管理权限，异常摘要仍属于平台运维只读数据。
+     */
+    private void requirePlatformOpsViewPermission(String actorRoleScope, String actorRoleCode) {
+        if (!"platform".equals(optionalString(actorRoleScope))) {
+            throw new AccessDeniedException("当前角色无权访问平台异常事件摘要");
         }
         if (rbacPermissionService == null) {
             throw new IllegalStateException("权限服务不可用");
@@ -244,6 +290,58 @@ public class PlatformOpsEventService {
     }
 
     /**
+     * 向异常事件摘要桶追加一条事件，只聚合数量和最近时间，不保存摘要或指纹。
+     */
+    private void addSummaryEvent(Map<String, EventSummaryBucket> buckets, PlatformOpsEvent event) {
+        String key = event.getTenantId() + "|" + event.getModule() + "|" + event.getSeverity() + "|"
+                + event.getStatus();
+        EventSummaryBucket bucket = buckets.get(key);
+        if (bucket == null) {
+            bucket = new EventSummaryBucket(event.getTenantId(), event.getModule(), event.getSeverity(),
+                    event.getStatus());
+            buckets.put(key, bucket);
+        }
+        bucket.add(event.getOccurrenceCount(), event.getLastOccurredAt());
+    }
+
+    /**
+     * 按严重级别、状态和最近时间排序异常摘要，方便平台优先处理关键活动事件。
+     */
+    private int compareSummaryRow(Map<String, Object> first, Map<String, Object> second) {
+        int severityCompare = Integer.compare(severityRank(String.valueOf(first.get("severity"))),
+                severityRank(String.valueOf(second.get("severity"))));
+        if (severityCompare != 0) {
+            return severityCompare;
+        }
+        int statusCompare = Integer.compare(statusRank(String.valueOf(first.get("status"))),
+                statusRank(String.valueOf(second.get("status"))));
+        if (statusCompare != 0) {
+            return statusCompare;
+        }
+        return String.valueOf(second.get("latestAt")).compareTo(String.valueOf(first.get("latestAt")));
+    }
+
+    /**
+     * 严重级别排序，critical 优先，其次 warning，最后 info。
+     */
+    private int severityRank(String severity) {
+        if ("critical".equals(severity)) {
+            return 0;
+        }
+        if ("warning".equals(severity)) {
+            return 1;
+        }
+        return 2;
+    }
+
+    /**
+     * 处理状态排序，待处理优先于处理中。
+     */
+    private int statusRank(String status) {
+        return "pending".equals(status) ? 0 : 1;
+    }
+
+    /**
      * 去除 Java 堆栈展开行，只保留首层业务摘要用于运营排查。
      */
     private String removeStackTraceLines(String rawSummary) {
@@ -308,6 +406,13 @@ public class PlatformOpsEventService {
     }
 
     /**
+     * 获取可选异常事件 Mapper，只读摘要在缺少组件时返回空列表而不是暴露租户明细。
+     */
+    private PlatformOpsEventMapper eventMapper() {
+        return eventMapperProvider == null ? null : eventMapperProvider.getIfAvailable();
+    }
+
+    /**
      * 获取审计 Mapper，异常事件处理必须形成平台审计记录。
      */
     private AuditLogMapper requireAuditLogMapper() {
@@ -327,5 +432,88 @@ public class PlatformOpsEventService {
         }
         String text = value.trim();
         return text.isEmpty() ? null : text;
+    }
+
+    /**
+     * 异常事件摘要聚合桶，只保存平台可展示的聚合字段。
+     */
+    private static class EventSummaryBucket {
+        private final Long tenantId;
+        private final String module;
+        private final String severity;
+        private final String status;
+        private long eventCount;
+        private long occurrenceCount;
+        private LocalDateTime latestAt;
+
+        /**
+         * 初始化按租户、模块、严重级别和状态分组的摘要桶。
+         */
+        private EventSummaryBucket(Long tenantId, String module, String severity, String status) {
+            this.tenantId = tenantId;
+            this.module = module;
+            this.severity = severity;
+            this.status = status;
+        }
+
+        /**
+         * 累加事件记录数量和原始发生次数，并推进最近发生时间。
+         */
+        private void add(Integer occurrences, LocalDateTime occurredAt) {
+            eventCount++;
+            occurrenceCount += occurrences == null || occurrences < 1 ? 1L : occurrences;
+            if (occurredAt != null && (latestAt == null || occurredAt.isAfter(latestAt))) {
+                latestAt = occurredAt;
+            }
+        }
+
+        /**
+         * 转换为只读摘要行，不包含异常摘要、指纹、处置备注或底层路径。
+         */
+        private Map<String, Object> toRow() {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("tenantId", tenantId);
+            row.put("module", module);
+            row.put("severity", severity);
+            row.put("severityLabel", severityLabel(severity));
+            row.put("status", status);
+            row.put("statusLabel", statusLabel(status));
+            row.put("eventCount", eventCount);
+            row.put("occurrenceCount", occurrenceCount);
+            row.put("latestAt", latestAt == null ? null : latestAt.toString());
+            row.put("trend", occurrenceCount >= 3 || eventCount >= 2 ? "increasing" : "active");
+            row.put("suggestedAction", suggestedAction(severity));
+            return row;
+        }
+
+        /**
+         * 将严重级别转换为平台运营可读标签。
+         */
+        private String severityLabel(String severity) {
+            if ("critical".equals(severity)) {
+                return "严重";
+            }
+            if ("warning".equals(severity)) {
+                return "关注";
+            }
+            return "提示";
+        }
+
+        /**
+         * 将活动状态转换为平台运营可读标签。
+         */
+        private String statusLabel(String status) {
+            return "processing".equals(status) ? "处理中" : "待处理";
+        }
+
+        /**
+         * 根据严重级别给出处理建议，建议只描述运营动作，不展开异常明细。
+         */
+        private String suggestedAction(String severity) {
+            if ("critical".equals(severity)) {
+                return "优先处理高严重级别异常事件并跟进重复发生原因";
+            }
+            return "跟进未关闭异常事件并确认处置进展";
+        }
     }
 }

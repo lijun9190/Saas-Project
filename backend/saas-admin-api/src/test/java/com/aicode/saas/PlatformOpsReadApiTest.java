@@ -3,14 +3,18 @@ package com.aicode.saas;
 import com.aicode.saas.api.PlatformOpsHealthController;
 import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.security.LoginUser;
+import com.aicode.saas.service.PlatformOpsCapacityService;
 import com.aicode.saas.service.PlatformOpsEventService;
+import com.aicode.saas.service.PlatformSecurityOpsSummaryService;
 import com.aicode.saas.service.PlatformSystemHealthService;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -87,6 +91,85 @@ class PlatformOpsReadApiTest {
 
         assertEquals("当前角色无权访问平台安全运维健康摘要", exception.getMessage());
         verifyNoInteractions(healthService);
+    }
+
+    /**
+     * 验证平台用户可以读取运维汇总，响应聚合健康、异常、容量和安全摘要且不追加敏感字段。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldAllowPlatformUserToReadSanitizedOpsSummary() {
+        PlatformSystemHealthService healthService = mock(PlatformSystemHealthService.class);
+        PlatformOpsEventService eventService = mock(PlatformOpsEventService.class);
+        PlatformOpsCapacityService capacityService = mock(PlatformOpsCapacityService.class);
+        PlatformSecurityOpsSummaryService securityService = mock(PlatformSecurityOpsSummaryService.class);
+        Map<String, Object> health = map("overallLevel", "正常",
+                "items", Collections.singletonList(map("module", "database", "level", "正常")));
+        List<Map<String, Object>> events = Collections.singletonList(map(
+                "tenantId", 88L,
+                "module", "automation",
+                "severity", "critical",
+                "status", "pending",
+                "eventCount", 2L,
+                "latestAt", "2026-06-08T09:00:00"
+        ));
+        List<Map<String, Object>> capacity = Collections.singletonList(map(
+                "tenantId", 88L,
+                "capacityLevel", "attention",
+                "attachmentStorageBytes", 1024L
+        ));
+        List<Map<String, Object>> security = Collections.singletonList(map(
+                "module", "high_risk_login",
+                "tenantId", 88L,
+                "riskLevel", "high",
+                "eventCount", 3L,
+                "latestAt", "2026-06-08T09:10:00"
+        ));
+        when(securityService.securityOpsRows("platform", "platform_admin", null, null, null, null, null))
+                .thenReturn(security);
+        when(capacityService.capacityRows("platform", "platform_admin")).thenReturn(capacity);
+        when(eventService.eventSummaryRows("platform", "platform_admin")).thenReturn(events);
+        when(healthService.systemHealth(2L)).thenReturn(health);
+        PlatformOpsHealthController controller = new PlatformOpsHealthController(healthService, eventService,
+                capacityService, securityService);
+
+        ApiResponse<Map<String, Object>> response = controller.summary(platformAuthentication());
+
+        assertEquals(0, response.getCode());
+        Map<String, Object> data = response.getData();
+        assertEquals(health, data.get("health"));
+        assertEquals(events, data.get("events"));
+        assertEquals(capacity, data.get("capacity"));
+        assertEquals(security, data.get("security"));
+        assertEquals(4, data.size());
+        String serialized = String.valueOf(data).toLowerCase();
+        for (String forbidden : Arrays.asList("jdbc:mysql", "d:\\", "password", "token", "secret",
+                "exception", "stacktrace", "storagekey", "13812345678", "sales@example.com")) {
+            assertFalse(serialized.contains(forbidden));
+        }
+        verify(securityService).securityOpsRows("platform", "platform_admin", null, null, null, null, null);
+        verify(capacityService).capacityRows("platform", "platform_admin");
+        verify(eventService).eventSummaryRows("platform", "platform_admin");
+        verify(healthService).systemHealth(2L);
+    }
+
+    /**
+     * 验证租户用户不能读取平台运维汇总，控制器必须在触发任何服务前拒绝。
+     */
+    @Test
+    void shouldRejectTenantUserBeforeReadingOpsSummary() {
+        PlatformSystemHealthService healthService = mock(PlatformSystemHealthService.class);
+        PlatformOpsEventService eventService = mock(PlatformOpsEventService.class);
+        PlatformOpsCapacityService capacityService = mock(PlatformOpsCapacityService.class);
+        PlatformSecurityOpsSummaryService securityService = mock(PlatformSecurityOpsSummaryService.class);
+        PlatformOpsHealthController controller = new PlatformOpsHealthController(healthService, eventService,
+                capacityService, securityService);
+
+        AccessDeniedException exception = assertThrows(AccessDeniedException.class,
+                () -> controller.summary(tenantAuthentication()));
+
+        assertEquals("当前角色无权访问平台运维汇总", exception.getMessage());
+        verifyNoInteractions(healthService, eventService, capacityService, securityService);
     }
 
     /**
