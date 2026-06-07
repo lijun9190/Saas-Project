@@ -44,6 +44,7 @@
 - 2.2 任务失败记录聚合：新增任务失败聚合服务，自动化、报表导出、租户初始化和文件清理失败统一写入脱敏异常事件，并支持按租户、模块、时间窗口和严重级别查询；`PlatformOpsTaskFailureServiceTest` 和 `PlatformOpsEventServiceTest` 通过。
 - 2.3 异常事件处理状态：新增平台异常事件处置字段、服务和 API，平台权限校验后可标记处理中、已处理或忽略并写入脱敏审计；`PlatformOpsEventServiceTest`、`PlatformOpsReadApiTest` 和 `DatabaseSchemaTest` 通过，本地开发库结构已校验。
 - 3.1 租户容量和限额摘要：新增平台容量摘要服务，聚合附件容量、成员、客户、导出、自动化和异常事件数量并输出阈值等级与建议动作；`PlatformOpsCapacityServiceTest` 和 `TenantAttachmentQuotaServiceTest` 通过。
+- 3.2 安全运营摘要：新增平台安全运营摘要服务，聚合高风险登录、越权访问失败、敏感导出、配置变更和平台管理员操作审计，只返回风险等级、趋势、数量和最近时间；`PlatformSecurityOpsSummaryServiceTest` 和 `ConsoleAuditDetailSanitizerTest` 通过。
 
 ---
 
@@ -91,23 +92,9 @@
 
 已完成：平台容量摘要服务已汇总附件容量、成员、客户、导出、自动化和异常事件数量，按阈值输出正常、关注或异常等级，并只返回聚合数量和建议动作。
 
-### 3.2 `[ ]` 安全运营摘要
+### 3.2 `[x]` 安全运营摘要
 
-范围：
-
-- 汇总高风险登录、越权访问失败、敏感导出、配置高风险变更和平台管理员操作审计。
-- 只输出聚合趋势、严重级别和最近时间，不展示敏感字段原文。
-- 支持按租户、模块、风险级别和时间范围筛选。
-- 第一版只读，不做外部告警。
-
-建议文件：
-
-- `PlatformSecurityOpsSummaryService.java`
-- `PlatformSecurityOpsSummaryServiceTest.java`
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=PlatformSecurityOpsSummaryServiceTest,ConsoleAuditDetailSanitizerTest" test`
+已完成：平台安全运营摘要服务已按租户、模块、风险级别和时间窗口聚合安全事件，响应只包含风险等级、趋势、数量、最近时间和建议动作，不输出账号、IP、UA、审计详情或配置原文。
 
 ### 3.3 `[ ]` 平台运维只读汇总 API
 
