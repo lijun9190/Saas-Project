@@ -52,13 +52,15 @@ public class RbacPermissionService {
                 "crm.lead.manage", "crm.customer.manage", "crm.follow.manage", "crm.assignment.manage",
                 "crm.opportunity.manage", "crm.customer.export", "crm.customer.transfer",
                 "crm.attachment.delete", "crm.contract.amount.edit", "crm.contract.void",
-                "crm.approval.approve", "crm.metrics.amount.view", "billing.manage",
+                "crm.approval.approve", "crm.metrics.amount.view", "crm.config.view",
+                "crm.config.manage", "crm.config.restore", "billing.manage",
                 "customer.export", "dashboard.view");
         registerFallback("tenant", "admin", "tenant.profile.manage", "member.manage", "crm.manage",
                 "crm.lead.manage", "crm.customer.manage", "crm.follow.manage", "crm.assignment.manage",
                 "crm.opportunity.manage", "crm.customer.export", "crm.customer.transfer",
                 "crm.attachment.delete", "crm.contract.amount.edit", "crm.contract.void",
-                "crm.approval.approve", "crm.metrics.amount.view", "customer.export", "dashboard.view");
+                "crm.approval.approve", "crm.metrics.amount.view", "crm.config.view",
+                "crm.config.manage", "crm.config.restore", "customer.export", "dashboard.view");
         registerFallback("tenant", "member", "crm.lead.manage", "crm.customer.manage",
                 "crm.follow.manage", "crm.opportunity.manage", "dashboard.view");
         registerFallbackDataScope("tenant", "owner", "all");
@@ -85,6 +87,9 @@ public class RbacPermissionService {
         registerFallbackPermission("crm.contract.void", "合同作废动作", "crm");
         registerFallbackPermission("crm.approval.approve", "审批通过动作", "crm");
         registerFallbackPermission("crm.metrics.amount.view", "经营金额查看动作", "crm");
+        registerFallbackPermission("crm.config.view", "配置中心查看", "crm");
+        registerFallbackPermission("crm.config.manage", "配置中心维护", "crm");
+        registerFallbackPermission("crm.config.restore", "配置恢复默认值", "crm");
         registerFallbackPermission("billing.manage", "订阅账单管理", "billing");
         registerFallbackPermission("customer.export", "客户导出", "crm");
         registerFallbackPermission("dashboard.view", "经营看板查看", "dashboard");

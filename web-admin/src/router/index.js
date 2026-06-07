@@ -23,6 +23,7 @@ const router = new Router({
     { path: '/tenant/crm/approvals', component: view('TenantApprovalCenter'), meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/customer-success', component: view('TenantCustomerSuccess'), meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/configuration', component: view('TenantCrmConfiguration'), meta: { requiresAuth: true, space: 'tenant' } },
+    { path: '/tenant/crm/business-config', component: view('TenantBusinessConfig'), meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/notifications', component: view('TenantNotifications'), meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/reports', component: view('TenantReports'), meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/reports/revenue', component: view('TenantRevenueReports'), meta: { requiresAuth: true, space: 'tenant' } },

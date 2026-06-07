@@ -3,45 +3,41 @@
 ## 状态
 
 - 来源：`procedure.md`
-- 当前阶段：报表导出与经营分析闭环。
-- 本轮目标：报表导出与经营分析闭环已完成。
-- 暂缓范围：外部 BI、Redis 缓存、真实支付、外部消息、邮件推送、第三方报表平台、财务结算、生产部署。
+- 当前阶段：租户业务配置中心与自助初始化闭环。
+- 本轮目标：领取 `2.2 表单必填和只读提示配置`。
+- 暂缓范围：复杂低代码平台、动态数据库字段、任意脚本、任意 SQL、外部 HR、外部 BI、真实支付、外部消息、生产部署。
 
 ## 本轮目标
 
-1. 已完成 3.5 经营目标前端页面。
-2. 已完成 4.1 报表口径文档和手工验收脚本更新。
-3. 已完成 4.2 风险登记更新。
-4. 已完成 4.3 后端全量测试和前端构建收口。
+1. 支持客户、线索、商机、合同的受控必填规则配置。
+2. 第一版只做前端提示和后端白名单校验，不做动态数据库字段。
+3. 系统关键字段不得被配置为非必填或隐藏。
+4. 后端保存时必须校验配置规则，避免前端绕过。
 
 ## 建议当前领取步骤
 
-### 全部完成
+### 2.2 表单必填和只读提示配置
 
-当前执行单覆盖的报表导出与经营分析闭环任务已完成，无下一轮待领取步骤。
+执行入口：
 
-已完成范围：
+- 在现有字段规则能力上补充表单必填和只读提示配置。
+- 关键字段保持服务端强制规则，不允许租户关闭。
+- 保存字段规则时校验对象类型、字段编码和规则类型白名单。
 
-- 统一报表中心与指标口径。
-- 安全导出与审计闭环。
-- 可保存筛选视图与经营目标。
-- 报表口径文档、风险登记和全量收口。
-
-最终验证命令：
+验证命令：
 
 ```powershell
-mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantReportCenterServiceTest,TenantReportExportServiceTest,TenantReportViewServiceTest,TenantBusinessGoalServiceTest,TenantBusinessGoalProgressServiceTest" test
-mvn -f pom.xml -pl backend/saas-admin-api test
-node web-admin/tests/tenantReportCenter.test.js
-node web-admin/tests/tenantReportExport.test.js
-node web-admin/tests/tenantBusinessGoals.test.js
-node web-admin/tests/realCrmManualAcceptanceScript.test.js
-node web-admin/tests/realCrmRiskRegister.test.js
-cd web-admin && npm run build
+mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantFieldConfigServiceTest,TenantCustomerCommandServiceTest,TenantLeadCommandServiceTest" test
 ```
+
+预期结果：
+
+- 新增测试先证明非法字段和关键字段降级会被拒绝。
+- 实现完成后，测试应证明客户、线索、商机和合同保存路径不会被前端绕过。
 
 ## 后续建议
 
-- 暂无下一步；如继续新一轮，请先在 `procedure.md` 追加新的目标或明确新的领取范围。
+- 完成 `2.2` 后推进 `2.3 自动编号规则配置`。
+- 之后按 `procedure.md` 顺序推进业务规则、初始化模板、配置历史和验收收口。
 - 若新增 MySQL 脚本变动，任务完成前必须同步应用到本地 `application-dev.yml` 指向的开发数据库并验证。
 - 涉及 Git 提交时提交信息必须使用中文。

@@ -231,6 +231,38 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证租户业务配置中心基础表持久化分类、键、值、启用状态、版本和来源，支持平台默认与租户覆盖。
+     */
+    @Test
+    void shouldPersistTenantBusinessConfigCenterTables() throws IOException {
+        String configDefinition = tableDefinition("crm_tenant_business_config", "租户业务配置中心表");
+        String dictionaryDefinition = tableDefinition("crm_tenant_dictionary_item", "租户业务字典项表");
+        String stageDefinition = tableDefinition("crm_tenant_stage_config", "租户阶段配置表");
+        String fieldDefinition = tableDefinition("crm_tenant_field_config", "租户字段显示配置表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'租户ID，NULL表示平台默认配置'", Pattern.CASE_INSENSITIVE)
+                .matcher(configDefinition)
+                .find());
+        assertTrue(configDefinition.contains("config_category VARCHAR(64) NOT NULL COMMENT '配置分类'"));
+        assertTrue(configDefinition.contains("config_key VARCHAR(128) NOT NULL COMMENT '配置键'"));
+        assertTrue(configDefinition.contains("config_value TEXT NOT NULL COMMENT '配置值'"));
+        assertTrue(configDefinition.contains("enabled TINYINT NOT NULL DEFAULT 1 COMMENT '是否启用'"));
+        assertTrue(configDefinition.contains("version INT NOT NULL DEFAULT 1 COMMENT '配置版本'"));
+        assertTrue(configDefinition.contains("config_source VARCHAR(32) NOT NULL DEFAULT 'tenant' COMMENT '配置来源：platform平台默认，tenant租户覆盖'"));
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_config_key\\s+\\(tenant_id,\\s*config_category,\\s*config_key\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(configDefinition)
+                .find());
+        assertTrue(dictionaryDefinition.contains("dictionary_type VARCHAR(64) NOT NULL COMMENT '字典类型'"));
+        assertTrue(dictionaryDefinition.contains("item_code VARCHAR(64) NOT NULL COMMENT '字典项编码'"));
+        assertTrue(dictionaryDefinition.contains("built_in TINYINT NOT NULL DEFAULT 0 COMMENT '是否系统内置'"));
+        assertTrue(stageDefinition.contains("stage_group VARCHAR(64) NOT NULL COMMENT '阶段分组'"));
+        assertTrue(stageDefinition.contains("default_stage TINYINT NOT NULL DEFAULT 0 COMMENT '是否默认阶段'"));
+        assertTrue(fieldDefinition.contains("field_code VARCHAR(128) NOT NULL COMMENT '字段编码'"));
+        assertTrue(fieldDefinition.contains("default_hidden TINYINT NOT NULL DEFAULT 0 COMMENT '是否默认隐藏'"));
+        assertTrue(fieldDefinition.contains("sensitive TINYINT NOT NULL DEFAULT 0 COMMENT '是否敏感字段'"));
+    }
+
+    /**
      * 验证用户账号表包含会话版本和凭证更新时间，JWT 可用这两个字段主动失效旧会话。
      */
     @Test
@@ -1776,6 +1808,11 @@ class DatabaseSchemaTest {
         assertTrue(dataSql.contains("('crm.contract.amount.edit', '合同金额修改动作', 'crm', 'active')"));
         assertTrue(dataSql.contains("('tenant', 'admin', 'crm.customer.transfer')"));
         assertTrue(dataSql.contains("('tenant', 'owner', 'crm.metrics.amount.view')"));
+        assertTrue(dataSql.contains("('crm.config.view', '配置中心查看', 'crm', 'active')"));
+        assertTrue(dataSql.contains("('crm.config.manage', '配置中心维护', 'crm', 'active')"));
+        assertTrue(dataSql.contains("('crm.config.restore', '配置恢复默认值', 'crm', 'active')"));
+        assertTrue(dataSql.contains("('tenant', 'owner', 'crm.config.manage')"));
+        assertTrue(dataSql.contains("('tenant', 'admin', 'crm.config.restore')"));
         assertTrue(dataSql.contains("('platform', 'platform_operator', 'platform.order.manage')"));
     }
 
@@ -1816,6 +1853,23 @@ class DatabaseSchemaTest {
         assertTrue(sql.contains("'crm_sales_stage'"));
         assertTrue(sql.contains("'stay_limit_days'"));
         assertTrue(sql.contains("'required_fields'"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
+     * 验证配置中心结构补丁只补齐表和索引，不包含清空或删除业务数据的高风险语句。
+     */
+    @Test
+    void shouldKeepTenantBusinessConfigSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/crm_tenant_business_config_schema_patch.sql");
+
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_tenant_business_config"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_tenant_dictionary_item"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_tenant_stage_config"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_tenant_field_config"));
         assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(sql)

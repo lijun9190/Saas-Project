@@ -34,6 +34,9 @@ public class TenantActionPermissionService {
         register("report.export.detail", "crm.report.export.detail");
         register("report.export.amount", "crm.report.export.amount");
         register("report.export.contact", "crm.report.export.contact");
+        register("config.view", "crm.config.view");
+        register("config.update", "crm.config.manage");
+        register("config.restore", "crm.config.restore");
     }
 
     /**

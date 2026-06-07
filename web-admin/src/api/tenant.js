@@ -762,6 +762,94 @@ export function applyTenantIndustryTemplate(data) {
   return request.post('/api/tenant/crm/industry-templates/apply', data)
 }
 
+// 查询租户业务配置中心基础配置，平台默认配置只读展示。
+export function fetchTenantBusinessConfigs(params = {}) {
+  return request.get('/api/tenant/crm/business-configs', { params })
+}
+
+// 保存当前租户覆盖配置，租户范围由后端登录态决定。
+export function saveTenantBusinessConfig(data) {
+  return request.post('/api/tenant/crm/business-configs', {
+    configCategory: data.configCategory,
+    configKey: data.configKey,
+    configValue: data.configValue,
+    enabled: data.enabled !== false
+  })
+}
+
+// 恢复单项配置为平台默认值，后端会写入高风险配置审计。
+export function restoreTenantBusinessConfigDefault(data) {
+  return request.post('/api/tenant/crm/business-configs/restore-default', {
+    configCategory: data.configCategory,
+    configKey: data.configKey
+  })
+}
+
+// 查询当前租户业务字典配置，缺失时回退平台默认项。
+export function fetchTenantDictionaryConfigs(params = {}) {
+  return request.get('/api/tenant/crm/dictionary-configs', { params })
+}
+
+// 保存当前租户业务字典项，删除语义由后端统一收敛为停用。
+export function saveTenantDictionaryConfig(data) {
+  return request.post('/api/tenant/crm/dictionary-configs', {
+    dictionaryType: data.dictionaryType,
+    itemCode: data.itemCode,
+    itemName: data.itemName,
+    sortOrder: data.sortOrder,
+    enabled: data.enabled !== false
+  })
+}
+
+// 启用或停用当前租户字典项，保留历史业务含义。
+export function updateTenantDictionaryConfigStatus(itemCode, data) {
+  return request.patch(`/api/tenant/crm/dictionary-configs/${itemCode}/status`, {
+    dictionaryType: data.dictionaryType,
+    enabled: data.enabled !== false
+  })
+}
+
+// 查询当前租户阶段配置。
+export function fetchTenantStageConfigs(params = {}) {
+  return request.get('/api/tenant/crm/stage-configs', { params })
+}
+
+// 保存当前租户阶段配置，阶段分组和类型由服务端白名单校验。
+export function saveTenantStageConfig(data) {
+  return request.post('/api/tenant/crm/stage-configs', {
+    stageGroup: data.stageGroup,
+    stageCode: data.stageCode,
+    stageName: data.stageName,
+    stageType: data.stageType,
+    sortOrder: data.sortOrder,
+    defaultStage: Boolean(data.defaultStage),
+    enabled: data.enabled !== false
+  })
+}
+
+// 启用或停用阶段，默认阶段仍被依赖时后端会拒绝。
+export function updateTenantStageConfigStatus(stageCode, data) {
+  return request.patch(`/api/tenant/crm/stage-configs/${stageCode}/status`, {
+    stageGroup: data.stageGroup,
+    enabled: data.enabled !== false,
+    activeDependencyCount: data.activeDependencyCount || 0
+  })
+}
+
+// 查询当前租户列表字段显示配置。
+export function fetchTenantFieldConfigs(params = {}) {
+  return request.get('/api/tenant/crm/field-configs', { params })
+}
+
+// 保存列表字段显示配置，只提交后端白名单字段编码。
+export function saveTenantListFieldConfigs(data) {
+  return request.post('/api/tenant/crm/field-configs/list-fields', {
+    objectType: data.objectType,
+    scope: data.scope || 'tenant',
+    fields: data.fields || []
+  })
+}
+
 // 查询当前租户即将到期合同，销售工作台用来生成续约提醒和续约商机。
 export function fetchTenantExpiringContracts() {
   return request.get('/api/tenant/crm/contracts/expiring')

@@ -1,0 +1,219 @@
+package com.aicode.saas.api;
+
+import com.aicode.saas.common.ApiResponse;
+import com.aicode.saas.security.TenantContext;
+import com.aicode.saas.service.RbacPermissionService;
+import com.aicode.saas.service.TenantBusinessConfigService;
+import com.aicode.saas.service.TenantDictionaryConfigService;
+import com.aicode.saas.service.TenantFieldConfigService;
+import com.aicode.saas.service.TenantProfileService;
+import com.aicode.saas.service.TenantStageConfigService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 租户业务配置中心控制器，承接基础配置、字典、阶段和字段显示配置入口。
+ */
+@RestController
+@RequestMapping("/api/tenant/crm")
+public class TenantBusinessConfigController {
+    private final RbacPermissionService rbacPermissionService;
+    private final TenantProfileService tenantProfileService;
+    private final TenantBusinessConfigService businessConfigService;
+    private final TenantDictionaryConfigService dictionaryConfigService;
+    private final TenantStageConfigService stageConfigService;
+    private final TenantFieldConfigService fieldConfigService;
+
+    /**
+     * 注入配置中心依赖，控制器只负责登录态、权限断言和响应包装。
+     */
+    @Autowired
+    public TenantBusinessConfigController(RbacPermissionService rbacPermissionService,
+                                          TenantProfileService tenantProfileService,
+                                          TenantBusinessConfigService businessConfigService,
+                                          TenantDictionaryConfigService dictionaryConfigService,
+                                          TenantStageConfigService stageConfigService,
+                                          TenantFieldConfigService fieldConfigService) {
+        this.rbacPermissionService = rbacPermissionService;
+        this.tenantProfileService = tenantProfileService;
+        this.businessConfigService = businessConfigService;
+        this.dictionaryConfigService = dictionaryConfigService;
+        this.stageConfigService = stageConfigService;
+        this.fieldConfigService = fieldConfigService;
+    }
+
+    /**
+     * 查询当前租户配置中心基础配置，平台默认配置只读展示。
+     */
+    @GetMapping("/business-configs")
+    public ApiResponse<List<Map<String, Object>>> businessConfigs(Authentication authentication,
+                                                                  @RequestParam String category) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.view");
+        return ApiResponse.success(businessConfigService.configs(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), category));
+    }
+
+    /**
+     * 保存当前租户覆盖配置，租户编号来自登录态而不是请求体。
+     */
+    @PostMapping("/business-configs")
+    public ApiResponse<Map<String, Object>> saveBusinessConfig(Authentication authentication,
+                                                               @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.manage");
+        return ApiResponse.success(businessConfigService.saveConfig(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), body));
+    }
+
+    /**
+     * 恢复配置默认值，只清理当前租户覆盖配置并写入审计。
+     */
+    @PostMapping("/business-configs/restore-default")
+    public ApiResponse<Map<String, Object>> restoreBusinessConfigDefault(Authentication authentication,
+                                                                         @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.restore");
+        return ApiResponse.success(businessConfigService.restoreDefault(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), stringValue(body.get("configCategory")), stringValue(body.get("configKey"))));
+    }
+
+    /**
+     * 查询当前租户业务字典项，缺失配置时回退平台默认字典。
+     */
+    @GetMapping("/dictionary-configs")
+    public ApiResponse<List<Map<String, Object>>> dictionaryConfigs(Authentication authentication,
+                                                                    @RequestParam String dictionaryType) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.view");
+        return ApiResponse.success(dictionaryConfigService.dictionaryItems(context.getTenantId(), dictionaryType));
+    }
+
+    /**
+     * 保存当前租户字典项，服务层不提供物理删除入口。
+     */
+    @PostMapping("/dictionary-configs")
+    public ApiResponse<Map<String, Object>> saveDictionaryConfig(Authentication authentication,
+                                                                 @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.manage");
+        return ApiResponse.success(dictionaryConfigService.saveDictionaryItem(context.getTenantId(),
+                context.getUserId(), body));
+    }
+
+    /**
+     * 启用或停用当前租户字典项，已引用项通过停用保留历史含义。
+     */
+    @PatchMapping("/dictionary-configs/{itemCode}/status")
+    public ApiResponse<Map<String, Object>> changeDictionaryStatus(Authentication authentication,
+                                                                   @PathVariable String itemCode,
+                                                                   @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.manage");
+        return ApiResponse.success(dictionaryConfigService.changeItemStatus(context.getTenantId(), context.getUserId(),
+                stringValue(body.get("dictionaryType")), itemCode, booleanValue(body.get("enabled"), true)));
+    }
+
+    /**
+     * 查询当前租户阶段配置，支持销售、客户生命周期、工单和合同状态口径。
+     */
+    @GetMapping("/stage-configs")
+    public ApiResponse<List<Map<String, Object>>> stageConfigs(Authentication authentication,
+                                                               @RequestParam String stageGroup) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.view");
+        return ApiResponse.success(stageConfigService.stages(context.getTenantId(), stageGroup));
+    }
+
+    /**
+     * 保存当前租户阶段配置，阶段类型和分组由服务层白名单校验。
+     */
+    @PostMapping("/stage-configs")
+    public ApiResponse<Map<String, Object>> saveStageConfig(Authentication authentication,
+                                                            @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.manage");
+        return ApiResponse.success(stageConfigService.saveStage(context.getTenantId(), context.getUserId(), body));
+    }
+
+    /**
+     * 启用或停用阶段，默认阶段仍被依赖时服务层会拒绝。
+     */
+    @PatchMapping("/stage-configs/{stageCode}/status")
+    public ApiResponse<Map<String, Object>> changeStageStatus(Authentication authentication,
+                                                              @PathVariable String stageCode,
+                                                              @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.manage");
+        return ApiResponse.success(stageConfigService.changeStageStatus(context.getTenantId(), context.getUserId(),
+                stringValue(body.get("stageGroup")), stageCode, booleanValue(body.get("enabled"), true),
+                intValue(body.get("activeDependencyCount"), 0)));
+    }
+
+    /**
+     * 查询当前租户列表字段显示配置，字段编码全部来自服务端白名单。
+     */
+    @GetMapping("/field-configs")
+    public ApiResponse<List<Map<String, Object>>> fieldConfigs(Authentication authentication,
+                                                               @RequestParam String objectType) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.view");
+        return ApiResponse.success(fieldConfigService.listFields(context.getTenantId(), context.getUserId(), objectType));
+    }
+
+    /**
+     * 保存列表字段显示配置，字段只影响当前租户或当前用户视图。
+     */
+    @PostMapping("/field-configs/list-fields")
+    public ApiResponse<Map<String, Object>> saveFieldConfigs(Authentication authentication,
+                                                             @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.manage");
+        return ApiResponse.success(fieldConfigService.saveListFields(context.getTenantId(), context.getUserId(), body));
+    }
+
+    /**
+     * 解析租户上下文并校验企业仍可用，避免停用租户访问配置中心。
+     */
+    private TenantContext tenantContext(Authentication authentication) {
+        TenantContext context = TenantContext.from(authentication);
+        tenantProfileService.ensureTenantActive(context.getTenantId());
+        return context;
+    }
+
+    /**
+     * 执行服务端 RBAC 断言，前端菜单隐藏不能作为配置安全边界。
+     */
+    private void requireTenantPermission(TenantContext context, String permissionCode) {
+        rbacPermissionService.requirePermission("tenant", context.getRoleCode(), permissionCode);
+    }
+
+    private String stringValue(Object value) {
+        return value == null ? null : String.valueOf(value).trim();
+    }
+
+    private boolean booleanValue(Object value, boolean defaultValue) {
+        if (value == null) {
+            return defaultValue;
+        }
+        return value instanceof Boolean ? (Boolean) value : Boolean.parseBoolean(String.valueOf(value));
+    }
+
+    private int intValue(Object value, int defaultValue) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return defaultValue;
+        }
+        return value instanceof Number ? ((Number) value).intValue() : Integer.parseInt(String.valueOf(value).trim());
+    }
+}
