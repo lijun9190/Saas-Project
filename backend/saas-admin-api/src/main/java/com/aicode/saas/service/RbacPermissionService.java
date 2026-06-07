@@ -53,14 +53,14 @@ public class RbacPermissionService {
                 "crm.opportunity.manage", "crm.customer.export", "crm.customer.transfer",
                 "crm.attachment.delete", "crm.contract.amount.edit", "crm.contract.void",
                 "crm.approval.approve", "crm.metrics.amount.view", "crm.config.view",
-                "crm.config.manage", "crm.config.restore", "billing.manage",
+                "crm.config.manage", "crm.config.restore", "crm.import.manage", "billing.manage",
                 "customer.export", "dashboard.view");
         registerFallback("tenant", "admin", "tenant.profile.manage", "member.manage", "crm.manage",
                 "crm.lead.manage", "crm.customer.manage", "crm.follow.manage", "crm.assignment.manage",
                 "crm.opportunity.manage", "crm.customer.export", "crm.customer.transfer",
                 "crm.attachment.delete", "crm.contract.amount.edit", "crm.contract.void",
                 "crm.approval.approve", "crm.metrics.amount.view", "crm.config.view",
-                "crm.config.manage", "crm.config.restore", "customer.export", "dashboard.view");
+                "crm.config.manage", "crm.config.restore", "crm.import.manage", "customer.export", "dashboard.view");
         registerFallback("tenant", "member", "crm.lead.manage", "crm.customer.manage",
                 "crm.follow.manage", "crm.opportunity.manage", "dashboard.view");
         registerFallbackDataScope("tenant", "owner", "all");
@@ -90,6 +90,7 @@ public class RbacPermissionService {
         registerFallbackPermission("crm.config.view", "配置中心查看", "crm");
         registerFallbackPermission("crm.config.manage", "配置中心维护", "crm");
         registerFallbackPermission("crm.config.restore", "配置恢复默认值", "crm");
+        registerFallbackPermission("crm.import.manage", "导入任务管理", "crm");
         registerFallbackPermission("billing.manage", "订阅账单管理", "billing");
         registerFallbackPermission("customer.export", "客户导出", "crm");
         registerFallbackPermission("dashboard.view", "经营看板查看", "dashboard");
@@ -398,7 +399,8 @@ public class RbacPermissionService {
                 || "crm.contract.amount.edit".equals(permissionCode)
                 || "crm.contract.void".equals(permissionCode)
                 || "crm.approval.approve".equals(permissionCode)
-                || "crm.metrics.amount.view".equals(permissionCode);
+                || "crm.metrics.amount.view".equals(permissionCode)
+                || "crm.import.manage".equals(permissionCode);
     }
 
     /**
@@ -456,6 +458,9 @@ public class RbacPermissionService {
         }
         if (permissions.contains("crm.metrics.amount.view") || permissions.contains("crm.manage")) {
             crmButtons.add("crm.metrics.amount.view");
+        }
+        if (permissions.contains("crm.import.manage") || permissions.contains("crm.manage")) {
+            crmButtons.add("crm.import.upload");
         }
         if (!crmButtons.isEmpty()) {
             buttonPermissions.put("crm", crmButtons);

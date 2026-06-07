@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 /**
@@ -50,6 +51,22 @@ class TenantActionPermissionServiceTest {
         verify(rbacPermissionService).requirePermission("tenant", "tenant_manager", "crm.report.export.detail");
         verify(rbacPermissionService).requirePermission("tenant", "tenant_manager", "crm.report.export.amount");
         verify(rbacPermissionService).requirePermission("tenant", "tenant_manager", "crm.report.export.contact");
+    }
+
+    /**
+     * 验证导入上传、预检和正式导入动作都映射到后端导入管理权限，避免只靠前端导入入口控制。
+     */
+    @Test
+    void shouldRequireStablePermissionsForImportActions() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantActionPermissionService service = new TenantActionPermissionService(rbacPermissionService, auditLogMapper);
+
+        service.requireAction(88L, 20L, "tenant_manager", "import.upload", "import_job", null);
+        service.requireAction(88L, 20L, "tenant_manager", "import.preview", "import_job", 1001L);
+        service.requireAction(88L, 20L, "tenant_manager", "import.execute", "import_job", 1001L);
+
+        verify(rbacPermissionService, times(3)).requirePermission("tenant", "tenant_manager", "crm.import.manage");
     }
 
     /**

@@ -1219,6 +1219,49 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证导入任务和导入批次表记录租户、对象、文件摘要、状态和结果 JSON，后续预检和回滚都以批次为边界。
+     */
+    @Test
+    void shouldPersistTenantImportJobAndBatchTables() throws IOException {
+        String jobDefinition = tableDefinition("crm_import_job", "CRM导入任务表");
+        String batchDefinition = tableDefinition("crm_import_batch", "CRM导入批次表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(jobDefinition)
+                .find());
+        assertTrue(Pattern.compile("object_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL", Pattern.CASE_INSENSITIVE)
+                .matcher(jobDefinition)
+                .find());
+        assertTrue(Pattern.compile("file_name\\s+VARCHAR\\(255\\)\\s+NOT\\s+NULL", Pattern.CASE_INSENSITIVE)
+                .matcher(jobDefinition)
+                .find());
+        assertTrue(Pattern.compile("file_size\\s+BIGINT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0", Pattern.CASE_INSENSITIVE)
+                .matcher(jobDefinition)
+                .find());
+        assertTrue(Pattern.compile("preview_result_json\\s+TEXT\\s+NULL", Pattern.CASE_INSENSITIVE)
+                .matcher(jobDefinition)
+                .find());
+        assertTrue(Pattern.compile("import_result_json\\s+TEXT\\s+NULL", Pattern.CASE_INSENSITIVE)
+                .matcher(jobDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_import_job_tenant_status\\s+\\(tenant_id,\\s*status,\\s*created_at\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(jobDefinition)
+                .find());
+        assertTrue(Pattern.compile("job_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'导入任务ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(batchDefinition)
+                .find());
+        assertTrue(Pattern.compile("batch_no\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'批次编号'", Pattern.CASE_INSENSITIVE)
+                .matcher(batchDefinition)
+                .find());
+        assertTrue(Pattern.compile("success_count\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0", Pattern.CASE_INSENSITIVE)
+                .matcher(batchDefinition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_import_batch_no\\s+\\(tenant_id,\\s*batch_no\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(batchDefinition)
+                .find());
+    }
+
+    /**
      * 验证租户部门和成员部门归属字段存在，后续数据权限可基于组织结构计算。
      */
     @Test

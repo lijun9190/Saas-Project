@@ -37,6 +37,9 @@ public class TenantActionPermissionService {
         register("config.view", "crm.config.view");
         register("config.update", "crm.config.manage");
         register("config.restore", "crm.config.restore");
+        register("import.upload", "crm.import.manage");
+        register("import.preview", "crm.import.manage");
+        register("import.execute", "crm.import.manage");
     }
 
     /**
