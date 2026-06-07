@@ -63,23 +63,9 @@
 
 已完成：新增八类 CRM 对象受控导入模板、字段元数据、白名单映射校验和租户字典/阶段/字段/必填配置读取；`TenantImportTemplateServiceTest,TenantDictionaryConfigServiceTest,TenantFieldConfigServiceTest` 14 测通过。
 
-### 1.3 `[ ]` 文件解析与预检服务
+### 1.3 `[x]` 文件解析与预检服务
 
-范围：
-
-- 支持受控 CSV 或 Excel 文件解析，第一版可优先实现 CSV。
-- 预检覆盖表头识别、必填校验、类型校验、字典校验、阶段校验、日期格式、手机号和邮箱格式。
-- 预检只生成行级错误和统计摘要，不写业务表。
-- 文件解析异常必须脱敏，不输出本地路径、堆栈或文件内容原文。
-
-建议文件：
-
-- `TenantImportPreviewService.java`
-- `TenantImportPreviewServiceTest.java`
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantImportPreviewServiceTest,TenantImportTemplateServiceTest" test`
+已完成：新增 CSV 导入预检服务，复用模板白名单完成表头、必填、类型、字典、阶段和异常脱敏校验；`TenantImportPreviewServiceTest,TenantImportTemplateServiceTest` 10 测通过。
 
 ### 1.4 `[ ]` 导入中心前端基线
 
