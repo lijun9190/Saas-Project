@@ -28,6 +28,7 @@ import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.service.support.PlatformAuditWriter;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -85,6 +86,7 @@ public class PlatformTenantDeliveryService {
     /**
      * 注入交付聚合所需依赖，读取配置和管理员状态时只做平台运营聚合，不返回配置明细。
      */
+    @Autowired
     public PlatformTenantDeliveryService(ObjectProvider<TenantMapper> tenantMapperProvider,
                                          ObjectProvider<PlatformTenantDeliveryStatusMapper> statusMapperProvider,
                                          ObjectProvider<PlatformTenantDeliveryStatusHistoryMapper> historyMapperProvider,

@@ -17,7 +17,9 @@ import com.aicode.saas.service.PlatformSubscriptionExpiryQueryService;
 import com.aicode.saas.service.PlatformTenantHealthService;
 import com.aicode.saas.service.PlatformTenantCommandService;
 import com.aicode.saas.service.PlatformTenantDeliveryService;
+import com.aicode.saas.service.PlatformTenantLifecycleService;
 import com.aicode.saas.service.PlatformTenantOpsChecklistService;
+import com.aicode.saas.service.PlatformTenantOpsNoteService;
 import com.aicode.saas.service.PlatformTenantQueryService;
 import com.aicode.saas.service.PlatformTenantUsageHealthService;
 import com.aicode.saas.service.PlatformUsageAnalyticsService;
@@ -26,6 +28,7 @@ import com.aicode.saas.service.PlatformUserQueryService;
 import com.aicode.saas.service.RbacPermissionService;
 import com.aicode.saas.service.TenantBillingService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -69,6 +72,8 @@ public class PlatformConsoleController {
     private PlatformTenantDeliveryService platformTenantDeliveryService;
     private PlatformTenantUsageHealthService platformTenantUsageHealthService;
     private PlatformTenantOpsChecklistService platformTenantOpsChecklistService;
+    private PlatformTenantLifecycleService platformTenantLifecycleService;
+    private PlatformTenantOpsNoteService platformTenantOpsNoteService;
 
     /**
      * 保留平台指标迁移前测试构造器，平台控制器不再接收旧控制台门面。
@@ -199,6 +204,22 @@ public class PlatformConsoleController {
     @Autowired(required = false)
     public void setPlatformTenantOpsChecklistService(PlatformTenantOpsChecklistService platformTenantOpsChecklistService) {
         this.platformTenantOpsChecklistService = platformTenantOpsChecklistService;
+    }
+
+    /**
+     * 注入平台租户生命周期服务，生命周期状态只作为内部运营状态展示和流转。
+     */
+    @Autowired(required = false)
+    public void setPlatformTenantLifecycleService(PlatformTenantLifecycleService platformTenantLifecycleService) {
+        this.platformTenantLifecycleService = platformTenantLifecycleService;
+    }
+
+    /**
+     * 注入平台租户运营备注服务，备注和待办只属于平台运营域。
+     */
+    @Autowired(required = false)
+    public void setPlatformTenantOpsNoteService(PlatformTenantOpsNoteService platformTenantOpsNoteService) {
+        this.platformTenantOpsNoteService = platformTenantOpsNoteService;
     }
 
     /**
@@ -421,6 +442,113 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 更新租户内部生命周期状态，状态仅用于平台运营，不代表真实支付、合同或发票状态。
+     */
+    @PatchMapping("/tenant-delivery/tenants/{tenantId}/lifecycle-status")
+    public ApiResponse<Map<String, Object>> updateTenantLifecycleStatus(Authentication authentication,
+                                                                        @PathVariable Long tenantId,
+                                                                        @RequestBody Map<String, Object> body) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireTenantLifecycleService().changeLifecycleStatus(
+                CurrentUser.userId(authentication), user.getUserType(), user.getRoleCode(), tenantId, body));
+    }
+
+    /**
+     * 查询租户内部生命周期状态历史，只返回平台运营流转字段。
+     */
+    @GetMapping("/tenant-delivery/tenants/{tenantId}/lifecycle-history")
+    public ApiResponse<List<Map<String, Object>>> tenantLifecycleStatusHistory(Authentication authentication,
+                                                                               @PathVariable Long tenantId) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireTenantLifecycleService().lifecycleStatusHistory(user.getUserType(),
+                user.getRoleCode(), tenantId));
+    }
+
+    /**
+     * 新增平台运营备注，服务层负责敏感凭据识别、审计和待办生成。
+     */
+    @PostMapping("/tenant-delivery/tenants/{tenantId}/ops-notes")
+    public ApiResponse<Map<String, Object>> createTenantOpsNote(Authentication authentication,
+                                                                @PathVariable Long tenantId,
+                                                                @RequestBody Map<String, Object> body) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireTenantOpsNoteService().createOpsNote(CurrentUser.userId(authentication),
+                user.getUserType(), user.getRoleCode(), tenantId, body));
+    }
+
+    /**
+     * 查询平台运营备注列表，默认不返回已软删除备注。
+     */
+    @GetMapping("/tenant-delivery/tenants/{tenantId}/ops-notes")
+    public ApiResponse<List<Map<String, Object>>> tenantOpsNotes(Authentication authentication,
+                                                                 @PathVariable Long tenantId) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireTenantOpsNoteService().opsNotes(user.getUserType(), user.getRoleCode(),
+                tenantId));
+    }
+
+    /**
+     * 软删除平台运营备注，删除动作不会影响租户 CRM 客户备注。
+     */
+    @DeleteMapping("/tenant-delivery/tenants/{tenantId}/ops-notes/{noteId}")
+    public ApiResponse<Map<String, Object>> deleteTenantOpsNote(Authentication authentication,
+                                                                @PathVariable Long tenantId,
+                                                                @PathVariable Long noteId) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireTenantOpsNoteService().deleteOpsNote(CurrentUser.userId(authentication),
+                user.getUserType(), user.getRoleCode(), tenantId, noteId));
+    }
+
+    /**
+     * 更新运营备注下一步跟进时间，服务层同步同一备注的既有平台待办。
+     */
+    @PatchMapping("/tenant-delivery/tenants/{tenantId}/ops-notes/{noteId}/follow-time")
+    public ApiResponse<Map<String, Object>> updateTenantOpsNoteFollowTime(Authentication authentication,
+                                                                          @PathVariable Long tenantId,
+                                                                          @PathVariable Long noteId,
+                                                                          @RequestBody Map<String, Object> body) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireTenantOpsNoteService().updateNextFollowAt(CurrentUser.userId(authentication),
+                user.getUserType(), user.getRoleCode(), tenantId, noteId, body));
+    }
+
+    /**
+     * 查询平台运营待办，支持 pending、overdue、completed 和 canceled 筛选。
+     */
+    @GetMapping("/tenant-delivery/tenants/{tenantId}/ops-todos")
+    public ApiResponse<List<Map<String, Object>>> tenantOpsTodos(Authentication authentication,
+                                                                 @PathVariable Long tenantId,
+                                                                 @RequestParam(required = false) String status) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireTenantOpsNoteService().opsTodos(user.getUserType(), user.getRoleCode(),
+                tenantId, status, null));
+    }
+
+    /**
+     * 标记平台运营待办完成，完成动作只更新平台后台待办状态。
+     */
+    @PatchMapping("/tenant-delivery/tenants/{tenantId}/ops-todos/{todoId}/complete")
+    public ApiResponse<Map<String, Object>> completeTenantOpsTodo(Authentication authentication,
+                                                                  @PathVariable Long tenantId,
+                                                                  @PathVariable Long todoId) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireTenantOpsNoteService().completeTodo(CurrentUser.userId(authentication),
+                user.getUserType(), user.getRoleCode(), tenantId, todoId));
+    }
+
+    /**
+     * 取消平台运营待办，取消动作只影响平台后台筛选。
+     */
+    @PatchMapping("/tenant-delivery/tenants/{tenantId}/ops-todos/{todoId}/cancel")
+    public ApiResponse<Map<String, Object>> cancelTenantOpsTodo(Authentication authentication,
+                                                                @PathVariable Long tenantId,
+                                                                @PathVariable Long todoId) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireTenantOpsNoteService().cancelTodo(CurrentUser.userId(authentication),
+                user.getUserType(), user.getRoleCode(), tenantId, todoId));
+    }
+
+    /**
      * 查询平台订阅到期运营队列，支持按到期状态、套餐和租户关键字筛选。
      */
     @GetMapping("/subscription-expiries")
@@ -587,6 +715,26 @@ public class PlatformConsoleController {
             throw new IllegalStateException("租户运维检查清单服务不可用");
         }
         return platformTenantOpsChecklistService;
+    }
+
+    /**
+     * 获取平台租户生命周期服务，缺失时阻止页面展示不可信生命周期状态。
+     */
+    private PlatformTenantLifecycleService requireTenantLifecycleService() {
+        if (platformTenantLifecycleService == null) {
+            throw new IllegalStateException("租户生命周期服务不可用");
+        }
+        return platformTenantLifecycleService;
+    }
+
+    /**
+     * 获取平台租户运营备注服务，缺失时阻止备注和待办入口静默失败。
+     */
+    private PlatformTenantOpsNoteService requireTenantOpsNoteService() {
+        if (platformTenantOpsNoteService == null) {
+            throw new IllegalStateException("租户运营备注服务不可用");
+        }
+        return platformTenantOpsNoteService;
     }
 
     /**

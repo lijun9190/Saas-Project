@@ -42,4 +42,16 @@ class ConsoleAuditDetailSanitizerTest {
         assertEquals("客户联系方式 手机=138****5678 邮箱=sa***@example.com",
                 ConsoleAuditDetailSanitizer.sanitize("客户联系方式 手机=13812345678 邮箱=sales@example.com"));
     }
+
+    /**
+     * 验证运营备注可复用敏感凭据识别规则，在落库前拒绝密码、Token、密钥或外部凭据。
+     */
+    @Test
+    void shouldDetectSensitiveCredentialsBeforePersistingOpsNotes() {
+        assertEquals(true, ConsoleAuditDetailSanitizer.containsSensitiveCredential("客户发来 token=abc"));
+        assertEquals(true, ConsoleAuditDetailSanitizer.containsSensitiveCredential("临时密码 123456"));
+        assertEquals(true, ConsoleAuditDetailSanitizer.containsSensitiveCredential("private key 等待处理"));
+        assertEquals(true, ConsoleAuditDetailSanitizer.containsSensitiveCredential("外部凭据已转交"));
+        assertEquals(false, ConsoleAuditDetailSanitizer.containsSensitiveCredential("下周二完成管理员培训"));
+    }
 }

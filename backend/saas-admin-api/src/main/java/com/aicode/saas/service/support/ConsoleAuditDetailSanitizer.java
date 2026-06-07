@@ -38,4 +38,29 @@ public final class ConsoleAuditDetailSanitizer {
         String masked = text.replaceAll("(\\b\\d{3})\\d{4}(\\d{4}\\b)", "$1****$2");
         return masked.replaceAll("([A-Za-z0-9._%+-]{2})[A-Za-z0-9._%+-]*(@[A-Za-z0-9.-]+\\.[A-Za-z]{2,})", "$1***$2");
     }
+
+    /**
+     * 识别明显凭据类关键词，供运营备注在落库前直接拒绝敏感信息。
+     */
+    public static boolean containsSensitiveCredential(String detail) {
+        if (detail == null) {
+            return false;
+        }
+        String loweredDetail = detail.toLowerCase();
+        return loweredDetail.contains("password")
+                || loweredDetail.contains("passwordhash")
+                || loweredDetail.contains("token")
+                || loweredDetail.contains("secret")
+                || loweredDetail.contains("api key")
+                || loweredDetail.contains("apikey")
+                || loweredDetail.contains("access key")
+                || loweredDetail.contains("private key")
+                || loweredDetail.contains("authorization")
+                || loweredDetail.contains("bearer ")
+                || detail.contains("密码")
+                || detail.contains("密钥")
+                || detail.contains("私钥")
+                || detail.contains("凭据")
+                || detail.contains("凭证");
+    }
 }

@@ -15,7 +15,9 @@ import com.aicode.saas.service.PlatformSubscriptionExpiryCommandService;
 import com.aicode.saas.service.PlatformSubscriptionExpiryQueryService;
 import com.aicode.saas.service.PlatformTenantCommandService;
 import com.aicode.saas.service.PlatformTenantDeliveryService;
+import com.aicode.saas.service.PlatformTenantLifecycleService;
 import com.aicode.saas.service.PlatformTenantOpsChecklistService;
+import com.aicode.saas.service.PlatformTenantOpsNoteService;
 import com.aicode.saas.service.PlatformTenantQueryService;
 import com.aicode.saas.service.PlatformTenantUsageHealthService;
 import com.aicode.saas.service.PlatformUserCommandService;
@@ -881,6 +883,148 @@ class PlatformConsoleControllerTest {
     }
 
     /**
+     * 验证平台租户生命周期状态接口直接调用生命周期服务，并传递平台操作者和角色范围。
+     */
+    @Test
+    void shouldUpdatePlatformTenantLifecycleStatusFromDedicatedLifecycleService() {
+        PlatformTenantLifecycleService lifecycleService = mock(PlatformTenantLifecycleService.class);
+        PlatformTenantOpsNoteService opsNoteService = mock(PlatformTenantOpsNoteService.class);
+        Map<String, Object> body = map("lifecycleStatus", "formal", "reason", "试用完成");
+        Map<String, Object> updated = map("tenantId", 88L, "lifecycleStatus", "formal");
+        when(lifecycleService.changeLifecycleStatus(2L, "platform", "platform_operator", 88L, body))
+                .thenReturn(updated);
+        PlatformConsoleController controller = controllerWithLifecycleAndOpsNoteServices(lifecycleService,
+                opsNoteService);
+
+        ApiResponse<Map<String, Object>> response = controller.updateTenantLifecycleStatus(
+                platformOperatorAuthentication(), 88L, body);
+
+        assertEquals(updated, response.getData());
+        verify(lifecycleService).changeLifecycleStatus(2L, "platform", "platform_operator", 88L, body);
+        verifyNoInteractions(opsNoteService);
+    }
+
+    /**
+     * 验证平台租户生命周期历史接口只读取生命周期服务的内部运营流转记录。
+     */
+    @Test
+    void shouldLoadPlatformTenantLifecycleHistoryFromDedicatedLifecycleService() {
+        PlatformTenantLifecycleService lifecycleService = mock(PlatformTenantLifecycleService.class);
+        PlatformTenantOpsNoteService opsNoteService = mock(PlatformTenantOpsNoteService.class);
+        List<Map<String, Object>> history = Collections.singletonList(map("tenantId", 88L, "toStatus", "formal"));
+        when(lifecycleService.lifecycleStatusHistory("platform", "platform_operator", 88L)).thenReturn(history);
+        PlatformConsoleController controller = controllerWithLifecycleAndOpsNoteServices(lifecycleService,
+                opsNoteService);
+
+        ApiResponse<List<Map<String, Object>>> response = controller.tenantLifecycleStatusHistory(
+                platformOperatorAuthentication(), 88L);
+
+        assertEquals(history, response.getData());
+        verify(lifecycleService).lifecycleStatusHistory("platform", "platform_operator", 88L);
+        verifyNoInteractions(opsNoteService);
+    }
+
+    /**
+     * 验证新增平台运营备注接口调用运营备注服务，不进入租户 CRM 备注入口。
+     */
+    @Test
+    void shouldCreatePlatformTenantOpsNoteFromDedicatedOpsNoteService() {
+        PlatformTenantLifecycleService lifecycleService = mock(PlatformTenantLifecycleService.class);
+        PlatformTenantOpsNoteService opsNoteService = mock(PlatformTenantOpsNoteService.class);
+        Map<String, Object> body = map("content", "安排管理员培训", "nextFollowAt", "2026-06-09T10:00:00");
+        Map<String, Object> created = map("tenantId", 88L, "noteId", 501L);
+        when(opsNoteService.createOpsNote(2L, "platform", "platform_operator", 88L, body)).thenReturn(created);
+        PlatformConsoleController controller = controllerWithLifecycleAndOpsNoteServices(lifecycleService,
+                opsNoteService);
+
+        ApiResponse<Map<String, Object>> response = controller.createTenantOpsNote(platformOperatorAuthentication(),
+                88L, body);
+
+        assertEquals(created, response.getData());
+        verify(opsNoteService).createOpsNote(2L, "platform", "platform_operator", 88L, body);
+        verifyNoInteractions(lifecycleService);
+    }
+
+    /**
+     * 验证运营备注列表接口直接读取平台运营备注服务。
+     */
+    @Test
+    void shouldLoadPlatformTenantOpsNotesFromDedicatedOpsNoteService() {
+        PlatformTenantLifecycleService lifecycleService = mock(PlatformTenantLifecycleService.class);
+        PlatformTenantOpsNoteService opsNoteService = mock(PlatformTenantOpsNoteService.class);
+        List<Map<String, Object>> notes = Collections.singletonList(map("noteId", 501L, "tenantId", 88L));
+        when(opsNoteService.opsNotes("platform", "platform_operator", 88L)).thenReturn(notes);
+        PlatformConsoleController controller = controllerWithLifecycleAndOpsNoteServices(lifecycleService,
+                opsNoteService);
+
+        ApiResponse<List<Map<String, Object>>> response = controller.tenantOpsNotes(
+                platformOperatorAuthentication(), 88L);
+
+        assertEquals(notes, response.getData());
+        verify(opsNoteService).opsNotes("platform", "platform_operator", 88L);
+        verifyNoInteractions(lifecycleService);
+    }
+
+    /**
+     * 验证更新运营备注跟进时间接口会同步同一备注的待办，不由控制器生成重复待办。
+     */
+    @Test
+    void shouldUpdatePlatformTenantOpsNoteFollowTimeFromDedicatedOpsNoteService() {
+        PlatformTenantLifecycleService lifecycleService = mock(PlatformTenantLifecycleService.class);
+        PlatformTenantOpsNoteService opsNoteService = mock(PlatformTenantOpsNoteService.class);
+        Map<String, Object> body = map("nextFollowAt", "2026-06-10T11:30:00");
+        Map<String, Object> updated = map("noteId", 501L, "nextFollowAt", "2026-06-10T11:30:00");
+        when(opsNoteService.updateNextFollowAt(2L, "platform", "platform_operator", 88L, 501L, body))
+                .thenReturn(updated);
+        PlatformConsoleController controller = controllerWithLifecycleAndOpsNoteServices(lifecycleService,
+                opsNoteService);
+
+        ApiResponse<Map<String, Object>> response = controller.updateTenantOpsNoteFollowTime(
+                platformOperatorAuthentication(), 88L, 501L, body);
+
+        assertEquals(updated, response.getData());
+        verify(opsNoteService).updateNextFollowAt(2L, "platform", "platform_operator", 88L, 501L, body);
+    }
+
+    /**
+     * 验证平台运营待办接口透传状态筛选，逾期、已完成和已取消筛选由服务层处理。
+     */
+    @Test
+    void shouldLoadPlatformTenantOpsTodosWithStatusFilter() {
+        PlatformTenantLifecycleService lifecycleService = mock(PlatformTenantLifecycleService.class);
+        PlatformTenantOpsNoteService opsNoteService = mock(PlatformTenantOpsNoteService.class);
+        List<Map<String, Object>> todos = Collections.singletonList(map("todoId", 601L, "status", "overdue"));
+        when(opsNoteService.opsTodos("platform", "platform_operator", 88L, "overdue", null)).thenReturn(todos);
+        PlatformConsoleController controller = controllerWithLifecycleAndOpsNoteServices(lifecycleService,
+                opsNoteService);
+
+        ApiResponse<List<Map<String, Object>>> response = controller.tenantOpsTodos(
+                platformOperatorAuthentication(), 88L, "overdue");
+
+        assertEquals(todos, response.getData());
+        verify(opsNoteService).opsTodos("platform", "platform_operator", 88L, "overdue", null);
+    }
+
+    /**
+     * 验证完成平台运营待办接口直接下沉到运营备注服务。
+     */
+    @Test
+    void shouldCompletePlatformTenantOpsTodoFromDedicatedOpsNoteService() {
+        PlatformTenantLifecycleService lifecycleService = mock(PlatformTenantLifecycleService.class);
+        PlatformTenantOpsNoteService opsNoteService = mock(PlatformTenantOpsNoteService.class);
+        Map<String, Object> completed = map("todoId", 601L, "status", "completed");
+        when(opsNoteService.completeTodo(2L, "platform", "platform_operator", 88L, 601L)).thenReturn(completed);
+        PlatformConsoleController controller = controllerWithLifecycleAndOpsNoteServices(lifecycleService,
+                opsNoteService);
+
+        ApiResponse<Map<String, Object>> response = controller.completeTenantOpsTodo(
+                platformOperatorAuthentication(), 88L, 601L);
+
+        assertEquals(completed, response.getData());
+        verify(opsNoteService).completeTodo(2L, "platform", "platform_operator", 88L, 601L);
+    }
+
+    /**
      * 验证平台租户创建接口直接调用平台租户命令服务，创建兜底逻辑从旧控制台门面迁入租户领域服务。
      */
     @Test
@@ -1053,6 +1197,19 @@ class PlatformConsoleControllerTest {
                 mock(PlatformTenantCommandService.class));
         controller.setPlatformTenantUsageHealthService(usageHealthService);
         controller.setPlatformTenantOpsChecklistService(checklistService);
+        return controller;
+    }
+
+    /**
+     * 创建带租户生命周期和运营备注服务的控制器实例。
+     */
+    private PlatformConsoleController controllerWithLifecycleAndOpsNoteServices(
+            PlatformTenantLifecycleService lifecycleService,
+            PlatformTenantOpsNoteService opsNoteService) {
+        PlatformConsoleController controller = controllerWithTenantOpsServices(
+                mock(PlatformTenantUsageHealthService.class), mock(PlatformTenantOpsChecklistService.class));
+        controller.setPlatformTenantLifecycleService(lifecycleService);
+        controller.setPlatformTenantOpsNoteService(opsNoteService);
         return controller;
     }
 

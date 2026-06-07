@@ -2111,6 +2111,78 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证平台租户运营备注和跟进待办独立成表，不复用租户 CRM 备注或跟进任务表。
+     */
+    @Test
+    void shouldPersistPlatformTenantOpsNoteAndTodoTables() throws IOException {
+        String noteDefinition = tableDefinition("platform_tenant_ops_note", "平台租户运营备注表");
+        String todoDefinition = tableDefinition("platform_tenant_ops_todo", "平台租户运营待办表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(noteDefinition)
+                .find());
+        assertTrue(Pattern.compile("note_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'follow_up'\\s+COMMENT\\s+'备注类型：follow_up跟进，delivery_issue交付问题，result处理结果'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(noteDefinition)
+                .find());
+        assertTrue(Pattern.compile("content\\s+VARCHAR\\(1000\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'运营备注内容'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(noteDefinition)
+                .find());
+        assertTrue(Pattern.compile("next_follow_at\\s+DATETIME\\s+NULL\\s+COMMENT\\s+'下一步跟进时间'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(noteDefinition)
+                .find());
+        assertTrue(Pattern.compile("deleted\\s+TINYINT\\(1\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'是否软删除'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(noteDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_platform_ops_note_tenant_created\\s+\\(tenant_id,\\s*deleted,\\s*created_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(noteDefinition)
+                .find());
+
+        assertTrue(Pattern.compile("note_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'运营备注ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(todoDefinition)
+                .find());
+        assertTrue(Pattern.compile("status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'pending'\\s+COMMENT\\s+'状态：pending待完成，completed已完成，canceled已取消'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(todoDefinition)
+                .find());
+        assertTrue(Pattern.compile("due_at\\s+DATETIME\\s+NOT\\s+NULL\\s+COMMENT\\s+'跟进截止时间'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(todoDefinition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_platform_ops_todo_note\\s+\\(note_id\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(todoDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_platform_ops_todo_tenant_status_due\\s+\\(tenant_id,\\s*status,\\s*due_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(todoDefinition)
+                .find());
+    }
+
+    /**
+     * 验证平台运营备注补丁只创建平台运营表，不包含清空或删除业务数据的高风险语句。
+     */
+    @Test
+    void shouldKeepPlatformTenantOpsNoteSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/platform_tenant_ops_note_schema_patch.sql");
+
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS platform_tenant_ops_note"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS platform_tenant_ops_todo"));
+        assertTrue(sql.contains("UNIQUE KEY uk_platform_ops_todo_note (note_id)"));
+        assertTrue(sql.contains("INDEX idx_platform_ops_todo_tenant_status_due (tenant_id, status, due_at)"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
      * 截取租户表定义块，让测试只约束 tenant，避免其他表的状态字段干扰。
      */
     private String tenantDefinition() throws IOException {

@@ -144,12 +144,13 @@
           <template slot-scope="{ row }">{{ row.recentOperation || '-' }}</template>
         </el-table-column>
         <el-table-column prop="createdAt" label="创建时间" min-width="150" />
-        <el-table-column label="操作" width="270">
+        <el-table-column label="操作" width="340">
           <template slot-scope="{ row }">
             <el-button type="text" @click="openReadiness(row)">查看摘要</el-button>
             <el-button type="text" @click="openOpsChecklist(row)">检查清单</el-button>
             <el-button type="text" @click="openDeliveryStatusDialog(row)">调整状态</el-button>
             <el-button type="text" @click="openDeliveryStatusHistory(row)">流转历史</el-button>
+            <el-button type="text" @click="openOpsDetail(row)">运营详情</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -298,17 +299,236 @@
         <el-button @click="opsChecklistDialogVisible = false">关闭</el-button>
       </span>
     </el-dialog>
+
+    <el-dialog title="租户运营详情" :visible.sync="opsDetailDialogVisible" width="980px" class="ops-detail-dialog">
+      <div v-loading="opsDetailLoading">
+        <el-alert
+          title="仅为内部运营状态，不代表真实支付或外部合同状态"
+          type="warning"
+          show-icon
+          :closable="false"
+          class="ops-internal-alert"
+        />
+        <el-descriptions v-if="currentOpsTenant" :column="3" border size="small" class="ops-summary">
+          <el-descriptions-item label="租户ID">{{ currentOpsTenant.tenantId }}</el-descriptions-item>
+          <el-descriptions-item label="企业">{{ currentOpsTenant.tenantName || currentOpsTenant.name || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="交付状态">
+            {{ deliveryStatusLabel(currentOpsTenant.deliveryStatus) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="生命周期状态">
+            {{ lifecycleStatusLabel(currentLifecycleStatus) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="健康度">
+            {{ healthLevelLabel(currentOpsTenant.healthLevel) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="配置完成度">
+            {{ normalizedPercent(currentOpsTenant.configurationCompletionPercent) }}%
+          </el-descriptions-item>
+        </el-descriptions>
+
+        <el-tabs v-model="opsDetailTab" class="ops-detail-tabs">
+          <el-tab-pane label="生命周期" name="lifecycle">
+            <el-form
+              ref="lifecycleStatusForm"
+              :model="lifecycleStatusForm"
+              :rules="lifecycleStatusRules"
+              inline
+              size="small"
+              class="inline-editor"
+            >
+              <el-form-item label="目标状态" prop="lifecycleStatus">
+                <el-select v-model="lifecycleStatusForm.lifecycleStatus" placeholder="生命周期状态">
+                  <el-option
+                    v-for="item in lifecycleStatusOptions"
+                    :key="item.value"
+                    :label="item.label"
+                    :value="item.value"
+                  />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="原因" prop="reason">
+                <el-input
+                  v-model="lifecycleStatusForm.reason"
+                  placeholder="生命周期状态变更原因"
+                  maxlength="160"
+                  class="reason-input"
+                />
+              </el-form-item>
+              <el-form-item>
+                <el-button type="primary" :loading="lifecycleStatusSaving" @click="saveLifecycleStatus">保存生命周期</el-button>
+              </el-form-item>
+            </el-form>
+
+            <el-table :data="lifecycleHistoryRows" size="small" border empty-text="暂无生命周期流转记录">
+              <el-table-column prop="fromStatus" label="原状态" min-width="120">
+                <template slot-scope="{ row }">{{ lifecycleStatusLabel(row.fromStatus) }}</template>
+              </el-table-column>
+              <el-table-column prop="toStatus" label="目标状态" min-width="120">
+                <template slot-scope="{ row }">{{ lifecycleStatusLabel(row.toStatus) }}</template>
+              </el-table-column>
+              <el-table-column prop="reason" label="原因" min-width="220" />
+              <el-table-column prop="changedByUserId" label="操作者ID" width="110" />
+              <el-table-column prop="changedAt" label="变更时间" min-width="150" />
+            </el-table>
+          </el-tab-pane>
+
+          <el-tab-pane label="运营备注" name="notes">
+            <el-form
+              ref="opsNoteForm"
+              :model="opsNoteForm"
+              :rules="opsNoteRules"
+              label-width="86px"
+              size="small"
+              class="ops-note-form"
+            >
+              <el-row :gutter="12">
+                <el-col :span="8">
+                  <el-form-item label="备注类型" prop="noteType">
+                    <el-select v-model="opsNoteForm.noteType" placeholder="备注类型">
+                      <el-option
+                        v-for="item in noteTypeOptions"
+                        :key="item.value"
+                        :label="item.label"
+                        :value="item.value"
+                      />
+                    </el-select>
+                  </el-form-item>
+                </el-col>
+                <el-col :span="8">
+                  <el-form-item label="跟进时间">
+                    <el-date-picker
+                      v-model="opsNoteForm.nextFollowAt"
+                      type="datetime"
+                      value-format="yyyy-MM-ddTHH:mm:ss"
+                      placeholder="下一步跟进时间"
+                    />
+                  </el-form-item>
+                </el-col>
+                <el-col :span="8">
+                  <el-form-item label="敏感限制">
+                    <span class="sensitive-hint">不得包含密码、Token、密钥或外部凭据</span>
+                  </el-form-item>
+                </el-col>
+              </el-row>
+              <el-form-item label="备注内容" prop="content">
+                <el-input
+                  v-model="opsNoteForm.content"
+                  type="textarea"
+                  :rows="2"
+                  maxlength="500"
+                  show-word-limit
+                  placeholder="新增备注"
+                />
+              </el-form-item>
+              <el-row :gutter="12">
+                <el-col :span="12">
+                  <el-form-item label="交付问题">
+                    <el-input v-model="opsNoteForm.issue" maxlength="180" placeholder="交付问题" />
+                  </el-form-item>
+                </el-col>
+                <el-col :span="12">
+                  <el-form-item label="处理结果">
+                    <el-input v-model="opsNoteForm.result" maxlength="180" placeholder="处理结果" />
+                  </el-form-item>
+                </el-col>
+              </el-row>
+              <el-form-item>
+                <el-button type="primary" :loading="opsNoteSaving" @click="submitOpsNote">新增备注</el-button>
+              </el-form-item>
+            </el-form>
+
+            <el-table :data="opsNoteRows" size="small" border empty-text="暂无运营备注">
+              <el-table-column prop="noteType" label="类型" width="100">
+                <template slot-scope="{ row }">{{ noteTypeLabel(row.noteType) }}</template>
+              </el-table-column>
+              <el-table-column prop="content" label="备注内容" min-width="220" />
+              <el-table-column prop="issue" label="交付问题" min-width="160" />
+              <el-table-column prop="result" label="处理结果" min-width="160" />
+              <el-table-column label="下一步跟进" min-width="250">
+                <template slot-scope="{ row }">
+                  <div class="follow-editor">
+                    <el-date-picker
+                      v-model="row.nextFollowDraft"
+                      type="datetime"
+                      size="mini"
+                      value-format="yyyy-MM-ddTHH:mm:ss"
+                      placeholder="跟进时间"
+                    />
+                    <el-button type="text" @click="updateOpsNoteFollowTime(row)">更新跟进时间</el-button>
+                  </div>
+                </template>
+              </el-table-column>
+              <el-table-column prop="createdByUserId" label="创建人" width="90" />
+              <el-table-column label="操作" width="90">
+                <template slot-scope="{ row }">
+                  <el-button type="text" class="danger-text" @click="deleteOpsNote(row)">软删除</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </el-tab-pane>
+
+          <el-tab-pane label="跟进待办" name="todos">
+            <div class="todo-toolbar">
+              <el-select v-model="todoStatusFilter" size="small" class="todo-status-filter" @change="loadOpsTodos">
+                <el-option
+                  v-for="item in todoStatusOptions"
+                  :key="item.value"
+                  :label="item.label"
+                  :value="item.value"
+                />
+              </el-select>
+              <el-button size="small" @click="loadOpsTodos">刷新</el-button>
+            </div>
+            <el-table :data="opsTodoRows" size="small" border empty-text="暂无平台运营待办">
+              <el-table-column prop="title" label="标题" min-width="150" />
+              <el-table-column prop="content" label="内容" min-width="220" />
+              <el-table-column prop="dueAt" label="跟进时间" min-width="150" />
+              <el-table-column label="状态" width="100">
+                <template slot-scope="{ row }">
+                  <el-tag size="mini" :type="todoStatusTagType(row.status)">
+                    {{ todoStatusLabel(row.status) }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="ownerUserId" label="负责人" width="90" />
+              <el-table-column label="操作" width="110">
+                <template slot-scope="{ row }">
+                  <el-button
+                    v-if="row.storedStatus === 'pending'"
+                    type="text"
+                    @click="completeOpsTodo(row)"
+                  >
+                    标记完成
+                  </el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </el-tab-pane>
+        </el-tabs>
+      </div>
+      <span slot="footer">
+        <el-button @click="opsDetailDialogVisible = false">关闭</el-button>
+      </span>
+    </el-dialog>
   </section>
 </template>
 
 <script>
 import {
+  completePlatformTenantOpsTodo,
+  createPlatformTenantOpsNote,
+  deletePlatformTenantOpsNote,
+  fetchPlatformTenantLifecycleHistory,
   fetchPlatformTenantDeliveryReadiness,
   fetchPlatformTenantDeliveryStatusHistory,
   fetchPlatformTenantDeliveryWorkbench,
   fetchPlatformTenantOpsChecklist,
+  fetchPlatformTenantOpsNotes,
+  fetchPlatformTenantOpsTodos,
   fetchPlatformTenantUsageHealthRows,
-  updatePlatformTenantDeliveryStatus
+  updatePlatformTenantDeliveryStatus,
+  updatePlatformTenantLifecycleStatus,
+  updatePlatformTenantOpsNoteFollowTime
 } from '../api/platform'
 
 // 创建默认筛选条件，重置时避免保留上一轮工作台状态。
@@ -358,15 +578,36 @@ export default {
       historyLoading: false,
       opsChecklistDialogVisible: false,
       opsChecklistLoading: false,
+      opsDetailDialogVisible: false,
+      opsDetailLoading: false,
+      opsDetailTab: 'lifecycle',
+      lifecycleStatusSaving: false,
+      opsNoteSaving: false,
       readinessDetail: null,
       currentDeliveryTenant: null,
+      currentOpsTenant: null,
       deliveryStatusHistory: [],
       opsChecklistRows: [],
+      lifecycleHistoryRows: [],
+      opsNoteRows: [],
+      opsTodoRows: [],
       usageHealthRows: [],
       healthSortDescending: false,
+      todoStatusFilter: 'pending',
       deliveryStatusForm: {
         targetDeliveryStatus: '',
         statusReason: ''
+      },
+      lifecycleStatusForm: {
+        lifecycleStatus: '',
+        reason: ''
+      },
+      opsNoteForm: {
+        noteType: 'follow_up',
+        content: '',
+        issue: '',
+        result: '',
+        nextFollowAt: ''
       },
       deliveryStatusRules: {
         targetDeliveryStatus: [
@@ -374,6 +615,19 @@ export default {
         ],
         statusReason: [
           { required: true, message: '状态变更原因不能为空', trigger: 'blur' }
+        ]
+      },
+      lifecycleStatusRules: {
+        lifecycleStatus: [
+          { required: true, message: '请选择生命周期状态', trigger: 'change' }
+        ],
+        reason: [
+          { required: true, message: '生命周期状态变更原因不能为空', trigger: 'blur' }
+        ]
+      },
+      opsNoteRules: {
+        content: [
+          { required: true, message: '备注内容不能为空', trigger: 'blur' }
         ]
       },
       rows: [],
@@ -386,6 +640,24 @@ export default {
         { value: 'production', label: '正式使用' },
         { value: 'suspended', label: '暂停' },
         { value: 'archived', label: '归档' }
+      ],
+      lifecycleStatusOptions: [
+        { value: 'trial', label: '试用' },
+        { value: 'formal', label: '正式' },
+        { value: 'suspended', label: '暂停' },
+        { value: 'expiry_reminder', label: '到期提醒' },
+        { value: 'archived', label: '归档' }
+      ],
+      noteTypeOptions: [
+        { value: 'follow_up', label: '跟进' },
+        { value: 'delivery_issue', label: '交付问题' },
+        { value: 'result', label: '处理结果' }
+      ],
+      todoStatusOptions: [
+        { value: 'pending', label: '待完成' },
+        { value: 'overdue', label: '逾期' },
+        { value: 'completed', label: '已完成' },
+        { value: 'canceled', label: '已取消' }
       ],
       moduleItems: [
         { key: 'dictionaryConfigured', label: '字典' },
@@ -435,6 +707,12 @@ export default {
       return this.readinessDetail && Array.isArray(this.readinessDetail.suggestions)
         ? this.readinessDetail.suggestions
         : []
+    },
+    currentLifecycleStatus() {
+      const latest = this.lifecycleHistoryRows && this.lifecycleHistoryRows.length
+        ? this.lifecycleHistoryRows[0]
+        : null
+      return latest ? latest.toStatus : this.lifecycleStatusForm.lifecycleStatus
     }
   },
   created() {
@@ -556,6 +834,156 @@ export default {
         this.opsChecklistLoading = false
       }
     },
+    // 打开运营详情弹窗，集中展示生命周期状态、交付状态、运营备注和平台待办。
+    async openOpsDetail(row) {
+      this.currentOpsTenant = row
+      this.opsDetailDialogVisible = true
+      this.opsDetailLoading = true
+      this.opsDetailTab = 'lifecycle'
+      this.todoStatusFilter = 'pending'
+      this.lifecycleStatusForm = {
+        lifecycleStatus: '',
+        reason: ''
+      }
+      this.resetOpsNoteForm()
+      try {
+        await Promise.all([
+          this.loadLifecycleHistory(),
+          this.loadOpsNotes(),
+          this.loadOpsTodos()
+        ])
+      } finally {
+        this.opsDetailLoading = false
+      }
+    },
+    // 加载生命周期历史，最新一条目标状态作为当前内部生命周期状态。
+    async loadLifecycleHistory() {
+      if (!this.currentOpsTenant || !this.currentOpsTenant.tenantId) {
+        return
+      }
+      const response = await fetchPlatformTenantLifecycleHistory(this.currentOpsTenant.tenantId)
+      this.lifecycleHistoryRows = normalizeWorkbenchRows(response.data.data)
+      const latest = this.lifecycleHistoryRows[0]
+      this.lifecycleStatusForm.lifecycleStatus = latest ? latest.toStatus : (this.lifecycleStatusForm.lifecycleStatus || 'trial')
+    },
+    // 保存生命周期状态变更，状态仅写入平台内部运营历史。
+    saveLifecycleStatus() {
+      if (!this.currentOpsTenant || !this.currentOpsTenant.tenantId) {
+        return
+      }
+      this.$refs.lifecycleStatusForm.validate(async valid => {
+        if (!valid) {
+          return
+        }
+        this.lifecycleStatusSaving = true
+        try {
+          await updatePlatformTenantLifecycleStatus(this.currentOpsTenant.tenantId, {
+            lifecycleStatus: this.lifecycleStatusForm.lifecycleStatus,
+            reason: this.lifecycleStatusForm.reason
+          })
+          this.lifecycleStatusForm.reason = ''
+          await this.loadLifecycleHistory()
+          if (this.$message) {
+            this.$message.success('生命周期状态已更新')
+          }
+        } finally {
+          this.lifecycleStatusSaving = false
+        }
+      })
+    },
+    // 加载平台运营备注，备注只属于平台运营域。
+    async loadOpsNotes() {
+      if (!this.currentOpsTenant || !this.currentOpsTenant.tenantId) {
+        return
+      }
+      const response = await fetchPlatformTenantOpsNotes(this.currentOpsTenant.tenantId)
+      this.opsNoteRows = normalizeWorkbenchRows(response.data.data).map(item => Object.assign({}, item, {
+        nextFollowDraft: this.formatInputTime(item.nextFollowAt)
+      }))
+    },
+    // 重置运营备注表单，避免上一条备注内容影响下一次新增。
+    resetOpsNoteForm() {
+      this.opsNoteForm = {
+        noteType: 'follow_up',
+        content: '',
+        issue: '',
+        result: '',
+        nextFollowAt: ''
+      }
+    },
+    // 新增运营备注，后端继续拒绝密码、Token、密钥或外部凭据。
+    submitOpsNote() {
+      if (!this.currentOpsTenant || !this.currentOpsTenant.tenantId) {
+        return
+      }
+      this.$refs.opsNoteForm.validate(async valid => {
+        if (!valid) {
+          return
+        }
+        this.opsNoteSaving = true
+        try {
+          await createPlatformTenantOpsNote(this.currentOpsTenant.tenantId, {
+            noteType: this.opsNoteForm.noteType,
+            content: this.opsNoteForm.content,
+            issue: this.opsNoteForm.issue || undefined,
+            result: this.opsNoteForm.result || undefined,
+            nextFollowAt: this.opsNoteForm.nextFollowAt || undefined
+          })
+          this.resetOpsNoteForm()
+          await Promise.all([this.loadOpsNotes(), this.loadOpsTodos()])
+          if (this.$message) {
+            this.$message.success('运营备注已新增')
+          }
+        } finally {
+          this.opsNoteSaving = false
+        }
+      })
+    },
+    // 更新备注的下一步跟进时间，服务端同步同一备注的既有待办。
+    async updateOpsNoteFollowTime(row) {
+      if (!this.currentOpsTenant || !this.currentOpsTenant.tenantId || !row.noteId || !row.nextFollowDraft) {
+        return
+      }
+      await updatePlatformTenantOpsNoteFollowTime(this.currentOpsTenant.tenantId, row.noteId, {
+        nextFollowAt: row.nextFollowDraft
+      })
+      await Promise.all([this.loadOpsNotes(), this.loadOpsTodos()])
+      if (this.$message) {
+        this.$message.success('更新跟进时间成功')
+      }
+    },
+    // 软删除平台运营备注，不影响租户 CRM 客户备注。
+    async deleteOpsNote(row) {
+      if (!this.currentOpsTenant || !this.currentOpsTenant.tenantId || !row.noteId) {
+        return
+      }
+      await deletePlatformTenantOpsNote(this.currentOpsTenant.tenantId, row.noteId)
+      await Promise.all([this.loadOpsNotes(), this.loadOpsTodos()])
+      if (this.$message) {
+        this.$message.success('运营备注已软删除')
+      }
+    },
+    // 加载平台运营待办，状态筛选支持逾期、已完成和已取消。
+    async loadOpsTodos() {
+      if (!this.currentOpsTenant || !this.currentOpsTenant.tenantId) {
+        return
+      }
+      const response = await fetchPlatformTenantOpsTodos(this.currentOpsTenant.tenantId, {
+        status: this.todoStatusFilter || undefined
+      })
+      this.opsTodoRows = normalizeWorkbenchRows(response.data.data)
+    },
+    // 标记平台待办完成，完成动作不通知租户用户。
+    async completeOpsTodo(row) {
+      if (!this.currentOpsTenant || !this.currentOpsTenant.tenantId || !row.todoId) {
+        return
+      }
+      await completePlatformTenantOpsTodo(this.currentOpsTenant.tenantId, row.todoId)
+      await this.loadOpsTodos()
+      if (this.$message) {
+        this.$message.success('待办已标记完成')
+      }
+    },
     inCreatedTimeRange(createdAt) {
       const range = this.filters.createdTimeRange || []
       if (!range.length || !createdAt) {
@@ -627,6 +1055,40 @@ export default {
         return 'warning'
       }
       return 'info'
+    },
+    lifecycleStatusLabel(status) {
+      const item = this.lifecycleStatusOptions.find(option => option.value === status)
+      return item ? item.label : '未设置'
+    },
+    noteTypeLabel(noteType) {
+      const item = this.noteTypeOptions.find(option => option.value === noteType)
+      return item ? item.label : noteType || '-'
+    },
+    todoStatusLabel(status) {
+      return {
+        pending: '待完成',
+        overdue: '逾期',
+        completed: '已完成',
+        canceled: '已取消'
+      }[status] || '待核对'
+    },
+    todoStatusTagType(status) {
+      if (status === 'overdue') {
+        return 'danger'
+      }
+      if (status === 'completed') {
+        return 'success'
+      }
+      if (status === 'canceled') {
+        return 'info'
+      }
+      return 'warning'
+    },
+    formatInputTime(value) {
+      if (!value) {
+        return ''
+      }
+      return String(value).replace(' ', 'T').slice(0, 19)
     },
     initializationStatusLabel(status) {
       return {
@@ -809,6 +1271,56 @@ export default {
   padding-left: 18px;
   color: #374151;
   line-height: 1.8;
+}
+
+.ops-internal-alert {
+  margin-bottom: 14px;
+}
+
+.ops-summary {
+  margin-bottom: 12px;
+}
+
+.ops-detail-tabs {
+  margin-top: 12px;
+}
+
+.inline-editor {
+  margin-bottom: 12px;
+}
+
+.reason-input {
+  width: 260px;
+}
+
+.ops-note-form {
+  margin-bottom: 14px;
+}
+
+.sensitive-hint {
+  color: #92400e;
+  font-size: 12px;
+}
+
+.follow-editor {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) 86px;
+  gap: 8px;
+  align-items: center;
+}
+
+.todo-toolbar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.todo-status-filter {
+  width: 140px;
+}
+
+.danger-text {
+  color: #dc2626;
 }
 
 @media (max-width: 900px) {

@@ -90,3 +90,28 @@ test('真实 CRM 风险登记表记录本轮评审修复的触发条件和回归
   assert(riskRegister.includes('PlatformMetricsAggregationServiceTest'))
   assert(riskRegister.includes('tenantCustomers.test.js'))
 })
+
+test('真实 CRM 风险登记表覆盖平台租户运营后台关键风险和门禁', () => {
+  const riskRegister = readDoc('docs/real-crm-risk-register.md')
+
+  ;[
+    '平台越权查看租户明细',
+    '健康度误判',
+    '交付状态误操作',
+    '暂停归档误用',
+    '运营备注泄露敏感信息',
+    '检查清单误报风险'
+  ].forEach(keyword => {
+    assert(riskRegister.includes(keyword))
+  })
+  ;['影响', '触发场景', '缓解措施', '验收方式'].forEach(keyword => {
+    assert(riskRegister.includes(keyword))
+  })
+  assert(riskRegister.includes('平台侧只看聚合数据'))
+  assert(riskRegister.includes('操作审计'))
+  assert(riskRegister.includes('状态流转原因'))
+  assert(riskRegister.includes('备注脱敏'))
+  assert(riskRegister.includes('PlatformTenantOpsNoteServiceTest'))
+  assert(riskRegister.includes('PlatformTenantLifecycleServiceTest'))
+  assert(riskRegister.includes('platformTenantOpsNotes.test.js'))
+})

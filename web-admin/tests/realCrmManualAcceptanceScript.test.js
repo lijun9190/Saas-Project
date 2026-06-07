@@ -106,3 +106,28 @@ test('准商业演示数据说明覆盖新增样例且不承诺外部服务', ()
   assert(source.includes('不得写成已经完成真实邮件'))
   assert(source.includes('不得写成已经完成真实支付'))
 })
+
+test('准商业手工验收脚本覆盖平台租户运营后台与可见范围', () => {
+  const source = readDoc('docs/real-crm-manual-acceptance-script.md')
+
+  ;[
+    '租户交付工作台',
+    '初始化结果',
+    '配置完成度',
+    '使用健康度',
+    '运维检查清单',
+    '生命周期状态',
+    '运营备注',
+    '跟进待办'
+  ].forEach(keyword => {
+    assert(source.includes(keyword))
+  })
+  assert(source.includes('平台用户可见范围'))
+  assert(source.includes('不能直接查看租户敏感业务明细'))
+  assert(source.includes('不承诺真实支付'))
+  assert(source.includes('不承诺外部工单'))
+  assert(source.includes('不承诺外部 IM'))
+  assert(source.includes('不承诺邮件、短信、外部 BI 或生产部署'))
+  assert(source.includes('PlatformTenantOpsNoteServiceTest'))
+  assert(source.includes('platformTenantOpsNotes.test.js'))
+})

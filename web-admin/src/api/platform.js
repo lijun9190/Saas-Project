@@ -100,6 +100,51 @@ export function fetchPlatformTenantDeliveryStatusHistory(tenantId) {
   return request.get(`/api/platform/tenant-delivery/tenants/${tenantId}/status-history`)
 }
 
+// 更新租户内部生命周期状态，仅代表平台运营状态，不触发真实商业动作。
+export function updatePlatformTenantLifecycleStatus(tenantId, data) {
+  return request.patch(`/api/platform/tenant-delivery/tenants/${tenantId}/lifecycle-status`, data)
+}
+
+// 查询租户内部生命周期状态历史，只返回状态、原因、操作者和时间。
+export function fetchPlatformTenantLifecycleHistory(tenantId) {
+  return request.get(`/api/platform/tenant-delivery/tenants/${tenantId}/lifecycle-history`)
+}
+
+// 新增平台运营备注，后端会拒绝密码、Token、密钥或外部凭据。
+export function createPlatformTenantOpsNote(tenantId, data) {
+  return request.post(`/api/platform/tenant-delivery/tenants/${tenantId}/ops-notes`, data)
+}
+
+// 查询平台运营备注列表，默认不返回软删除备注。
+export function fetchPlatformTenantOpsNotes(tenantId) {
+  return request.get(`/api/platform/tenant-delivery/tenants/${tenantId}/ops-notes`)
+}
+
+// 软删除平台运营备注，不影响租户 CRM 客户备注。
+export function deletePlatformTenantOpsNote(tenantId, noteId) {
+  return request.delete(`/api/platform/tenant-delivery/tenants/${tenantId}/ops-notes/${noteId}`)
+}
+
+// 更新运营备注下一步跟进时间，并同步同一备注的既有待办。
+export function updatePlatformTenantOpsNoteFollowTime(tenantId, noteId, data) {
+  return request.patch(`/api/platform/tenant-delivery/tenants/${tenantId}/ops-notes/${noteId}/follow-time`, data)
+}
+
+// 查询平台运营待办，支持 pending、overdue、completed 和 canceled 筛选。
+export function fetchPlatformTenantOpsTodos(tenantId, params = {}) {
+  return request.get(`/api/platform/tenant-delivery/tenants/${tenantId}/ops-todos`, { params })
+}
+
+// 标记平台运营待办完成。
+export function completePlatformTenantOpsTodo(tenantId, todoId) {
+  return request.patch(`/api/platform/tenant-delivery/tenants/${tenantId}/ops-todos/${todoId}/complete`)
+}
+
+// 取消平台运营待办。
+export function cancelPlatformTenantOpsTodo(tenantId, todoId) {
+  return request.patch(`/api/platform/tenant-delivery/tenants/${tenantId}/ops-todos/${todoId}/cancel`)
+}
+
 // 查询平台订阅到期运营队列。
 export function fetchPlatformSubscriptionExpiries(params = {}) {
   return request.get('/api/platform/subscription-expiries', { params })

@@ -45,7 +45,7 @@
 - 评审问题修复：已完成前端大组件拆分、路由懒加载、JWT 会话版本、后端入口拆分、客户备注软删除、动态查询安全复查、风险登记和全量测试收口，覆盖评审修复 1.1-5.3。
 - 报表导出与经营分析闭环：已完成统一报表中心、指标口径、安全导出、导出审计、保存视图、经营目标、风险验收和全量收口，覆盖报表经营 1.1-4.3。
 - 租户业务配置中心与自助初始化闭环：已完成字典阶段配置、字段显示、业务规则、自动编号、初始化模板、恢复默认值、配置风险验收和全量收口，覆盖租户配置 1.1-4.3。
-- 本次连续执行已完成：1.1、1.2、1.3、1.4、2.1、2.2、2.3、2.4、3.1。
+- 本次连续执行已完成：1.1、1.2、1.3、1.4、2.1、2.2、2.3、2.4、3.1、3.2、3.3、3.4、4.1、4.2、4.3。
 
 ---
 
@@ -101,49 +101,17 @@
 
 已完成平台内部生命周期状态流转、历史读取、原因校验、平台权限边界、交付状态分离和暂停/归档非破坏性审计；验证通过 `PlatformTenantLifecycleServiceTest,PlatformTenantDeliveryServiceTest`。
 
-### 3.2 `[ ]` 平台运营备注与跟进记录
+### 3.2 `[x]` 平台运营备注与跟进记录
 
-范围：
+已完成平台运营备注、交付问题、处理结果、下一步跟进时间、软删除、平台域隔离、敏感凭据拒绝和审计留痕；验证通过 `PlatformTenantOpsNoteServiceTest,ConsoleAuditDetailSanitizerTest`。
 
-- 平台运营人员可给租户添加运营备注、交付问题、处理结果和下一步跟进时间。
-- 备注支持软删除，删除后不在默认列表展示。
-- 运营备注只属于平台侧，不进入租户 CRM 客户备注。
-- 备注内容不得包含密码、Token、密钥或外部凭据。
+### 3.3 `[x]` 运营跟进提醒与待办
 
-建议文件：
+已完成基于备注跟进时间生成平台待办、逾期/已完成/已取消筛选、同备注待办去重同步和完成/取消状态流转；验证通过 `PlatformTenantOpsNoteServiceTest,PlatformTenantOpsChecklistServiceTest`。
 
-- `PlatformTenantOpsNoteService.java`
-- `PlatformTenantOpsNoteServiceTest.java`
+### 3.4 `[x]` 生命周期与备注前端接入
 
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=PlatformTenantOpsNoteServiceTest,ConsoleAuditDetailSanitizerTest" test`
-
-### 3.3 `[ ]` 运营跟进提醒与待办`
-
-范围：
-
-- 根据下一步跟进时间生成平台运营待办。
-- 待办只在平台后台展示，不通知租户用户。
-- 已完成、已取消和逾期待办必须可筛选。
-- 重复保存备注不得生成重复待办。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=PlatformTenantOpsNoteServiceTest,PlatformTenantOpsChecklistServiceTest" test`
-
-### 3.4 `[ ]` 生命周期与备注前端接入
-
-范围：
-
-- 租户详情中展示生命周期状态、交付状态、运营备注、跟进记录和待办。
-- 支持新增备注、软删除备注、更新跟进时间和标记待办完成。
-- 页面必须提示本轮状态仅为内部运营状态，不代表真实支付或外部合同状态。
-
-验证：
-
-- `node web-admin/tests/platformTenantOpsNotes.test.js`
-- `cd web-admin && npm run build`
+已完成交付工作台运营详情弹窗，展示生命周期、交付状态、运营备注和跟进待办，支持新增/软删除备注、更新跟进时间和标记完成，并提示内部运营状态边界；验证通过 `platformTenantOpsNotes.test.js` 和前端构建。
 
 ---
 
@@ -151,54 +119,14 @@
 
 目标：把租户运营后台纳入准商业验收，明确平台侧可见范围、交付流程和暂缓外部系统边界。
 
-### 4.1 `[ ]` 租户运营风险登记更新
+### 4.1 `[x]` 租户运营风险登记更新
 
-范围：
+已完成平台越权查看租户明细、健康度误判、交付状态误操作、暂停归档误用、运营备注泄露敏感信息和检查清单误报风险登记及关键门禁；验证通过 `realCrmRiskRegister.test.js`。
 
-- 风险登记新增平台越权查看租户明细、健康度误判、交付状态误操作、暂停归档误用、运营备注泄露敏感信息和检查清单误报风险。
-- 每个风险必须包含影响、触发场景、缓解措施和验收方式。
-- 明确平台侧只看聚合数据、操作审计、状态流转原因和备注脱敏是本轮关键门禁。
+### 4.2 `[x]` 交付手工验收脚本更新
 
-建议文件：
+已完成租户交付工作台、初始化结果、配置完成度、健康度、检查清单、生命周期、运营备注、跟进待办和平台用户可见范围验收脚本；验证通过 `realCrmManualAcceptanceScript.test.js`。
 
-- `docs/real-crm-risk-register.md`
-- `web-admin/tests/realCrmRiskRegister.test.js`
+### 4.3 `[x]` 后端全量测试和前端构建收口
 
-验证：
-
-- `node web-admin/tests/realCrmRiskRegister.test.js`
-
-### 4.2 `[ ]` 交付手工验收脚本更新
-
-范围：
-
-- 手工验收脚本覆盖租户交付工作台、初始化结果、配置完成度、使用健康度、运维检查清单、生命周期状态、运营备注和跟进待办。
-- 明确本轮不承诺真实支付、外部工单、外部 IM、邮件、短信、外部 BI 或生产部署。
-- 增加“平台用户可见范围”验收，确认不能直接查看租户敏感业务明细。
-
-建议文件：
-
-- `docs/real-crm-manual-acceptance-script.md`
-- `web-admin/tests/realCrmManualAcceptanceScript.test.js`
-
-验证：
-
-- `node web-admin/tests/realCrmManualAcceptanceScript.test.js`
-
-### 4.3 `[ ]` 后端全量测试和前端构建收口
-
-范围：
-
-- 跑租户交付、使用健康度、运维检查、生命周期、运营备注和审计相关后端窄测。
-- 跑后端全量测试。
-- 跑平台租户运营相关 Node 行为测试和前端构建。
-- 完成后将本轮完成项精简写入“已完成任务”，并将 `plan.md` 更新到下一轮待领取步骤或全部完成状态。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=PlatformTenantDeliveryServiceTest,PlatformTenantUsageHealthServiceTest,PlatformTenantOpsChecklistServiceTest,PlatformTenantLifecycleServiceTest,PlatformTenantOpsNoteServiceTest,PlatformTenantOpsAuditServiceTest" test`
-- `mvn -f pom.xml -pl backend/saas-admin-api test`
-- `node web-admin/tests/platformTenantDeliveryWorkbench.test.js`
-- `node web-admin/tests/platformTenantUsageHealth.test.js`
-- `node web-admin/tests/platformTenantOpsNotes.test.js`
-- `cd web-admin && npm run build`
+已完成租户运营后端窄测、后端全量测试、平台租户运营 Node 行为测试、前端构建、本地开发库结构同步和文档收口；验证通过后端全量 `1094` tests、前端构建和相关 Node 测试。
