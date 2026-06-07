@@ -80,6 +80,24 @@ public class TenantReportExportAuditService {
     }
 
     /**
+     * 查询平台健康检查可用的最近导出失败摘要，只返回状态和时间，不暴露租户、操作者、文件名或失败原文。
+     */
+    public Map<String, Object> recentFailedTaskForPlatform() {
+        synchronized (taskRecords) {
+            for (Map<String, Object> task : taskRecords) {
+                if (!"failed".equals(task.get("status"))) {
+                    continue;
+                }
+                Map<String, Object> summary = new LinkedHashMap<>();
+                summary.put("status", task.get("status"));
+                summary.put("createdAt", task.get("createdAt"));
+                return summary;
+            }
+        }
+        return null;
+    }
+
+    /**
      * 写入审计日志，缺少 Mapper 的单测或降级场景只返回任务记录不抛出额外异常。
      */
     private void writeAudit(Long tenantId, Long actorUserId, String action, String detail, String riskLevel) {
