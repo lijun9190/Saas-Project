@@ -2039,6 +2039,78 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证平台租户交付状态表记录当前状态、上一状态、变更人、原因和变更时间。
+     */
+    @Test
+    void shouldPersistPlatformTenantDeliveryStatusTables() throws IOException {
+        String statusDefinition = tableDefinition("platform_tenant_delivery_status", "平台租户交付状态表");
+        String historyDefinition = tableDefinition("platform_tenant_delivery_status_history", "平台租户交付状态历史表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(statusDefinition)
+                .find());
+        assertTrue(Pattern.compile("delivery_status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'pending_initialization'\\s+COMMENT\\s+'交付状态：pending_initialization待初始化，initialized已初始化，pending_training待培训，trial试用中，production正式使用，suspended暂停，archived归档'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(statusDefinition)
+                .find());
+        assertTrue(Pattern.compile("previous_status\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'上一交付状态'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(statusDefinition)
+                .find());
+        assertTrue(Pattern.compile("reason\\s+VARCHAR\\(500\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'状态变更原因'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(statusDefinition)
+                .find());
+        assertTrue(Pattern.compile("changed_by_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'状态变更人用户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(statusDefinition)
+                .find());
+        assertTrue(Pattern.compile("changed_at\\s+DATETIME\\s+NOT\\s+NULL\\s+DEFAULT\\s+CURRENT_TIMESTAMP\\s+COMMENT\\s+'状态变更时间'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(statusDefinition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_platform_tenant_delivery_status\\s+\\(tenant_id\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(statusDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_platform_tenant_delivery_status\\s+\\(delivery_status,\\s*changed_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(statusDefinition)
+                .find());
+
+        assertTrue(Pattern.compile("from_status\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'原交付状态'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("to_status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'目标交付状态'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_platform_tenant_delivery_history\\s+\\(tenant_id,\\s*changed_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+    }
+
+    /**
+     * 验证租户交付状态结构补丁只创建平台运营表，不包含清空或删除业务数据的高风险语句。
+     */
+    @Test
+    void shouldKeepTenantDeliveryStatusSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/platform_tenant_delivery_status_schema_patch.sql");
+
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS platform_tenant_delivery_status"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS platform_tenant_delivery_status_history"));
+        assertTrue(sql.contains("UNIQUE KEY uk_platform_tenant_delivery_status (tenant_id)"));
+        assertTrue(sql.contains("INDEX idx_platform_tenant_delivery_history (tenant_id, changed_at)"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
      * 截取租户表定义块，让测试只约束 tenant，避免其他表的状态字段干扰。
      */
     private String tenantDefinition() throws IOException {

@@ -14,7 +14,10 @@ import com.aicode.saas.service.PlatformProductionHealthService;
 import com.aicode.saas.service.PlatformSubscriptionExpiryCommandService;
 import com.aicode.saas.service.PlatformSubscriptionExpiryQueryService;
 import com.aicode.saas.service.PlatformTenantCommandService;
+import com.aicode.saas.service.PlatformTenantDeliveryService;
+import com.aicode.saas.service.PlatformTenantOpsChecklistService;
 import com.aicode.saas.service.PlatformTenantQueryService;
+import com.aicode.saas.service.PlatformTenantUsageHealthService;
 import com.aicode.saas.service.PlatformUserCommandService;
 import com.aicode.saas.service.PlatformUserQueryService;
 import com.aicode.saas.service.RbacPermissionService;
@@ -772,6 +775,112 @@ class PlatformConsoleControllerTest {
     }
 
     /**
+     * 验证平台租户交付工作台接口直接调用交付服务，并传递平台角色范围和筛选参数。
+     */
+    @Test
+    void shouldLoadPlatformTenantDeliveryWorkbenchFromDedicatedDeliveryService() {
+        PlatformTenantDeliveryService deliveryService = mock(PlatformTenantDeliveryService.class);
+        List<Map<String, Object>> rows = Collections.singletonList(map("tenantId", 88L, "riskStatus", "high"));
+        when(deliveryService.deliveryWorkbenchRows("platform", "platform_operator", "pending_training",
+                "high", "2026-01-01 00:00:00", "2026-01-31 23:59:59", 2L)).thenReturn(rows);
+        PlatformConsoleController controller = controllerWithDeliveryService(deliveryService);
+
+        ApiResponse<List<Map<String, Object>>> response = controller.tenantDeliveryWorkbench(platformOperatorAuthentication(),
+                "pending_training", "high", "2026-01-01 00:00:00", "2026-01-31 23:59:59", 2L);
+
+        assertEquals(rows, response.getData());
+        verify(deliveryService).deliveryWorkbenchRows("platform", "platform_operator", "pending_training",
+                "high", "2026-01-01 00:00:00", "2026-01-31 23:59:59", 2L);
+    }
+
+    /**
+     * 验证单租户交付准备度接口只返回交付服务生成的聚合摘要。
+     */
+    @Test
+    void shouldLoadPlatformTenantDeliveryReadinessFromDedicatedDeliveryService() {
+        PlatformTenantDeliveryService deliveryService = mock(PlatformTenantDeliveryService.class);
+        Map<String, Object> readiness = map("tenantId", 88L, "configurationCompletionPercent", 60);
+        when(deliveryService.deliveryReadinessSummary("platform", "platform_operator", 88L)).thenReturn(readiness);
+        PlatformConsoleController controller = controllerWithDeliveryService(deliveryService);
+
+        ApiResponse<Map<String, Object>> response = controller.tenantDeliveryReadiness(platformOperatorAuthentication(), 88L);
+
+        assertEquals(readiness, response.getData());
+        verify(deliveryService).deliveryReadinessSummary("platform", "platform_operator", 88L);
+    }
+
+    /**
+     * 验证平台交付状态变更接口调用交付服务，并使用服务端登录态中的操作者和角色。
+     */
+    @Test
+    void shouldUpdatePlatformTenantDeliveryStatusFromDedicatedDeliveryService() {
+        PlatformTenantDeliveryService deliveryService = mock(PlatformTenantDeliveryService.class);
+        Map<String, Object> body = map("deliveryStatus", "suspended", "reason", "客户申请暂停实施");
+        Map<String, Object> updated = map("tenantId", 88L, "deliveryStatus", "suspended");
+        when(deliveryService.changeDeliveryStatus(2L, "platform", "platform_operator", 88L, body)).thenReturn(updated);
+        PlatformConsoleController controller = controllerWithDeliveryService(deliveryService);
+
+        ApiResponse<Map<String, Object>> response = controller.updateTenantDeliveryStatus(platformOperatorAuthentication(),
+                88L, body);
+
+        assertEquals(updated, response.getData());
+        verify(deliveryService).changeDeliveryStatus(2L, "platform", "platform_operator", 88L, body);
+    }
+
+    /**
+     * 验证平台交付状态历史接口直接读取交付服务的流转记录。
+     */
+    @Test
+    void shouldLoadPlatformTenantDeliveryStatusHistoryFromDedicatedDeliveryService() {
+        PlatformTenantDeliveryService deliveryService = mock(PlatformTenantDeliveryService.class);
+        List<Map<String, Object>> history = Collections.singletonList(map("tenantId", 88L, "toStatus", "trial"));
+        when(deliveryService.deliveryStatusHistory("platform", "platform_operator", 88L)).thenReturn(history);
+        PlatformConsoleController controller = controllerWithDeliveryService(deliveryService);
+
+        ApiResponse<List<Map<String, Object>>> response = controller.tenantDeliveryStatusHistory(
+                platformOperatorAuthentication(), 88L);
+
+        assertEquals(history, response.getData());
+        verify(deliveryService).deliveryStatusHistory("platform", "platform_operator", 88L);
+    }
+
+    /**
+     * 验证平台租户使用健康度入口直接调用使用健康度服务，并透传平台角色范围。
+     */
+    @Test
+    void shouldLoadPlatformTenantUsageHealthRowsFromDedicatedUsageHealthService() {
+        PlatformTenantUsageHealthService usageHealthService = mock(PlatformTenantUsageHealthService.class);
+        PlatformTenantOpsChecklistService checklistService = mock(PlatformTenantOpsChecklistService.class);
+        List<Map<String, Object>> rows = Collections.singletonList(map("tenantId", 88L, "healthLevel", "high_risk"));
+        when(usageHealthService.usageHealthRows(2L, "platform", "platform_operator")).thenReturn(rows);
+        PlatformConsoleController controller = controllerWithTenantOpsServices(usageHealthService, checklistService);
+
+        ApiResponse<List<Map<String, Object>>> response = controller.tenantUsageHealth(platformOperatorAuthentication());
+
+        assertEquals(rows, response.getData());
+        verify(usageHealthService).usageHealthRows(2L, "platform", "platform_operator");
+        verifyNoInteractions(checklistService);
+    }
+
+    /**
+     * 验证平台租户运维检查清单入口直接调用检查清单服务，并透传租户编号和平台角色。
+     */
+    @Test
+    void shouldLoadPlatformTenantOpsChecklistFromDedicatedChecklistService() {
+        PlatformTenantUsageHealthService usageHealthService = mock(PlatformTenantUsageHealthService.class);
+        PlatformTenantOpsChecklistService checklistService = mock(PlatformTenantOpsChecklistService.class);
+        List<Map<String, Object>> rows = Collections.singletonList(map("checkCode", "initialization", "status", "risk"));
+        when(checklistService.tenantOpsChecklist("platform", "platform_operator", 88L)).thenReturn(rows);
+        PlatformConsoleController controller = controllerWithTenantOpsServices(usageHealthService, checklistService);
+
+        ApiResponse<List<Map<String, Object>>> response = controller.tenantOpsChecklist(platformOperatorAuthentication(), 88L);
+
+        assertEquals(rows, response.getData());
+        verify(checklistService).tenantOpsChecklist("platform", "platform_operator", 88L);
+        verifyNoInteractions(usageHealthService);
+    }
+
+    /**
      * 验证平台租户创建接口直接调用平台租户命令服务，创建兜底逻辑从旧控制台门面迁入租户领域服务。
      */
     @Test
@@ -912,10 +1021,54 @@ class PlatformConsoleControllerTest {
     }
 
     /**
+     * 创建带租户交付服务的控制器实例，测试聚焦平台交付工作台入口。
+     */
+    private PlatformConsoleController controllerWithDeliveryService(PlatformTenantDeliveryService deliveryService) {
+        PlatformConsoleController controller = new PlatformConsoleController(mock(RbacPermissionService.class),
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                mock(TenantBillingService.class), mock(PlatformAuditLogQueryService.class),
+                mock(PlatformLoginLogQueryService.class), mock(PlatformTenantQueryService.class),
+                mock(PlatformTenantCommandService.class));
+        controller.setPlatformTenantDeliveryService(deliveryService);
+        return controller;
+    }
+
+    /**
+     * 创建带租户运营健康度和检查清单服务的控制器实例。
+     */
+    private PlatformConsoleController controllerWithTenantOpsServices(PlatformTenantUsageHealthService usageHealthService,
+                                                                      PlatformTenantOpsChecklistService checklistService) {
+        PlatformConsoleController controller = new PlatformConsoleController(mock(RbacPermissionService.class),
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                mock(TenantBillingService.class), mock(PlatformAuditLogQueryService.class),
+                mock(PlatformLoginLogQueryService.class), mock(PlatformTenantQueryService.class),
+                mock(PlatformTenantCommandService.class));
+        controller.setPlatformTenantUsageHealthService(usageHealthService);
+        controller.setPlatformTenantOpsChecklistService(checklistService);
+        return controller;
+    }
+
+    /**
      * 构造平台用户认证上下文，保持测试与 CurrentUser 的 principal 约定一致。
      */
     private Authentication platformAuthentication() {
         return new UsernamePasswordAuthenticationToken(
                 new LoginUser(2L, null, "platform@example.com", "platform", "platform_admin"), "N/A");
+    }
+
+    /**
+     * 构造平台运营员认证上下文，用于验证控制器透传实际平台角色。
+     */
+    private Authentication platformOperatorAuthentication() {
+        return new UsernamePasswordAuthenticationToken(
+                new LoginUser(2L, null, "operator@example.com", "platform", "platform_operator"), "N/A");
     }
 }

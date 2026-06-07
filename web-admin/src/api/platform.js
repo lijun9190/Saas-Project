@@ -70,6 +70,36 @@ export function fetchPlatformTenants() {
   return request.get('/api/platform/tenants')
 }
 
+// 查询平台租户交付工作台列表，只返回交付状态、初始化和配置完成度等聚合字段。
+export function fetchPlatformTenantDeliveryWorkbench(params = {}) {
+  return request.get('/api/platform/tenant-delivery/workbench', { params })
+}
+
+// 查询单租户交付准备度摘要，不返回租户客户、合同或附件等业务明细。
+export function fetchPlatformTenantDeliveryReadiness(tenantId) {
+  return request.get(`/api/platform/tenants/${tenantId}/delivery-readiness`)
+}
+
+// 查询平台租户使用健康度，后端只返回登录、成员、CRM、自动化和报表聚合指标。
+export function fetchPlatformTenantUsageHealthRows() {
+  return request.get('/api/platform/tenant-delivery/usage-health')
+}
+
+// 查询单租户运维检查清单，只返回检查状态、影响、建议和检查时间。
+export function fetchPlatformTenantOpsChecklist(tenantId) {
+  return request.get(`/api/platform/tenant-delivery/tenants/${tenantId}/ops-checklist`)
+}
+
+// 更新租户交付状态，后端会校验平台角色、原因并写入交付历史和审计。
+export function updatePlatformTenantDeliveryStatus(tenantId, data) {
+  return request.patch(`/api/platform/tenant-delivery/tenants/${tenantId}/status`, data)
+}
+
+// 查询租户交付状态流转历史，只返回状态、原因、操作者和时间等运营字段。
+export function fetchPlatformTenantDeliveryStatusHistory(tenantId) {
+  return request.get(`/api/platform/tenant-delivery/tenants/${tenantId}/status-history`)
+}
+
 // 查询平台订阅到期运营队列。
 export function fetchPlatformSubscriptionExpiries(params = {}) {
   return request.get('/api/platform/subscription-expiries', { params })

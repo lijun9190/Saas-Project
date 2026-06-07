@@ -4,7 +4,8 @@ server:
 spring:
   application:
     name: saas-admin-api
-
+  profiles:
+    active: dev
 saas:
   storage:
     provider: ${SAAS_STORAGE_PROVIDER:local}

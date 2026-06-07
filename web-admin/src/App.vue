@@ -99,6 +99,7 @@ export default {
         return [
           { path: '/platform/dashboard', label: '平台概览' },
           { path: '/platform/tenants', label: '租户管理' },
+          { path: '/platform/tenant-delivery', label: '交付工作台' },
           { path: '/platform/subscription-expiries', label: '订阅到期' },
           { path: '/platform/customer-success', label: '客户成功' },
           { path: '/platform/users', label: '用户管理' },

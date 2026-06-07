@@ -2,6 +2,7 @@ package com.aicode.saas.api;
 
 import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.security.CurrentUser;
+import com.aicode.saas.security.LoginUser;
 import com.aicode.saas.service.PlatformAuditLogQueryService;
 import com.aicode.saas.service.PlatformLoginLogQueryService;
 import com.aicode.saas.service.PlatformMetricsQueryService;
@@ -15,7 +16,10 @@ import com.aicode.saas.service.PlatformSubscriptionExpiryCommandService;
 import com.aicode.saas.service.PlatformSubscriptionExpiryQueryService;
 import com.aicode.saas.service.PlatformTenantHealthService;
 import com.aicode.saas.service.PlatformTenantCommandService;
+import com.aicode.saas.service.PlatformTenantDeliveryService;
+import com.aicode.saas.service.PlatformTenantOpsChecklistService;
 import com.aicode.saas.service.PlatformTenantQueryService;
+import com.aicode.saas.service.PlatformTenantUsageHealthService;
 import com.aicode.saas.service.PlatformUsageAnalyticsService;
 import com.aicode.saas.service.PlatformUserCommandService;
 import com.aicode.saas.service.PlatformUserQueryService;
@@ -62,6 +66,9 @@ public class PlatformConsoleController {
     private final PlatformMetricsQueryService platformMetricsQueryService;
     private PlatformTenantHealthService platformTenantHealthService;
     private PlatformUsageAnalyticsService platformUsageAnalyticsService;
+    private PlatformTenantDeliveryService platformTenantDeliveryService;
+    private PlatformTenantUsageHealthService platformTenantUsageHealthService;
+    private PlatformTenantOpsChecklistService platformTenantOpsChecklistService;
 
     /**
      * 保留平台指标迁移前测试构造器，平台控制器不再接收旧控制台门面。
@@ -168,6 +175,30 @@ public class PlatformConsoleController {
     @Autowired(required = false)
     public void setPlatformUsageAnalyticsService(PlatformUsageAnalyticsService platformUsageAnalyticsService) {
         this.platformUsageAnalyticsService = platformUsageAnalyticsService;
+    }
+
+    /**
+     * 注入平台租户交付服务，交付工作台只展示平台运营聚合字段。
+     */
+    @Autowired(required = false)
+    public void setPlatformTenantDeliveryService(PlatformTenantDeliveryService platformTenantDeliveryService) {
+        this.platformTenantDeliveryService = platformTenantDeliveryService;
+    }
+
+    /**
+     * 注入平台租户使用健康度服务，交付工作台只展示聚合使用指标。
+     */
+    @Autowired(required = false)
+    public void setPlatformTenantUsageHealthService(PlatformTenantUsageHealthService platformTenantUsageHealthService) {
+        this.platformTenantUsageHealthService = platformTenantUsageHealthService;
+    }
+
+    /**
+     * 注入平台租户运维检查清单服务，检查项只读展示不执行自动修复。
+     */
+    @Autowired(required = false)
+    public void setPlatformTenantOpsChecklistService(PlatformTenantOpsChecklistService platformTenantOpsChecklistService) {
+        this.platformTenantOpsChecklistService = platformTenantOpsChecklistService;
     }
 
     /**
@@ -320,6 +351,76 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 查询平台租户交付工作台列表，支持按交付状态、风险、创建时间和负责人筛选。
+     */
+    @GetMapping("/tenant-delivery/workbench")
+    public ApiResponse<List<Map<String, Object>>> tenantDeliveryWorkbench(Authentication authentication,
+                                                                          @RequestParam(required = false) String deliveryStatus,
+                                                                          @RequestParam(required = false) String riskStatus,
+                                                                          @RequestParam(required = false) String createdStartTime,
+                                                                          @RequestParam(required = false) String createdEndTime,
+                                                                          @RequestParam(required = false) Long operatorUserId) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireTenantDeliveryService().deliveryWorkbenchRows(user.getUserType(),
+                user.getRoleCode(), deliveryStatus, riskStatus, createdStartTime, createdEndTime, operatorUserId));
+    }
+
+    /**
+     * 查询单租户交付准备度摘要，只返回初始化、配置完成度和管理员状态聚合字段。
+     */
+    @GetMapping("/tenants/{tenantId}/delivery-readiness")
+    public ApiResponse<Map<String, Object>> tenantDeliveryReadiness(Authentication authentication,
+                                                                    @PathVariable Long tenantId) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireTenantDeliveryService().deliveryReadinessSummary(user.getUserType(),
+                user.getRoleCode(), tenantId));
+    }
+
+    /**
+     * 更新单租户交付状态，操作者和平台权限由服务端登录态传入交付服务统一校验。
+     */
+    @PatchMapping("/tenant-delivery/tenants/{tenantId}/status")
+    public ApiResponse<Map<String, Object>> updateTenantDeliveryStatus(Authentication authentication,
+                                                                       @PathVariable Long tenantId,
+                                                                       @RequestBody Map<String, Object> body) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireTenantDeliveryService().changeDeliveryStatus(CurrentUser.userId(authentication),
+                user.getUserType(), user.getRoleCode(), tenantId, body));
+    }
+
+    /**
+     * 查询单租户交付状态流转历史，只返回状态、原因、操作者和时间等平台运营字段。
+     */
+    @GetMapping("/tenant-delivery/tenants/{tenantId}/status-history")
+    public ApiResponse<List<Map<String, Object>>> tenantDeliveryStatusHistory(Authentication authentication,
+                                                                              @PathVariable Long tenantId) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireTenantDeliveryService().deliveryStatusHistory(user.getUserType(),
+                user.getRoleCode(), tenantId));
+    }
+
+    /**
+     * 查询平台租户使用健康度列表，返回登录、成员、CRM、自动化和报表等聚合指标。
+     */
+    @GetMapping("/tenant-delivery/usage-health")
+    public ApiResponse<List<Map<String, Object>>> tenantUsageHealth(Authentication authentication) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireTenantUsageHealthService().usageHealthRows(CurrentUser.userId(authentication),
+                user.getUserType(), user.getRoleCode()));
+    }
+
+    /**
+     * 查询单租户运维检查清单，检查项只包含状态、影响、建议和检查时间。
+     */
+    @GetMapping("/tenant-delivery/tenants/{tenantId}/ops-checklist")
+    public ApiResponse<List<Map<String, Object>>> tenantOpsChecklist(Authentication authentication,
+                                                                     @PathVariable Long tenantId) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireTenantOpsChecklistService().tenantOpsChecklist(user.getUserType(),
+                user.getRoleCode(), tenantId));
+    }
+
+    /**
      * 查询平台订阅到期运营队列，支持按到期状态、套餐和租户关键字筛选。
      */
     @GetMapping("/subscription-expiries")
@@ -456,6 +557,36 @@ public class PlatformConsoleController {
                                                                       @RequestParam(required = false) String endTime) {
         return ApiResponse.success(platformTenantQueryService.exportPlatformTenantStatusHistory(tenantId, status,
                 startTime, endTime));
+    }
+
+    /**
+     * 获取平台租户交付服务，生产路径必须注入该服务后才能开放交付工作台接口。
+     */
+    private PlatformTenantDeliveryService requireTenantDeliveryService() {
+        if (platformTenantDeliveryService == null) {
+            throw new IllegalStateException("租户交付服务不可用");
+        }
+        return platformTenantDeliveryService;
+    }
+
+    /**
+     * 获取平台租户使用健康度服务，缺失时暴露装配问题避免静默返回空指标。
+     */
+    private PlatformTenantUsageHealthService requireTenantUsageHealthService() {
+        if (platformTenantUsageHealthService == null) {
+            throw new IllegalStateException("租户使用健康度服务不可用");
+        }
+        return platformTenantUsageHealthService;
+    }
+
+    /**
+     * 获取平台租户运维检查清单服务，缺失时暴露装配问题避免检查结果误判。
+     */
+    private PlatformTenantOpsChecklistService requireTenantOpsChecklistService() {
+        if (platformTenantOpsChecklistService == null) {
+            throw new IllegalStateException("租户运维检查清单服务不可用");
+        }
+        return platformTenantOpsChecklistService;
     }
 
     /**

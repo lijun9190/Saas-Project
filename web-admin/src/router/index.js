@@ -35,6 +35,7 @@ const router = new Router({
     { path: '/tenant/billing/orders/:orderNo', name: 'TenantBillingOrderPayment', component: view('TenantBillingOrderPayment'), meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/platform/dashboard', component: view('PlatformDashboard'), meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/tenants', component: view('PlatformTenants'), meta: { requiresAuth: true, space: 'platform' } },
+    { path: '/platform/tenant-delivery', component: view('PlatformTenantDeliveryWorkbench'), meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/subscription-expiries', component: view('PlatformSubscriptionExpiries'), meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/customer-success', component: view('PlatformTenantSuccess'), meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/users', component: view('PlatformUsers'), meta: { requiresAuth: true, space: 'platform' } },
