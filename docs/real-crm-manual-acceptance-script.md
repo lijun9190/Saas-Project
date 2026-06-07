@@ -252,6 +252,23 @@
 
 本轮租户运营后台不承诺真实支付，不承诺外部工单，不承诺外部 IM，不承诺邮件、短信、外部 BI 或生产部署；验收以 `PlatformTenantDeliveryServiceTest`、`PlatformTenantUsageHealthServiceTest`、`PlatformTenantOpsChecklistServiceTest`、`PlatformTenantLifecycleServiceTest`、`PlatformTenantOpsNoteServiceTest`、`platformTenantDeliveryWorkbench.test.js`、`platformTenantUsageHealth.test.js` 和 `platformTenantOpsNotes.test.js` 为基础回归证据。
 
+### 平台安全运维页面
+
+| 项目 | 内容 |
+| --- | --- |
+| 账号角色 | 平台管理员、平台运营员、租户管理员 |
+| 操作步骤 | 平台账号进入平台安全运维页面；刷新只读汇总；检查系统健康检查、活动异常事件、任务失败记录、容量限额摘要和安全运营摘要；按安全模块筛选安全运营摘要；用租户管理员尝试访问平台安全运维入口 |
+| 预期结果 | 页面只展示系统健康、异常事件数量、任务失败聚合、容量限额和安全运营的聚合字段、等级、最近时间和建议动作；租户用户无法访问平台安全运维数据；模块筛选只缩小安全运营摘要范围 |
+| No-Go 条件 | 页面或接口展示租户客户、联系人、合同、附件、业务备注、附件路径、异常堆栈、密码、Token、密钥或外部凭据；页面提供外部告警、自动恢复、生产部署或系统级计划任务入口 |
+
+#### 平台安全运维可见范围
+
+平台安全运维可见范围仅限系统健康检查等级、活动异常事件数量、任务失败记录聚合、容量限额摘要、安全运营摘要、最近发生时间、状态和建议动作；这些内容只能作为只读汇总使用，不能直接查看租户敏感业务明细，不展示附件路径，不展示异常堆栈，也不展示审计详情原文、连接串、SQL、密码、Token、密钥或外部凭据。
+
+#### 安全运维暂缓范围
+
+本轮平台安全运维只提供站内只读汇总和人工排查入口，不承诺外部 APM，不承诺外部告警，不承诺真实自动备份，不承诺生产部署，不承诺系统级计划任务；验收以 `PlatformSystemHealthServiceTest`、`PlatformOpsEventServiceTest`、`PlatformOpsTaskFailureServiceTest`、`PlatformOpsCapacityServiceTest`、`PlatformSecurityOpsSummaryServiceTest`、`PlatformOpsReadApiTest` 和 `platformSecurityOps.test.js` 为基础回归证据。
+
 ### 自动化
 
 | 项目 | 内容 |

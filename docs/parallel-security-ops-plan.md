@@ -3,45 +3,27 @@
 ## 状态
 
 - 来源：`docs/parallel-security-ops-procedure.md`
-- 当前阶段：准商业安全与运维保障闭环并行支线。
-- 本轮目标：等待主线租户运营后台完成后，领取 `4.1 平台安全运维页面接入`。
-- 暂缓范围：主线 `procedure.md` / `plan.md`、平台租户详情页、租户交付工作台页面、平台菜单入口、正式风险登记、正式手工验收脚本、外部告警、外部 IM、生产部署。
+- 当前阶段：准商业安全与运维保障闭环并行支线已完成。
+- 本轮结果：`4.1 平台安全运维页面接入`、`4.2 安全运维风险登记更新`、`4.3 安全运维手工验收脚本更新` 和 `4.4 后端全量测试和前端构建收口` 已完成。
+- 当前待领取步骤：无。
 
-## 本轮目标
+## 完成确认
 
-1. 等待主线租户运营后台完成并确认可接入平台页面与菜单。
-2. 主线完成前不新增平台菜单、不改租户交付工作台、不更新正式风险登记或正式手工验收脚本。
-3. 主线完成后接入平台安全运维页面，展示系统健康、异常事件、任务失败、容量限额和安全运营摘要。
-4. 页面不得展开租户业务明细，入口按平台权限展示。
+- 平台安全运维页面已接入平台菜单和 `/api/platform/ops/summary` 只读汇总方法，页面只展示系统健康、活动异常事件、任务失败、容量限额和安全运营摘要。
+- 正式风险登记已补充平台安全运维关键风险、验收方式和 No-Go 口径。
+- 正式手工验收脚本已覆盖平台安全运维页面、平台可见范围、只读汇总和外部能力暂缓边界。
+- 本支线不承诺外部 APM、外部告警、真实自动备份、生产部署或系统级计划任务。
 
-## 建议当前领取步骤
+## 验证口径
 
-### 4.1 平台安全运维页面接入（主线完成后领取）
-
-执行入口：
-
-- 在主线租户运营后台完成后，新增或接入平台安全运维页面。
-- 展示系统健康、异常事件、任务失败、容量限额和安全运营摘要。
-- 页面不得展开租户业务明细。
-- 页面入口按平台权限展示。
-- 主线完成前继续暂缓平台菜单入口、正式风险登记和正式手工验收脚本更新。
-- 如新增 MySQL 脚本变动，必须同步更新 `backend/saas-admin-api/src/main/resources/db/schema.sql`，必要时新增受控补丁脚本，并在任务完成前同步应用到本地 `application-dev.yml` 指向的开发数据库。
-
-验证命令：
-
-```powershell
-node web-admin/tests/platformSecurityOps.test.js
-cd web-admin && npm run build
-```
-
-预期结果：
-
-- 主线租户运营后台未完成前，不领取本步骤。
-- 主线完成并实现后，测试应证明平台安全运维页面只展示聚合摘要、入口按平台权限展示且前端构建通过。
+- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=PlatformSystemHealthServiceTest,PlatformOpsEventServiceTest,PlatformOpsTaskFailureServiceTest,PlatformOpsCapacityServiceTest,PlatformSecurityOpsSummaryServiceTest,PlatformOpsReadApiTest" test`
+- `mvn -f pom.xml -pl backend/saas-admin-api test`
+- `node web-admin/tests/platformSecurityOps.test.js`
+- `node web-admin/tests/realCrmRiskRegister.test.js`
+- `node web-admin/tests/realCrmManualAcceptanceScript.test.js`
+- `cd web-admin && npm run build`
 
 ## 后续建议
 
-- 主线租户运营后台完成前，保持本支线后端只读底座不再抢占前端页面和平台菜单。
-- 主线租户运营后台完成后，再推进 `4.1 平台安全运维页面接入` 和正式验收文档更新。
-- 若新增 MySQL 脚本变动，任务完成前必须同步应用到本地 `application-dev.yml` 指向的开发数据库并验证。
+- 如后续新增生产监控、外部告警、自动备份或系统级计划任务，应重新创建独立计划、风险登记和手工验收步骤。
 - 涉及 Git 提交时提交信息必须使用中文。

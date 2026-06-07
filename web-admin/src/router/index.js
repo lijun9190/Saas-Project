@@ -36,6 +36,7 @@ const router = new Router({
     { path: '/platform/dashboard', component: view('PlatformDashboard'), meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/tenants', component: view('PlatformTenants'), meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/tenant-delivery', component: view('PlatformTenantDeliveryWorkbench'), meta: { requiresAuth: true, space: 'platform' } },
+    { path: '/platform/security-ops', component: view('PlatformSecurityOps'), meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/subscription-expiries', component: view('PlatformSubscriptionExpiries'), meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/customer-success', component: view('PlatformTenantSuccess'), meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/users', component: view('PlatformUsers'), meta: { requiresAuth: true, space: 'platform' } },

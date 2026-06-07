@@ -135,6 +135,11 @@ export function fetchPlatformTenantOpsTodos(tenantId, params = {}) {
   return request.get(`/api/platform/tenant-delivery/tenants/${tenantId}/ops-todos`, { params })
 }
 
+// 查询平台安全运维汇总，只返回健康、异常、容量和安全审计聚合摘要。
+export function fetchPlatformSecurityOpsSummary() {
+  return request.get('/api/platform/ops/summary')
+}
+
 // 标记平台运营待办完成。
 export function completePlatformTenantOpsTodo(tenantId, todoId) {
   return request.patch(`/api/platform/tenant-delivery/tenants/${tenantId}/ops-todos/${todoId}/complete`)

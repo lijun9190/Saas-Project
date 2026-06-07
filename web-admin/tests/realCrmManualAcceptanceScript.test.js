@@ -131,3 +131,34 @@ test('准商业手工验收脚本覆盖平台租户运营后台与可见范围',
   assert(source.includes('PlatformTenantOpsNoteServiceTest'))
   assert(source.includes('platformTenantOpsNotes.test.js'))
 })
+
+test('准商业手工验收脚本覆盖平台安全运维只读汇总和暂缓边界', () => {
+  const source = readDoc('docs/real-crm-manual-acceptance-script.md')
+
+  ;[
+    '平台安全运维页面',
+    '系统健康检查',
+    '活动异常事件',
+    '任务失败记录',
+    '容量限额摘要',
+    '安全运营摘要',
+    '平台安全运维可见范围'
+  ].forEach(keyword => {
+    assert(source.includes(keyword))
+  })
+  assert(source.includes('只读汇总'))
+  assert(source.includes('不能直接查看租户敏感业务明细'))
+  assert(source.includes('不展示附件路径'))
+  assert(source.includes('不展示异常堆栈'))
+  assert(source.includes('不承诺外部 APM'))
+  assert(source.includes('不承诺外部告警'))
+  assert(source.includes('不承诺真实自动备份'))
+  assert(source.includes('不承诺生产部署'))
+  assert(source.includes('不承诺系统级计划任务'))
+  assert(source.includes('PlatformSystemHealthServiceTest'))
+  assert(source.includes('PlatformOpsEventServiceTest'))
+  assert(source.includes('PlatformOpsTaskFailureServiceTest'))
+  assert(source.includes('PlatformOpsCapacityServiceTest'))
+  assert(source.includes('PlatformSecurityOpsSummaryServiceTest'))
+  assert(source.includes('platformSecurityOps.test.js'))
+})

@@ -46,6 +46,11 @@
 - 3.1 租户容量和限额摘要：新增平台容量摘要服务，聚合附件容量、成员、客户、导出、自动化和异常事件数量并输出阈值等级与建议动作；`PlatformOpsCapacityServiceTest` 和 `TenantAttachmentQuotaServiceTest` 通过。
 - 3.2 安全运营摘要：新增平台安全运营摘要服务，聚合高风险登录、越权访问失败、敏感导出、配置变更和平台管理员操作审计，只返回风险等级、趋势、数量和最近时间；`PlatformSecurityOpsSummaryServiceTest` 和 `ConsoleAuditDetailSanitizerTest` 通过。
 - 3.3 平台运维只读汇总 API：新增 `/api/platform/ops/summary` 平台汇总入口，聚合健康、活动异常事件、容量和安全运营摘要并保持平台身份边界；`PlatformOpsReadApiTest`、`PlatformOpsCapacityServiceTest`、`PlatformSecurityOpsSummaryServiceTest` 和 `PlatformOpsEventServiceTest` 通过。
+- 4.1 平台安全运维页面接入：新增平台安全运维页面、平台菜单入口和只读汇总 API 前端方法，展示健康、活动异常事件、任务失败、容量限额和安全运营摘要且不展示租户敏感业务明细；`platformSecurityOps.test.js` 和前端构建通过。
+- 4.2 安全运维风险登记更新：正式风险登记补充健康检查泄露敏感配置、异常事件保存堆栈、平台越权查看租户明细、容量误报、风险摘要误判和外部告警暂缓风险；`realCrmRiskRegister.test.js` 通过。
+- 4.3 安全运维手工验收脚本更新：正式手工验收脚本补充平台安全运维页面、可见范围、只读汇总和外部能力暂缓边界；`realCrmManualAcceptanceScript.test.js` 通过。
+- 4.4 后端全量测试和前端构建收口：安全运维后端窄测、后端全量测试、平台安全运维前端测试、风险登记测试、手工验收脚本测试和前端构建均通过。
+- 本次连续执行四轮已完成：4.1、4.2、4.3、4.4。
 
 ---
 
@@ -107,66 +112,18 @@
 
 目标：待租户运营后台主线完成后，再将并行支线能力接入平台页面和正式风险验收，避免并行冲突。
 
-### 4.1 `[ ]` 平台安全运维页面接入
+### 4.1 `[x]` 平台安全运维页面接入
 
-范围：
+已完成：平台安全运维页面、平台菜单入口和只读汇总 API 前端方法已接入，页面只展示健康、活动异常事件、任务失败、容量限额和安全运营摘要。
 
-- 在主线租户运营后台完成后，新增或接入平台安全运维页面。
-- 展示系统健康、异常事件、任务失败、容量限额和安全运营摘要。
-- 页面不得展开租户业务明细。
-- 页面入口按平台权限展示。
+### 4.2 `[x]` 安全运维风险登记更新
 
-验证：
+已完成：正式风险登记已补齐平台安全运维关键风险、影响、触发场景、缓解措施和验收方式。
 
-- `node web-admin/tests/platformSecurityOps.test.js`
-- `cd web-admin && npm run build`
+### 4.3 `[x]` 安全运维手工验收脚本更新
 
-### 4.2 `[ ]` 安全运维风险登记更新
+已完成：正式手工验收脚本已覆盖系统健康、活动异常事件、任务失败记录、容量限额摘要、安全运营摘要、平台可见范围和暂缓边界。
 
-范围：
+### 4.4 `[x]` 后端全量测试和前端构建收口
 
-- 在主线租户运营后台完成后，更新正式风险登记。
-- 风险登记新增健康检查泄露敏感配置、异常事件保存堆栈、平台越权查看租户明细、容量误报、风险摘要误判和外部告警暂缓风险。
-- 每个风险必须包含影响、触发场景、缓解措施和验收方式。
-
-建议文件：
-
-- `docs/real-crm-risk-register.md`
-- `web-admin/tests/realCrmRiskRegister.test.js`
-
-验证：
-
-- `node web-admin/tests/realCrmRiskRegister.test.js`
-
-### 4.3 `[ ]` 安全运维手工验收脚本更新
-
-范围：
-
-- 在主线租户运营后台完成后，更新正式手工验收脚本。
-- 验收覆盖系统健康检查、异常事件聚合、任务失败记录、容量限额摘要、安全运营摘要和平台可见范围。
-- 明确本支线不承诺外部 APM、外部告警、真实自动备份、生产部署或系统级计划任务。
-
-建议文件：
-
-- `docs/real-crm-manual-acceptance-script.md`
-- `web-admin/tests/realCrmManualAcceptanceScript.test.js`
-
-验证：
-
-- `node web-admin/tests/realCrmManualAcceptanceScript.test.js`
-
-### 4.4 `[ ]` 后端全量测试和前端构建收口
-
-范围：
-
-- 跑安全运维相关后端窄测。
-- 跑后端全量测试。
-- 跑平台安全运维前端测试和前端构建。
-- 完成后将本支线完成项精简写入“已完成任务”，并将 `docs/parallel-security-ops-plan.md` 更新到下一步或全部完成状态。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=PlatformSystemHealthServiceTest,PlatformOpsEventServiceTest,PlatformOpsTaskFailureServiceTest,PlatformOpsCapacityServiceTest,PlatformSecurityOpsSummaryServiceTest,PlatformOpsReadApiTest" test`
-- `mvn -f pom.xml -pl backend/saas-admin-api test`
-- `node web-admin/tests/platformSecurityOps.test.js`
-- `cd web-admin && npm run build`
+已完成：安全运维后端窄测、后端全量测试、平台安全运维前端测试、风险登记测试、手工验收脚本测试和前端构建均已通过。

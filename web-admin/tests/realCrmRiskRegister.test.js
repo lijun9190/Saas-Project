@@ -115,3 +115,33 @@ test('真实 CRM 风险登记表覆盖平台租户运营后台关键风险和门
   assert(riskRegister.includes('PlatformTenantLifecycleServiceTest'))
   assert(riskRegister.includes('platformTenantOpsNotes.test.js'))
 })
+
+test('真实 CRM 风险登记表覆盖平台安全运维关键风险和验收方式', () => {
+  const riskRegister = readDoc('docs/real-crm-risk-register.md')
+
+  ;[
+    '健康检查泄露敏感配置',
+    '异常事件保存堆栈',
+    '平台越权查看租户明细',
+    '容量误报',
+    '风险摘要误判',
+    '外部告警暂缓风险'
+  ].forEach(keyword => {
+    assert(riskRegister.includes(keyword))
+  })
+  ;['影响', '触发场景', '缓解措施', '验收方式'].forEach(keyword => {
+    assert(riskRegister.includes(keyword))
+  })
+  assert(riskRegister.includes('平台安全运维页面'))
+  assert(riskRegister.includes('只读汇总'))
+  assert(riskRegister.includes('系统健康'))
+  assert(riskRegister.includes('活动异常事件'))
+  assert(riskRegister.includes('容量限额'))
+  assert(riskRegister.includes('安全运营摘要'))
+  assert(riskRegister.includes('外部 APM、外部告警、真实自动备份、生产部署或系统级计划任务'))
+  assert(riskRegister.includes('PlatformSystemHealthServiceTest'))
+  assert(riskRegister.includes('PlatformOpsEventServiceTest'))
+  assert(riskRegister.includes('PlatformOpsCapacityServiceTest'))
+  assert(riskRegister.includes('PlatformSecurityOpsSummaryServiceTest'))
+  assert(riskRegister.includes('platformSecurityOps.test.js'))
+})
