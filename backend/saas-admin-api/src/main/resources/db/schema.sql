@@ -97,6 +97,162 @@ CREATE TABLE platform_pilot_release_gate (
   INDEX idx_platform_pilot_gate_item_status (gate_item, status)
 ) COMMENT='平台试点发布门禁表';
 
+CREATE TABLE platform_pilot_release_readiness_snapshot (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '发布前检查快照ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  readiness_status VARCHAR(32) NOT NULL COMMENT '准入结论：ready可进入，warning有警告，blocked阻塞',
+  blocking_count INT NOT NULL DEFAULT 0 COMMENT '阻塞项数量',
+  warning_count INT NOT NULL DEFAULT 0 COMMENT '警告项数量',
+  summary_json TEXT NOT NULL COMMENT '脱敏聚合摘要JSON',
+  refreshed_by_user_id BIGINT NOT NULL COMMENT '刷新人用户ID',
+  refreshed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '刷新时间',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_platform_pilot_readiness_tenant_time (tenant_id, refreshed_at),
+  INDEX idx_platform_pilot_readiness_status (readiness_status, refreshed_at)
+) COMMENT='平台试点发布前检查快照表';
+
+CREATE TABLE platform_pilot_release_version (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '版本发布记录ID',
+  version_no VARCHAR(32) NOT NULL COMMENT '版本号，后端校验语义化数字格式',
+  release_date DATE NOT NULL COMMENT '发布日期',
+  change_summary VARCHAR(1000) NOT NULL COMMENT '变更摘要，不保存敏感配置或内部堆栈',
+  affected_modules VARCHAR(500) NOT NULL COMMENT '影响模块，逗号分隔',
+  rollback_instruction VARCHAR(1000) NOT NULL COMMENT '回滚说明，不保存连接串或凭据',
+  released_by_user_id BIGINT NOT NULL COMMENT '发布人用户ID',
+  applicable_tenant_ids VARCHAR(1000) NOT NULL COMMENT '适用试点租户ID列表，逗号分隔',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  UNIQUE KEY uk_platform_pilot_release_version_no (version_no),
+  INDEX idx_platform_pilot_release_version_date (release_date, created_at)
+) COMMENT='平台试点版本发布记录表';
+
+CREATE TABLE platform_pilot_tenant_version_state (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '租户版本状态ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  current_version_no VARCHAR(32) NOT NULL COMMENT '当前试点版本号',
+  last_release_version_id BIGINT NOT NULL COMMENT '最近发布记录ID',
+  last_upgraded_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '最近升级时间',
+  upgraded_by_user_id BIGINT NOT NULL COMMENT '最近升级人用户ID',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_platform_pilot_tenant_version_state (tenant_id),
+  INDEX idx_platform_pilot_tenant_version_current (current_version_no, last_upgraded_at)
+) COMMENT='平台试点租户当前版本表';
+
+CREATE TABLE platform_pilot_tenant_version_history (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '租户版本升级历史ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  release_version_id BIGINT NOT NULL COMMENT '发布记录ID',
+  previous_version_no VARCHAR(32) NULL COMMENT '升级前版本号',
+  version_no VARCHAR(32) NOT NULL COMMENT '升级后版本号',
+  upgraded_by_user_id BIGINT NOT NULL COMMENT '升级人用户ID',
+  upgraded_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '升级时间',
+  INDEX idx_platform_pilot_tenant_version_history (tenant_id, upgraded_at),
+  INDEX idx_platform_pilot_tenant_version_release (release_version_id, upgraded_at)
+) COMMENT='平台试点租户版本升级历史表';
+
+CREATE TABLE platform_pilot_tenant_acceptance_state (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '租户验收状态ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  acceptance_status VARCHAR(32) NOT NULL COMMENT '验收状态：not_started未开始，trial试点中，blocked阻塞中，pending_review待复验，accepted已通过，exited已退出',
+  acceptance_owner_user_id BIGINT NOT NULL COMMENT '验收负责人用户ID',
+  acceptance_at DATETIME NOT NULL COMMENT '验收时间',
+  conclusion VARCHAR(500) NOT NULL COMMENT '验收结论，不保存敏感业务明细',
+  remark VARCHAR(1000) NOT NULL COMMENT '验收备注，不保存敏感业务明细',
+  updated_by_user_id BIGINT NOT NULL COMMENT '最近更新人用户ID',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_platform_pilot_acceptance_state (tenant_id),
+  INDEX idx_platform_pilot_acceptance_status (acceptance_status, acceptance_at)
+) COMMENT='平台试点租户验收状态表';
+
+CREATE TABLE platform_pilot_tenant_acceptance_history (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '租户验收状态历史ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  previous_status VARCHAR(32) NULL COMMENT '变更前状态',
+  target_status VARCHAR(32) NOT NULL COMMENT '变更后状态',
+  acceptance_owner_user_id BIGINT NOT NULL COMMENT '验收负责人用户ID',
+  acceptance_at DATETIME NOT NULL COMMENT '验收时间',
+  conclusion VARCHAR(500) NOT NULL COMMENT '验收结论，不保存敏感业务明细',
+  remark VARCHAR(1000) NOT NULL COMMENT '验收备注，不保存敏感业务明细',
+  changed_by_user_id BIGINT NOT NULL COMMENT '变更人用户ID',
+  changed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '变更时间',
+  INDEX idx_platform_pilot_acceptance_history (tenant_id, changed_at),
+  INDEX idx_platform_pilot_acceptance_operator (changed_by_user_id, changed_at)
+) COMMENT='平台试点租户验收状态历史表';
+
+CREATE TABLE platform_pilot_regression_checklist_item (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '回归清单项ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  version_no VARCHAR(32) NOT NULL COMMENT '试点版本号',
+  checklist_item VARCHAR(64) NOT NULL COMMENT '回归清单项编码',
+  item_name VARCHAR(100) NOT NULL COMMENT '回归清单项名称',
+  status VARCHAR(32) NOT NULL COMMENT '状态：pending待检查，passed通过，failed失败，skipped跳过',
+  remark VARCHAR(1000) NOT NULL COMMENT '检查备注，不保存敏感业务明细',
+  linked_issue_id BIGINT NULL COMMENT '失败项关联的问题ID',
+  checked_by_user_id BIGINT NULL COMMENT '检查人用户ID',
+  checked_at DATETIME NULL COMMENT '检查时间',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_platform_pilot_regression_item (tenant_id, version_no, checklist_item),
+  INDEX idx_platform_pilot_regression_status (tenant_id, version_no, status),
+  INDEX idx_platform_pilot_regression_issue (linked_issue_id)
+) COMMENT='平台试点发布回归清单项表';
+
+CREATE TABLE platform_pilot_feedback (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '反馈ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  submitted_by_user_id BIGINT NOT NULL COMMENT '提交人用户ID',
+  source VARCHAR(64) NOT NULL COMMENT '来源：tenant_admin租户管理员，platform_ops平台运营',
+  category VARCHAR(32) NOT NULL COMMENT '分类：bug缺陷，requirement需求，configuration配置问题，training培训问题，data数据问题，other其他',
+  priority VARCHAR(32) NOT NULL COMMENT '优先级：low低，medium中，high高，urgent紧急',
+  severity VARCHAR(32) NOT NULL COMMENT '严重级别：minor轻微，major一般，critical严重，blocker阻塞',
+  status VARCHAR(32) NOT NULL COMMENT '状态：new新建，confirmed已确认，processing处理中，pending_customer待客户确认，resolved已解决，closed已关闭，deferred暂不处理',
+  title VARCHAR(160) NOT NULL COMMENT '标题，不保存凭据或连接串',
+  description VARCHAR(2000) NOT NULL COMMENT '描述，不保存密码、Token、密钥、连接串或堆栈',
+  related_module VARCHAR(64) NOT NULL COMMENT '关联模块',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  INDEX idx_platform_pilot_feedback_tenant_status (tenant_id, status, created_at),
+  INDEX idx_platform_pilot_feedback_category_priority (category, priority, created_at)
+) COMMENT='平台试点客户反馈表';
+
+CREATE TABLE platform_pilot_issue (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '问题ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  submitted_by_user_id BIGINT NOT NULL COMMENT '提交人用户ID',
+  source VARCHAR(64) NOT NULL COMMENT '来源：tenant_admin租户管理员，platform_ops平台运营，feedback_follow_up反馈跟进',
+  category VARCHAR(32) NOT NULL COMMENT '分类：bug缺陷，requirement需求，configuration配置问题，training培训问题，data数据问题，other其他',
+  priority VARCHAR(32) NOT NULL COMMENT '优先级：low低，medium中，high高，urgent紧急',
+  severity VARCHAR(32) NOT NULL COMMENT '严重级别：minor轻微，major一般，critical严重，blocker阻塞',
+  status VARCHAR(32) NOT NULL COMMENT '状态：new新建，confirmed已确认，processing处理中，pending_customer待客户确认，resolved已解决，closed已关闭，deferred暂不处理',
+  title VARCHAR(160) NOT NULL COMMENT '标题，不保存凭据或连接串',
+  description VARCHAR(2000) NOT NULL COMMENT '描述，不保存密码、Token、密钥、连接串或堆栈',
+  related_module VARCHAR(64) NOT NULL COMMENT '关联模块',
+  owner_user_id BIGINT NULL COMMENT '负责人用户ID',
+  blocking_pilot TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否阻塞试点',
+  duplicate_of_issue_id BIGINT NULL COMMENT '重复问题原问题ID',
+  processing_remark VARCHAR(1000) NULL COMMENT '处理备注',
+  close_reason VARCHAR(500) NULL COMMENT '关闭原因',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  INDEX idx_platform_pilot_issue_tenant_status (tenant_id, status, created_at),
+  INDEX idx_platform_pilot_issue_priority_severity (priority, severity, created_at),
+  INDEX idx_platform_pilot_issue_blocking (blocking_pilot, status, created_at)
+) COMMENT='平台试点问题记录表';
+
+CREATE TABLE platform_pilot_issue_history (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '问题处理历史ID',
+  issue_id BIGINT NOT NULL COMMENT '问题ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  from_status VARCHAR(32) NULL COMMENT '原状态',
+  to_status VARCHAR(32) NOT NULL COMMENT '目标状态',
+  changed_by_user_id BIGINT NOT NULL COMMENT '操作人用户ID',
+  change_remark VARCHAR(1000) NULL COMMENT '处理备注',
+  changed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '变更时间',
+  INDEX idx_platform_pilot_issue_history (issue_id, changed_at),
+  INDEX idx_platform_pilot_issue_history_tenant (tenant_id, changed_at)
+) COMMENT='平台试点问题处理历史表';
+
 CREATE TABLE platform_tenant_ops_note (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '运营备注ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',

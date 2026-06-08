@@ -163,6 +163,47 @@ test('准商业手工验收脚本覆盖平台安全运维只读汇总和暂缓�
   assert(source.includes('platformSecurityOps.test.js'))
 })
 
+test('准商业手工验收脚本覆盖试点发布反馈验收闭环', () => {
+  const source = readDoc('docs/real-crm-manual-acceptance-script.md')
+
+  ;[
+    '试点发布门禁',
+    '版本记录',
+    '反馈提交',
+    '问题处理',
+    '阻塞问题',
+    '试点验收看板',
+    '回归清单',
+    '试点结论',
+    '是否可扩大试点'
+  ].forEach(keyword => {
+    assert(source.includes(keyword))
+  })
+  ;[
+    '不承诺外部工单',
+    '不承诺外部 IM',
+    '不承诺真实支付',
+    '不承诺灰度平台',
+    '不承诺生产部署',
+    '不承诺应用商店发布'
+  ].forEach(keyword => {
+    assert(source.includes(keyword))
+  })
+  ;[
+    'PilotReleaseGateServiceTest',
+    'PilotReleaseVersionServiceTest',
+    'PilotFeedbackServiceTest',
+    'PilotIssueServiceTest',
+    'PilotTenantAcceptanceServiceTest',
+    'PilotRegressionChecklistServiceTest',
+    'pilotReleaseWorkbench.test.js',
+    'pilotFeedback.test.js',
+    'pilotAcceptanceDashboard.test.js'
+  ].forEach(keyword => {
+    assert(source.includes(keyword))
+  })
+})
+
 test('准商业手工验收脚本覆盖导入治理和批次回滚验收路径', () => {
   const source = readDoc('docs/real-crm-manual-acceptance-script.md')
 

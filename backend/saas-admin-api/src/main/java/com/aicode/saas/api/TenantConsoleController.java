@@ -99,6 +99,7 @@ import com.aicode.saas.service.TenantApiUsageService;
 import com.aicode.saas.service.TenantWebhookService;
 import com.aicode.saas.service.TenantAttachmentService;
 import com.aicode.saas.service.TenantObjectSharingService;
+import com.aicode.saas.service.PilotFeedbackService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.security.core.Authentication;
@@ -218,6 +219,7 @@ public class TenantConsoleController {
     private TenantObjectSharingService tenantObjectSharingService;
     private TenantHandoverService tenantHandoverService;
     private TenantLeadFormService tenantLeadFormService;
+    private PilotFeedbackService pilotFeedbackService;
     private final RbacPermissionService rbacPermissionService;
     private final SecurityUsers securityUsers;
 
@@ -1072,6 +1074,14 @@ public class TenantConsoleController {
     }
 
     /**
+     * 注入试点反馈服务，租户侧只允许当前租户管理员提交和查看本租户反馈。
+     */
+    @Autowired(required = false)
+    public void setPilotFeedbackService(PilotFeedbackService pilotFeedbackService) {
+        this.pilotFeedbackService = pilotFeedbackService;
+    }
+
+    /**
      * 保留跟进任务迁移阶段的测试构造器，销售目标和自动化日志切片尚未覆盖的旧测试可继续复用。
      */
     public TenantConsoleController(RbacPermissionService rbacPermissionService,
@@ -1734,6 +1744,16 @@ public class TenantConsoleController {
         TenantContext context = TenantContext.from(authentication);
         ensureTenantActive(context.getTenantId());
         return context;
+    }
+
+    /**
+     * 获取试点反馈服务，缺失时阻止租户反馈入口静默失败。
+     */
+    private PilotFeedbackService requirePilotFeedbackService() {
+        if (pilotFeedbackService == null) {
+            throw new IllegalStateException("试点反馈服务不可用");
+        }
+        return pilotFeedbackService;
     }
 
     /**
@@ -2950,6 +2970,27 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> currentPermissions(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(rbacPermissionService.currentPermissions("tenant", context.getRoleCode()));
+    }
+
+    /**
+     * 租户管理员站内提交试点反馈，租户编号来自登录态，不读取请求体中的租户编号。
+     */
+    @PostMapping("/pilot-feedback")
+    public ApiResponse<Map<String, Object>> submitTenantFeedback(Authentication authentication,
+                                                                 @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(requirePilotFeedbackService().submitTenantFeedback(context.getUserId(),
+                context.getTenantId(), context.getRoleCode(), body));
+    }
+
+    /**
+     * 租户管理员查询本租户试点反馈列表，只返回当前租户反馈基础字段。
+     */
+    @GetMapping("/pilot-feedback")
+    public ApiResponse<List<Map<String, Object>>> tenantFeedbackRows(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(requirePilotFeedbackService().tenantFeedbackRows(context.getTenantId(),
+                context.getRoleCode()));
     }
 
     /**

@@ -4,41 +4,26 @@
 
 - 来源：`procedure.md`
 - 当前阶段：准商业试点发布与客户反馈闭环。
-- 本轮目标：领取 `1.2 发布前检查聚合`。
+- 当前状态：全部任务已完成。
 - 暂缓范围：外部工单、外部 IM、邮件、短信、企微、钉钉、飞书、真实支付、灰度发布平台、应用商店、生产部署。
 
-## 本轮目标
+## 本轮完成结果
 
-1. 聚合租户交付状态、初始化结果、配置完成度、导入结果、健康检查、异常事件、容量限额和关键权限状态。
-2. 输出是否可进入试点、阻塞项、警告项和建议处理动作。
-3. 仅展示平台可见摘要，不展示租户敏感业务明细。
-4. 支持手动刷新并记录检查快照。
+1. 已完成试点发布门禁、版本记录、客户反馈、问题处理、验收看板、回归清单、风险登记、手工验收脚本和全量收口。
+2. `procedure.md` 已记录本次连续执行完成步骤：2.4、3.1、3.2、3.3、3.4、4.1、4.2、4.3。
+3. 本轮无新增待领取步骤。
 
-## 建议当前领取步骤
-
-### 1.2 发布前检查聚合
-
-执行入口：
-
-- 聚合租户交付状态、初始化结果、配置完成度、导入结果、健康检查、异常事件、容量限额和关键权限状态。
-- 输出租户是否可进入试点、阻塞项、警告项和建议处理动作。
-- 聚合只展示平台可见摘要，不展示租户敏感业务明细。
-- 检查结果支持手动刷新和记录快照。
-
-验证命令：
+## 验证结果
 
 ```powershell
-mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=PilotReleaseGateServiceTest,PlatformTenantDeliveryServiceTest,PlatformSystemHealthServiceTest" test
+mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=PilotReleaseGateServiceTest,PilotReleaseVersionServiceTest,PilotFeedbackServiceTest,PilotIssueServiceTest,PilotTenantAcceptanceServiceTest,PilotRegressionChecklistServiceTest" test
+mvn -f pom.xml -pl backend/saas-admin-api test
+node web-admin/tests/pilotReleaseWorkbench.test.js
+node web-admin/tests/pilotFeedback.test.js
+node web-admin/tests/pilotAcceptanceDashboard.test.js
+node web-admin/tests/realCrmRiskRegister.test.js
+node web-admin/tests/realCrmManualAcceptanceScript.test.js
+cd web-admin && npm run build
 ```
 
-预期结果：
-
-- 本步骤完成测试编写后，测试应先因发布前检查聚合尚未实现而失败。
-- 实现完成后，测试应证明聚合门禁、交付、初始化、导入、健康、安全、容量和权限摘要可用，且不泄露租户敏感业务明细。
-
-## 后续建议
-
-- 完成 `1.2` 后推进 `1.3 版本发布记录`。
-- 之后按 `procedure.md` 顺序推进试点发布工作台、客户反馈、问题处理、试点验收看板、回归清单和风险验收收口。
-- 若新增 MySQL 脚本变动，任务完成前必须同步应用到本地 `application-dev.yml` 指向的开发数据库并验证。
-- 涉及 Git 提交时提交信息必须使用中文。
+结果：后端窄测 36 测通过，后端全量 1223 测通过，5 个 Node 行为测试通过，前端构建通过且仅保留既有 bundle size 警告。

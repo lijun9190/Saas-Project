@@ -75,6 +75,81 @@ export function fetchPlatformTenantDeliveryWorkbench(params = {}) {
   return request.get('/api/platform/tenant-delivery/workbench', { params })
 }
 
+// 查询平台试点发布工作台，只返回试点租户、门禁、版本和升级聚合字段。
+export function fetchPlatformPilotReleaseWorkbench(params = {}) {
+  return request.get('/api/platform/pilot-release/workbench', { params })
+}
+
+// 查询单租户试点发布门禁清单，只返回门禁项状态、检查人和原因摘要。
+export function fetchPlatformPilotTenantGates(tenantId) {
+  return request.get(`/api/platform/pilot-release/tenants/${tenantId}/gates`)
+}
+
+// 查询单租户发布前准入检查摘要，不返回客户、合同或附件等业务明细。
+export function fetchPlatformPilotTenantReadiness(tenantId) {
+  return request.get(`/api/platform/pilot-release/tenants/${tenantId}/readiness`)
+}
+
+// 查询单租户当前试点版本和最近升级记录。
+export function fetchPlatformPilotTenantVersionSummary(tenantId) {
+  return request.get(`/api/platform/pilot-release/tenants/${tenantId}/versions`)
+}
+
+// 平台运营代租户登记试点反馈，服务端负责权限、租户和敏感内容校验。
+export function createPlatformPilotFeedback(tenantId, data) {
+  return request.post(`/api/platform/pilot-feedback/tenants/${tenantId}/feedback`, data)
+}
+
+// 平台查询单租户试点反馈列表，只返回反馈基础字段。
+export function fetchPlatformPilotFeedbacks(tenantId) {
+  return request.get(`/api/platform/pilot-feedback/tenants/${tenantId}/feedback`)
+}
+
+// 平台运营代租户登记试点问题，服务端负责权限、租户和敏感内容校验。
+export function createPlatformPilotIssue(tenantId, data) {
+  return request.post(`/api/platform/pilot-feedback/tenants/${tenantId}/issues`, data)
+}
+
+// 平台查询单租户试点问题列表，只返回问题基础字段和处理状态。
+export function fetchPlatformPilotIssues(tenantId) {
+  return request.get(`/api/platform/pilot-feedback/tenants/${tenantId}/issues`)
+}
+
+// 更新试点问题处理状态、负责人、阻塞标记和备注。
+export function updatePlatformPilotIssueHandling(tenantId, issueId, data) {
+  return request.patch(`/api/platform/pilot-feedback/tenants/${tenantId}/issues/${issueId}/handling`, data)
+}
+
+// 查询单租户试点验收指标，只返回聚合摘要和验收建议。
+export function fetchPlatformPilotAcceptanceMetrics(tenantId) {
+  return request.get(`/api/platform/pilot-acceptance/tenants/${tenantId}/metrics`)
+}
+
+// 查询单租户阻塞试点问题摘要，不展开租户业务明细。
+export function fetchPlatformPilotAcceptanceBlockingIssues(tenantId) {
+  return request.get(`/api/platform/pilot-acceptance/tenants/${tenantId}/blocking-issues`)
+}
+
+// 更新单租户试点验收状态，后端负责审计和状态枚举校验。
+export function updatePlatformPilotAcceptanceStatus(tenantId, data) {
+  return request.patch(`/api/platform/pilot-acceptance/tenants/${tenantId}/status`, data)
+}
+
+// 初始化指定试点版本的发布回归清单。
+export function initializePlatformPilotRegressionChecklist(tenantId, versionNo) {
+  return request.post(`/api/platform/pilot-acceptance/tenants/${tenantId}/versions/${versionNo}/regression-checklist`)
+}
+
+// 查询指定试点版本的发布回归清单。
+export function fetchPlatformPilotRegressionChecklist(tenantId, versionNo) {
+  return request.get(`/api/platform/pilot-acceptance/tenants/${tenantId}/versions/${versionNo}/regression-checklist`)
+}
+
+// 更新发布回归清单项状态，失败项需要关联问题记录。
+export function updatePlatformPilotRegressionChecklistItem(tenantId, itemId, data) {
+  return request.patch(`/api/platform/pilot-acceptance/tenants/${tenantId}/regression-checklist/${itemId}`, data)
+}
+
 // 查询单租户交付准备度摘要，不返回租户客户、合同或附件等业务明细。
 export function fetchPlatformTenantDeliveryReadiness(tenantId) {
   return request.get(`/api/platform/tenants/${tenantId}/delivery-readiness`)

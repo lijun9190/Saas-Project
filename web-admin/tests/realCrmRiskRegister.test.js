@@ -174,3 +174,36 @@ test('真实 CRM 风险登记表覆盖导入治理风险和审计门禁', () => 
   assert(riskRegister.includes('TenantImportAuditServiceTest'))
   assert(riskRegister.includes('tenantImportCenter.test.js'))
 })
+
+test('真实 CRM 风险登记表覆盖试点发布反馈验收闭环风险和关键门禁', () => {
+  const riskRegister = readDoc('docs/real-crm-risk-register.md')
+
+  ;[
+    '门禁误放行',
+    '客户反馈泄露敏感信息',
+    '问题优先级误判',
+    '阻塞问题未纳入验收',
+    '版本记录不完整',
+    '回归清单走过场',
+    '试点结论失真'
+  ].forEach(keyword => {
+    assert(riskRegister.includes(keyword))
+  })
+  ;['影响', '触发场景', '缓解措施', '验收方式'].forEach(keyword => {
+    assert(riskRegister.includes(keyword))
+  })
+  ;[
+    '发布门禁',
+    '问题审计',
+    '敏感信息脱敏',
+    '回归清单',
+    '验收看板'
+  ].forEach(keyword => {
+    assert(riskRegister.includes(keyword))
+  })
+  assert(riskRegister.includes('PilotReleaseGateServiceTest'))
+  assert(riskRegister.includes('PilotFeedbackServiceTest'))
+  assert(riskRegister.includes('PilotTenantAcceptanceServiceTest'))
+  assert(riskRegister.includes('PilotRegressionChecklistServiceTest'))
+  assert(riskRegister.includes('pilotAcceptanceDashboard.test.js'))
+})

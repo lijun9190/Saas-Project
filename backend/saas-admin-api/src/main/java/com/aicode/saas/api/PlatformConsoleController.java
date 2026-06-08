@@ -25,6 +25,13 @@ import com.aicode.saas.service.PlatformTenantUsageHealthService;
 import com.aicode.saas.service.PlatformUsageAnalyticsService;
 import com.aicode.saas.service.PlatformUserCommandService;
 import com.aicode.saas.service.PlatformUserQueryService;
+import com.aicode.saas.service.PilotFeedbackService;
+import com.aicode.saas.service.PilotIssueService;
+import com.aicode.saas.service.PilotRegressionChecklistService;
+import com.aicode.saas.service.PilotReleaseGateService;
+import com.aicode.saas.service.PilotReleaseVersionService;
+import com.aicode.saas.service.PilotReleaseWorkbenchService;
+import com.aicode.saas.service.PilotTenantAcceptanceService;
 import com.aicode.saas.service.RbacPermissionService;
 import com.aicode.saas.service.TenantBillingService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -74,6 +81,13 @@ public class PlatformConsoleController {
     private PlatformTenantOpsChecklistService platformTenantOpsChecklistService;
     private PlatformTenantLifecycleService platformTenantLifecycleService;
     private PlatformTenantOpsNoteService platformTenantOpsNoteService;
+    private PilotReleaseWorkbenchService pilotReleaseWorkbenchService;
+    private PilotReleaseGateService pilotReleaseGateService;
+    private PilotReleaseVersionService pilotReleaseVersionService;
+    private PilotFeedbackService pilotFeedbackService;
+    private PilotIssueService pilotIssueService;
+    private PilotTenantAcceptanceService pilotTenantAcceptanceService;
+    private PilotRegressionChecklistService pilotRegressionChecklistService;
 
     /**
      * 保留平台指标迁移前测试构造器，平台控制器不再接收旧控制台门面。
@@ -220,6 +234,62 @@ public class PlatformConsoleController {
     @Autowired(required = false)
     public void setPlatformTenantOpsNoteService(PlatformTenantOpsNoteService platformTenantOpsNoteService) {
         this.platformTenantOpsNoteService = platformTenantOpsNoteService;
+    }
+
+    /**
+     * 注入试点发布工作台服务，工作台只聚合门禁、版本和试点状态字段。
+     */
+    @Autowired(required = false)
+    public void setPilotReleaseWorkbenchService(PilotReleaseWorkbenchService pilotReleaseWorkbenchService) {
+        this.pilotReleaseWorkbenchService = pilotReleaseWorkbenchService;
+    }
+
+    /**
+     * 注入试点发布门禁服务，供平台查看门禁清单和准入摘要。
+     */
+    @Autowired(required = false)
+    public void setPilotReleaseGateService(PilotReleaseGateService pilotReleaseGateService) {
+        this.pilotReleaseGateService = pilotReleaseGateService;
+    }
+
+    /**
+     * 注入试点版本发布服务，供平台查看租户当前版本和最近升级记录。
+     */
+    @Autowired(required = false)
+    public void setPilotReleaseVersionService(PilotReleaseVersionService pilotReleaseVersionService) {
+        this.pilotReleaseVersionService = pilotReleaseVersionService;
+    }
+
+    /**
+     * 注入试点反馈服务，平台运营可代租户登记和查询反馈。
+     */
+    @Autowired(required = false)
+    public void setPilotFeedbackService(PilotFeedbackService pilotFeedbackService) {
+        this.pilotFeedbackService = pilotFeedbackService;
+    }
+
+    /**
+     * 注入试点问题服务，平台运营可代租户登记和查询问题。
+     */
+    @Autowired(required = false)
+    public void setPilotIssueService(PilotIssueService pilotIssueService) {
+        this.pilotIssueService = pilotIssueService;
+    }
+
+    /**
+     * 注入试点验收服务，供平台看板查看指标、阻塞问题和维护验收状态。
+     */
+    @Autowired(required = false)
+    public void setPilotTenantAcceptanceService(PilotTenantAcceptanceService pilotTenantAcceptanceService) {
+        this.pilotTenantAcceptanceService = pilotTenantAcceptanceService;
+    }
+
+    /**
+     * 注入试点回归清单服务，供平台看板维护版本回归检查项。
+     */
+    @Autowired(required = false)
+    public void setPilotRegressionChecklistService(PilotRegressionChecklistService pilotRegressionChecklistService) {
+        this.pilotRegressionChecklistService = pilotRegressionChecklistService;
     }
 
     /**
@@ -384,6 +454,183 @@ public class PlatformConsoleController {
         LoginUser user = CurrentUser.from(authentication);
         return ApiResponse.success(requireTenantDeliveryService().deliveryWorkbenchRows(user.getUserType(),
                 user.getRoleCode(), deliveryStatus, riskStatus, createdStartTime, createdEndTime, operatorUserId));
+    }
+
+    /**
+     * 查询平台试点发布工作台，返回试点租户、门禁结论、当前版本和最近升级记录。
+     */
+    @GetMapping("/pilot-release/workbench")
+    public ApiResponse<List<Map<String, Object>>> pilotReleaseWorkbench(Authentication authentication,
+                                                                        @RequestParam(required = false) String gateStatus,
+                                                                        @RequestParam(required = false) String versionNo,
+                                                                        @RequestParam(required = false) Long operatorUserId,
+                                                                        @RequestParam(required = false) String pilotStatus) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requirePilotReleaseWorkbenchService().workbenchRows(user.getUserType(),
+                user.getRoleCode(), gateStatus, versionNo, operatorUserId, pilotStatus));
+    }
+
+    /**
+     * 查询单租户试点发布门禁清单，只返回门禁状态和受控原因摘要。
+     */
+    @GetMapping("/pilot-release/tenants/{tenantId}/gates")
+    public ApiResponse<List<Map<String, Object>>> pilotReleaseTenantGates(Authentication authentication,
+                                                                          @PathVariable Long tenantId) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requirePilotReleaseGateService().gateChecklist(user.getUserType(),
+                user.getRoleCode(), tenantId));
+    }
+
+    /**
+     * 查询单租户发布前准入摘要，不返回租户客户、合同或附件等业务明细。
+     */
+    @GetMapping("/pilot-release/tenants/{tenantId}/readiness")
+    public ApiResponse<Map<String, Object>> pilotReleaseTenantReadiness(Authentication authentication,
+                                                                        @PathVariable Long tenantId) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requirePilotReleaseGateService().releaseReadinessSummary(user.getUserType(),
+                user.getRoleCode(), tenantId));
+    }
+
+    /**
+     * 查询单租户当前试点版本和最近升级记录。
+     */
+    @GetMapping("/pilot-release/tenants/{tenantId}/versions")
+    public ApiResponse<Map<String, Object>> pilotReleaseTenantVersionSummary(Authentication authentication,
+                                                                            @PathVariable Long tenantId) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requirePilotReleaseVersionService().tenantVersionSummary(user.getUserType(),
+                user.getRoleCode(), tenantId));
+    }
+
+    /**
+     * 平台运营代租户登记试点反馈，服务层负责平台权限、租户校验和敏感内容拒绝。
+     */
+    @PostMapping("/pilot-feedback/tenants/{tenantId}/feedback")
+    public ApiResponse<Map<String, Object>> createPilotFeedback(Authentication authentication,
+                                                                @PathVariable Long tenantId,
+                                                                @RequestBody Map<String, Object> body) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requirePilotFeedbackService().createFeedback(CurrentUser.userId(authentication),
+                user.getUserType(), user.getRoleCode(), tenantId, body));
+    }
+
+    /**
+     * 平台查询单租户试点反馈列表，只返回反馈基础字段。
+     */
+    @GetMapping("/pilot-feedback/tenants/{tenantId}/feedback")
+    public ApiResponse<List<Map<String, Object>>> pilotFeedbackRows(Authentication authentication,
+                                                                    @PathVariable Long tenantId) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requirePilotFeedbackService().feedbackRows(user.getUserType(),
+                user.getRoleCode(), tenantId));
+    }
+
+    /**
+     * 平台运营代租户登记试点问题，服务层负责平台权限、租户校验和敏感内容拒绝。
+     */
+    @PostMapping("/pilot-feedback/tenants/{tenantId}/issues")
+    public ApiResponse<Map<String, Object>> createPilotIssue(Authentication authentication,
+                                                             @PathVariable Long tenantId,
+                                                             @RequestBody Map<String, Object> body) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requirePilotIssueService().createIssue(CurrentUser.userId(authentication),
+                user.getUserType(), user.getRoleCode(), tenantId, body));
+    }
+
+    /**
+     * 平台查询单租户试点问题列表，只返回问题基础字段和处理字段。
+     */
+    @GetMapping("/pilot-feedback/tenants/{tenantId}/issues")
+    public ApiResponse<List<Map<String, Object>>> pilotIssueRows(Authentication authentication,
+                                                                 @PathVariable Long tenantId) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requirePilotIssueService().issueRows(user.getUserType(),
+                user.getRoleCode(), tenantId));
+    }
+
+    /**
+     * 平台更新试点问题处理状态、负责人、阻塞标记和处理备注。
+     */
+    @PatchMapping("/pilot-feedback/tenants/{tenantId}/issues/{issueId}/handling")
+    public ApiResponse<Map<String, Object>> updatePilotIssueHandling(Authentication authentication,
+                                                                     @PathVariable Long tenantId,
+                                                                     @PathVariable Long issueId,
+                                                                     @RequestBody Map<String, Object> body) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requirePilotIssueService().updateIssueHandling(CurrentUser.userId(authentication),
+                user.getUserType(), user.getRoleCode(), tenantId, issueId, body));
+    }
+
+    /**
+     * 查询单租户试点验收指标，只返回聚合指标、状态和建议，不展示敏感业务明细。
+     */
+    @GetMapping("/pilot-acceptance/tenants/{tenantId}/metrics")
+    public ApiResponse<Map<String, Object>> pilotAcceptanceMetrics(Authentication authentication,
+                                                                   @PathVariable Long tenantId) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requirePilotTenantAcceptanceService().acceptanceMetrics(user.getUserType(),
+                user.getRoleCode(), tenantId));
+    }
+
+    /**
+     * 查询单租户阻塞试点问题摘要，只返回问题基础字段和处理状态。
+     */
+    @GetMapping("/pilot-acceptance/tenants/{tenantId}/blocking-issues")
+    public ApiResponse<Map<String, Object>> pilotAcceptanceBlockingIssues(Authentication authentication,
+                                                                         @PathVariable Long tenantId) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requirePilotTenantAcceptanceService().blockingIssueSummary(user.getUserType(),
+                user.getRoleCode(), tenantId));
+    }
+
+    /**
+     * 更新单租户试点验收状态，服务层负责状态枚举、审计和退出试点不删数据。
+     */
+    @PatchMapping("/pilot-acceptance/tenants/{tenantId}/status")
+    public ApiResponse<Map<String, Object>> updatePilotAcceptanceStatus(Authentication authentication,
+                                                                       @PathVariable Long tenantId,
+                                                                       @RequestBody Map<String, Object> body) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requirePilotTenantAcceptanceService().updateAcceptanceStatus(
+                CurrentUser.userId(authentication), user.getUserType(), user.getRoleCode(), tenantId, body));
+    }
+
+    /**
+     * 初始化指定版本的试点发布回归清单，已存在清单项不会重复创建。
+     */
+    @PostMapping("/pilot-acceptance/tenants/{tenantId}/versions/{versionNo}/regression-checklist")
+    public ApiResponse<List<Map<String, Object>>> initializePilotRegressionChecklist(Authentication authentication,
+                                                                                    @PathVariable Long tenantId,
+                                                                                    @PathVariable String versionNo) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requirePilotRegressionChecklistService().initializeChecklist(
+                CurrentUser.userId(authentication), user.getUserType(), user.getRoleCode(), tenantId, versionNo));
+    }
+
+    /**
+     * 查询指定版本的试点发布回归清单。
+     */
+    @GetMapping("/pilot-acceptance/tenants/{tenantId}/versions/{versionNo}/regression-checklist")
+    public ApiResponse<List<Map<String, Object>>> pilotRegressionChecklistRows(Authentication authentication,
+                                                                               @PathVariable Long tenantId,
+                                                                               @PathVariable String versionNo) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requirePilotRegressionChecklistService().checklistRows(user.getUserType(),
+                user.getRoleCode(), tenantId, versionNo));
+    }
+
+    /**
+     * 更新回归清单项状态，失败项必须在服务层关联同租户问题。
+     */
+    @PatchMapping("/pilot-acceptance/tenants/{tenantId}/regression-checklist/{itemId}")
+    public ApiResponse<Map<String, Object>> updatePilotRegressionChecklistItem(Authentication authentication,
+                                                                              @PathVariable Long tenantId,
+                                                                              @PathVariable Long itemId,
+                                                                              @RequestBody Map<String, Object> body) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requirePilotRegressionChecklistService().updateChecklistItem(
+                CurrentUser.userId(authentication), user.getUserType(), user.getRoleCode(), tenantId, itemId, body));
     }
 
     /**
@@ -735,6 +982,76 @@ public class PlatformConsoleController {
             throw new IllegalStateException("租户运营备注服务不可用");
         }
         return platformTenantOpsNoteService;
+    }
+
+    /**
+     * 获取试点发布工作台服务，缺失时阻止页面展示不可信试点聚合状态。
+     */
+    private PilotReleaseWorkbenchService requirePilotReleaseWorkbenchService() {
+        if (pilotReleaseWorkbenchService == null) {
+            throw new IllegalStateException("试点发布工作台服务不可用");
+        }
+        return pilotReleaseWorkbenchService;
+    }
+
+    /**
+     * 获取试点发布门禁服务，缺失时阻止门禁详情静默返回空数据。
+     */
+    private PilotReleaseGateService requirePilotReleaseGateService() {
+        if (pilotReleaseGateService == null) {
+            throw new IllegalStateException("试点发布门禁服务不可用");
+        }
+        return pilotReleaseGateService;
+    }
+
+    /**
+     * 获取试点版本发布服务，缺失时阻止版本详情静默返回空数据。
+     */
+    private PilotReleaseVersionService requirePilotReleaseVersionService() {
+        if (pilotReleaseVersionService == null) {
+            throw new IllegalStateException("试点版本发布服务不可用");
+        }
+        return pilotReleaseVersionService;
+    }
+
+    /**
+     * 获取试点反馈服务，缺失时阻止反馈入口静默失败。
+     */
+    private PilotFeedbackService requirePilotFeedbackService() {
+        if (pilotFeedbackService == null) {
+            throw new IllegalStateException("试点反馈服务不可用");
+        }
+        return pilotFeedbackService;
+    }
+
+    /**
+     * 获取试点问题服务，缺失时阻止问题登记入口静默失败。
+     */
+    private PilotIssueService requirePilotIssueService() {
+        if (pilotIssueService == null) {
+            throw new IllegalStateException("试点问题服务不可用");
+        }
+        return pilotIssueService;
+    }
+
+    /**
+     * 获取试点验收服务，缺失时阻止验收看板返回不完整数据。
+     */
+    private PilotTenantAcceptanceService requirePilotTenantAcceptanceService() {
+        if (pilotTenantAcceptanceService == null) {
+            throw new IllegalStateException("试点验收服务不可用");
+        }
+        return pilotTenantAcceptanceService;
+    }
+
+    /**
+     * 获取试点回归清单服务，缺失时阻止回归清单入口静默失败。
+     */
+    private PilotRegressionChecklistService requirePilotRegressionChecklistService() {
+        if (pilotRegressionChecklistService == null) {
+            throw new IllegalStateException("试点回归清单服务不可用");
+        }
+        return pilotRegressionChecklistService;
     }
 
     /**

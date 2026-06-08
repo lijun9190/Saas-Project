@@ -2264,6 +2264,372 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证试点发布前检查快照表保存聚合结论、阻塞/警告数量、摘要 JSON 和刷新人。
+     */
+    @Test
+    void shouldPersistPilotReleaseReadinessSnapshotTable() throws IOException {
+        String definition = tableDefinition("platform_pilot_release_readiness_snapshot", "平台试点发布前检查快照表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("readiness_status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'准入结论：ready可进入，warning有警告，blocked阻塞'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("blocking_count\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'阻塞项数量'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("warning_count\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'警告项数量'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("summary_json\\s+TEXT\\s+NOT\\s+NULL\\s+COMMENT\\s+'脱敏聚合摘要JSON'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("refreshed_by_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'刷新人用户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("refreshed_at\\s+DATETIME\\s+NOT\\s+NULL\\s+DEFAULT\\s+CURRENT_TIMESTAMP\\s+COMMENT\\s+'刷新时间'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_platform_pilot_readiness_tenant_time\\s+\\(tenant_id,\\s*refreshed_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_platform_pilot_readiness_status\\s+\\(readiness_status,\\s*refreshed_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+    }
+
+    /**
+     * 验证试点发布前检查快照补丁只创建快照表，不包含清空或删除业务数据的高风险语句。
+     */
+    @Test
+    void shouldKeepPilotReleaseReadinessSnapshotSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/platform_pilot_release_readiness_snapshot_schema_patch.sql");
+
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS platform_pilot_release_readiness_snapshot"));
+        assertTrue(sql.contains("INDEX idx_platform_pilot_readiness_tenant_time (tenant_id, refreshed_at)"));
+        assertTrue(sql.contains("INDEX idx_platform_pilot_readiness_status (readiness_status, refreshed_at)"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
+     * 验证试点版本发布记录、租户当前版本和升级历史三类结构能支撑发布追踪和回退说明。
+     */
+    @Test
+    void shouldPersistPilotReleaseVersionTables() throws IOException {
+        String versionDefinition = tableDefinition("platform_pilot_release_version", "平台试点版本发布记录表");
+        String stateDefinition = tableDefinition("platform_pilot_tenant_version_state", "平台试点租户当前版本表");
+        String historyDefinition = tableDefinition("platform_pilot_tenant_version_history", "平台试点租户版本升级历史表");
+
+        assertTrue(Pattern.compile("version_no\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'版本号，后端校验语义化数字格式'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(versionDefinition)
+                .find());
+        assertTrue(Pattern.compile("release_date\\s+DATE\\s+NOT\\s+NULL\\s+COMMENT\\s+'发布日期'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(versionDefinition)
+                .find());
+        assertTrue(Pattern.compile("change_summary\\s+VARCHAR\\(1000\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'变更摘要，不保存敏感配置或内部堆栈'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(versionDefinition)
+                .find());
+        assertTrue(Pattern.compile("affected_modules\\s+VARCHAR\\(500\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'影响模块，逗号分隔'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(versionDefinition)
+                .find());
+        assertTrue(Pattern.compile("rollback_instruction\\s+VARCHAR\\(1000\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'回滚说明，不保存连接串或凭据'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(versionDefinition)
+                .find());
+        assertTrue(Pattern.compile("applicable_tenant_ids\\s+VARCHAR\\(1000\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'适用试点租户ID列表，逗号分隔'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(versionDefinition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_platform_pilot_release_version_no\\s+\\(version_no\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(versionDefinition)
+                .find());
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(stateDefinition)
+                .find());
+        assertTrue(Pattern.compile("current_version_no\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'当前试点版本号'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(stateDefinition)
+                .find());
+        assertTrue(Pattern.compile("last_release_version_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'最近发布记录ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(stateDefinition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_platform_pilot_tenant_version_state\\s+\\(tenant_id\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(stateDefinition)
+                .find());
+
+        assertTrue(Pattern.compile("previous_version_no\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'升级前版本号'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("version_no\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'升级后版本号'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_platform_pilot_tenant_version_history\\s+\\(tenant_id,\\s*upgraded_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+    }
+
+    /**
+     * 验证试点版本发布补丁只创建版本记录结构，不包含清空或删除业务数据的高风险语句。
+     */
+    @Test
+    void shouldKeepPilotReleaseVersionSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/platform_pilot_release_version_schema_patch.sql");
+
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS platform_pilot_release_version"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS platform_pilot_tenant_version_state"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS platform_pilot_tenant_version_history"));
+        assertTrue(sql.contains("UNIQUE KEY uk_platform_pilot_release_version_no (version_no)"));
+        assertTrue(sql.contains("UNIQUE KEY uk_platform_pilot_tenant_version_state (tenant_id)"));
+        assertTrue(sql.contains("INDEX idx_platform_pilot_tenant_version_history (tenant_id, upgraded_at)"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
+     * 验证试点反馈和问题表记录租户、提交人、来源、分类、优先级、严重级别、状态和关联模块。
+     */
+    @Test
+    void shouldPersistPilotFeedbackAndIssueTables() throws IOException {
+        String feedbackDefinition = tableDefinition("platform_pilot_feedback", "平台试点客户反馈表");
+        String issueDefinition = tableDefinition("platform_pilot_issue", "平台试点问题记录表");
+        String historyDefinition = tableDefinition("platform_pilot_issue_history", "平台试点问题处理历史表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(feedbackDefinition)
+                .find());
+        assertTrue(Pattern.compile("submitted_by_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'提交人用户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(feedbackDefinition)
+                .find());
+        assertTrue(Pattern.compile("category\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'分类：bug缺陷，requirement需求，configuration配置问题，training培训问题，data数据问题，other其他'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(feedbackDefinition)
+                .find());
+        assertTrue(Pattern.compile("priority\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'优先级：low低，medium中，high高，urgent紧急'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(feedbackDefinition)
+                .find());
+        assertTrue(Pattern.compile("severity\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'严重级别：minor轻微，major一般，critical严重，blocker阻塞'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(feedbackDefinition)
+                .find());
+        assertTrue(Pattern.compile("status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'状态：new新建，confirmed已确认，processing处理中，pending_customer待客户确认，resolved已解决，closed已关闭，deferred暂不处理'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(feedbackDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_platform_pilot_feedback_tenant_status\\s+\\(tenant_id,\\s*status,\\s*created_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(feedbackDefinition)
+                .find());
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(issueDefinition)
+                .find());
+        assertTrue(Pattern.compile("title\\s+VARCHAR\\(160\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'标题，不保存凭据或连接串'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(issueDefinition)
+                .find());
+        assertTrue(Pattern.compile("description\\s+VARCHAR\\(2000\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'描述，不保存密码、Token、密钥、连接串或堆栈'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(issueDefinition)
+                .find());
+        assertTrue(Pattern.compile("blocking_pilot\\s+TINYINT\\(1\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'是否阻塞试点'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(issueDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_platform_pilot_issue_tenant_status\\s+\\(tenant_id,\\s*status,\\s*created_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(issueDefinition)
+                .find());
+
+        assertTrue(Pattern.compile("issue_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'问题ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("from_status\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'原状态'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("to_status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'目标状态'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_platform_pilot_issue_history\\s+\\(issue_id,\\s*changed_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+    }
+
+    /**
+     * 验证试点反馈与问题补丁只创建受控记录表，不包含清空或删除业务数据的高风险语句。
+     */
+    @Test
+    void shouldKeepPilotFeedbackIssueSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/platform_pilot_feedback_issue_schema_patch.sql");
+
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS platform_pilot_feedback"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS platform_pilot_issue"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS platform_pilot_issue_history"));
+        assertTrue(sql.contains("INDEX idx_platform_pilot_feedback_tenant_status (tenant_id, status, created_at)"));
+        assertTrue(sql.contains("INDEX idx_platform_pilot_issue_tenant_status (tenant_id, status, created_at)"));
+        assertTrue(sql.contains("INDEX idx_platform_pilot_issue_history (issue_id, changed_at)"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
+     * 验证试点验收状态和历史表记录状态、负责人、验收时间、结论和备注。
+     */
+    @Test
+    void shouldPersistPilotTenantAcceptanceStatusTables() throws IOException {
+        String stateDefinition = tableDefinition("platform_pilot_tenant_acceptance_state", "平台试点租户验收状态表");
+        String historyDefinition = tableDefinition("platform_pilot_tenant_acceptance_history", "平台试点租户验收状态历史表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(stateDefinition)
+                .find());
+        assertTrue(Pattern.compile("acceptance_status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'验收状态：not_started未开始，trial试点中，blocked阻塞中，pending_review待复验，accepted已通过，exited已退出'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(stateDefinition)
+                .find());
+        assertTrue(Pattern.compile("acceptance_owner_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'验收负责人用户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(stateDefinition)
+                .find());
+        assertTrue(Pattern.compile("acceptance_at\\s+DATETIME\\s+NOT\\s+NULL\\s+COMMENT\\s+'验收时间'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(stateDefinition)
+                .find());
+        assertTrue(Pattern.compile("conclusion\\s+VARCHAR\\(500\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'验收结论，不保存敏感业务明细'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(stateDefinition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_platform_pilot_acceptance_state\\s+\\(tenant_id\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(stateDefinition)
+                .find());
+
+        assertTrue(Pattern.compile("previous_status\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'变更前状态'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("target_status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'变更后状态'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("changed_by_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'变更人用户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_platform_pilot_acceptance_history\\s+\\(tenant_id,\\s*changed_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+    }
+
+    /**
+     * 验证试点验收状态补丁只创建状态和历史表，不包含清空或删除业务数据的高风险语句。
+     */
+    @Test
+    void shouldKeepPilotTenantAcceptanceSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/platform_pilot_tenant_acceptance_schema_patch.sql");
+
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS platform_pilot_tenant_acceptance_state"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS platform_pilot_tenant_acceptance_history"));
+        assertTrue(sql.contains("UNIQUE KEY uk_platform_pilot_acceptance_state (tenant_id)"));
+        assertTrue(sql.contains("INDEX idx_platform_pilot_acceptance_history (tenant_id, changed_at)"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
+     * 验证发布回归清单项按租户和版本保存，并支持失败项关联问题记录。
+     */
+    @Test
+    void shouldPersistPilotRegressionChecklistItemTable() throws IOException {
+        String definition = tableDefinition("platform_pilot_regression_checklist_item", "平台试点发布回归清单项表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("version_no\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'试点版本号'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("checklist_item\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'回归清单项编码'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'状态：pending待检查，passed通过，failed失败，skipped跳过'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("linked_issue_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'失败项关联的问题ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_platform_pilot_regression_item\\s+\\(tenant_id,\\s*version_no,\\s*checklist_item\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_platform_pilot_regression_status\\s+\\(tenant_id,\\s*version_no,\\s*status\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+    }
+
+    /**
+     * 验证发布回归清单补丁只创建清单项表，不包含清空或删除业务数据的高风险语句。
+     */
+    @Test
+    void shouldKeepPilotRegressionChecklistSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/platform_pilot_regression_checklist_schema_patch.sql");
+
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS platform_pilot_regression_checklist_item"));
+        assertTrue(sql.contains("UNIQUE KEY uk_platform_pilot_regression_item (tenant_id, version_no, checklist_item)"));
+        assertTrue(sql.contains("INDEX idx_platform_pilot_regression_status (tenant_id, version_no, status)"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
      * 验证平台租户运营备注和跟进待办独立成表，不复用租户 CRM 备注或跟进任务表。
      */
     @Test

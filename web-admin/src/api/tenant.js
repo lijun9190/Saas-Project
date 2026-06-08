@@ -45,6 +45,16 @@ export function fetchTenantPermissions() {
   return request.get('/api/tenant/permissions/me')
 }
 
+// 租户管理员站内提交试点反馈，租户编号由后端登录态决定。
+export function submitTenantPilotFeedback(data) {
+  return request.post('/api/tenant/pilot-feedback', data)
+}
+
+// 查询当前租户试点反馈，后端只返回本租户反馈基础字段。
+export function fetchTenantPilotFeedbacks() {
+  return request.get('/api/tenant/pilot-feedback')
+}
+
 // 查询租户线索列表，支持按线索名称或来源搜索。
 export function fetchTenantLeads(params = {}) {
   return request.get('/api/tenant/crm/leads', { params })
