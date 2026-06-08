@@ -2191,6 +2191,79 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证试点发布门禁表记录租户、门禁项、状态、检查人、检查时间、阻塞原因、通过备注和豁免字段。
+     */
+    @Test
+    void shouldPersistPilotReleaseGateTable() throws IOException {
+        String definition = tableDefinition("platform_pilot_release_gate", "平台试点发布门禁表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("gate_item\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'门禁项：tenant_initialization租户初始化，configuration_completion配置完成度，data_import数据导入，permission_assignment权限分配，system_health系统健康，security_ops安全运维，backup_drill_record备份演练记录，core_flow_validation核心流程验证'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'unchecked'\\s+COMMENT\\s+'状态：unchecked未检查，passed通过，warning警告，blocked阻塞，waived豁免'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("checked_by_user_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'检查人用户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("checked_at\\s+DATETIME\\s+NULL\\s+COMMENT\\s+'检查时间'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("block_reason\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'阻塞原因'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("pass_remark\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'通过备注'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("waiver_reason\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'豁免原因'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("waiver_approved_by_user_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'豁免审批人用户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("waiver_valid_until\\s+DATETIME\\s+NULL\\s+COMMENT\\s+'豁免有效期'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_platform_pilot_release_gate\\s+\\(tenant_id,\\s*gate_item\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_platform_pilot_gate_tenant_status\\s+\\(tenant_id,\\s*status,\\s*checked_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(definition)
+                .find());
+    }
+
+    /**
+     * 验证试点发布门禁结构补丁只创建门禁表，不包含清空或删除业务数据的高风险语句。
+     */
+    @Test
+    void shouldKeepPilotReleaseGateSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/platform_pilot_release_gate_schema_patch.sql");
+
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS platform_pilot_release_gate"));
+        assertTrue(sql.contains("UNIQUE KEY uk_platform_pilot_release_gate (tenant_id, gate_item)"));
+        assertTrue(sql.contains("INDEX idx_platform_pilot_gate_tenant_status (tenant_id, status, checked_at)"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
      * 验证平台租户运营备注和跟进待办独立成表，不复用租户 CRM 备注或跟进任务表。
      */
     @Test
