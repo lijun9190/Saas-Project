@@ -235,6 +235,63 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证内部账单表只记录内部应收口径，不包含真实发票、税务或外部财务字段。
+     */
+    @Test
+    void shouldPersistInternalBillTableWithoutInvoiceOrTaxFields() throws IOException {
+        String billDefinition = tableDefinition("billing_internal_bill", "内部账单表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(billDefinition)
+                .find());
+        assertTrue(Pattern.compile("subscription_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'订阅ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(billDefinition)
+                .find());
+        assertTrue(Pattern.compile("period_start\\s+DATETIME\\s+NOT\\s+NULL\\s+COMMENT\\s+'账期开始时间'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(billDefinition)
+                .find());
+        assertTrue(Pattern.compile("period_end\\s+DATETIME\\s+NOT\\s+NULL\\s+COMMENT\\s+'账期结束时间'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(billDefinition)
+                .find());
+        assertTrue(Pattern.compile("plan_amount_cent\\s+INT\\s+NOT\\s+NULL\\s+COMMENT\\s+'套餐金额分'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(billDefinition)
+                .find());
+        assertTrue(Pattern.compile("discount_cent\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'折扣金额分'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(billDefinition)
+                .find());
+        assertTrue(Pattern.compile("receivable_amount_cent\\s+INT\\s+NOT\\s+NULL\\s+COMMENT\\s+'应收金额分'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(billDefinition)
+                .find());
+        assertTrue(Pattern.compile("status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'draft'\\s+COMMENT\\s+'内部账单状态：draft草稿，pending_confirm待确认，confirmed已确认，voided已作废，archived已归档'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(billDefinition)
+                .find());
+        assertTrue(Pattern.compile("created_by_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'创建人用户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(billDefinition)
+                .find());
+        assertTrue(Pattern.compile("void_reason\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'作废原因'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(billDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_internal_bill_tenant_status\\s+\\(tenant_id,\\s*status,\\s*period_end\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(billDefinition)
+                .find());
+        assertFalse(Pattern.compile("\\b(invoice|tax|payment_channel|external_finance|real_invoice)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(billDefinition)
+                .find());
+    }
+
+    /**
      * 验证正式商用套餐权益补丁只补结构，不包含清库、删表或截断等高风险语句。
      */
     @Test
@@ -261,6 +318,25 @@ class DatabaseSchemaTest {
         assertTrue(sql.contains("ALTER TABLE billing_subscription"));
         assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS billing_subscription_status_history"));
         assertTrue(sql.contains("INDEX idx_subscription_history_tenant (tenant_id, changed_at)"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
+     * 验证内部账单补丁只创建内部应收表，不包含清空、删除或真实发票税务字段。
+     */
+    @Test
+    void shouldKeepInternalBillSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/internal_bill_schema_patch.sql");
+
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS billing_internal_bill"));
+        assertTrue(sql.contains("INDEX idx_internal_bill_tenant_status (tenant_id, status, period_end)"));
+        assertFalse(Pattern.compile("\\b(invoice|tax|payment_channel|external_finance|real_invoice)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
         assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(sql)

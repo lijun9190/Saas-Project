@@ -4,28 +4,28 @@
 
 - 来源：`procedure.md`
 - 当前阶段：正式商用套餐、订阅权益与内部账单闭环。
-- 下一步待领取：`3.1 内部账单模型`。
+- 下一步待领取：`3.2 用量超限拦截`。
 - 暂缓范围：真实支付、微信支付、支付宝、Stripe、发票、税务、外部财务、外部合同、邮件、短信、企微、钉钉、飞书、生产部署。
 
 ## 后续待领取步骤
 
-### 3.1 内部账单模型
+### 3.2 用量超限拦截
 
 执行入口：
 
-- 新增内部账单模型，记录租户、订阅、账期、套餐金额、折扣、应收金额、状态、创建人和备注。
-- 状态支持草稿、待确认、已确认、已作废和已归档。
-- 内部账单不得标记为真实发票，不生成税务信息。
-- 作废账单必须填写原因并写入审计。
+- 在成员创建、客户创建、附件上传、自动化规则创建、导出和导入入口接入限额判断。
+- 超限时返回模块、当前用量、限制值和升级建议。
+- 超限不影响已有数据读取。
+- 平台管理员可设置短期豁免，豁免必须记录原因和有效期。
 
 验证命令：
 
 ```powershell
-mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=InternalBillServiceTest,DatabaseSchemaTest" test
+mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialLimitGuardServiceTest,TenantMemberServiceTest,TenantAttachmentQuotaServiceTest,TenantReportExportServiceTest,TenantImportJobServiceTest" test
 ```
 
 预期结果：
 
-- 内部账单表、实体、Mapper 和服务完成。
-- 账单创建、确认、作废、归档和审计规则可测试。
-- 不包含真实发票、税务或外部财务字段。
+- 成员、客户、附件、自动化规则、导出和导入入口均执行后端限额保护。
+- 超限响应包含模块、当前用量、限制值和升级建议。
+- 平台短期豁免具备原因、有效期和审计记录。

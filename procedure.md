@@ -101,23 +101,9 @@
 
 目标：形成不接真实支付的内部应收和跟进口径，并在业务操作中执行套餐限额保护。
 
-### 3.1 `[ ]` 内部账单模型
+### 3.1 `[x]` 内部账单模型
 
-范围：
-
-- 新增内部账单模型，记录租户、订阅、账期、套餐金额、折扣、应收金额、状态、创建人和备注。
-- 状态支持草稿、待确认、已确认、已作废和已归档。
-- 内部账单不得标记为真实发票，不生成税务信息。
-- 作废账单必须填写原因并写入审计。
-
-建议文件：
-
-- `CommercialInvoiceService.java`
-- `CommercialInvoiceServiceTest.java`
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialInvoiceServiceTest,CommercialSubscriptionServiceTest" test`
+已完成内部账单表、实体、Mapper、服务、作废高风险审计和非发票/非税务/非外部财务边界，本地开发库结构同步，`InternalBillServiceTest`、`DatabaseSchemaTest` 通过。
 
 ### 3.2 `[ ]` 用量超限拦截
 
