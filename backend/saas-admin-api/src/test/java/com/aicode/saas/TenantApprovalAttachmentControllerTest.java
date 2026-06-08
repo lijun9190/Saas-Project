@@ -7,15 +7,24 @@ import com.aicode.saas.service.TenantApprovalService;
 import com.aicode.saas.service.TenantAttachmentService;
 import com.aicode.saas.service.TenantProfileService;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
+import org.springframework.mock.web.MockMultipartFile;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -61,7 +70,7 @@ class TenantApprovalAttachmentControllerTest {
      * 验证附件入口按原语义代理附件服务，上传和删除仍要求跟进管理权限。
      */
     @Test
-    void shouldRouteAttachmentOperationsWithPermissions() {
+    void shouldRouteAttachmentOperationsWithPermissions() throws Exception {
         RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
         TenantProfileService tenantProfileService = mock(TenantProfileService.class);
         TenantAttachmentService attachmentService = mock(TenantAttachmentService.class);
@@ -69,21 +78,35 @@ class TenantApprovalAttachmentControllerTest {
                 rbacPermissionService, tenantProfileService, mock(TenantApprovalService.class), attachmentService);
         List<Map<String, Object>> attachments = Collections.singletonList(map("id", 701L));
         Map<String, Object> uploaded = map("id", 702L);
-        Map<String, Object> downloaded = map("id", 701L, "fileName", "合同.pdf");
+        TenantAttachmentService.DownloadFile downloaded = new TenantAttachmentService.DownloadFile(701L,
+                "合同.pdf", "application/pdf", 5L,
+                new ByteArrayInputStream("hello".getBytes(StandardCharsets.UTF_8)));
         Map<String, Object> deleted = map("attachmentId", 701L, "deleted", true);
-        Map<String, Object> body = map("fileName", "合同.pdf", "contentType", "application/pdf");
+        MockMultipartFile file = new MockMultipartFile("file", "合同.pdf", "application/pdf",
+                "hello".getBytes(StandardCharsets.UTF_8));
         when(attachmentService.attachments(88L, 10L, "tenant_admin", "customer", 42L)).thenReturn(attachments);
-        when(attachmentService.upload(88L, 10L, "tenant_admin", "customer", 42L, body)).thenReturn(uploaded);
-        when(attachmentService.download(88L, 10L, "tenant_admin", "customer", 42L, 701L)).thenReturn(downloaded);
+        when(attachmentService.uploadStream(eq(88L), eq(10L), eq("tenant_admin"), eq("customer"), eq(42L),
+                eq("合同.pdf"), eq("application/pdf"), any(), eq(5L))).thenReturn(uploaded);
+        when(attachmentService.downloadStream(88L, 10L, "tenant_admin", "customer", 42L, 701L)).thenReturn(downloaded);
         when(attachmentService.delete(88L, 10L, "tenant_admin", "customer", 42L, 701L)).thenReturn(deleted);
 
         assertEquals(attachments, controller.crmAttachments(tenantAuthentication(), "customer", 42L).getData());
-        assertEquals(uploaded, controller.uploadCrmAttachment(tenantAuthentication(), "customer", 42L, body).getData());
-        assertEquals(downloaded, controller.downloadCrmAttachment(tenantAuthentication(), "customer", 42L, 701L).getData());
+        assertEquals(uploaded, controller.uploadCrmAttachment(tenantAuthentication(), "customer", 42L, file).getData());
+        ResponseEntity<StreamingResponseBody> downloadResponse = controller.downloadCrmAttachment(
+                tenantAuthentication(), "customer", 42L, 701L);
+        assertEquals("application/pdf", downloadResponse.getHeaders().getContentType().toString());
+        assertEquals(5L, downloadResponse.getHeaders().getContentLength());
+        assertNotNull(downloadResponse.getHeaders().getContentDisposition().getFilename());
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        downloadResponse.getBody().writeTo(output);
+        assertEquals("hello", output.toString("UTF-8"));
         assertEquals(deleted, controller.deleteCrmAttachment(tenantAuthentication(), "customer", 42L, 701L).getData());
 
         verify(tenantProfileService, times(4)).ensureTenantActive(88L);
         verify(rbacPermissionService, times(2)).requirePermission("tenant", "tenant_admin", "crm.follow.manage");
+        verify(attachmentService).uploadStream(eq(88L), eq(10L), eq("tenant_admin"), eq("customer"), eq(42L),
+                eq("合同.pdf"), eq("application/pdf"), any(), eq(5L));
+        verify(attachmentService).downloadStream(88L, 10L, "tenant_admin", "customer", 42L, 701L);
     }
 
     private Authentication tenantAuthentication() {

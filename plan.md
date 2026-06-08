@@ -4,24 +4,23 @@
 
 - 来源：`review.md`、`procedure.md`
 - 当前阶段：Claude Review 整改闭环。
-- 下一步待领取：5.2 附件上传下载流式改造。
-- 当前目标：附件上传下载不再把二进制内容全量嵌入 JSON，降低并发内存压力。
-- 暂缓范围：对象存储、异步安全扫描、生产限速与签名下载。
+- 下一步待领取：6.1 SQL patch 幂等性清单。
+- 当前目标：扫描数据库补丁脚本，区分已具备幂等保护和存在重复执行风险的脚本。
+- 暂缓范围：直接修改数据库结构、执行高风险数据库操作、引入 Flyway/Liquibase。
 
 ## 后续待领取步骤
 
-### 5.2 `[ ]` 附件上传下载流式改造
+### 6.1 `[ ]` SQL patch 幂等性清单
 
 范围：
 
-- 对应 `review.md` 第 9 条。
-- 上传从 JSON 中的完整字节数组改为 multipart 或等价的流式写入。
-- 下载从 JSON bytes 改为 `ResponseEntity<Resource>` 或 `StreamingResponseBody`。
-- 保留租户隔离、对象权限、容量限额、附件审计和删除逻辑。
-- 前端附件 API 和对应页面上传下载调用同步调整。
+- 对应 `review.md` 第 14 条。
+- 扫描 `backend/saas-admin-api/src/main/resources/db/` 下补丁脚本。
+- 区分已具备幂等保护的脚本和存在重复执行风险的脚本。
+- 输出到项目文档或补丁注释时不得包含任何真实数据库连接信息。
+- 明确哪些脚本本轮修复，哪些留到迁移工具规划。
 
 验证：
 
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantAttachmentServiceTest,TenantFileStorageServiceTest,TenantCustomerAttachmentServiceTest,TenantContractAttachmentServiceTest,TenantTicketAttachmentServiceTest,TenantVisitAttachmentServiceTest,TenantApprovalAttachmentControllerTest" test`
-- `cd web-admin && npm run test`
-- `cd web-admin && npm run build`
+- 高风险 `ALTER TABLE ADD COLUMN`、`ADD INDEX`、未带存在性检查的 `CREATE TABLE` 均有清单。
+- 清单不包含真实数据库连接信息、凭据或生产数据。

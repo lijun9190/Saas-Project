@@ -1713,7 +1713,7 @@ export default {
         this.$refs.attachmentFileInput.click()
       }
     },
-    // 文件选择后立即读取本地文件并上传，前端只提交文件名、MIME 类型和字节内容。
+    // 文件选择后立即上传 multipart 文件流，避免把二进制内容序列化进 JSON。
     async handleObjectAttachmentFileChange(event) {
       const file = event && event.target && event.target.files ? event.target.files[0] : null
       if (!file) {
@@ -1742,11 +1742,8 @@ export default {
       this.attachmentUploadError = ''
       this.objectAttachmentState[objectType].uploading = true
       try {
-        const content = await this.readAttachmentFileContent(file)
         await uploadTenantAttachment(objectType, objectId, {
-          fileName: file.name,
-          contentType,
-          content
+          file
         })
         this.$message.success('附件已上传')
         await this.loadObjectAttachments(objectType, objectId)
@@ -1755,15 +1752,6 @@ export default {
       } finally {
         this.objectAttachmentState[objectType].uploading = false
       }
-    },
-    // 将浏览器选中的文件读取为字节数组，避免 PDF、图片和 Office 文件被字符串编码破坏。
-    readAttachmentFileContent(file) {
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = event => resolve(Array.from(new Uint8Array(event.target.result)))
-        reader.onerror = () => reject(new Error('文件读取失败'))
-        reader.readAsArrayBuffer(file)
-      })
     },
     // 部分浏览器对 Office 文件不返回 MIME 类型，按后端白名单扩展名补齐。
     inferAttachmentContentType(fileName) {
@@ -1781,15 +1769,14 @@ export default {
       }
       return types[extension] || ''
     },
-    // 下载业务资料时使用后端返回的文件名和字节内容生成浏览器下载，不使用公开静态地址。
+    // 下载业务资料时直接消费后端二进制响应，不使用公开静态地址。
     async downloadObjectAttachment(objectType, objectId, attachment) {
       if (!objectId || !attachment || !attachment.id) {
         return
       }
       try {
         const response = await downloadTenantAttachment(objectType, objectId, attachment.id)
-        const data = response.data.data || {}
-        this.downloadAttachmentPayload(data.fileName || attachment.fileName || 'attachment.bin', data.bytes || '')
+        this.downloadAttachmentBlob(attachment.fileName || 'attachment.bin', response.data)
       } catch (error) {
         this.$message.error('附件下载失败')
       }
@@ -1810,12 +1797,11 @@ export default {
         this.objectAttachmentState[objectType].deletingId = null
       }
     },
-    // 将后端 JSON 字节数组或字符串内容转为浏览器下载，避免页面展示文件路径。
-    downloadAttachmentPayload(fileName, bytes) {
-      const payload = Array.isArray(bytes) ? new Uint8Array(bytes) : String(bytes)
-      const blob = new Blob([payload])
+    // 将后端二进制响应转为浏览器下载，避免页面展示文件路径。
+    downloadAttachmentBlob(fileName, blob) {
+      const payload = blob instanceof Blob ? blob : new Blob([blob || ''])
       const link = document.createElement('a')
-      const url = window.URL.createObjectURL(blob)
+      const url = window.URL.createObjectURL(payload)
       link.href = url
       link.download = fileName
       link.click()

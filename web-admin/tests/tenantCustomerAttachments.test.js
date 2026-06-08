@@ -18,6 +18,10 @@ function test(name, fn) {
 
 test('租户附件 API 覆盖客户合同工单和拜访资料上传下载删除', () => {
   const source = readProjectFile('src/api/tenant.js')
+  const uploadBlock = source.slice(
+    source.indexOf('export function uploadTenantAttachment'),
+    source.indexOf('export function downloadTenantAttachment')
+  )
 
   assert(source.includes('fetchTenantAttachments'))
   assert(source.includes('uploadTenantAttachment'))
@@ -25,7 +29,13 @@ test('租户附件 API 覆盖客户合同工单和拜访资料上传下载删除
   assert(source.includes('deleteTenantAttachment'))
   assert(source.includes('`/api/tenant/crm/${objectType}/${objectId}/attachments`'))
   assert(source.includes('`/api/tenant/crm/${objectType}/${objectId}/attachments/${attachmentId}/download`'))
+  assert(source.includes('const formData = new FormData()'))
+  assert(source.includes("formData.append('file', data.file)"))
+  assert(source.includes('responseType: \'blob\''))
   assert(!source.includes('storageKey: data.storageKey'))
+  assert(!uploadBlock.includes('content: data.content'))
+  assert(!uploadBlock.includes('fileName: data.fileName'))
+  assert(!uploadBlock.includes('contentType: data.contentType'))
   assert(!source.includes('rootPath'))
 })
 
@@ -39,7 +49,7 @@ test('客户详情 360 展示附件摘要但不展示本地路径', () => {
   assert(source.includes('type="file"'))
   assert(source.includes('triggerObjectAttachmentPicker(\'customer\''))
   assert(source.includes('handleObjectAttachmentFileChange'))
-  assert(source.includes('readAttachmentFileContent(file)'))
+  assert(source.includes('downloadAttachmentBlob'))
   assert(source.includes('loadCustomerAttachmentLanes(true)'))
   assert(source.includes("this.extractErrorMessage(error, '客户详情加载失败')"))
   assert(source.includes('loadObjectAttachments(\'customer\''))
@@ -49,6 +59,8 @@ test('客户详情 360 展示附件摘要但不展示本地路径', () => {
   assert(source.includes('暂无附件'))
   assert(!source.includes('placeholder="MIME 类型，如 application/pdf"'))
   assert(!source.includes('placeholder="测试文件内容"'))
+  assert(!source.includes('readAttachmentFileContent(file)'))
+  assert(!source.includes('data.bytes'))
   assert(!source.includes('storageKey'))
   assert(!source.includes('data/uploads'))
 })

@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
@@ -14,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
 import java.util.Locale;
 import java.util.UUID;
@@ -27,6 +29,7 @@ import java.util.regex.Pattern;
 public class LocalFileStorageService implements TenantFileStorageService {
     private static final Pattern SAFE_OBJECT_TYPE = Pattern.compile("[a-zA-Z0-9_-]+");
     private static final String APPLICATION_OCTET_STREAM = "application/octet-stream";
+    private static final int DETECTION_HEADER_LIMIT = 8192;
     private final StorageProperties properties;
 
     /**
@@ -63,17 +66,22 @@ public class LocalFileStorageService implements TenantFileStorageService {
         String safeFileName = sanitizeFileName(originalFileName);
         validateSize(fileSize);
         validateFileType(safeFileName, contentType);
+        String storageKey = generateStorageKey(tenantId, objectType, objectId, safeFileName, date);
+        Path target = resolveStorageKey(storageKey);
+        Path temporary = null;
         try {
-            byte[] bytes = readInput(inputStream, fileSize);
-            String safeContentType = detectSafeContentType(safeFileName, bytes);
-            validateDetectedContentType(safeContentType);
-            String storageKey = generateStorageKey(tenantId, objectType, objectId, safeFileName, date);
-            Path target = resolveStorageKey(storageKey);
             Files.createDirectories(target.getParent());
-            Files.write(target, bytes);
-            return new StoredFile(storageKey, safeFileName, safeContentType, bytes.length);
+            temporary = Files.createTempFile(target.getParent(), ".upload-", ".tmp");
+            StreamedUpload upload = writeInput(inputStream, fileSize, temporary);
+            String safeContentType = detectSafeContentType(safeFileName, upload.getHeaderBytes());
+            validateDetectedContentType(safeContentType);
+            Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+            temporary = null;
+            return new StoredFile(storageKey, safeFileName, safeContentType, upload.getFileSize());
         } catch (IOException ex) {
             throw new IllegalStateException("文件写入失败，请稍后重试", ex);
+        } finally {
+            deleteTemporaryFile(temporary);
         }
     }
 
@@ -88,6 +96,22 @@ public class LocalFileStorageService implements TenantFileStorageService {
         }
         try {
             return new StoredFileContent(Files.readAllBytes(target), null);
+        } catch (IOException ex) {
+            throw new IllegalStateException("文件读取失败，请稍后重试", ex);
+        }
+    }
+
+    /**
+     * 按相对 storageKey 打开文件流，下载响应可边读边写而不把文件全量放入内存。
+     */
+    @Override
+    public StoredFileStream open(String storageKey) {
+        Path target = resolveStorageKey(storageKey);
+        if (!Files.exists(target) || !Files.isRegularFile(target)) {
+            throw new IllegalArgumentException("文件不存在");
+        }
+        try {
+            return new StoredFileStream(Files.newInputStream(target), Files.size(target));
         } catch (IOException ex) {
             throw new IllegalStateException("文件读取失败，请稍后重试", ex);
         }
@@ -311,27 +335,48 @@ public class LocalFileStorageService implements TenantFileStorageService {
     }
 
     /**
-     * 读取上传流并二次校验真实字节数，避免声明大小与实际内容不一致。
+     * 将上传流写入临时文件并保留头部样本，避免上传内容全量进入堆内存。
      */
-    private byte[] readInput(InputStream inputStream, long declaredSize) throws IOException {
+    private StreamedUpload writeInput(InputStream inputStream, long declaredSize, Path temporary) throws IOException {
         if (inputStream == null) {
             throw new IllegalArgumentException("文件内容不能为空");
         }
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        ByteArrayOutputStream header = new ByteArrayOutputStream(Math.min(DETECTION_HEADER_LIMIT,
+                (int) Math.max(0L, Math.min(declaredSize, DETECTION_HEADER_LIMIT))));
         byte[] buffer = new byte[8192];
         long total = 0L;
         int read;
-        while ((read = inputStream.read(buffer)) != -1) {
-            total += read;
-            if (total > properties.getMaxFileSizeBytes()) {
-                throw new IllegalArgumentException("文件大小超过限制");
+        try (OutputStream output = Files.newOutputStream(temporary)) {
+            while ((read = inputStream.read(buffer)) != -1) {
+                total += read;
+                if (total > properties.getMaxFileSizeBytes()) {
+                    throw new IllegalArgumentException("文件大小超过限制");
+                }
+                int remainingHeaderBytes = DETECTION_HEADER_LIMIT - header.size();
+                if (remainingHeaderBytes > 0) {
+                    header.write(buffer, 0, Math.min(read, remainingHeaderBytes));
+                }
+                output.write(buffer, 0, read);
             }
-            output.write(buffer, 0, read);
         }
         if (declaredSize != total) {
             throw new IllegalArgumentException("文件大小不一致");
         }
-        return output.toByteArray();
+        return new StreamedUpload(header.toByteArray(), total);
+    }
+
+    /**
+     * 清理失败上传残留的临时文件，避免目标目录长期堆积不完整内容。
+     */
+    private void deleteTemporaryFile(Path temporary) {
+        if (temporary == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(temporary);
+        } catch (IOException ignored) {
+            // 临时文件清理失败不覆盖主异常，后续运维可按 .upload-* 名称巡检。
+        }
     }
 
     /**
@@ -340,6 +385,36 @@ public class LocalFileStorageService implements TenantFileStorageService {
     private void requirePositive(Long value, String message) {
         if (value == null || value <= 0) {
             throw new IllegalArgumentException(message);
+        }
+    }
+
+    /**
+     * 上传流写盘后的检测样本和真实大小，供后续 MIME 识别与元数据保存使用。
+     */
+    private static class StreamedUpload {
+        private final byte[] headerBytes;
+        private final long fileSize;
+
+        /**
+         * 保存上传头部样本和真实写入大小，不保留完整文件字节。
+         */
+        private StreamedUpload(byte[] headerBytes, long fileSize) {
+            this.headerBytes = headerBytes;
+            this.fileSize = fileSize;
+        }
+
+        /**
+         * 返回用于 MIME 识别的头部样本。
+         */
+        private byte[] getHeaderBytes() {
+            return headerBytes;
+        }
+
+        /**
+         * 返回从上传流实际写入的字节数。
+         */
+        private long getFileSize() {
+            return fileSize;
         }
     }
 }

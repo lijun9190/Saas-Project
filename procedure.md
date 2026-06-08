@@ -109,21 +109,9 @@
 
 已完成附件服务端真实 MIME 识别，声明 MIME 或扩展名冲突时保存服务端判定类型，未知内容降级为 `application/octet-stream`，附件后端窄测 20 项通过。
 
-### 5.2 `[ ]` 附件上传下载流式改造
+### 5.2 `[x]` 附件上传下载流式改造
 
-范围：
-
-- 对应 `review.md` 第 9 条。
-- 上传从 JSON 中的完整字节数组改为 multipart 或等价的流式写入。
-- 下载从 JSON bytes 改为 `ResponseEntity<Resource>` 或 `StreamingResponseBody`。
-- 保留租户隔离、对象权限、容量限额、附件审计和删除逻辑。
-- 前端附件 API 和对应页面上传下载调用同步调整。
-
-验收：
-
-- 上传和下载不再把二进制内容全量嵌入 JSON。
-- 10MB 单文件限制保留，并补充并发压力下的内存风险说明或测试。
-- 附件后端窄测、相关前端测试和前端构建通过。
+已完成附件 multipart 上传、`StreamingResponseBody` 下载、本地存储临时文件流式写入和前端 FormData/blob 调用改造，附件后端窄测 20 项、前端 `npm run test` 与 `npm run build` 通过。
 
 ---
 

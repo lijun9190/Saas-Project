@@ -7,6 +7,10 @@ import com.aicode.saas.service.TenantApprovalService;
 import com.aicode.saas.service.TenantAttachmentService;
 import com.aicode.saas.service.TenantProfileService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -16,7 +20,12 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
@@ -107,30 +116,30 @@ public class TenantApprovalAttachmentController {
     }
 
     /**
-     * 上传业务对象附件，前端只提交文件元数据和内容，存储键由服务端生成。
+     * 上传业务对象附件，前端使用 multipart 文件流，存储键由服务端生成。
      */
-    @PostMapping("/crm/{objectType}/{objectId}/attachments")
+    @PostMapping(value = "/crm/{objectType}/{objectId}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ApiResponse<Map<String, Object>> uploadCrmAttachment(Authentication authentication,
                                                                 @PathVariable String objectType,
                                                                 @PathVariable Long objectId,
-                                                                @RequestBody Map<String, Object> body) {
+                                                                @RequestParam("file") MultipartFile file) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.follow.manage");
-        return ApiResponse.success(tenantAttachmentService.upload(context.getTenantId(), context.getUserId(),
-                context.getRoleCode(), objectType, objectId, body));
+        return ApiResponse.success(uploadAttachmentFile(context, objectType, objectId, file));
     }
 
     /**
-     * 下载业务对象附件，服务层按业务对象范围鉴权后读取真实文件内容。
+     * 下载业务对象附件，服务层按业务对象范围鉴权后以流式响应写出文件内容。
      */
     @GetMapping("/crm/{objectType}/{objectId}/attachments/{attachmentId}/download")
-    public ApiResponse<Map<String, Object>> downloadCrmAttachment(Authentication authentication,
-                                                                  @PathVariable String objectType,
-                                                                  @PathVariable Long objectId,
-                                                                  @PathVariable Long attachmentId) {
+    public ResponseEntity<StreamingResponseBody> downloadCrmAttachment(Authentication authentication,
+                                                                       @PathVariable String objectType,
+                                                                       @PathVariable Long objectId,
+                                                                       @PathVariable Long attachmentId) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(tenantAttachmentService.download(context.getTenantId(), context.getUserId(),
-                context.getRoleCode(), objectType, objectId, attachmentId));
+        TenantAttachmentService.DownloadFile downloadFile = tenantAttachmentService.downloadStream(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), objectType, objectId, attachmentId);
+        return downloadResponse(downloadFile);
     }
 
     /**
@@ -168,5 +177,64 @@ public class TenantApprovalAttachmentController {
      */
     private String comment(Map<String, Object> body) {
         return body == null ? null : String.valueOf(body.get("comment"));
+    }
+
+    /**
+     * 将 multipart 文件流交给附件服务，控制器不读取完整字节数组。
+     */
+    private Map<String, Object> uploadAttachmentFile(TenantContext context, String objectType, Long objectId,
+                                                     MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("文件内容不能为空");
+        }
+        try {
+            return tenantAttachmentService.uploadStream(context.getTenantId(), context.getUserId(),
+                    context.getRoleCode(), objectType, objectId, file.getOriginalFilename(), file.getContentType(),
+                    file.getInputStream(), file.getSize());
+        } catch (IOException ex) {
+            throw new IllegalStateException("文件上传失败，请稍后重试", ex);
+        }
+    }
+
+    /**
+     * 构造附件下载响应，强制 attachment 处置并通过 StreamingResponseBody 写出内容。
+     */
+    private ResponseEntity<StreamingResponseBody> downloadResponse(TenantAttachmentService.DownloadFile downloadFile) {
+        StreamingResponseBody body = outputStream -> {
+            try (InputStream inputStream = downloadFile.getInputStream()) {
+                byte[] buffer = new byte[8192];
+                int read;
+                while ((read = inputStream.read(buffer)) != -1) {
+                    outputStream.write(buffer, 0, read);
+                }
+            }
+        };
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentDisposition(ContentDisposition.attachment()
+                .filename(downloadFileName(downloadFile), StandardCharsets.UTF_8)
+                .build());
+        headers.setContentLength(Math.max(0L, downloadFile.getFileSize()));
+        headers.setContentType(downloadMediaType(downloadFile.getContentType()));
+        return ResponseEntity.ok().headers(headers).body(body);
+    }
+
+    /**
+     * 返回稳定下载文件名，附件元数据异常缺失时使用安全兜底名。
+     */
+    private String downloadFileName(TenantAttachmentService.DownloadFile downloadFile) {
+        String fileName = downloadFile.getFileName();
+        return fileName == null || fileName.trim().isEmpty() ? "attachment.bin" : fileName;
+    }
+
+    /**
+     * 解析服务端保存的 MIME，非法值兜底为二进制下载类型。
+     */
+    private MediaType downloadMediaType(String contentType) {
+        try {
+            return contentType == null || contentType.trim().isEmpty()
+                    ? MediaType.APPLICATION_OCTET_STREAM : MediaType.parseMediaType(contentType);
+        } catch (IllegalArgumentException ex) {
+            return MediaType.APPLICATION_OCTET_STREAM;
+        }
     }
 }

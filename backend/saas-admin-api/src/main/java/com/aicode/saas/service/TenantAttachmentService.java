@@ -20,6 +20,8 @@ import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayOutputStream;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -100,24 +102,40 @@ public class TenantAttachmentService {
      */
     public Map<String, Object> upload(Long tenantId, Long actorUserId, String roleCode,
                                       String objectType, Long objectId, Map<String, Object> body) {
-        ObjectScope scope = resolveScope(tenantId, actorUserId, roleCode, objectType, objectId);
-        ensureFileFeatureEnabled(tenantId);
         String fileName = requiredString(body.get("fileName"), "文件名不能为空");
         String contentType = requiredString(body.get("contentType"), "文件类型不能为空");
         byte[] bytes = fileBytes(body.get("content"));
+        return uploadStream(tenantId, actorUserId, roleCode, objectType, objectId, fileName, contentType,
+                new ByteArrayInputStream(bytes), bytes.length);
+    }
+
+    /**
+     * 流式上传业务附件，控制器传入 MultipartFile 流，服务端只保存元数据和安全 storageKey。
+     */
+    public Map<String, Object> uploadStream(Long tenantId, Long actorUserId, String roleCode,
+                                            String objectType, Long objectId, String fileName, String contentType,
+                                            InputStream inputStream, long fileSize) {
+        ObjectScope scope = resolveScope(tenantId, actorUserId, roleCode, objectType, objectId);
+        ensureFileFeatureEnabled(tenantId);
+        String safeFileName = requiredString(fileName, "文件名不能为空");
+        String declaredContentType = requiredString(contentType, "文件类型不能为空");
         TenantAttachmentQuotaService quotaService = optionalQuotaService();
         if (quotaService != null) {
-            quotaService.assertTenantQuotaAvailable(tenantId, bytes.length);
+            quotaService.assertTenantQuotaAvailable(tenantId, fileSize);
         }
-        TenantFileStorageService.StoredFile storedFile = fileStorageService.store(tenantId, scope.objectType,
-                scope.objectId, fileName, contentType, new ByteArrayInputStream(bytes), bytes.length, LocalDate.now());
-        Attachment attachment = new Attachment(null, tenantId, scope.objectType, scope.objectId, scope.customerId,
-                storedFile.getFileName(), storedFile.getContentType(), storedFile.getFileSize(),
-                storedFile.getStorageKey(), actorUserId);
-        requireAttachmentMapper().insert(attachment);
-        writeAudit(tenantId, actorUserId, "attachment.uploaded", scope.objectType, scope.objectId, "normal",
-                auditDetail(attachment));
-        return attachmentRow(attachment);
+        try (InputStream stream = inputStream) {
+            TenantFileStorageService.StoredFile storedFile = fileStorageService.store(tenantId, scope.objectType,
+                    scope.objectId, safeFileName, declaredContentType, stream, fileSize, LocalDate.now());
+            Attachment attachment = new Attachment(null, tenantId, scope.objectType, scope.objectId, scope.customerId,
+                    storedFile.getFileName(), storedFile.getContentType(), storedFile.getFileSize(),
+                    storedFile.getStorageKey(), actorUserId);
+            requireAttachmentMapper().insert(attachment);
+            writeAudit(tenantId, actorUserId, "attachment.uploaded", scope.objectType, scope.objectId, "normal",
+                    auditDetail(attachment));
+            return attachmentRow(attachment);
+        } catch (IOException ex) {
+            throw new IllegalStateException("文件上传失败，请稍后重试", ex);
+        }
     }
 
     /**
@@ -169,6 +187,26 @@ public class TenantAttachmentService {
             return row("id", attachment.getId(), "fileName", attachment.getFileName(),
                     "contentType", attachment.getContentType(), "fileSize", attachment.getFileSize(),
                     "bytes", content.getBytes());
+        } catch (RuntimeException exception) {
+            writeAudit(tenantId, currentUserId, "attachment.download_failed", scope.objectType, scope.objectId, "high",
+                    auditDetail(attachment));
+            throw exception;
+        }
+    }
+
+    /**
+     * 流式下载业务附件，返回元数据和输入流，控制器负责写出 HTTP 响应并关闭流。
+     */
+    public DownloadFile downloadStream(Long tenantId, Long currentUserId, String roleCode,
+                                       String objectType, Long objectId, Long attachmentId) {
+        ObjectScope scope = resolveScope(tenantId, currentUserId, roleCode, objectType, objectId);
+        Attachment attachment = loadAttachment(tenantId, scope, attachmentId);
+        try {
+            TenantFileStorageService.StoredFileStream content = fileStorageService.open(attachment.getStorageKey());
+            writeAudit(tenantId, currentUserId, "attachment.downloaded", scope.objectType, scope.objectId, "normal",
+                    auditDetail(attachment));
+            return new DownloadFile(attachment.getId(), attachment.getFileName(), attachment.getContentType(),
+                    content.getFileSize(), content.getInputStream());
         } catch (RuntimeException exception) {
             writeAudit(tenantId, currentUserId, "attachment.download_failed", scope.objectType, scope.objectId, "high",
                     auditDetail(attachment));
@@ -445,6 +483,63 @@ public class TenantAttachmentService {
             this.objectType = objectType;
             this.objectId = objectId;
             this.customerId = customerId;
+        }
+    }
+
+    /**
+     * 附件下载结果，包含 HTTP 响应所需元数据和待写出的文件输入流。
+     */
+    public static class DownloadFile {
+        private final Long id;
+        private final String fileName;
+        private final String contentType;
+        private final long fileSize;
+        private final InputStream inputStream;
+
+        /**
+         * 构造下载结果，输入流由控制器写出响应后关闭。
+         */
+        public DownloadFile(Long id, String fileName, String contentType, long fileSize, InputStream inputStream) {
+            this.id = id;
+            this.fileName = fileName;
+            this.contentType = contentType;
+            this.fileSize = fileSize;
+            this.inputStream = inputStream;
+        }
+
+        /**
+         * 返回附件元数据编号。
+         */
+        public Long getId() {
+            return id;
+        }
+
+        /**
+         * 返回服务端保存的安全文件名。
+         */
+        public String getFileName() {
+            return fileName;
+        }
+
+        /**
+         * 返回服务端判定后的安全 MIME 类型。
+         */
+        public String getContentType() {
+            return contentType;
+        }
+
+        /**
+         * 返回文件大小，用于设置下载响应长度。
+         */
+        public long getFileSize() {
+            return fileSize;
+        }
+
+        /**
+         * 返回文件输入流，调用方负责关闭。
+         */
+        public InputStream getInputStream() {
+            return inputStream;
         }
     }
 }

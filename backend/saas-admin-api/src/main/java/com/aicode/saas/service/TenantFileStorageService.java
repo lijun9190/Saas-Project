@@ -27,6 +27,11 @@ public interface TenantFileStorageService {
     StoredFileContent read(String storageKey);
 
     /**
+     * 按已保存的相对 storageKey 打开文件流，调用方负责关闭输入流。
+     */
+    StoredFileStream open(String storageKey);
+
+    /**
      * 判断已保存的相对 storageKey 是否存在。
      */
     boolean exists(String storageKey);
@@ -111,6 +116,36 @@ public interface TenantFileStorageService {
          */
         public String getContentType() {
             return contentType;
+        }
+    }
+
+    /**
+     * 文件流式读取结果，用于控制器边读边写下载响应。
+     */
+    class StoredFileStream {
+        private final InputStream inputStream;
+        private final long fileSize;
+
+        /**
+         * 构造文件流结果，只暴露流和大小，不暴露本地绝对路径。
+         */
+        public StoredFileStream(InputStream inputStream, long fileSize) {
+            this.inputStream = inputStream;
+            this.fileSize = fileSize;
+        }
+
+        /**
+         * 返回文件输入流，调用方写出响应后必须关闭。
+         */
+        public InputStream getInputStream() {
+            return inputStream;
+        }
+
+        /**
+         * 返回当前文件大小，用于设置下载响应 Content-Length。
+         */
+        public long getFileSize() {
+            return fileSize;
         }
     }
 }

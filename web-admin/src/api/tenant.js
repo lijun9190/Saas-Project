@@ -329,18 +329,18 @@ export function fetchTenantAttachments(objectType, objectId) {
   return request.get(`/api/tenant/crm/${objectType}/${objectId}/attachments`)
 }
 
-// 上传业务对象附件，前端只提交文件名、类型和内容，不提交本地路径或 storageKey。
+// 上传业务对象附件，前端使用 multipart 文件流，不把文件字节数组放入 JSON。
 export function uploadTenantAttachment(objectType, objectId, data) {
-  return request.post(`/api/tenant/crm/${objectType}/${objectId}/attachments`, {
-    fileName: data.fileName,
-    contentType: data.contentType,
-    content: data.content
-  })
+  const formData = new FormData()
+  formData.append('file', data.file)
+  return request.post(`/api/tenant/crm/${objectType}/${objectId}/attachments`, formData)
 }
 
-// 下载业务对象附件，下载前由后端按对象范围鉴权。
+// 下载业务对象附件，后端直接返回二进制流，前端按 blob 处理。
 export function downloadTenantAttachment(objectType, objectId, attachmentId) {
-  return request.get(`/api/tenant/crm/${objectType}/${objectId}/attachments/${attachmentId}/download`)
+  return request.get(`/api/tenant/crm/${objectType}/${objectId}/attachments/${attachmentId}/download`, {
+    responseType: 'blob'
+  })
 }
 
 // 软删除业务对象附件，物理文件由后端后续清理流程统一处理。
