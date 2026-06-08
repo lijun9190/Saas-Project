@@ -87,18 +87,9 @@
 
 已完成验收通过、无阻塞问题、验收结论、租户启用状态和套餐周期校验，转正式写入正式订阅、状态历史、平台审计和租户生命周期历史，`CommercialSubscriptionServiceTest`、`PilotTenantAcceptanceServiceTest`、`PlatformTenantLifecycleServiceTest` 通过。
 
-### 2.3 `[ ]` 到期提醒与暂停规则
+### 2.3 `[x]` 到期提醒与暂停规则
 
-范围：
-
-- 支持订阅到期前提醒摘要、到期状态计算和平台侧待处理列表。
-- 到期后第一版只限制新增高消耗资源，不删除历史数据。
-- 暂停状态下租户登录和只读访问策略必须明确。
-- 暂停、恢复和取消都必须填写原因并写入审计。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialSubscriptionServiceTest,CommercialLimitGuardServiceTest" test`
+已完成到期提醒待处理列表、到期状态和访问策略计算、暂停原因审计，以及到期/暂停高消耗新增动作拦截，`CommercialSubscriptionServiceTest`、`CommercialLimitGuardServiceTest` 通过。
 
 ### 2.4 `[ ]` 租户订阅前端入口
 

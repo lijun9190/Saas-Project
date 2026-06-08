@@ -22,6 +22,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -228,6 +229,27 @@ public class CommercialSubscriptionService {
     }
 
     /**
+     * 查询平台订阅到期待处理列表，只返回即将到期、已到期、暂停或状态未知的内部运营字段。
+     */
+    public List<Map<String, Object>> subscriptionExpiryWorklist(String actorRoleScope, String actorRoleCode) {
+        requirePlatformSubscriptionPermission(actorRoleScope, actorRoleCode);
+        List<Subscription> subscriptions = requireSubscriptionMapper().selectList(new QueryWrapper<Subscription>()
+                .notIn("status", "canceled", "archived")
+                .orderByAsc("ended_at")
+                .orderByAsc("id"));
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (subscriptions == null) {
+            return rows;
+        }
+        for (Subscription subscription : subscriptions) {
+            if (subscriptionNeedsExpiryAttention(subscription)) {
+                rows.add(subscriptionExpiryRow(subscription));
+            }
+        }
+        return rows;
+    }
+
+    /**
      * 写入订阅状态历史，创建订阅时 fromStatus 为空，后续变更必须保留原状态。
      */
     private void writeStatusHistory(Subscription subscription, String fromStatus, String toStatus,
@@ -290,7 +312,26 @@ public class CommercialSubscriptionService {
                 "renewalReminderAt", subscription.getRenewalReminderAt(),
                 "remark", subscription.getRemark(),
                 "source", subscription.getSource(),
-                "reason", reason
+                "reason", reason,
+                "expiryStatus", subscriptionExpiryStatus(subscription),
+                "accessPolicy", subscriptionAccessPolicy(subscription)
+        );
+    }
+
+    /**
+     * 构造订阅到期待处理行，平台只需要内部状态、剩余天数和访问策略。
+     */
+    private Map<String, Object> subscriptionExpiryRow(Subscription subscription) {
+        return row(
+                "id", subscription.getId(),
+                "tenantId", subscription.getTenantId(),
+                "planCode", subscription.getPlanCode(),
+                "subscriptionStatus", subscription.getStatus(),
+                "expiryStatus", subscriptionExpiryStatus(subscription),
+                "remainingDays", remainingDays(subscription),
+                "endedAt", subscription.getEndedAt(),
+                "renewalReminderAt", subscription.getRenewalReminderAt(),
+                "accessPolicy", subscriptionAccessPolicy(subscription)
         );
     }
 
@@ -431,6 +472,60 @@ public class CommercialSubscriptionService {
     private boolean highRiskStatus(String status) {
         return "suspended".equals(status) || "expired".equals(status)
                 || "canceled".equals(status) || "archived".equals(status);
+    }
+
+    /**
+     * 判断订阅是否需要进入平台到期待处理列表，正常未到提醒窗口的订阅不返回。
+     */
+    private boolean subscriptionNeedsExpiryAttention(Subscription subscription) {
+        String expiryStatus = subscriptionExpiryStatus(subscription);
+        return !"active".equals(expiryStatus) || "suspended".equals(subscription.getStatus());
+    }
+
+    /**
+     * 计算订阅到期状态，ended_at 是本轮正式商用订阅到期判断的事实字段。
+     */
+    private String subscriptionExpiryStatus(Subscription subscription) {
+        if (subscription == null || subscription.getEndedAt() == null) {
+            return "unknown";
+        }
+        if ("expired".equals(subscription.getStatus()) || subscription.getEndedAt().isBefore(LocalDateTime.now())) {
+            return "expired";
+        }
+        Long days = remainingDays(subscription);
+        if (days != null && days <= 7L) {
+            return "expiring_soon";
+        }
+        return "active";
+    }
+
+    /**
+     * 计算剩余自然天数，已过期订阅归零展示，避免前端出现负数。
+     */
+    private Long remainingDays(Subscription subscription) {
+        if (subscription == null || subscription.getEndedAt() == null) {
+            return null;
+        }
+        long days = ChronoUnit.DAYS.between(LocalDateTime.now().toLocalDate(),
+                subscription.getEndedAt().toLocalDate());
+        return Math.max(0L, days);
+    }
+
+    /**
+     * 解释订阅访问策略，暂停和到期保留登录与只读访问，取消和归档不再允许登录。
+     */
+    private String subscriptionAccessPolicy(Subscription subscription) {
+        String status = subscription == null ? null : subscription.getStatus();
+        if ("suspended".equals(status)) {
+            return "login_allowed_readonly";
+        }
+        if ("expired".equals(subscriptionExpiryStatus(subscription))) {
+            return "login_allowed_readonly_high_consumption_blocked";
+        }
+        if ("canceled".equals(status) || "archived".equals(status)) {
+            return "login_denied";
+        }
+        return "normal";
     }
 
     /**

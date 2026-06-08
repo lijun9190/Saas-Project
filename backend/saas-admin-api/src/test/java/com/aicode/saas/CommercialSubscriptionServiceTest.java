@@ -44,6 +44,81 @@ import static org.mockito.Mockito.when;
 class CommercialSubscriptionServiceTest {
 
     /**
+     * 验证平台可查看到期提醒待处理列表，列表包含到期状态、剩余天数和暂停只读策略。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildExpiryReminderWorklistWithAccessPolicy() {
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        LocalDateTime now = LocalDateTime.now();
+        Subscription expiringSoon = new Subscription(21L, 88L, "growth", "formal",
+                now.minusDays(20), now.plusDays(5), false, now.plusDays(2), "即将到期", "pilot_conversion");
+        Subscription expired = new Subscription(22L, 89L, "growth", "formal",
+                now.minusDays(40), now.minusDays(1), false, now.minusDays(7), "已经到期", "pilot_conversion");
+        Subscription suspended = new Subscription(23L, 90L, "growth", "suspended",
+                now.minusDays(10), now.plusDays(20), false, now.plusDays(10), "暂停服务", "platform_manual");
+        Subscription healthy = new Subscription(24L, 91L, "growth", "formal",
+                now.minusDays(5), now.plusDays(40), false, now.plusDays(30), "正常订阅", "platform_manual");
+        when(subscriptionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                healthy, expiringSoon, expired, suspended
+        ));
+        CommercialSubscriptionService service = service(tenantMapper, mock(PlanMapper.class), subscriptionMapper,
+                mock(SubscriptionStatusHistoryMapper.class), mock(AuditLogMapper.class), rbacPermissionService);
+
+        List<Map<String, Object>> rows = service.subscriptionExpiryWorklist("platform", "platform_operator");
+
+        assertEquals(3, rows.size());
+        Map<String, Map<String, Object>> indexed = indexRows(rows, "tenantId");
+        assertEquals("expiring_soon", indexed.get("88").get("expiryStatus"));
+        assertEquals("expired", indexed.get("89").get("expiryStatus"));
+        assertEquals("suspended", indexed.get("90").get("subscriptionStatus"));
+        assertEquals("login_allowed_readonly", indexed.get("90").get("accessPolicy"));
+        assertFalse(indexed.containsKey("91"));
+        verify(rbacPermissionService).requirePermission("platform", "platform_operator", "platform.tenant.manage");
+    }
+
+    /**
+     * 验证暂停订阅必须填写原因并写入高风险审计，返回明确的登录和只读访问策略。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldPauseSubscriptionWithReasonAuditAndReadOnlyPolicy() {
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        SubscriptionStatusHistoryMapper historyMapper = mock(SubscriptionStatusHistoryMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        Subscription subscription = new Subscription(31L, 88L, "growth", "formal",
+                LocalDateTime.now().minusDays(10), LocalDateTime.now().plusDays(20),
+                false, LocalDateTime.now().plusDays(10), "正式订阅", "pilot_conversion");
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "星河科技"));
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(subscription);
+        CommercialSubscriptionService service = service(tenantMapper, mock(PlanMapper.class), subscriptionMapper,
+                historyMapper, auditLogMapper, rbacPermissionService);
+
+        Map<String, Object> row = service.changeSubscriptionStatus(7L, "platform", "platform_operator", 88L, map(
+                "status", "suspended",
+                "reason", "客户申请暂停，只保留只读访问"
+        ));
+
+        assertEquals("suspended", row.get("status"));
+        assertEquals("login_allowed_readonly", row.get("accessPolicy"));
+        verify(subscriptionMapper).updateById(subscription);
+        ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditCaptor.capture());
+        assertEquals("high", auditCaptor.getValue().getRiskLevel());
+        assertTrue(auditCaptor.getValue().getDetail().contains("noExternalNotification=true"));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.changeSubscriptionStatus(7L, "platform", "platform_operator", 88L, map(
+                        "status", "canceled",
+                        "reason", "  "
+                )));
+    }
+
+    /**
      * 验证试点验收通过且无阻塞问题的租户可转正式，并写入订阅、状态历史、平台审计和租户运营历史。
      */
     @Test
@@ -437,6 +512,17 @@ class CommercialSubscriptionServiceTest {
                         + "，internalOnly=true");
         audit.markObject("tenant_lifecycle", tenantId, "normal");
         return audit;
+    }
+
+    /**
+     * 按指定字段索引响应行，便于断言平台待处理列表是否包含目标租户。
+     */
+    private Map<String, Map<String, Object>> indexRows(List<Map<String, Object>> rows, String key) {
+        Map<String, Map<String, Object>> result = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            result.put(String.valueOf(row.get(key)), row);
+        }
+        return result;
     }
 
     /**
