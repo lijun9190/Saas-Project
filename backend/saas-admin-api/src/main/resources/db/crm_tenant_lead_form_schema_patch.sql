@@ -1,4 +1,4 @@
-CREATE TABLE crm_tenant_lead_form (
+CREATE TABLE IF NOT EXISTS crm_tenant_lead_form (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '表单ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
   form_key VARCHAR(128) NOT NULL COMMENT '公开表单key',

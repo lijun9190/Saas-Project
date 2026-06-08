@@ -1,6 +1,9 @@
 -- 补齐 CRM 扩展治理结构，供旧测试库升级到当前销售后台模型。
 -- 执行边界：本脚本只新增缺失表和缺失字段，不清空、不删除业务数据。
 
+DROP PROCEDURE IF EXISTS add_column_if_missing;
+DROP PROCEDURE IF EXISTS add_index_if_missing;
+
 DELIMITER //
 
 CREATE PROCEDURE add_column_if_missing(
@@ -22,6 +25,31 @@ BEGIN
       AND column_name = target_column
   ) THEN
     SET @ddl = CONCAT('ALTER TABLE `', target_table, '` ADD COLUMN ', column_definition);
+    PREPARE stmt FROM @ddl;
+    EXECUTE stmt;
+    DEALLOCATE PREPARE stmt;
+  END IF;
+END//
+
+CREATE PROCEDURE add_index_if_missing(
+  IN target_table VARCHAR(64),
+  IN target_index VARCHAR(64),
+  IN index_definition TEXT
+)
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM information_schema.tables
+    WHERE table_schema = DATABASE()
+      AND table_name = target_table
+  ) AND NOT EXISTS (
+    SELECT 1
+    FROM information_schema.statistics
+    WHERE table_schema = DATABASE()
+      AND table_name = target_table
+      AND index_name = target_index
+  ) THEN
+    SET @ddl = CONCAT('ALTER TABLE `', target_table, '` ADD ', index_definition);
     PREPARE stmt FROM @ddl;
     EXECUTE stmt;
     DEALLOCATE PREPARE stmt;
@@ -73,12 +101,11 @@ CREATE TABLE IF NOT EXISTS crm_customer_collaborator (
   INDEX idx_tenant_collaborator_user (tenant_id, user_id, status)
 ) COMMENT='客户协作人表';
 
-ALTER TABLE tenant_department
-  ADD COLUMN manager_user_id BIGINT NULL COMMENT '部门负责人用户ID',
-  ADD COLUMN sort_order INT NOT NULL DEFAULT 0 COMMENT '排序号',
-  ADD COLUMN updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
-  ADD INDEX idx_tenant_manager (tenant_id, manager_user_id),
-  ADD INDEX idx_tenant_sort (tenant_id, sort_order);
+CALL add_column_if_missing('tenant_department', 'manager_user_id', '`manager_user_id` BIGINT NULL COMMENT ''部门负责人用户ID''');
+CALL add_column_if_missing('tenant_department', 'sort_order', '`sort_order` INT NOT NULL DEFAULT 0 COMMENT ''排序号''');
+CALL add_column_if_missing('tenant_department', 'updated_at', '`updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT ''更新时间''');
+CALL add_index_if_missing('tenant_department', 'idx_tenant_manager', 'INDEX `idx_tenant_manager` (`tenant_id`, `manager_user_id`)');
+CALL add_index_if_missing('tenant_department', 'idx_tenant_sort', 'INDEX `idx_tenant_sort` (`tenant_id`, `sort_order`)');
 
 CREATE TABLE IF NOT EXISTS crm_object_sharing (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '协作关系ID',
@@ -189,4 +216,5 @@ CREATE TABLE IF NOT EXISTS platform_usage_event (
   INDEX idx_feature_occurred (feature_code, occurred_at)
 ) COMMENT='平台功能使用事件表';
 
+DROP PROCEDURE IF EXISTS add_index_if_missing;
 DROP PROCEDURE IF EXISTS add_column_if_missing;

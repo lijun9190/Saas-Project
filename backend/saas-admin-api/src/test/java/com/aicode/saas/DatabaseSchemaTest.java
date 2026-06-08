@@ -387,11 +387,14 @@ class DatabaseSchemaTest {
     @Test
     void shouldKeepCommercialPlanEntitlementSchemaPatchDataSafe() throws IOException {
         String sql = resourceSql("db/commercial_plan_entitlement_schema_patch.sql");
+        String normalizedSql = normalizedSql(sql);
 
-        assertTrue(sql.contains("ALTER TABLE billing_plan"));
+        assertTrue(sql.contains("CALL add_column_if_missing('billing_plan', 'description'"));
+        assertTrue(sql.contains("CALL add_index_if_missing('billing_plan', 'idx_billing_plan_status_sort'"));
         assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS billing_plan_entitlement"));
         assertTrue(sql.contains("UNIQUE KEY uk_plan_entitlement (plan_code, entitlement_code)"));
         assertTrue(sql.contains("INDEX idx_plan_entitlement_type (plan_code, entitlement_type, display_order)"));
+        assertTrue(normalizedSql.contains("INDEX idx_billing_plan_status_sort (status, sort_order)"));
         assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(sql)
@@ -442,8 +445,10 @@ class DatabaseSchemaTest {
     @Test
     void shouldKeepCommercialSubscriptionSchemaPatchDataSafe() throws IOException {
         String sql = resourceSql("db/commercial_subscription_schema_patch.sql");
+        String normalizedSql = normalizedSql(sql);
 
-        assertTrue(sql.contains("ALTER TABLE billing_subscription"));
+        assertTrue(sql.contains("CALL add_column_if_missing('billing_subscription', 'ended_at'"));
+        assertTrue(normalizedSql.contains("trial TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否试用订阅'"));
         assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS billing_subscription_status_history"));
         assertTrue(sql.contains("INDEX idx_subscription_history_tenant (tenant_id, changed_at)"));
         assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
@@ -703,13 +708,14 @@ class DatabaseSchemaTest {
     @Test
     void shouldPatchUserSessionVersionFieldsForExistingDatabase() throws IOException {
         String patchSql = resourceSql("db/user_session_version_schema_patch.sql");
+        String normalizedSql = normalizedSql(patchSql);
 
-        assertTrue(Pattern.compile("ALTER\\s+TABLE\\s+sys_user", Pattern.CASE_INSENSITIVE)
-                .matcher(patchSql)
-                .find());
-        assertTrue(patchSql.contains("ADD COLUMN session_version BIGINT NOT NULL DEFAULT 0 COMMENT '会话版本号'"));
-        assertTrue(patchSql.contains("ADD COLUMN credentials_updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '凭证更新时间'"));
-        assertTrue(patchSql.contains("ADD INDEX idx_user_session_version (id, session_version)"));
+        assertTrue(patchSql.contains("CALL add_column_if_missing('sys_user', 'session_version'"));
+        assertTrue(patchSql.contains("CALL add_column_if_missing('sys_user', 'credentials_updated_at'"));
+        assertTrue(patchSql.contains("CALL add_index_if_missing('sys_user', 'idx_user_session_version'"));
+        assertTrue(normalizedSql.contains("session_version BIGINT NOT NULL DEFAULT 0 COMMENT '会话版本号'"));
+        assertTrue(normalizedSql.contains("credentials_updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '凭证更新时间'"));
+        assertTrue(normalizedSql.contains("INDEX idx_user_session_version (id, session_version)"));
         assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(patchSql)
@@ -747,23 +753,16 @@ class DatabaseSchemaTest {
     @Test
     void shouldPatchStructuredAuditObjectFieldsForExistingDatabase() throws IOException {
         String patchSql = resourceSql("db/audit_log_structured_schema_patch.sql");
+        String normalizedSql = normalizedSql(patchSql);
 
-        assertTrue(Pattern.compile("ALTER\\s+TABLE\\s+audit_log", Pattern.CASE_INSENSITIVE)
-                .matcher(patchSql)
-                .find());
-        assertTrue(Pattern.compile("ADD\\s+COLUMN\\s+object_type\\s+VARCHAR\\(32\\)", Pattern.CASE_INSENSITIVE)
-                .matcher(patchSql)
-                .find());
-        assertTrue(Pattern.compile("ADD\\s+COLUMN\\s+object_id\\s+BIGINT", Pattern.CASE_INSENSITIVE)
-                .matcher(patchSql)
-                .find());
-        assertTrue(Pattern.compile("ADD\\s+COLUMN\\s+risk_level\\s+VARCHAR\\(16\\)", Pattern.CASE_INSENSITIVE)
-                .matcher(patchSql)
-                .find());
-        assertTrue(Pattern.compile("ADD\\s+INDEX\\s+idx_audit_object\\s+\\(tenant_id,\\s*object_type,\\s*object_id,\\s*created_at\\)",
-                        Pattern.CASE_INSENSITIVE)
-                .matcher(patchSql)
-                .find());
+        assertTrue(patchSql.contains("CALL add_column_if_missing('audit_log', 'object_type'"));
+        assertTrue(patchSql.contains("CALL add_column_if_missing('audit_log', 'object_id'"));
+        assertTrue(patchSql.contains("CALL add_column_if_missing('audit_log', 'risk_level'"));
+        assertTrue(patchSql.contains("CALL add_index_if_missing('audit_log', 'idx_audit_object'"));
+        assertTrue(normalizedSql.contains("object_type VARCHAR(32) NULL COMMENT '审计对象类型'"));
+        assertTrue(normalizedSql.contains("object_id BIGINT NULL COMMENT '审计对象ID'"));
+        assertTrue(normalizedSql.contains("risk_level VARCHAR(16) NOT NULL DEFAULT 'normal'"));
+        assertTrue(normalizedSql.contains("INDEX idx_audit_object (tenant_id, object_type, object_id, created_at)"));
     }
 
     /**
@@ -772,13 +771,16 @@ class DatabaseSchemaTest {
     @Test
     void shouldPatchCrmExtendedGovernanceSchemaForExistingDatabase() throws IOException {
         String patchSql = resourceSql("db/crm_extended_governance_schema_patch.sql");
+        String normalizedSql = normalizedSql(patchSql);
 
         assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_custom_field_definition"));
         assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_custom_field_value"));
         assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_customer_collaborator"));
         assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_object_sharing"));
-        assertTrue(patchSql.contains("ADD COLUMN manager_user_id BIGINT NULL COMMENT '部门负责人用户ID'"));
-        assertTrue(patchSql.contains("ADD COLUMN sort_order INT NOT NULL DEFAULT 0 COMMENT '排序号'"));
+        assertTrue(patchSql.contains("CALL add_column_if_missing('tenant_department', 'manager_user_id'"));
+        assertTrue(patchSql.contains("CALL add_index_if_missing('tenant_department', 'idx_tenant_manager'"));
+        assertTrue(normalizedSql.contains("manager_user_id BIGINT NULL COMMENT '部门负责人用户ID'"));
+        assertTrue(normalizedSql.contains("sort_order INT NOT NULL DEFAULT 0 COMMENT '排序号'"));
         assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_object_tag"));
         assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_recycle_bin_record"));
         assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_tag"));
@@ -885,7 +887,8 @@ class DatabaseSchemaTest {
     void shouldKeepAdvancedReportRelationshipPatchDataSafe() throws IOException {
         String patchSql = resourceSql("db/crm_advanced_report_relationship_schema_patch.sql");
 
-        assertTrue(patchSql.contains("ALTER TABLE crm_customer"));
+        assertTrue(patchSql.contains("CALL add_column_if_missing('crm_customer', 'parent_customer_id'"));
+        assertTrue(patchSql.contains("CALL add_column_if_missing('crm_customer', 'address'"));
         assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_customer_relationship"));
         assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_contact_relationship"));
         assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_report_snapshot"));
@@ -1191,14 +1194,10 @@ class DatabaseSchemaTest {
     @Test
     void shouldPatchReportViewFieldConfigWithoutDataLoss() throws IOException {
         String patchSql = resourceSql("db/report_view_field_config_schema_patch.sql");
+        String normalizedSql = normalizedSql(patchSql);
 
-        assertTrue(Pattern.compile("ALTER\\s+TABLE\\s+crm_report_view", Pattern.CASE_INSENSITIVE)
-                .matcher(patchSql)
-                .find());
-        assertTrue(Pattern.compile("ADD\\s+COLUMN\\s+field_config\\s+TEXT\\s+NULL\\s+COMMENT\\s+'字段偏好JSON'",
-                        Pattern.CASE_INSENSITIVE)
-                .matcher(patchSql)
-                .find());
+        assertTrue(patchSql.contains("CALL add_column_if_missing('crm_report_view', 'field_config'"));
+        assertTrue(normalizedSql.contains("field_config TEXT NULL COMMENT '字段偏好JSON'"));
         assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(patchSql)
@@ -1819,11 +1818,12 @@ class DatabaseSchemaTest {
     @Test
     void shouldPatchOpportunityImportProfileColumns() throws IOException {
         String patchSql = resourceSql("db/crm_opportunity_import_profile_schema_patch.sql");
+        String normalizedSql = normalizedSql(patchSql);
 
-        assertTrue(Pattern.compile("ADD\\s+COLUMN\\s+source\\s+VARCHAR\\(64\\)\\s+NULL\\s+COMMENT\\s+'商机来源编码'",
-                Pattern.CASE_INSENSITIVE).matcher(patchSql).find());
-        assertTrue(Pattern.compile("ADD\\s+COLUMN\\s+remark\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'商机备注'",
-                Pattern.CASE_INSENSITIVE).matcher(patchSql).find());
+        assertTrue(patchSql.contains("CALL add_column_if_missing('crm_opportunity', 'source'"));
+        assertTrue(patchSql.contains("CALL add_column_if_missing('crm_opportunity', 'remark'"));
+        assertTrue(normalizedSql.contains("source VARCHAR(64) NULL COMMENT '商机来源编码'"));
+        assertTrue(normalizedSql.contains("remark VARCHAR(500) NULL COMMENT '商机备注'"));
     }
 
     /**
@@ -2364,20 +2364,24 @@ class DatabaseSchemaTest {
     @Test
     void shouldKeepTenantNumberingRuleSchemaPatchDataSafe() throws IOException {
         String sql = resourceSql("db/crm_tenant_numbering_rule_schema_patch.sql");
+        String normalizedSql = normalizedSql(sql);
 
         assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_tenant_numbering_rule"));
-        assertTrue(sql.contains("ADD COLUMN customer_no VARCHAR(64) NULL COMMENT '客户编号'"));
+        assertTrue(sql.contains("CALL add_column_if_missing('crm_customer', 'customer_no'"));
+        assertTrue(normalizedSql.contains("customer_no VARCHAR(64) NULL COMMENT '客户编号'"));
         assertTrue(sql.contains("SET customer_no = CONCAT('CUSTHIS', id)"));
-        assertTrue(sql.contains("MODIFY COLUMN customer_no VARCHAR(64) NOT NULL COMMENT '客户编号'"));
-        assertTrue(sql.contains("ADD COLUMN ticket_no VARCHAR(64) NULL COMMENT '工单编号'"));
+        assertTrue(normalizedSql.contains("customer_no VARCHAR(64) NOT NULL COMMENT '客户编号'"));
+        assertTrue(sql.contains("CALL add_column_if_missing('crm_ticket', 'ticket_no'"));
+        assertTrue(normalizedSql.contains("ticket_no VARCHAR(64) NULL COMMENT '工单编号'"));
         assertTrue(sql.contains("SET ticket_no = CONCAT('TICKETHIS', id)"));
-        assertTrue(sql.contains("MODIFY COLUMN ticket_no VARCHAR(64) NOT NULL COMMENT '工单编号'"));
-        assertTrue(sql.contains("ADD COLUMN visit_no VARCHAR(64) NULL COMMENT '拜访计划编号'"));
+        assertTrue(normalizedSql.contains("ticket_no VARCHAR(64) NOT NULL COMMENT '工单编号'"));
+        assertTrue(sql.contains("CALL add_column_if_missing('crm_visit_plan', 'visit_no'"));
+        assertTrue(normalizedSql.contains("visit_no VARCHAR(64) NULL COMMENT '拜访计划编号'"));
         assertTrue(sql.contains("SET visit_no = CONCAT('VISITHIS', id)"));
-        assertTrue(sql.contains("MODIFY COLUMN visit_no VARCHAR(64) NOT NULL COMMENT '拜访计划编号'"));
-        assertTrue(sql.contains("ADD UNIQUE KEY uk_tenant_customer_no (tenant_id, customer_no)"));
-        assertTrue(sql.contains("ADD UNIQUE KEY uk_tenant_ticket_no (tenant_id, ticket_no)"));
-        assertTrue(sql.contains("ADD UNIQUE KEY uk_tenant_visit_no (tenant_id, visit_no)"));
+        assertTrue(normalizedSql.contains("visit_no VARCHAR(64) NOT NULL COMMENT '拜访计划编号'"));
+        assertTrue(normalizedSql.contains("UNIQUE KEY uk_tenant_customer_no (tenant_id, customer_no)"));
+        assertTrue(normalizedSql.contains("UNIQUE KEY uk_tenant_ticket_no (tenant_id, ticket_no)"));
+        assertTrue(normalizedSql.contains("UNIQUE KEY uk_tenant_visit_no (tenant_id, visit_no)"));
         assertFalse(Pattern.compile("LPAD\\s*\\(\\s*id\\s*,\\s*8\\s*,",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(sql)
@@ -3153,10 +3157,12 @@ class DatabaseSchemaTest {
     @Test
     void shouldKeepPlatformOpsEventStatusSchemaPatchDataSafe() throws IOException {
         String sql = resourceSql("db/platform_ops_event_status_schema_patch.sql");
+        String normalizedSql = normalizedSql(sql);
 
-        assertTrue(sql.contains("ADD COLUMN handled_by_user_id BIGINT NULL COMMENT '处理人用户ID'"));
-        assertTrue(sql.contains("ADD COLUMN handled_at DATETIME NULL COMMENT '处理时间'"));
-        assertTrue(sql.contains("ADD COLUMN handling_remark VARCHAR(500) NULL COMMENT '脱敏处理备注'"));
+        assertTrue(sql.contains("CALL add_column_if_missing('platform_ops_event', 'handled_by_user_id'"));
+        assertTrue(normalizedSql.contains("handled_by_user_id BIGINT NULL COMMENT '处理人用户ID'"));
+        assertTrue(normalizedSql.contains("handled_at DATETIME NULL COMMENT '处理时间'"));
+        assertTrue(normalizedSql.contains("handling_remark VARCHAR(500) NULL COMMENT '脱敏处理备注'"));
         assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(sql)
@@ -3231,5 +3237,14 @@ class DatabaseSchemaTest {
             }
             return new String(output.toByteArray(), StandardCharsets.UTF_8);
         }
+    }
+
+    /**
+     * 标准化 SQL 文本，便于测试同时兼容直接 DDL 和受控动态 DDL 中的反引号写法。
+     */
+    private String normalizedSql(String sql) {
+        return sql.replace("`", "")
+                .replace("''", "'")
+                .replaceAll("\\s+", " ");
     }
 }

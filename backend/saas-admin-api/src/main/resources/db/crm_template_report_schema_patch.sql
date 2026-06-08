@@ -1,8 +1,64 @@
-ALTER TABLE crm_user_view_preference
-  ADD COLUMN sort_config TEXT NULL COMMENT '排序配置JSON',
-  ADD COLUMN column_width_config TEXT NULL COMMENT '列宽配置JSON',
-  ADD COLUMN shared TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否团队共享',
-  ADD INDEX idx_tenant_object_shared (tenant_id, object_type, shared);
+DROP PROCEDURE IF EXISTS add_column_if_missing;
+DROP PROCEDURE IF EXISTS add_index_if_missing;
+
+DELIMITER //
+
+CREATE PROCEDURE add_column_if_missing(
+  IN target_table VARCHAR(64),
+  IN target_column VARCHAR(64),
+  IN column_definition TEXT
+)
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM information_schema.tables
+    WHERE table_schema = DATABASE()
+      AND table_name = target_table
+  ) AND NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = DATABASE()
+      AND table_name = target_table
+      AND column_name = target_column
+  ) THEN
+    SET @ddl = CONCAT('ALTER TABLE `', target_table, '` ADD COLUMN ', column_definition);
+    PREPARE stmt FROM @ddl;
+    EXECUTE stmt;
+    DEALLOCATE PREPARE stmt;
+  END IF;
+END//
+
+CREATE PROCEDURE add_index_if_missing(
+  IN target_table VARCHAR(64),
+  IN target_index VARCHAR(64),
+  IN index_definition TEXT
+)
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM information_schema.tables
+    WHERE table_schema = DATABASE()
+      AND table_name = target_table
+  ) AND NOT EXISTS (
+    SELECT 1
+    FROM information_schema.statistics
+    WHERE table_schema = DATABASE()
+      AND table_name = target_table
+      AND index_name = target_index
+  ) THEN
+    SET @ddl = CONCAT('ALTER TABLE `', target_table, '` ADD ', index_definition);
+    PREPARE stmt FROM @ddl;
+    EXECUTE stmt;
+    DEALLOCATE PREPARE stmt;
+  END IF;
+END//
+
+DELIMITER ;
+
+CALL add_column_if_missing('crm_user_view_preference', 'sort_config', '`sort_config` TEXT NULL COMMENT ''排序配置JSON''');
+CALL add_column_if_missing('crm_user_view_preference', 'column_width_config', '`column_width_config` TEXT NULL COMMENT ''列宽配置JSON''');
+CALL add_column_if_missing('crm_user_view_preference', 'shared', '`shared` TINYINT(1) NOT NULL DEFAULT 0 COMMENT ''是否团队共享''');
+CALL add_index_if_missing('crm_user_view_preference', 'idx_tenant_object_shared', 'INDEX `idx_tenant_object_shared` (`tenant_id`, `object_type`, `shared`)');
 
 CREATE TABLE IF NOT EXISTS crm_industry_template (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '行业模板ID',
@@ -48,3 +104,6 @@ CREATE TABLE IF NOT EXISTS crm_report_metric (
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   INDEX idx_tenant_metric_object (tenant_id, object_type, calc_type)
 ) COMMENT='CRM报表指标配置表';
+
+DROP PROCEDURE IF EXISTS add_index_if_missing;
+DROP PROCEDURE IF EXISTS add_column_if_missing;

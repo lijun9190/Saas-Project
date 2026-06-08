@@ -1,6 +1,6 @@
 # Claude Review 意见整改闭环执行步骤
 
-> 本文件根据 `review.md` 覆写，用于推进 Claude Review 采纳项的安全、稳定性和工程化整改。`application.yml` 中默认激活 `dev` 的配置按用户要求忽略，本轮不得删除或修改 `spring.profiles.active: dev`。
+> 本文件根据 `review.md` 覆写，用于推进 Claude Review 采纳项、部分采纳项的安全、稳定性和工程化整改。`application.yml` 中默认激活 `dev` 的配置按用户要求忽略，本轮不得删除或修改 `spring.profiles.active: dev`。
 
 ## 执行原则
 
@@ -41,7 +41,7 @@
 
 ## 已完成任务
 
-- 上一轮正式商用套餐、订阅权益与内部账单闭环已完成并验证收口；本文件切换为 Claude Review 整改清单，`review.md` 第 1 条按用户要求忽略。
+- 本文件已按 `review.md` 切换为 Claude Review 整改清单，`review.md` 第 1 条按用户要求忽略，已完成项保留当前仓库验证后的闭环状态。
 
 ---
 
@@ -119,34 +119,13 @@
 
 目标：降低补丁重复执行导致重复列、重复索引或重复建表失败的风险，并为后续迁移工具治理铺路。
 
-### 6.1 `[ ]` SQL patch 幂等性清单
+### 6.1 `[x]` SQL patch 幂等性清单
 
-范围：
+已完成 SQL patch 幂等性静态扫描和 `docs/sql-patch-idempotency-checklist.md` 清单输出，覆盖高风险直接 DDL、已保护脚本、6.2 优先幂等化范围和迁移工具规划，文档校验测试通过且不含连接信息或凭据。
 
-- 对应 `review.md` 第 14 条。
-- 扫描 `backend/saas-admin-api/src/main/resources/db/` 下补丁脚本。
-- 区分已具备幂等保护的脚本和存在重复执行风险的脚本。
-- 输出到项目文档或补丁注释时不得包含任何真实数据库连接信息。
+### 6.2 `[x]` 高风险 patch 幂等化
 
-验收：
-
-- 高风险 `ALTER TABLE ADD COLUMN`、`ADD INDEX`、未带存在性检查的 `CREATE TABLE` 均有清单。
-- 明确哪些脚本本轮修复，哪些留到迁移工具规划。
-
-### 6.2 `[ ]` 高风险 patch 幂等化
-
-范围：
-
-- 优先处理重复执行会阻断部署的高风险 patch。
-- 为新增列、索引、建表补齐存在性检查，保持 MySQL 兼容。
-- 同步更新 `schema.sql` 中的最终结构。
-- 如引入 Flyway 或 Liquibase，只做独立规划，不在本步骤混入大规模迁移体系切换。
-
-验收：
-
-- 重复执行已整改 patch 不会因重复列、重复索引或重复建表失败。
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=DatabaseSchemaTest" test` 通过。
-- 本地开发库结构与脚本一致。
+已完成 24 个高风险 SQL patch 的列、索引、建表幂等化，补充静态回归测试并更新结构测试，本地开发库两轮重复执行通过，缺失字段、索引、表只读校验均为 0。
 
 ---
 
