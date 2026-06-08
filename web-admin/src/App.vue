@@ -110,10 +110,10 @@ export default {
           { path: '/platform/rbac/roles', label: '角色权限' },
           { path: '/platform/rbac/permissions', label: '权限字典' },
           { path: '/platform/orders', label: '订单管理' },
-          { path: '/platform/plans', label: '套餐配置' },
+          { path: '/platform/plans', label: '套餐配置', permission: 'platform.plan.manage' },
           { path: '/platform/audit-logs', label: '审计日志' },
           { path: '/platform/login-logs', label: '登录日志' }
-        ]
+        ].filter(item => this.hasPlatformPermission(item.permission))
       }
       return [
         { path: '/tenant/dashboard', label: '企业工作台', permission: 'dashboard.view' },
@@ -155,6 +155,17 @@ export default {
     hasTenantPermission(permission) {
       const permissions = this.$store.state.tenantPermissions || []
       return permissions.length === 0 || permissions.indexOf(permission) >= 0 || this.isCoveredByLegacyCrmPermission(permission, permissions)
+    },
+    // 判断前端是否展示平台菜单；未返回平台权限摘要时保留菜单，最终仍以后端权限校验为准。
+    hasPlatformPermission(permission) {
+      if (!permission) {
+        return true
+      }
+      const user = this.$store.state.user || {}
+      const permissions = Array.isArray(user.platformPermissions)
+        ? user.platformPermissions
+        : (Array.isArray(user.permissions) ? user.permissions : [])
+      return permissions.length === 0 || permissions.indexOf(permission) >= 0 || user.roleCode === 'platform_admin'
     },
     // 判断商业套餐是否允许展示租户菜单；权益摘要未加载时暂不隐藏，最终仍以后端校验为准。
     hasTenantCommercialEntitlement(entitlement) {

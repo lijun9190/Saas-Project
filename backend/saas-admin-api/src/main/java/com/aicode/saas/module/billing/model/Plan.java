@@ -108,6 +108,32 @@ public class Plan {
         this.sortOrder = sortOrder;
     }
 
+    /**
+     * 更新正式商用套餐完整定义，平台套餐页会同时维护展示字段、状态、价格口径和核心限额。
+     */
+    public void updateCommercialDefinition(String name, String description, String status, String billingCycle,
+                                           int priceCent, String priceMode, int sortOrder,
+                                           int memberLimit, int customerLimit, int leadLimit,
+                                           boolean exportEnabled, boolean analyticsEnabled,
+                                           int monthlyExportLimit, int automationRuleLimit, String reportLevel) {
+        updateCommercialDefinition(name, description, status, billingCycle, priceCent, priceMode, sortOrder);
+        this.memberLimit = memberLimit;
+        this.customerLimit = customerLimit;
+        this.leadLimit = leadLimit;
+        this.exportEnabled = exportEnabled;
+        this.analyticsEnabled = analyticsEnabled;
+        this.monthlyExportLimit = monthlyExportLimit;
+        this.automationRuleLimit = automationRuleLimit;
+        this.reportLevel = reportLevel;
+    }
+
+    /**
+     * 单独更新套餐启停状态，避免启停操作误覆盖价格、容量或权益口径。
+     */
+    public void updateStatus(String status) {
+        this.status = status;
+    }
+
     public String getCode() { return code; }
     public String getName() { return name; }
     public String getDescription() { return description; }

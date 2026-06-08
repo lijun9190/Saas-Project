@@ -395,9 +395,24 @@ export function fetchPlatformPlans() {
   return request.get('/api/platform/plans')
 }
 
+// 创建正式商用套餐，服务端负责平台权限校验和审计。
+export function createPlatformPlan(data) {
+  return request.post('/api/platform/plans', data)
+}
+
 // 更新平台套餐配置。
 export function updatePlatformPlan(planCode, data) {
-  return request.put(`/api/platform/plans/${planCode}`, data)
+  return request.put(`/api/platform/plans/${encodeURIComponent(planCode)}`, data)
+}
+
+// 启用或停用平台套餐，仅变更套餐状态。
+export function updatePlatformPlanStatus(planCode, data) {
+  return request.patch(`/api/platform/plans/${encodeURIComponent(planCode)}/status`, data)
+}
+
+// 维护平台套餐权益定义，权益编码由后端统一校验。
+export function savePlatformPlanEntitlement(planCode, data) {
+  return request.put(`/api/platform/plans/${encodeURIComponent(planCode)}/entitlements`, data)
 }
 
 // 查询平台审计日志，支持按对象、操作者和时间范围定位高风险动作。

@@ -79,6 +79,67 @@ public class CommercialPlanService {
     }
 
     /**
+     * 平台编辑正式商用套餐，统一维护状态、周期、价格口径、容量限额和功能开关。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> updatePlan(Long actorUserId, String actorRoleScope, String actorRoleCode,
+                                          String planCode, Map<String, Object> body) {
+        requirePlatformPlanPermission(actorRoleScope, actorRoleCode, "套餐只能由平台维护，租户只读");
+        Map<String, Object> input = requiredBody(body);
+        String normalizedPlanCode = requiredCode(planCode);
+        PlanMapper planMapper = requirePlanMapper();
+        Plan plan = planMapper.selectById(normalizedPlanCode);
+        if (plan == null) {
+            throw new IllegalArgumentException("套餐不存在");
+        }
+        plan.updateCommercialDefinition(
+                requiredText(input.get("name"), "套餐名称不能为空", 64),
+                optionalText(input.get("description"), 500),
+                enumValue(input.get("status"), plan.getStatus(), "套餐状态不合法", "active", "inactive", "archived"),
+                enumValue(input.get("billingCycle"), plan.getBillingCycle(), "套餐周期不合法",
+                        "monthly", "yearly", "trial"),
+                nonNegativeInt(input.get("priceCent"), "套餐价格不能为空", "套餐价格不能小于 0"),
+                enumValue(input.get("priceMode"), plan.getPriceMode(), "价格口径不合法",
+                        "fixed", "negotiated", "free"),
+                nonNegativeInt(input.getOrDefault("sortOrder", plan.getSortOrder()), "套餐排序不能为空",
+                        "套餐排序不能小于 0"),
+                nonNegativeInt(input.get("memberLimit"), "成员上限不能为空", "成员上限不能小于 0"),
+                nonNegativeInt(input.get("customerLimit"), "客户上限不能为空", "客户上限不能小于 0"),
+                nonNegativeInt(input.get("leadLimit"), "线索上限不能为空", "线索上限不能小于 0"),
+                booleanValue(input.getOrDefault("exportEnabled", plan.isExportEnabled()), "导出开关必须是布尔值"),
+                booleanValue(input.getOrDefault("analyticsEnabled", plan.isAnalyticsEnabled()), "看板开关必须是布尔值"),
+                nonNegativeInt(input.get("monthlyExportLimit"), "月导出上限不能为空", "月导出上限不能小于 0"),
+                nonNegativeInt(input.get("automationRuleLimit"), "自动化规则上限不能为空",
+                        "自动化规则上限不能小于 0"),
+                optionalText(input.getOrDefault("reportLevel", plan.getReportLevel()), 32));
+        planMapper.updateById(plan);
+        platformAuditWriter.write(actorUserId, "commercial_plan.updated", planAuditDetail("更新正式商用套餐", plan));
+        return planRow(plan);
+    }
+
+    /**
+     * 平台启用或停用套餐，只更新状态字段，避免快捷操作覆盖套餐价格和限额。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> updatePlanStatus(Long actorUserId, String actorRoleScope, String actorRoleCode,
+                                                String planCode, Map<String, Object> body) {
+        requirePlatformPlanPermission(actorRoleScope, actorRoleCode, "套餐只能由平台维护，租户只读");
+        Map<String, Object> input = requiredBody(body);
+        String normalizedPlanCode = requiredCode(planCode);
+        String status = enumValue(input.get("status"), null, "套餐状态不合法", "active", "inactive", "archived");
+        PlanMapper planMapper = requirePlanMapper();
+        Plan plan = planMapper.selectById(normalizedPlanCode);
+        if (plan == null) {
+            throw new IllegalArgumentException("套餐不存在");
+        }
+        plan.updateStatus(status);
+        planMapper.updateById(plan);
+        platformAuditWriter.write(actorUserId, "commercial_plan.status_changed",
+                planAuditDetail("更新正式商用套餐状态", plan));
+        return planRow(plan);
+    }
+
+    /**
      * 将套餐模型转换为平台和租户都可安全读取的展示字段，不包含内部审计或敏感信息。
      */
     public Map<String, Object> planRow(Plan plan) {
@@ -225,6 +286,24 @@ public class CommercialPlanService {
         }
         String text = String.valueOf(value).trim();
         return text.isEmpty() ? null : text;
+    }
+
+    /**
+     * 生成套餐维护审计摘要，只记录运营口径字段，避免写入敏感或外部凭据信息。
+     */
+    private String planAuditDetail(String actionName, Plan plan) {
+        return actionName + " code=" + plan.getCode()
+                + ", name=" + plan.getName()
+                + ", status=" + plan.getStatus()
+                + ", billingCycle=" + plan.getBillingCycle()
+                + ", priceMode=" + plan.getPriceMode()
+                + ", priceCent=" + plan.getPriceCent()
+                + ", memberLimit=" + plan.getMemberLimit()
+                + ", customerLimit=" + plan.getCustomerLimit()
+                + ", leadLimit=" + plan.getLeadLimit()
+                + ", monthlyExportLimit=" + plan.getMonthlyExportLimit()
+                + ", automationRuleLimit=" + plan.getAutomationRuleLimit()
+                + ", reportLevel=" + plan.getReportLevel();
     }
 
     /**

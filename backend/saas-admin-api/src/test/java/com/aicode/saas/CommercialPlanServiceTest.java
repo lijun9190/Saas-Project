@@ -87,6 +87,71 @@ class CommercialPlanServiceTest {
     }
 
     /**
+     * 验证平台运营编辑套餐时可维护正式商用字段、容量限额和启停状态，并写入平台审计。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUpdateCommercialPlanDefinitionAndStatusByPlatform() {
+        PlanMapper planMapper = mock(PlanMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        Plan plan = new Plan("growth", "增长版", "旧说明", "active", "monthly",
+                9900, "fixed", 10, 10, 1000, 2000, true, false, 20, 3, "basic");
+        when(planMapper.selectById("growth")).thenReturn(plan);
+        CommercialPlanService service = new CommercialPlanService(provider(planMapper), provider(auditLogMapper),
+                rbacPermissionService);
+
+        Map<String, Object> row = service.updatePlan(7L, "platform", "platform_admin", "growth", map(
+                "name", "增长版 Pro",
+                "description", "适合年度正式客户的增长套餐",
+                "status", "inactive",
+                "billingCycle", "yearly",
+                "priceCent", 199900,
+                "priceMode", "negotiated",
+                "sortOrder", 40,
+                "memberLimit", 80,
+                "customerLimit", 8000,
+                "leadLimit", 30000,
+                "exportEnabled", true,
+                "analyticsEnabled", true,
+                "monthlyExportLimit", 300,
+                "automationRuleLimit", 30,
+                "reportLevel", "advanced"
+        ));
+
+        assertEquals("growth", row.get("code"));
+        assertEquals("增长版 Pro", row.get("name"));
+        assertEquals("适合年度正式客户的增长套餐", row.get("description"));
+        assertEquals("inactive", row.get("status"));
+        assertEquals("yearly", row.get("billingCycle"));
+        assertEquals(199900, row.get("priceCent"));
+        assertEquals("negotiated", row.get("priceMode"));
+        assertEquals(40, row.get("sortOrder"));
+        assertEquals(80, row.get("memberLimit"));
+        assertEquals(8000, row.get("customerLimit"));
+        assertEquals(30000, row.get("leadLimit"));
+        assertEquals(true, row.get("exportEnabled"));
+        assertEquals(true, row.get("analyticsEnabled"));
+        assertEquals(300, row.get("monthlyExportLimit"));
+        assertEquals(30, row.get("automationRuleLimit"));
+        assertEquals("advanced", row.get("reportLevel"));
+        verify(rbacPermissionService).requirePermission("platform", "platform_admin", "platform.plan.manage");
+
+        ArgumentCaptor<Plan> planCaptor = ArgumentCaptor.forClass(Plan.class);
+        verify(planMapper).updateById(planCaptor.capture());
+        Plan updatedPlan = planCaptor.getValue();
+        assertEquals("inactive", updatedPlan.getStatus());
+        assertEquals(30000, updatedPlan.getLeadLimit());
+        assertEquals(30, updatedPlan.getAutomationRuleLimit());
+
+        ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditCaptor.capture());
+        assertEquals("commercial_plan.updated", auditCaptor.getValue().getAction());
+        assertTrue(auditCaptor.getValue().getDetail().contains("growth"));
+        assertFalse(auditCaptor.getValue().getDetail().contains("Token"));
+    }
+
+    /**
      * 验证租户身份不能维护平台套餐，且拒绝发生在触碰套餐表和审计表之前。
      */
     @Test

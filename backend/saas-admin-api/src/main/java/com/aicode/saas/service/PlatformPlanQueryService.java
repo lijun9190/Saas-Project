@@ -1,11 +1,16 @@
 package com.aicode.saas.service;
 
+import com.aicode.saas.module.billing.mapper.PlanEntitlementMapper;
 import com.aicode.saas.module.billing.mapper.PlanMapper;
 import com.aicode.saas.module.billing.model.Plan;
+import com.aicode.saas.module.billing.model.PlanEntitlementDefinition;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,12 +21,23 @@ import java.util.Map;
 @Service
 public class PlatformPlanQueryService {
     private final ObjectProvider<PlanMapper> planMapperProvider;
+    private final ObjectProvider<PlanEntitlementMapper> entitlementMapperProvider;
 
     /**
      * 注入套餐 Mapper，Mapper 不可用时使用演示套餐兜底以兼容无数据库场景。
      */
     public PlatformPlanQueryService(ObjectProvider<PlanMapper> planMapperProvider) {
+        this(planMapperProvider, null);
+    }
+
+    /**
+     * 注入套餐和权益 Mapper，平台套餐页可同时展示套餐定义和正式商用权益摘要。
+     */
+    @Autowired
+    public PlatformPlanQueryService(ObjectProvider<PlanMapper> planMapperProvider,
+                                    ObjectProvider<PlanEntitlementMapper> entitlementMapperProvider) {
         this.planMapperProvider = planMapperProvider;
+        this.entitlementMapperProvider = entitlementMapperProvider;
     }
 
     /**
@@ -106,8 +122,46 @@ public class PlatformPlanQueryService {
                 "analyticsEnabled", plan.isAnalyticsEnabled(),
                 "monthlyExportLimit", plan.getMonthlyExportLimit(),
                 "automationRuleLimit", plan.getAutomationRuleLimit(),
-                "reportLevel", plan.getReportLevel()
+                "reportLevel", plan.getReportLevel(),
+                "entitlements", entitlementRows(plan.getCode())
         );
+    }
+
+    /**
+     * 查询指定套餐的正式商用权益摘要，Mapper 不可用时返回空列表以兼容旧测试和演示模式。
+     */
+    public List<Map<String, Object>> entitlementRows(String planCode) {
+        PlanEntitlementMapper entitlementMapper = entitlementMapperProvider == null
+                ? null : entitlementMapperProvider.getIfAvailable();
+        if (entitlementMapper == null) {
+            return Collections.emptyList();
+        }
+        List<PlanEntitlementDefinition> definitions = entitlementMapper.selectList(
+                new QueryWrapper<PlanEntitlementDefinition>()
+                        .eq("plan_code", planCode)
+                        .orderByAsc("display_order")
+                        .orderByAsc("id"));
+        if (definitions == null || definitions.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (PlanEntitlementDefinition definition : definitions) {
+            if (definition != null && planCode.equals(definition.getPlanCode())) {
+                rows.add(row(
+                        "id", definition.getId(),
+                        "planCode", definition.getPlanCode(),
+                        "entitlementCode", definition.getEntitlementCode(),
+                        "entitlementName", definition.getEntitlementName(),
+                        "entitlementType", definition.getEntitlementType(),
+                        "enabled", definition.isEnabled(),
+                        "limitValue", definition.getLimitValue(),
+                        "unit", definition.getUnit(),
+                        "allowOverage", definition.isAllowOverage(),
+                        "displayOrder", definition.getDisplayOrder()
+                ));
+            }
+        }
+        return rows;
     }
 
     /**

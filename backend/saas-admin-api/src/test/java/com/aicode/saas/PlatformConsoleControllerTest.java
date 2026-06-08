@@ -2,6 +2,8 @@ package com.aicode.saas;
 
 import com.aicode.saas.api.PlatformConsoleController;
 import com.aicode.saas.common.ApiResponse;
+import com.aicode.saas.service.CommercialEntitlementService;
+import com.aicode.saas.service.CommercialPlanService;
 import com.aicode.saas.service.PlatformAuditLogQueryService;
 import com.aicode.saas.service.PlatformLoginLogQueryService;
 import com.aicode.saas.service.PlatformMetricsQueryService;
@@ -109,6 +111,62 @@ class PlatformConsoleControllerTest {
 
         assertEquals(updated, response.getData());
         verify(planCommandService).updatePlatformPlan(2L, "basic", body);
+    }
+
+    /**
+     * 验证正式商用套餐创建入口传递平台身份、角色和请求体到套餐服务。
+     */
+    @Test
+    void shouldCreateCommercialPlanFromPlatformService() {
+        CommercialPlanService commercialPlanService = mock(CommercialPlanService.class);
+        Map<String, Object> body = map("code", "growth", "name", "增长版");
+        Map<String, Object> created = map("code", "growth", "name", "增长版");
+        when(commercialPlanService.createPlan(2L, "platform", "platform_admin", body)).thenReturn(created);
+        PlatformConsoleController controller = new PlatformConsoleController(mock(RbacPermissionService.class),
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                mock(TenantBillingService.class), mock(PlatformAuditLogQueryService.class),
+                mock(PlatformLoginLogQueryService.class));
+        controller.setCommercialPlanService(commercialPlanService);
+        Authentication authentication = new UsernamePasswordAuthenticationToken(
+                new LoginUser(2L, null, "platform@example.com", "platform", "platform_admin"), "N/A");
+
+        ApiResponse<Map<String, Object>> response = controller.createPlan(authentication, body);
+
+        assertEquals(created, response.getData());
+        verify(commercialPlanService).createPlan(2L, "platform", "platform_admin", body);
+    }
+
+    /**
+     * 验证正式商用权益维护入口传递平台身份、角色、套餐编码和请求体到权益服务。
+     */
+    @Test
+    void shouldSaveCommercialPlanEntitlementFromPlatformService() {
+        CommercialEntitlementService entitlementService = mock(CommercialEntitlementService.class);
+        Map<String, Object> body = map("entitlementCode", "automation.enabled", "entitlementName", "自动化");
+        Map<String, Object> saved = map("planCode", "growth", "entitlementCode", "automation.enabled");
+        when(entitlementService.savePlanEntitlement(2L, "platform", "platform_admin", "growth", body))
+                .thenReturn(saved);
+        PlatformConsoleController controller = new PlatformConsoleController(mock(RbacPermissionService.class),
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                mock(TenantBillingService.class), mock(PlatformAuditLogQueryService.class),
+                mock(PlatformLoginLogQueryService.class));
+        controller.setCommercialEntitlementService(entitlementService);
+        Authentication authentication = new UsernamePasswordAuthenticationToken(
+                new LoginUser(2L, null, "platform@example.com", "platform", "platform_admin"), "N/A");
+
+        ApiResponse<Map<String, Object>> response =
+                controller.savePlanEntitlement(authentication, "growth", body);
+
+        assertEquals(saved, response.getData());
+        verify(entitlementService).savePlanEntitlement(2L, "platform", "platform_admin", "growth", body);
     }
 
     /**

@@ -1,8 +1,11 @@
 package com.aicode.saas;
 
+import com.aicode.saas.module.billing.mapper.PlanEntitlementMapper;
 import com.aicode.saas.module.billing.mapper.PlanMapper;
+import com.aicode.saas.module.billing.model.PlanEntitlementDefinition;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.service.PlatformPlanQueryService;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 
@@ -11,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -43,6 +47,37 @@ class PlatformPlanQueryServiceTest {
         assertEquals(20000, plans.get(0).get("customerLimit"));
         assertEquals(true, plans.get(0).get("exportEnabled"));
         assertEquals(true, plans.get(0).get("analyticsEnabled"));
+    }
+
+    /**
+     * 验证套餐列表会附带正式商用权益摘要，平台页面可直接展示当前套餐的权益定义。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldAttachCommercialEntitlementsToPlanRows() {
+        PlanMapper planMapper = mock(PlanMapper.class);
+        PlanEntitlementMapper entitlementMapper = mock(PlanEntitlementMapper.class);
+        ObjectProvider<PlanMapper> planMapperProvider = mock(ObjectProvider.class);
+        ObjectProvider<PlanEntitlementMapper> entitlementMapperProvider = mock(ObjectProvider.class);
+        when(planMapperProvider.getIfAvailable()).thenReturn(planMapper);
+        when(entitlementMapperProvider.getIfAvailable()).thenReturn(entitlementMapper);
+        when(planMapper.selectList(null)).thenReturn(Arrays.asList(
+                new Plan("professional", "专业版", 29900, 100, 5000, true, true)
+        ));
+        when(entitlementMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new PlanEntitlementDefinition(1L, "professional", "automation.enabled", "自动化",
+                        "feature", true, null, "开关", false, 10),
+                new PlanEntitlementDefinition(2L, "basic", "report.export", "报表导出",
+                        "feature", true, null, "开关", false, 20)
+        ));
+        PlatformPlanQueryService service = new PlatformPlanQueryService(planMapperProvider, entitlementMapperProvider);
+
+        List<Map<String, Object>> plans = service.plans();
+
+        List<Map<String, Object>> entitlements = (List<Map<String, Object>>) plans.get(0).get("entitlements");
+        assertEquals(1, entitlements.size());
+        assertEquals("automation.enabled", entitlements.get(0).get("entitlementCode"));
+        assertEquals(true, entitlements.get(0).get("enabled"));
     }
 
     /**

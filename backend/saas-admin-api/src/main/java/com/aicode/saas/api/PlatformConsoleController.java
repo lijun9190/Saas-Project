@@ -3,6 +3,8 @@ package com.aicode.saas.api;
 import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.security.CurrentUser;
 import com.aicode.saas.security.LoginUser;
+import com.aicode.saas.service.CommercialEntitlementService;
+import com.aicode.saas.service.CommercialPlanService;
 import com.aicode.saas.service.PlatformAuditLogQueryService;
 import com.aicode.saas.service.PlatformLoginLogQueryService;
 import com.aicode.saas.service.PlatformMetricsQueryService;
@@ -88,6 +90,8 @@ public class PlatformConsoleController {
     private PilotIssueService pilotIssueService;
     private PilotTenantAcceptanceService pilotTenantAcceptanceService;
     private PilotRegressionChecklistService pilotRegressionChecklistService;
+    private CommercialPlanService commercialPlanService;
+    private CommercialEntitlementService commercialEntitlementService;
 
     /**
      * 保留平台指标迁移前测试构造器，平台控制器不再接收旧控制台门面。
@@ -290,6 +294,22 @@ public class PlatformConsoleController {
     @Autowired(required = false)
     public void setPilotRegressionChecklistService(PilotRegressionChecklistService pilotRegressionChecklistService) {
         this.pilotRegressionChecklistService = pilotRegressionChecklistService;
+    }
+
+    /**
+     * 注入正式商用套餐服务，保持旧测试构造器兼容的同时让生产接口使用权限校验和审计。
+     */
+    @Autowired(required = false)
+    public void setCommercialPlanService(CommercialPlanService commercialPlanService) {
+        this.commercialPlanService = commercialPlanService;
+    }
+
+    /**
+     * 注入正式商用权益服务，平台套餐页通过该服务维护权益定义。
+     */
+    @Autowired(required = false)
+    public void setCommercialEntitlementService(CommercialEntitlementService commercialEntitlementService) {
+        this.commercialEntitlementService = commercialEntitlementService;
     }
 
     /**
@@ -1055,6 +1075,26 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 获取正式商用套餐服务，缺失时阻止套餐维护入口返回不可信结果。
+     */
+    private CommercialPlanService requireCommercialPlanService() {
+        if (commercialPlanService == null) {
+            throw new IllegalStateException("正式商用套餐服务不可用");
+        }
+        return commercialPlanService;
+    }
+
+    /**
+     * 获取正式商用权益服务，缺失时阻止权益维护入口静默失败。
+     */
+    private CommercialEntitlementService requireCommercialEntitlementService() {
+        if (commercialEntitlementService == null) {
+            throw new IllegalStateException("正式商用权益服务不可用");
+        }
+        return commercialEntitlementService;
+    }
+
+    /**
      * 查询平台用户列表。
      */
     @GetMapping("/users")
@@ -1280,14 +1320,54 @@ public class PlatformConsoleController {
     }
 
     /**
-     * 更新套餐配置，写入真实套餐表并记录平台审计日志，后续订单金额和权益校验都以此为准。
+     * 创建正式商用套餐，服务端负责平台权限、字段口径和审计留痕。
+     */
+    @PostMapping("/plans")
+    public ApiResponse<Map<String, Object>> createPlan(Authentication authentication,
+                                                       @RequestBody Map<String, Object> body) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireCommercialPlanService().createPlan(
+                CurrentUser.userId(authentication), user.getUserType(), user.getRoleCode(), body));
+    }
+
+    /**
+     * 更新套餐配置，正式商用服务可用时会校验平台权限并维护完整商用字段。
      */
     @PutMapping("/plans/{planCode}")
     public ApiResponse<Map<String, Object>> updatePlan(Authentication authentication,
                                                        @PathVariable String planCode,
                                                        @RequestBody Map<String, Object> body) {
+        if (commercialPlanService != null) {
+            LoginUser user = CurrentUser.from(authentication);
+            return ApiResponse.success(commercialPlanService.updatePlan(
+                    CurrentUser.userId(authentication), user.getUserType(), user.getRoleCode(), planCode, body));
+        }
         return ApiResponse.success(platformPlanCommandService.updatePlatformPlan(
                 CurrentUser.userId(authentication), planCode, body));
+    }
+
+    /**
+     * 启用或停用正式商用套餐，只变更套餐状态并保留其余配置字段。
+     */
+    @PatchMapping("/plans/{planCode}/status")
+    public ApiResponse<Map<String, Object>> updatePlanStatus(Authentication authentication,
+                                                             @PathVariable String planCode,
+                                                             @RequestBody Map<String, Object> body) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireCommercialPlanService().updatePlanStatus(
+                CurrentUser.userId(authentication), user.getUserType(), user.getRoleCode(), planCode, body));
+    }
+
+    /**
+     * 维护正式商用套餐权益定义，权益编码会作为租户侧功能和限额判断的稳定契约。
+     */
+    @PutMapping("/plans/{planCode}/entitlements")
+    public ApiResponse<Map<String, Object>> savePlanEntitlement(Authentication authentication,
+                                                               @PathVariable String planCode,
+                                                               @RequestBody Map<String, Object> body) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireCommercialEntitlementService().savePlanEntitlement(
+                CurrentUser.userId(authentication), user.getUserType(), user.getRoleCode(), planCode, body));
     }
 
     /**
