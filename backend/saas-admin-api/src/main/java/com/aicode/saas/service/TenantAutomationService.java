@@ -37,6 +37,7 @@ public class TenantAutomationService {
     private final ObjectProvider<AutomationExecutionLogMapper> automationExecutionLogMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final ObjectProvider<PlanEntitlementService> planEntitlementServiceProvider;
+    private ObjectProvider<CommercialLimitGuardService> commercialLimitGuardServiceProvider;
     private AutomationRuleMapper automationRuleMapper;
     private AutomationExecutionLogMapper automationExecutionLogMapper;
 
@@ -66,6 +67,14 @@ public class TenantAutomationService {
                 auditLogMapperProvider, planEntitlementServiceProvider);
         this.automationRuleMapper = automationRuleMapper;
         this.automationExecutionLogMapper = automationExecutionLogMapper;
+    }
+
+    /**
+     * 注入正式商用限额守卫，自动化规则创建需要按套餐规则数量执行结构化拦截。
+     */
+    @Autowired(required = false)
+    public void setCommercialLimitGuardServiceProvider(ObjectProvider<CommercialLimitGuardService> commercialLimitGuardServiceProvider) {
+        this.commercialLimitGuardServiceProvider = commercialLimitGuardServiceProvider;
     }
 
     /**
@@ -214,6 +223,11 @@ public class TenantAutomationService {
      * 校验自定义自动化规则数量，系统内置跟进任务不通过该入口，因此不占用规则额度。
      */
     private void ensureAutomationRuleCapacity(Long tenantId, AutomationRuleMapper mapper) {
+        CommercialLimitGuardService limitGuardService = commercialLimitGuardServiceProvider == null
+                ? null : commercialLimitGuardServiceProvider.getIfAvailable();
+        if (limitGuardService != null) {
+            limitGuardService.assertQuotaAvailable(tenantId, "automation.rule.create", 1L);
+        }
         PlanEntitlementService entitlementService = planEntitlementServiceProvider == null
                 ? null : planEntitlementServiceProvider.getIfAvailable();
         if (entitlementService == null) {

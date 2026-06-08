@@ -14,6 +14,8 @@ import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
+import com.aicode.saas.service.CommercialLimitExceededException;
+import com.aicode.saas.service.CommercialLimitGuardService;
 import com.aicode.saas.service.PlanEntitlementService;
 import com.aicode.saas.service.TenantCustomerCommandService;
 import com.aicode.saas.service.TenantApprovalService;
@@ -33,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -116,6 +119,35 @@ class TenantCustomerCommandServiceTest {
         assertEquals(LocalDateTime.of(2026, 5, 1, 10, 30), customerCaptor.getValue().getLastDealAt());
         assertEquals("healthy", customerCaptor.getValue().getHealthStatus());
         verify(auditLogMapper).insert(any(AuditLog.class));
+    }
+
+    /**
+     * 验证客户新增入口先执行正式商用客户数量限制，超限时不进入负责人校验或写库。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBlockCustomerCreateWhenCommercialCustomerLimitExceeded() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        CommercialLimitGuardService limitGuardService = mock(CommercialLimitGuardService.class);
+        doThrow(new CommercialLimitExceededException("customer.create", "customer.limit", "客户数",
+                100L, 100L, 1L, "请升级套餐或联系平台设置短期豁免后再新增客户。"))
+                .when(limitGuardService).assertQuotaAvailable(88L, "customer.create", 1L);
+        TenantCustomerCommandService service = new TenantCustomerCommandService(provider(customerMapper),
+                provider(tenantMemberMapper), provider(userAccountMapper), missingProvider(), missingProvider());
+        service.setCommercialLimitGuardServiceProvider(provider(limitGuardService));
+
+        CommercialLimitExceededException exception = assertThrows(CommercialLimitExceededException.class,
+                () -> service.createTenantCustomer(88L, 10L, map(
+                        "name", "重点客户",
+                        "contactName", "陈总"
+                )));
+
+        assertEquals("客户数已达套餐限制（当前 100，限制 100），请升级套餐或联系平台临时扩容。", exception.getMessage());
+        verify(limitGuardService).assertQuotaAvailable(88L, "customer.create", 1L);
+        verify(tenantMemberMapper, never()).selectOne(any(QueryWrapper.class));
+        verify(customerMapper, never()).insert(any(Customer.class));
     }
 
     /**

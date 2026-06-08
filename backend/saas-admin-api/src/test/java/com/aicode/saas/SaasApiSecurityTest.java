@@ -7,12 +7,14 @@ import com.aicode.saas.module.auth.model.LoginLog;
 import com.aicode.saas.module.billing.mapper.EntitlementUsageMapper;
 import com.aicode.saas.module.billing.mapper.OrderMapper;
 import com.aicode.saas.module.billing.mapper.PaymentCallbackRecordMapper;
+import com.aicode.saas.module.billing.mapper.PlanEntitlementMapper;
 import com.aicode.saas.module.billing.mapper.PlanMapper;
 import com.aicode.saas.module.billing.mapper.RefundRecordMapper;
 import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
 import com.aicode.saas.module.billing.model.Order;
 import com.aicode.saas.module.billing.model.PaymentCallbackRecord;
 import com.aicode.saas.module.billing.model.Plan;
+import com.aicode.saas.module.billing.model.PlanEntitlementDefinition;
 import com.aicode.saas.module.billing.model.RefundRecord;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
@@ -55,6 +57,8 @@ import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.security.JwtTokenService;
 import com.aicode.saas.security.LoginUser;
 import com.jayway.jsonpath.JsonPath;
+import com.aicode.saas.service.CommercialFeatureEntitlements;
+import com.aicode.saas.service.CommercialLimitGuardService;
 import com.aicode.saas.service.SaasMvpService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
@@ -127,6 +131,9 @@ class SaasApiSecurityTest {
 
     @MockBean
     private PlanMapper planMapper;
+
+    @MockBean
+    private PlanEntitlementMapper planEntitlementMapper;
 
     @MockBean
     private OrderMapper orderMapper;
@@ -221,6 +228,9 @@ class SaasApiSecurityTest {
     @MockBean
     private RoleMapper roleMapper;
 
+    @MockBean
+    private CommercialLimitGuardService commercialLimitGuardService;
+
     /**
      * 为无真实数据源的 MockMvc 测试准备数据库账号，认证链路不再依赖内存兜底用户。
      */
@@ -233,6 +243,9 @@ class SaasApiSecurityTest {
         doAnswer(invocation -> defaultTokenUserById(invocation.getArgument(0)))
                 .when(userAccountMapper).selectById(any());
         when(tenantMemberMapper.selectOne(any())).thenReturn(new TenantMember(1L, 1L, 1L, "owner"));
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 1L, "free", "register"));
+        when(planEntitlementMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(planEntitlementMapper.selectOne(any())).thenReturn(null);
         when(entitlementUsageMapper.selectOne(any())).thenReturn(null);
         when(fieldRuleMapper.selectList(any())).thenReturn(Collections.emptyList());
         when(customerSuccessVisitMapper.selectList(any())).thenReturn(Collections.emptyList());
@@ -2753,7 +2766,7 @@ class SaasApiSecurityTest {
         mockMvc.perform(put("/api/platform/plans/basic")
                         .header("Authorization", "Bearer " + token)
                         .contentType("application/json")
-                        .content("{\"name\":\"基础版 Plus\",\"priceCent\":12900,\"memberLimit\":30,\"customerLimit\":800,\"exportEnabled\":true,\"analyticsEnabled\":true}"))
+                        .content("{\"name\":\"基础版 Plus\",\"priceCent\":12900,\"memberLimit\":30,\"customerLimit\":800,\"leadLimit\":3000,\"monthlyExportLimit\":50,\"automationRuleLimit\":5,\"reportLevel\":\"basic\",\"exportEnabled\":true,\"analyticsEnabled\":true}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.code").value("basic"))
@@ -2761,6 +2774,9 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.priceCent").value(12900))
                 .andExpect(jsonPath("$.data.memberLimit").value(30))
                 .andExpect(jsonPath("$.data.customerLimit").value(800))
+                .andExpect(jsonPath("$.data.leadLimit").value(3000))
+                .andExpect(jsonPath("$.data.monthlyExportLimit").value(50))
+                .andExpect(jsonPath("$.data.automationRuleLimit").value(5))
                 .andExpect(jsonPath("$.data.exportEnabled").value(true))
                 .andExpect(jsonPath("$.data.analyticsEnabled").value(true));
 
@@ -2771,7 +2787,7 @@ class SaasApiSecurityTest {
         AuditLog auditLog = logs.get(logs.size() - 1);
         Assertions.assertNull(auditLog.getTenantId());
         Assertions.assertEquals(2L, auditLog.getActorUserId());
-        Assertions.assertEquals("plan.updated", auditLog.getAction());
+        Assertions.assertEquals("commercial_plan.updated", auditLog.getAction());
     }
 
     /**
@@ -4050,8 +4066,10 @@ class SaasApiSecurityTest {
         mockMvc.perform(get("/api/tenant/crm/customers/export")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value(400))
-                .andExpect(jsonPath("$.message").value("当前套餐未开通该功能"));
+                .andExpect(jsonPath("$.code").value(4601))
+                .andExpect(jsonPath("$.message").value("报表导出未在当前套餐开通，请升级套餐后使用。"))
+                .andExpect(jsonPath("$.data.errorCode").value("COMMERCIAL_FEATURE_DISABLED"))
+                .andExpect(jsonPath("$.data.featureCode").value("report.export"));
 
         verify(customerMapper, never()).selectList(any());
     }
@@ -4085,6 +4103,7 @@ class SaasApiSecurityTest {
     void shouldImportLeadsWithinCurrentTenant() throws Exception {
         String token = login("tenant-admin@example.com");
         stubCustomerCapacity(1L, 500, 1L);
+        stubDataImportEntitlementEnabled();
         when(leadMapper.selectCount(any())).thenReturn(0L);
         when(leadMapper.selectList(any())).thenReturn(Arrays.asList(
                 new Lead(301L, 1L, "导入线索", "历史导入", 1L)
@@ -4190,8 +4209,10 @@ class SaasApiSecurityTest {
         mockMvc.perform(get("/api/tenant/crm/leads/export")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value(400))
-                .andExpect(jsonPath("$.message").value("当前套餐未开通该功能"));
+                .andExpect(jsonPath("$.code").value(4601))
+                .andExpect(jsonPath("$.message").value("报表导出未在当前套餐开通，请升级套餐后使用。"))
+                .andExpect(jsonPath("$.data.errorCode").value("COMMERCIAL_FEATURE_DISABLED"))
+                .andExpect(jsonPath("$.data.featureCode").value("report.export"));
 
         verify(leadMapper, never()).selectList(any());
     }
@@ -5751,6 +5772,15 @@ class SaasApiSecurityTest {
             builder.append(index);
         }
         return builder.append(']').toString();
+    }
+
+    /**
+     * 为导入成功路径打开正式商用数据导入权益，避免安全测试被套餐配置缺省值拦截。
+     */
+    private void stubDataImportEntitlementEnabled() {
+        when(planEntitlementMapper.selectOne(any())).thenReturn(new PlanEntitlementDefinition(9001L, "free",
+                CommercialFeatureEntitlements.DATA_IMPORT, "数据导入", "feature",
+                true, null, null, false, 30));
     }
 
     private void stubCustomerCapacity(Long tenantId, int customerLimit, Long customerUsage) {

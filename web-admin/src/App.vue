@@ -106,6 +106,7 @@ export default {
           { path: '/platform/security-ops', label: '安全运维' },
           { path: '/platform/subscription-expiries', label: '订阅到期' },
           { path: '/platform/commercial-subscriptions', label: '订阅管理', permission: 'platform.tenant.manage' },
+          { path: '/platform/commercial-billing', label: '商业运营', permission: 'platform.tenant.manage' },
           { path: '/platform/customer-success', label: '客户成功' },
           { path: '/platform/users', label: '用户管理' },
           { path: '/platform/rbac/roles', label: '角色权限' },

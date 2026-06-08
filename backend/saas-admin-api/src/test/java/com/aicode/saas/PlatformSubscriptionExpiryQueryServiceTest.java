@@ -159,6 +159,7 @@ class PlatformSubscriptionExpiryQueryServiceTest {
     private Subscription subscription(Long id, Long tenantId, String planCode, LocalDateTime expiresAt) {
         Subscription subscription = new Subscription(id, tenantId, planCode, "payment");
         ReflectionTestUtils.setField(subscription, "expiresAt", expiresAt);
+        ReflectionTestUtils.setField(subscription, "endedAt", expiresAt);
         return subscription;
     }
 

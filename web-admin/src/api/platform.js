@@ -270,6 +270,51 @@ export function updatePlatformCommercialSubscriptionStatus(tenantId, data) {
   return request.patch(`/api/platform/tenants/${tenantId}/commercial-subscriptions/status`, data)
 }
 
+// 查询平台商业运营工作台，聚合订阅、内部口径和商业边界提示。
+export function fetchPlatformCommercialBillingWorkbench(params = {}) {
+  return request.get('/api/platform/commercial-billing/workbench', { params })
+}
+
+// 查询租户商业用量摘要，用量口径与后端限额拦截保持一致。
+export function fetchPlatformTenantCommercialUsage(tenantId) {
+  return request.get(`/api/platform/commercial-billing/tenants/${tenantId}/usage`)
+}
+
+// 查询租户内部账单列表，只返回内部应收字段。
+export function fetchPlatformTenantInternalBills(tenantId) {
+  return request.get(`/api/platform/commercial-billing/tenants/${tenantId}/internal-bills`)
+}
+
+// 查询租户平台商业跟进记录，不读取租户 CRM 跟进。
+export function fetchPlatformCommercialFollowups(tenantId) {
+  return request.get(`/api/platform/commercial-billing/tenants/${tenantId}/followups`)
+}
+
+// 创建租户内部账单，服务端会补齐路径租户号并执行平台权限校验。
+export function createPlatformTenantInternalBill(tenantId, data) {
+  return request.post(`/api/platform/commercial-billing/tenants/${tenantId}/internal-bills`, data)
+}
+
+// 确认内部账单，只变更内部应收状态。
+export function confirmPlatformTenantInternalBill(billId, data) {
+  return request.patch(`/api/platform/commercial-billing/internal-bills/${billId}/confirm`, data)
+}
+
+// 作废内部账单，原因会进入高风险审计。
+export function voidPlatformTenantInternalBill(billId, data) {
+  return request.patch(`/api/platform/commercial-billing/internal-bills/${billId}/void`, data)
+}
+
+// 新增平台商业跟进记录，服务端会拦截敏感凭据和外部支付信息。
+export function createPlatformCommercialFollowup(data) {
+  return request.post('/api/platform/commercial-billing/followups', data)
+}
+
+// 为待确认内部账单生成平台商业跟进待办。
+export function createPlatformPendingBillFollowup(billId, data) {
+  return request.post(`/api/platform/commercial-billing/internal-bills/${billId}/followup-todo`, data)
+}
+
 // 查询单个租户详情，供平台运营查看订阅、使用量和近期订单。
 export function fetchPlatformTenantDetail(tenantId) {
   return request.get(`/api/platform/tenants/${tenantId}`)

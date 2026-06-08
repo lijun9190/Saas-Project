@@ -1638,6 +1638,43 @@ CREATE TABLE billing_internal_bill (
   INDEX idx_internal_bill_subscription (subscription_id, period_start)
 ) COMMENT='内部账单表';
 
+CREATE TABLE billing_commercial_limit_exemption (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '限额豁免ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  action_code VARCHAR(64) NOT NULL COMMENT '豁免动作编码',
+  entitlement_code VARCHAR(64) NOT NULL COMMENT '权益编码',
+  module_name VARCHAR(128) NOT NULL COMMENT '模块名称',
+  reason VARCHAR(500) NOT NULL COMMENT '豁免原因',
+  valid_until DATETIME NOT NULL COMMENT '豁免有效期',
+  active TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否有效',
+  created_by_user_id BIGINT NOT NULL COMMENT '创建人用户ID',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  INDEX idx_commercial_limit_exemption_active (tenant_id, action_code, active, valid_until),
+  INDEX idx_commercial_limit_exemption_entitlement (tenant_id, entitlement_code, active, valid_until)
+) COMMENT='商业限额豁免表';
+
+CREATE TABLE billing_commercial_followup (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '商业跟进ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  subscription_id BIGINT NULL COMMENT '订阅ID',
+  internal_bill_id BIGINT NULL COMMENT '内部账单ID',
+  followup_type VARCHAR(64) NOT NULL COMMENT '跟进类型',
+  source_type VARCHAR(64) NULL COMMENT '来源类型',
+  source_id BIGINT NULL COMMENT '来源ID',
+  content VARCHAR(1000) NOT NULL COMMENT '跟进内容',
+  quote_communication VARCHAR(500) NULL COMMENT '报价沟通摘要',
+  discount_reason VARCHAR(500) NULL COMMENT '折扣原因',
+  pending_items VARCHAR(500) NULL COMMENT '待确认事项',
+  next_follow_at DATETIME NULL COMMENT '下一步跟进时间',
+  todo_status VARCHAR(32) NOT NULL DEFAULT 'none' COMMENT '平台待办状态：none无，pending待跟进，completed已完成，canceled已取消',
+  created_by_user_id BIGINT NOT NULL COMMENT '创建人用户ID',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  INDEX idx_commercial_followup_tenant_next (tenant_id, todo_status, next_follow_at),
+  INDEX idx_commercial_followup_source (source_type, source_id)
+) COMMENT='商业跟进记录表';
+
 CREATE TABLE billing_entitlement_usage (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '使用记录ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',

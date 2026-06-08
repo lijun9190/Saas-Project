@@ -2,6 +2,8 @@ package com.aicode.saas;
 
 import com.aicode.saas.module.crm.mapper.AttachmentMapper;
 import com.aicode.saas.module.crm.model.Attachment;
+import com.aicode.saas.service.CommercialLimitExceededException;
+import com.aicode.saas.service.CommercialLimitGuardService;
 import com.aicode.saas.service.StorageProperties;
 import com.aicode.saas.service.TenantAttachmentQuotaService;
 import com.aicode.saas.service.TenantBusinessRuleConfigService;
@@ -14,7 +16,9 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -93,6 +97,28 @@ class TenantAttachmentQuotaServiceTest {
         assertEquals(1L, summary.get("usedMb"));
         assertEquals(10L, summary.get("limitMb"));
         assertEquals("crm_attachment.file_size", summary.get("usageSource"));
+    }
+
+    /**
+     * 验证附件上传容量校验会接入正式商用附件容量限额，超限时返回结构化升级建议。
+     */
+    @Test
+    void shouldBlockUploadWhenCommercialAttachmentLimitExceeded() {
+        AttachmentMapper attachmentMapper = mock(AttachmentMapper.class);
+        StorageProperties properties = new StorageProperties();
+        properties.setTenantQuotaBytes(100L * 1024L * 1024L);
+        CommercialLimitGuardService limitGuardService = mock(CommercialLimitGuardService.class);
+        doThrow(new CommercialLimitExceededException("attachment.upload", "attachment.storage.mb", "附件容量",
+                10L, 10L, 2L, "请升级套餐或联系平台设置短期豁免后再上传附件。"))
+                .when(limitGuardService).assertQuotaAvailable(88L, "attachment.upload", 2L);
+        TenantAttachmentQuotaService service = new TenantAttachmentQuotaService(provider(attachmentMapper), properties);
+        service.setCommercialLimitGuardServiceProvider(provider(limitGuardService));
+
+        CommercialLimitExceededException exception = assertThrows(CommercialLimitExceededException.class,
+                () -> service.assertTenantQuotaAvailable(88L, 2L * 1024L * 1024L));
+
+        assertEquals("附件容量已达套餐限制（当前 10，限制 10），请升级套餐或联系平台临时扩容。", exception.getMessage());
+        verify(limitGuardService).assertQuotaAvailable(88L, "attachment.upload", 2L);
     }
 
     @SuppressWarnings("unchecked")

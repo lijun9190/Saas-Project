@@ -3,8 +3,12 @@ package com.aicode.saas;
 import com.aicode.saas.api.PlatformConsoleController;
 import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.service.CommercialEntitlementService;
+import com.aicode.saas.service.CommercialFollowupService;
+import com.aicode.saas.service.CommercialInvoiceService;
 import com.aicode.saas.service.CommercialPlanService;
 import com.aicode.saas.service.CommercialSubscriptionService;
+import com.aicode.saas.service.CommercialUsageMeterService;
+import com.aicode.saas.service.InternalBillService;
 import com.aicode.saas.service.PlatformAuditLogQueryService;
 import com.aicode.saas.service.PlatformLoginLogQueryService;
 import com.aicode.saas.service.PlatformMetricsQueryService;
@@ -219,6 +223,97 @@ class PlatformConsoleControllerTest {
         verify(subscriptionService).subscriptionStatusHistory("platform", "platform_admin", 88L);
         verify(subscriptionService).convertPilotToFormal(2L, "platform", "platform_admin", 88L, convertBody);
         verify(subscriptionService).changeSubscriptionStatus(2L, "platform", "platform_admin", 88L, statusBody);
+    }
+
+    /**
+     * 验证平台商业运营入口透传订阅、用量、内部账单和商务跟进服务，保持内部商用边界。
+     */
+    @Test
+    void shouldExposeCommercialBillingWorkbenchOperationsFromPlatformServices() {
+        CommercialSubscriptionService subscriptionService = mock(CommercialSubscriptionService.class);
+        CommercialUsageMeterService usageMeterService = mock(CommercialUsageMeterService.class);
+        InternalBillService internalBillService = mock(InternalBillService.class);
+        CommercialFollowupService followupService = mock(CommercialFollowupService.class);
+        CommercialInvoiceService invoiceService = mock(CommercialInvoiceService.class);
+        List<Map<String, Object>> subscriptions = Collections.singletonList(map("tenantId", 88L, "status", "formal"));
+        Map<String, Object> usage = map("tenantId", 88L, "rows", Collections.emptyList());
+        List<Map<String, Object>> bills = Collections.singletonList(map("id", 41L, "status", "pending_confirm"));
+        List<Map<String, Object>> followups = Collections.singletonList(map("id", 51L, "todoStatus", "pending"));
+        Map<String, Object> billBody = map("subscriptionId", 31L);
+        Map<String, Object> billBodyWithTenant = map("subscriptionId", 31L, "tenantId", 88L);
+        Map<String, Object> reasonBody = map("reason", "商务确认");
+        Map<String, Object> followupBody = map("tenantId", 88L, "content", "跟进升级");
+        Map<String, Object> todoBody = map("pendingItems", "确认账期");
+        Map<String, Object> createdBill = map("id", 41L, "tenantId", 88L);
+        Map<String, Object> confirmedBill = map("id", 41L, "status", "confirmed");
+        Map<String, Object> voidedBill = map("id", 41L, "status", "voided");
+        Map<String, Object> createdFollowup = map("id", 51L, "platformSide", true);
+        Map<String, Object> billFollowup = map("internalBillId", 41L, "notRealInvoice", true);
+        when(subscriptionService.subscriptionExpiryWorklist("platform", "platform_operator")).thenReturn(subscriptions);
+        when(usageMeterService.platformTenantUsageSummary(88L)).thenReturn(usage);
+        when(internalBillService.internalBills("platform", "platform_operator", 88L)).thenReturn(bills);
+        when(followupService.followups("platform", "platform_operator", 88L)).thenReturn(followups);
+        when(internalBillService.createBill(2L, "platform", "platform_operator", billBodyWithTenant))
+                .thenReturn(createdBill);
+        when(internalBillService.confirmBill(2L, "platform", "platform_operator", 41L, reasonBody))
+                .thenReturn(confirmedBill);
+        when(internalBillService.voidBill(2L, "platform", "platform_operator", 41L, reasonBody))
+                .thenReturn(voidedBill);
+        when(followupService.createFollowup(2L, "platform", "platform_operator", followupBody))
+                .thenReturn(createdFollowup);
+        when(invoiceService.createPendingBillFollowupTodo(2L, "platform", "platform_operator", 41L, todoBody))
+                .thenReturn(billFollowup);
+        PlatformConsoleController controller = new PlatformConsoleController(mock(RbacPermissionService.class),
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                mock(TenantBillingService.class), mock(PlatformAuditLogQueryService.class),
+                mock(PlatformLoginLogQueryService.class));
+        controller.setCommercialSubscriptionService(subscriptionService);
+        controller.setCommercialUsageMeterService(usageMeterService);
+        controller.setInternalBillService(internalBillService);
+        controller.setCommercialFollowupService(followupService);
+        controller.setCommercialInvoiceService(invoiceService);
+
+        ApiResponse<Map<String, Object>> workbench =
+                controller.commercialBillingWorkbench(platformOperatorAuthentication());
+        ApiResponse<Map<String, Object>> usageResponse =
+                controller.tenantCommercialUsage(platformOperatorAuthentication(), 88L);
+        ApiResponse<List<Map<String, Object>>> billList =
+                controller.tenantInternalBills(platformOperatorAuthentication(), 88L);
+        ApiResponse<List<Map<String, Object>>> followupList =
+                controller.tenantCommercialFollowups(platformOperatorAuthentication(), 88L);
+        ApiResponse<Map<String, Object>> createdBillResponse =
+                controller.createTenantInternalBill(platformOperatorAuthentication(), 88L, billBody);
+        ApiResponse<Map<String, Object>> confirmedBillResponse =
+                controller.confirmTenantInternalBill(platformOperatorAuthentication(), 41L, reasonBody);
+        ApiResponse<Map<String, Object>> voidedBillResponse =
+                controller.voidTenantInternalBill(platformOperatorAuthentication(), 41L, reasonBody);
+        ApiResponse<Map<String, Object>> followupResponse =
+                controller.createCommercialFollowup(platformOperatorAuthentication(), followupBody);
+        ApiResponse<Map<String, Object>> billFollowupResponse =
+                controller.createPendingBillFollowup(platformOperatorAuthentication(), 41L, todoBody);
+
+        assertEquals(subscriptions, workbench.getData().get("subscriptions"));
+        assertEquals(usage, usageResponse.getData());
+        assertEquals(bills, billList.getData());
+        assertEquals(followups, followupList.getData());
+        assertEquals(createdBill, createdBillResponse.getData());
+        assertEquals(confirmedBill, confirmedBillResponse.getData());
+        assertEquals(voidedBill, voidedBillResponse.getData());
+        assertEquals(createdFollowup, followupResponse.getData());
+        assertEquals(billFollowup, billFollowupResponse.getData());
+        verify(subscriptionService).subscriptionExpiryWorklist("platform", "platform_operator");
+        verify(usageMeterService).platformTenantUsageSummary(88L);
+        verify(internalBillService).internalBills("platform", "platform_operator", 88L);
+        verify(followupService).followups("platform", "platform_operator", 88L);
+        verify(internalBillService).createBill(2L, "platform", "platform_operator", billBodyWithTenant);
+        verify(internalBillService).confirmBill(2L, "platform", "platform_operator", 41L, reasonBody);
+        verify(internalBillService).voidBill(2L, "platform", "platform_operator", 41L, reasonBody);
+        verify(followupService).createFollowup(2L, "platform", "platform_operator", followupBody);
+        verify(invoiceService).createPendingBillFollowupTodo(2L, "platform", "platform_operator", 41L, todoBody);
     }
 
     /**

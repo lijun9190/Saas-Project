@@ -53,6 +53,7 @@ public class TenantCustomerCommandService {
     private final ObjectProvider<UserAccountMapper> userAccountMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final ObjectProvider<PlanEntitlementService> planEntitlementServiceProvider;
+    private ObjectProvider<CommercialLimitGuardService> commercialLimitGuardServiceProvider;
     private CustomerOwnerHistoryMapper customerOwnerHistoryMapper;
     private CustomerLifecycleHistoryMapper customerLifecycleHistoryMapper;
     private CustomerScoreHistoryMapper customerScoreHistoryMapper;
@@ -157,6 +158,14 @@ public class TenantCustomerCommandService {
     @Autowired(required = false)
     public void setTenantApprovalService(TenantApprovalService tenantApprovalService) {
         this.tenantApprovalService = tenantApprovalService;
+    }
+
+    /**
+     * 注入正式商用限额守卫，客户新增入口需要在写库前统一校验客户数量。
+     */
+    @Autowired(required = false)
+    public void setCommercialLimitGuardServiceProvider(ObjectProvider<CommercialLimitGuardService> commercialLimitGuardServiceProvider) {
+        this.commercialLimitGuardServiceProvider = commercialLimitGuardServiceProvider;
     }
 
     /**
@@ -412,6 +421,11 @@ public class TenantCustomerCommandService {
      * 在 CRM 写入客户相关数据前执行套餐容量校验，避免业务入口绕过套餐权益限制。
      */
     private void ensureCustomerCapacity(Long tenantId) {
+        CommercialLimitGuardService limitGuardService = commercialLimitGuardServiceProvider == null
+                ? null : commercialLimitGuardServiceProvider.getIfAvailable();
+        if (limitGuardService != null) {
+            limitGuardService.assertQuotaAvailable(tenantId, "customer.create", 1L);
+        }
         PlanEntitlementService entitlementService = planEntitlementServiceProvider.getIfAvailable();
         if (entitlementService != null) {
             entitlementService.ensureCustomerCapacity(tenantId);

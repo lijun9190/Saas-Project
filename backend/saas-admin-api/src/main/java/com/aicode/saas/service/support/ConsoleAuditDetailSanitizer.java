@@ -57,9 +57,15 @@ public final class ConsoleAuditDetailSanitizer {
                 || loweredDetail.contains("private key")
                 || loweredDetail.contains("authorization")
                 || loweredDetail.contains("bearer ")
+                || loweredDetail.contains("payment receipt")
+                || loweredDetail.contains("payment proof")
+                || loweredDetail.contains("external payment")
                 || detail.contains("密码")
                 || detail.contains("密钥")
                 || detail.contains("私钥")
+                || detail.contains("收款凭据")
+                || detail.contains("支付凭据")
+                || detail.contains("外部支付")
                 || detail.contains("凭据")
                 || detail.contains("凭证");
     }

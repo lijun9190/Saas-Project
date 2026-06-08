@@ -48,6 +48,7 @@ public class TenantImportJobService {
     private final ObjectProvider<TenantImportBatchMapper> batchMapperProvider;
     private final ObjectProvider<TenantActionPermissionService> actionPermissionServiceProvider;
     private ObjectProvider<TenantImportAuditService> importAuditServiceProvider;
+    private ObjectProvider<CommercialLimitGuardService> commercialLimitGuardServiceProvider;
 
     /**
      * 注入导入任务、批次和动作权限依赖，服务层负责最终租户边界和权限校验。
@@ -70,6 +71,14 @@ public class TenantImportJobService {
     }
 
     /**
+     * 注入正式商用限额守卫，导入上传入口需要按月导入批次数执行结构化拦截。
+     */
+    @Autowired(required = false)
+    public void setCommercialLimitGuardServiceProvider(ObjectProvider<CommercialLimitGuardService> commercialLimitGuardServiceProvider) {
+        this.commercialLimitGuardServiceProvider = commercialLimitGuardServiceProvider;
+    }
+
+    /**
      * 创建导入任务和首个批次，上传阶段只记录脱敏后的文件摘要，不返回 storageKey 或本地路径。
      */
     @Transactional(rollbackFor = Exception.class)
@@ -77,6 +86,7 @@ public class TenantImportJobService {
         requirePositive(tenantId, "租户ID不能为空");
         requirePositive(actorUserId, "操作人不能为空");
         requireAction(tenantId, actorUserId, roleCode, "import.upload", "import_job", null);
+        assertCommercialImportBatchQuotaAvailable(tenantId);
         String objectType = normalizeObjectType(body == null ? null : body.get("objectType"));
         String fileName = sanitizeFileName(requiredString(body == null ? null : body.get("fileName"), "导入文件名不能为空"));
         Long fileSize = nonNegativeLong(body == null ? null : body.get("fileSize"), "导入文件大小不能为负数");
@@ -255,6 +265,17 @@ public class TenantImportJobService {
             throw new IllegalStateException("导入权限组件不可用");
         }
         service.requireAction(tenantId, actorUserId, roleCode, actionCode, objectType, objectId);
+    }
+
+    /**
+     * 校验月导入批次数，导入任务和批次创建前必须先确认套餐用量仍可用。
+     */
+    private void assertCommercialImportBatchQuotaAvailable(Long tenantId) {
+        CommercialLimitGuardService limitGuardService = commercialLimitGuardServiceProvider == null
+                ? null : commercialLimitGuardServiceProvider.getIfAvailable();
+        if (limitGuardService != null) {
+            limitGuardService.assertQuotaAvailable(tenantId, "import.batch.create", 1L);
+        }
     }
 
     /**

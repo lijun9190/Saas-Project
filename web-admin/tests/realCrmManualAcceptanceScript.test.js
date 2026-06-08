@@ -82,6 +82,42 @@ test('准商业手工验收脚本覆盖核心 CRM 流程和 No-Go 条件', () =>
   assert(source.includes('外部组织同步'))
 })
 
+test('准商业手工验收脚本覆盖正式商用套餐订阅和内部账单验收路径', () => {
+  const source = readDoc('docs/real-crm-manual-acceptance-script.md')
+
+  ;[
+    '套餐配置',
+    '权益控制',
+    '用量统计',
+    '试用转正式',
+    '到期提醒',
+    '超限拦截',
+    '内部账单',
+    '商务跟进',
+    '租户侧套餐权益展示',
+    '平台侧商业运营视图'
+  ].forEach(keyword => {
+    assert(source.includes(keyword))
+  })
+  assert(source.includes('本轮内部账单不是发票、不接真实支付'))
+  assert(source.includes('不接发票、税务或外部财务系统'))
+  assert(source.includes('平台商业运营页面'))
+  assert(source.includes('租户设置订阅摘要'))
+  ;[
+    'CommercialPlanServiceTest',
+    'CommercialEntitlementServiceTest',
+    'CommercialUsageMeterServiceTest',
+    'CommercialSubscriptionServiceTest',
+    'CommercialLimitGuardServiceTest',
+    'InternalBillServiceTest',
+    'CommercialFollowupServiceTest',
+    'commercialBilling.test.js',
+    'commercialSubscriptions.test.js'
+  ].forEach(keyword => {
+    assert(source.includes(keyword))
+  })
+})
+
 test('准商业手工验收脚本不包含敏感凭证或生产连接信息', () => {
   const source = readDoc('docs/real-crm-manual-acceptance-script.md')
 

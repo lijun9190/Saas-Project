@@ -4,8 +4,12 @@ import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.security.CurrentUser;
 import com.aicode.saas.security.LoginUser;
 import com.aicode.saas.service.CommercialEntitlementService;
+import com.aicode.saas.service.CommercialFollowupService;
+import com.aicode.saas.service.CommercialInvoiceService;
 import com.aicode.saas.service.CommercialPlanService;
 import com.aicode.saas.service.CommercialSubscriptionService;
+import com.aicode.saas.service.CommercialUsageMeterService;
+import com.aicode.saas.service.InternalBillService;
 import com.aicode.saas.service.PlatformAuditLogQueryService;
 import com.aicode.saas.service.PlatformLoginLogQueryService;
 import com.aicode.saas.service.PlatformMetricsQueryService;
@@ -51,6 +55,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -94,6 +99,10 @@ public class PlatformConsoleController {
     private CommercialPlanService commercialPlanService;
     private CommercialEntitlementService commercialEntitlementService;
     private CommercialSubscriptionService commercialSubscriptionService;
+    private CommercialUsageMeterService commercialUsageMeterService;
+    private InternalBillService internalBillService;
+    private CommercialFollowupService commercialFollowupService;
+    private CommercialInvoiceService commercialInvoiceService;
 
     /**
      * 保留平台指标迁移前测试构造器，平台控制器不再接收旧控制台门面。
@@ -320,6 +329,38 @@ public class PlatformConsoleController {
     @Autowired(required = false)
     public void setCommercialSubscriptionService(CommercialSubscriptionService commercialSubscriptionService) {
         this.commercialSubscriptionService = commercialSubscriptionService;
+    }
+
+    /**
+     * 注入正式商用用量服务，平台商业运营页通过该服务读取统一用量口径。
+     */
+    @Autowired(required = false)
+    public void setCommercialUsageMeterService(CommercialUsageMeterService commercialUsageMeterService) {
+        this.commercialUsageMeterService = commercialUsageMeterService;
+    }
+
+    /**
+     * 注入内部账单服务，平台商业运营页通过该服务维护内部应收状态。
+     */
+    @Autowired(required = false)
+    public void setInternalBillService(InternalBillService internalBillService) {
+        this.internalBillService = internalBillService;
+    }
+
+    /**
+     * 注入商业跟进服务，平台商业运营页通过该服务记录商务沟通和待办。
+     */
+    @Autowired(required = false)
+    public void setCommercialFollowupService(CommercialFollowupService commercialFollowupService) {
+        this.commercialFollowupService = commercialFollowupService;
+    }
+
+    /**
+     * 注入内部账单跟进服务，待确认账单可生成平台侧商务跟进待办。
+     */
+    @Autowired(required = false)
+    public void setCommercialInvoiceService(CommercialInvoiceService commercialInvoiceService) {
+        this.commercialInvoiceService = commercialInvoiceService;
     }
 
     /**
@@ -1115,6 +1156,46 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 获取正式商用用量服务，缺失时阻止商业运营页返回不可信用量。
+     */
+    private CommercialUsageMeterService requireCommercialUsageMeterService() {
+        if (commercialUsageMeterService == null) {
+            throw new IllegalStateException("正式商用用量服务不可用");
+        }
+        return commercialUsageMeterService;
+    }
+
+    /**
+     * 获取内部账单服务，缺失时阻止内部应收动作静默失败。
+     */
+    private InternalBillService requireInternalBillService() {
+        if (internalBillService == null) {
+            throw new IllegalStateException("内部账单服务不可用");
+        }
+        return internalBillService;
+    }
+
+    /**
+     * 获取商业跟进服务，缺失时阻止平台商务跟进动作静默失败。
+     */
+    private CommercialFollowupService requireCommercialFollowupService() {
+        if (commercialFollowupService == null) {
+            throw new IllegalStateException("商业跟进服务不可用");
+        }
+        return commercialFollowupService;
+    }
+
+    /**
+     * 获取内部账单跟进服务，缺失时阻止待确认账单生成跟进待办。
+     */
+    private CommercialInvoiceService requireCommercialInvoiceService() {
+        if (commercialInvoiceService == null) {
+            throw new IllegalStateException("内部账单跟进服务不可用");
+        }
+        return commercialInvoiceService;
+    }
+
+    /**
      * 查询平台用户列表。
      */
     @GetMapping("/users")
@@ -1434,6 +1515,112 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 查询平台商业运营工作台，聚合订阅列表并明确本页只处理内部商用口径。
+     */
+    @GetMapping("/commercial-billing/workbench")
+    public ApiResponse<Map<String, Object>> commercialBillingWorkbench(Authentication authentication) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(row(
+                "subscriptions", requireCommercialSubscriptionService().subscriptionExpiryWorklist(
+                        user.getUserType(), user.getRoleCode()),
+                "internalOnly", true,
+                "notRealInvoice", true,
+                "noExternalFinance", true
+        ));
+    }
+
+    /**
+     * 查询指定租户的商业用量摘要，用量口径与后端限额拦截保持一致。
+     */
+    @GetMapping("/commercial-billing/tenants/{tenantId}/usage")
+    public ApiResponse<Map<String, Object>> tenantCommercialUsage(Authentication authentication,
+                                                                  @PathVariable Long tenantId) {
+        CurrentUser.from(authentication);
+        return ApiResponse.success(requireCommercialUsageMeterService().platformTenantUsageSummary(tenantId));
+    }
+
+    /**
+     * 查询指定租户内部账单列表，只返回内部应收字段。
+     */
+    @GetMapping("/commercial-billing/tenants/{tenantId}/internal-bills")
+    public ApiResponse<List<Map<String, Object>>> tenantInternalBills(Authentication authentication,
+                                                                      @PathVariable Long tenantId) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireInternalBillService().internalBills(
+                user.getUserType(), user.getRoleCode(), tenantId));
+    }
+
+    /**
+     * 查询指定租户商业跟进记录，只返回平台侧商务跟进字段。
+     */
+    @GetMapping("/commercial-billing/tenants/{tenantId}/followups")
+    public ApiResponse<List<Map<String, Object>>> tenantCommercialFollowups(Authentication authentication,
+                                                                            @PathVariable Long tenantId) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireCommercialFollowupService().followups(
+                user.getUserType(), user.getRoleCode(), tenantId));
+    }
+
+    /**
+     * 创建租户内部账单，路径租户号会写入请求体后交由服务层统一校验。
+     */
+    @PostMapping("/commercial-billing/tenants/{tenantId}/internal-bills")
+    public ApiResponse<Map<String, Object>> createTenantInternalBill(Authentication authentication,
+                                                                    @PathVariable Long tenantId,
+                                                                    @RequestBody Map<String, Object> body) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireInternalBillService().createBill(
+                CurrentUser.userId(authentication), user.getUserType(), user.getRoleCode(), withTenantId(body, tenantId)));
+    }
+
+    /**
+     * 确认内部账单，只变更内部应收状态，不触发真实收款动作。
+     */
+    @PatchMapping("/commercial-billing/internal-bills/{billId}/confirm")
+    public ApiResponse<Map<String, Object>> confirmTenantInternalBill(Authentication authentication,
+                                                                     @PathVariable Long billId,
+                                                                     @RequestBody Map<String, Object> body) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireInternalBillService().confirmBill(
+                CurrentUser.userId(authentication), user.getUserType(), user.getRoleCode(), billId, body));
+    }
+
+    /**
+     * 作废内部账单，服务层会要求原因并写入高风险审计。
+     */
+    @PatchMapping("/commercial-billing/internal-bills/{billId}/void")
+    public ApiResponse<Map<String, Object>> voidTenantInternalBill(Authentication authentication,
+                                                                  @PathVariable Long billId,
+                                                                  @RequestBody Map<String, Object> body) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireInternalBillService().voidBill(
+                CurrentUser.userId(authentication), user.getUserType(), user.getRoleCode(), billId, body));
+    }
+
+    /**
+     * 新增平台商业跟进记录，服务层负责敏感内容和外部支付信息拦截。
+     */
+    @PostMapping("/commercial-billing/followups")
+    public ApiResponse<Map<String, Object>> createCommercialFollowup(Authentication authentication,
+                                                                    @RequestBody Map<String, Object> body) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireCommercialFollowupService().createFollowup(
+                CurrentUser.userId(authentication), user.getUserType(), user.getRoleCode(), body));
+    }
+
+    /**
+     * 为待确认内部账单生成商业跟进待办，不生成真实发票或外部财务记录。
+     */
+    @PostMapping("/commercial-billing/internal-bills/{billId}/followup-todo")
+    public ApiResponse<Map<String, Object>> createPendingBillFollowup(Authentication authentication,
+                                                                     @PathVariable Long billId,
+                                                                     @RequestBody Map<String, Object> body) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireCommercialInvoiceService().createPendingBillFollowupTodo(
+                CurrentUser.userId(authentication), user.getUserType(), user.getRoleCode(), billId, body));
+    }
+
+    /**
      * 平台手动开通或调整租户订阅，必须填写原因以满足审计要求。
      */
     @PostMapping("/tenants/{tenantId}/subscriptions/manual")
@@ -1501,6 +1688,29 @@ public class PlatformConsoleController {
             throw new IllegalArgumentException("请求体不能为空");
         }
         return body;
+    }
+
+    /**
+     * 将路径租户号补入请求体，避免前端漏传租户 ID 时创建内部账单缺少归属。
+     */
+    private Map<String, Object> withTenantId(Map<String, Object> body, Long tenantId) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        if (body != null) {
+            data.putAll(body);
+        }
+        data.put("tenantId", tenantId);
+        return data;
+    }
+
+    /**
+     * 构造保持插入顺序的响应行，便于前端和测试稳定读取平台聚合字段。
+     */
+    private Map<String, Object> row(Object... values) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        for (int i = 0; i + 1 < values.length; i += 2) {
+            data.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return data;
     }
 
     /**

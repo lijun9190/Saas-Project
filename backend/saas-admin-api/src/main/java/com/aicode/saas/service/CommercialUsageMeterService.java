@@ -135,17 +135,26 @@ public class CommercialUsageMeterService {
     }
 
     /**
-     * 查询当前租户 active 订阅，用量摘要必须绑定当前套餐。
+     * 查询当前租户可用订阅，用量摘要必须绑定当前正式商用或历史 active 套餐。
      */
     private Subscription activeSubscription(Long tenantId) {
         Subscription subscription = require(subscriptionMapperProvider, "订阅查询组件不可用")
                 .selectOne(new QueryWrapper<Subscription>()
                         .eq("tenant_id", tenantId)
-                        .eq("status", "active"));
-        if (subscription == null || !"active".equals(subscription.getStatus())) {
+                        .notIn("status", "canceled", "archived")
+                        .last("limit 1"));
+        if (subscription == null || !isUsageReadableSubscription(subscription)) {
             throw new IllegalStateException("当前租户未开通有效订阅");
         }
         return subscription;
+    }
+
+    /**
+     * 判断订阅是否可用于展示用量，暂停和到期仍允许读取摘要但不能新增资源。
+     */
+    private boolean isUsageReadableSubscription(Subscription subscription) {
+        return Arrays.asList("active", "trialing", "pending_formal", "formal", "suspended", "expired")
+                .contains(subscription.getStatus());
     }
 
     /**

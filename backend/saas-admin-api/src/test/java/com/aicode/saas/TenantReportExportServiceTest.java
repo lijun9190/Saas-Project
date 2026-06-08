@@ -2,6 +2,8 @@ package com.aicode.saas;
 
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.service.CommercialLimitExceededException;
+import com.aicode.saas.service.CommercialLimitGuardService;
 import com.aicode.saas.service.TenantReportExportAuditService;
 import com.aicode.saas.service.TenantReportExportPermissionService;
 import com.aicode.saas.service.TenantReportExportService;
@@ -20,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -140,6 +143,30 @@ class TenantReportExportServiceTest {
 
         verify(auditService).recordFailure(88L, 10L, "经营报表", "当前可见范围",
                 "报表导出明细超过 5000 行，请缩小筛选范围后重试");
+        verifyNoInteractions(permissionService);
+    }
+
+    /**
+     * 验证明细导出入口会接入正式商用月度导出次数限制，超限时不继续清洗或生成导出内容。
+     */
+    @Test
+    void shouldBlockDetailExportWhenCommercialMonthlyExportLimitExceeded() {
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantReportExportPermissionService permissionService = mock(TenantReportExportPermissionService.class);
+        CommercialLimitGuardService limitGuardService = mock(CommercialLimitGuardService.class);
+        doThrow(new CommercialLimitExceededException("export.run", "export.monthly", "月导出次数",
+                10L, 10L, 1L, "请升级套餐或联系平台设置短期豁免后再导出。"))
+                .when(limitGuardService).assertQuotaAvailable(88L, "export.run", 1L);
+        TenantReportExportService service = new TenantReportExportService(provider(auditLogMapper), permissionService);
+        service.setCommercialLimitGuardServiceProvider(provider(limitGuardService));
+
+        CommercialLimitExceededException exception = assertThrows(CommercialLimitExceededException.class,
+                () -> service.exportDetailReport(88L, 10L, "member", "经营报表", "当前可见范围",
+                        "销售主管", Collections.singletonList("口径说明"), Collections.singletonList("name"),
+                        Collections.singletonList(row("name", "未来客户"))));
+
+        assertEquals("月导出次数已达套餐限制（当前 10，限制 10），请升级套餐或联系平台临时扩容。", exception.getMessage());
+        verify(limitGuardService).assertQuotaAvailable(88L, "export.run", 1L);
         verifyNoInteractions(permissionService);
     }
 

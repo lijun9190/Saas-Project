@@ -22,6 +22,7 @@ import org.springframework.beans.factory.ObjectProvider;
 
 import java.time.YearMonth;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -103,6 +104,52 @@ class CommercialUsageMeterServiceTest {
         assertEquals(7L, rows.get("export.monthly").get("usedValue"));
         assertEquals(4L, rows.get("import.batch.monthly").get("usedValue"));
         assertTrue(((List<String>) summary.get("entitlementCodes")).contains("attachment.storage.mb"));
+    }
+
+    /**
+     * 验证正式商用 formal 订阅也能生成用量摘要，避免限额守卫只兼容历史 active 状态。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildUsageSummaryForFormalCommercialSubscription() {
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        PlanEntitlementMapper entitlementMapper = mock(PlanEntitlementMapper.class);
+        TenantMemberMapper memberMapper = mock(TenantMemberMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        ContractMapper contractMapper = mock(ContractMapper.class);
+        AttachmentMapper attachmentMapper = mock(AttachmentMapper.class);
+        AutomationRuleMapper automationRuleMapper = mock(AutomationRuleMapper.class);
+        EntitlementUsageMapper usageMapper = mock(EntitlementUsageMapper.class);
+        TenantImportBatchMapper importBatchMapper = mock(TenantImportBatchMapper.class);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(1L, 88L, "professional", "formal",
+                        java.time.LocalDateTime.now().minusDays(1),
+                        java.time.LocalDateTime.now().plusDays(30),
+                        false, java.time.LocalDateTime.now().plusDays(20), "正式订阅", "pilot_conversion"));
+        when(entitlementMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(
+                quantity("member.limit", "成员数", 20, "人", 10)
+        ));
+        when(memberMapper.selectCount(any(QueryWrapper.class))).thenReturn(6L);
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(opportunityMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(contractMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(automationRuleMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(importBatchMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(attachmentMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(usageMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        CommercialUsageMeterService service = new CommercialUsageMeterService(
+                provider(subscriptionMapper), provider(entitlementMapper), provider(memberMapper),
+                provider(customerMapper), provider(leadMapper), provider(opportunityMapper),
+                provider(contractMapper), provider(attachmentMapper), provider(automationRuleMapper),
+                provider(usageMapper), provider(importBatchMapper));
+
+        Map<String, Object> summary = service.tenantUsageSummary(88L);
+
+        assertEquals("professional", summary.get("planCode"));
+        assertTrue(((List<String>) summary.get("entitlementCodes")).contains("member.limit"));
     }
 
     private PlanEntitlementDefinition quantity(String code, String name, int limit, String unit, int order) {

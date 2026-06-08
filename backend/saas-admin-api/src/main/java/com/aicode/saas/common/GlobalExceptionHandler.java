@@ -2,6 +2,7 @@ package com.aicode.saas.common;
 
 import com.aicode.saas.security.RateLimitExceededException;
 import com.aicode.saas.service.CommercialEntitlementDeniedException;
+import com.aicode.saas.service.CommercialLimitExceededException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -24,6 +25,15 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ApiResponse<?> handleCommercialEntitlementDenied(CommercialEntitlementDeniedException exception) {
         return ApiResponse.fail(4601, exception.getMessage(), exception.toResponseData());
+    }
+
+    /**
+     * 处理正式商用用量超限，返回模块、当前用量、限制值和升级建议。
+     */
+    @ExceptionHandler(CommercialLimitExceededException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ApiResponse<?> handleCommercialLimitExceeded(CommercialLimitExceededException exception) {
+        return ApiResponse.fail(4602, exception.getMessage(), exception.toResponseData());
     }
 
     /**

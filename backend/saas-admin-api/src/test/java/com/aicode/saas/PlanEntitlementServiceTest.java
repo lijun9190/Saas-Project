@@ -294,6 +294,7 @@ class PlanEntitlementServiceTest {
         Subscription subscription = new Subscription(5L, 88L, "basic", "manual");
         ReflectionTestUtils.setField(subscription, "startedAt", LocalDateTime.now().minusDays(31));
         ReflectionTestUtils.setField(subscription, "expiresAt", null);
+        ReflectionTestUtils.setField(subscription, "endedAt", null);
         when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(subscription);
         when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
         when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(12L);

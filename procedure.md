@@ -49,7 +49,7 @@
 - 准商业安全与运维保障闭环：已完成系统健康检查、异常事件聚合、任务失败记录、容量限额摘要、安全运营摘要、平台安全运维页面、风险验收和全量收口，覆盖安全运维 1.1-4.4。
 - 数据导入、迁移与质量治理闭环：已完成导入任务、模板预检、客户/联系人/线索/商机/合同/工单/活动导入、错误报告、重复治理、批次回滚、风险验收和全量收口，覆盖数据导入 1.1-4.4。
 - 准商业试点发布与客户反馈闭环：已完成试点发布门禁、版本记录、客户反馈、问题处理、验收看板、回归清单、风险登记、手工验收脚本和全量收口，覆盖试点发布反馈 1.1-4.3。
-- 正式商用套餐与权益模型：已完成套餐基线、功能权益控制、用量口径和平台套餐管理页面，套餐相关后端窄测、`commercialEntitlements.test.js`、`commercialPlans.test.js` 和前端构建通过。
+- 正式商用套餐、订阅权益与内部账单闭环：已完成套餐基线、权益控制、用量统计、订阅生命周期、试用转正式、到期暂停、内部账单、超限拦截、商务跟进、商业运营前端、风险登记、手工验收脚本和全量收口；本次连续执行完成：3.3、3.4、4.1、4.2、4.3。
 
 ---
 
@@ -105,45 +105,17 @@
 
 已完成内部账单表、实体、Mapper、服务、作废高风险审计和非发票/非税务/非外部财务边界，本地开发库结构同步，`InternalBillServiceTest`、`DatabaseSchemaTest` 通过。
 
-### 3.2 `[ ]` 用量超限拦截
+### 3.2 `[x]` 用量超限拦截
 
-范围：
+已完成成员、客户、附件上传、自动化规则、导出和导入入口商业限额拦截、结构化超限响应、平台短期豁免审计和本地开发库结构同步，3.2 后端窄测通过。
 
-- 在成员创建、客户创建、附件上传、自动化规则创建、导出和导入入口接入限额判断。
-- 超限时返回模块、当前用量、限制值和升级建议。
-- 超限不影响已有数据读取。
-- 平台管理员可设置短期豁免，豁免必须记录原因和有效期。
+### 3.3 `[x]` 商务跟进记录
 
-验证：
+已完成平台商业跟进记录、到期/超限/待确认内部账单跟进待办、敏感凭据和外部支付信息拦截、本地开发库结构同步，`CommercialFollowupServiceTest`、`CommercialInvoiceServiceTest`、`ConsoleAuditDetailSanitizerTest`、`DatabaseSchemaTest` 通过。
 
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialLimitGuardServiceTest,TenantMemberServiceTest,TenantAttachmentQuotaServiceTest,TenantReportExportServiceTest,TenantImportJobServiceTest" test`
+### 3.4 `[x]` 内部账单和用量前端页面
 
-### 3.3 `[ ]` 商务跟进记录
-
-范围：
-
-- 支持平台商务记录订阅跟进、报价沟通、折扣原因、待确认事项和下一步跟进时间。
-- 跟进记录属于平台侧，不进入租户 CRM 客户跟进。
-- 跟进内容不得保存密码、Token、密钥、收款凭据或外部支付信息。
-- 到期、超限和待确认账单可生成平台侧跟进待办。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialFollowupServiceTest,CommercialInvoiceServiceTest,ConsoleAuditDetailSanitizerTest" test`
-
-### 3.4 `[ ]` 内部账单和用量前端页面
-
-范围：
-
-- 新增平台商业运营页面，展示租户订阅、用量、内部账单、超限状态和商务跟进。
-- 支持创建账单、确认账单、作废账单、记录跟进和查看用量明细摘要。
-- 不展示真实支付入口、发票开具入口或外部财务同步入口。
-- 金额和折扣操作按平台动作权限控制。
-
-验证：
-
-- `node web-admin/tests/commercialBilling.test.js`
-- `cd web-admin && npm run build`
+已完成平台商业运营页面、订阅/用量/超限/内部账单/商务跟进展示、账单与跟进动作权限控制、后端商业运营端点接入，`commercialBilling.test.js` 和前端构建通过。
 
 ---
 
@@ -151,57 +123,14 @@
 
 目标：把套餐、订阅、限额、内部账单和试用转正式纳入准商业风险门禁，明确与真实支付/财务系统的边界。
 
-### 4.1 `[ ]` 商用风险登记更新
+### 4.1 `[x]` 商用风险登记更新
 
-范围：
+已完成正式商用套餐、用量、超限、试用转正式、内部账单、折扣和非真实发票边界风险登记，`realCrmRiskRegister.test.js` 通过。
 
-- 风险登记新增套餐权益误配、用量统计不准、超限误拦截、试用转正式误操作、内部账单金额错误、折扣滥用和被误认为真实发票风险。
-- 每个风险必须包含影响、触发场景、缓解措施和验收方式。
-- 明确不接真实支付、发票、税务和外部财务系统。
+### 4.2 `[x]` 商用手工验收脚本更新
 
-建议文件：
+已完成套餐配置、权益控制、用量统计、试用转正式、到期提醒、超限拦截、内部账单、商务跟进和非真实财务边界手工验收脚本，`realCrmManualAcceptanceScript.test.js` 通过。
 
-- `docs/real-crm-risk-register.md`
-- `web-admin/tests/realCrmRiskRegister.test.js`
+### 4.3 `[x]` 后端全量测试和前端构建收口
 
-验证：
-
-- `node web-admin/tests/realCrmRiskRegister.test.js`
-
-### 4.2 `[ ]` 商用手工验收脚本更新
-
-范围：
-
-- 手工验收脚本覆盖套餐配置、权益控制、用量统计、试用转正式、到期提醒、超限拦截、内部账单和商务跟进。
-- 增加“本轮内部账单不是发票、不接真实支付”的验收确认项。
-- 覆盖租户侧套餐权益展示和平台侧商业运营视图。
-
-建议文件：
-
-- `docs/real-crm-manual-acceptance-script.md`
-- `web-admin/tests/realCrmManualAcceptanceScript.test.js`
-
-验证：
-
-- `node web-admin/tests/realCrmManualAcceptanceScript.test.js`
-
-### 4.3 `[ ]` 后端全量测试和前端构建收口
-
-范围：
-
-- 跑套餐权益、订阅、内部账单、限额拦截和商务跟进相关后端窄测。
-- 跑后端全量测试。
-- 跑套餐、订阅、内部账单相关 Node 行为测试和前端构建。
-- 完成后将本轮完成项精简写入“已完成任务”，并将 `plan.md` 更新到下一轮待领取步骤或全部完成状态。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialPlanServiceTest,CommercialEntitlementServiceTest,CommercialUsageMeterServiceTest,CommercialSubscriptionServiceTest,CommercialInvoiceServiceTest,CommercialLimitGuardServiceTest,CommercialFollowupServiceTest" test`
-- `mvn -f pom.xml -pl backend/saas-admin-api test`
-- `node web-admin/tests/commercialPlans.test.js`
-- `node web-admin/tests/commercialEntitlements.test.js`
-- `node web-admin/tests/commercialSubscriptions.test.js`
-- `node web-admin/tests/commercialBilling.test.js`
-- `node web-admin/tests/realCrmRiskRegister.test.js`
-- `node web-admin/tests/realCrmManualAcceptanceScript.test.js`
-- `cd web-admin && npm run build`
+已完成商业后端窄测、后端全量测试、套餐/权益/订阅/商业运营/风险登记/手工验收 Node 测试和前端构建收口，后端全量 1284 项通过、前端构建仅保留既有体积 warning。

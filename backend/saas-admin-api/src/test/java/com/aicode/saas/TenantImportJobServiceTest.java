@@ -4,6 +4,8 @@ import com.aicode.saas.module.crm.mapper.TenantImportBatchMapper;
 import com.aicode.saas.module.crm.mapper.TenantImportJobMapper;
 import com.aicode.saas.module.crm.model.TenantImportBatch;
 import com.aicode.saas.module.crm.model.TenantImportJob;
+import com.aicode.saas.service.CommercialLimitExceededException;
+import com.aicode.saas.service.CommercialLimitGuardService;
 import com.aicode.saas.service.TenantActionPermissionService;
 import com.aicode.saas.service.TenantImportAuditService;
 import com.aicode.saas.service.TenantImportJobService;
@@ -93,6 +95,37 @@ class TenantImportJobServiceTest {
         assertThrows(AccessDeniedException.class, () -> service.createJob(88L, 10L, "member", map(
                 "objectType", "customer", "fileName", "customers.csv", "fileSize", 10L)));
 
+        verify(jobMapper, never()).insert(any(TenantImportJob.class));
+        verify(batchMapper, never()).insert(any(TenantImportBatch.class));
+    }
+
+    /**
+     * 验证导入任务创建入口会接入正式商用月导入批次数限制，超限时不写任务和批次。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBlockImportJobCreationWhenCommercialBatchLimitExceeded() {
+        TenantImportJobMapper jobMapper = mock(TenantImportJobMapper.class);
+        TenantImportBatchMapper batchMapper = mock(TenantImportBatchMapper.class);
+        TenantActionPermissionService actionPermissionService = mock(TenantActionPermissionService.class);
+        CommercialLimitGuardService limitGuardService = mock(CommercialLimitGuardService.class);
+        doThrow(new CommercialLimitExceededException("import.batch.create", "import.batch.monthly", "月导入批次数",
+                5L, 5L, 1L, "请升级套餐或联系平台设置短期豁免后再创建导入批次。"))
+                .when(limitGuardService).assertQuotaAvailable(88L, "import.batch.create", 1L);
+        TenantImportJobService service = new TenantImportJobService(provider(jobMapper), provider(batchMapper),
+                provider(actionPermissionService));
+        service.setCommercialLimitGuardServiceProvider(provider(limitGuardService));
+
+        CommercialLimitExceededException exception = assertThrows(CommercialLimitExceededException.class,
+                () -> service.createJob(88L, 10L, "admin", map(
+                        "objectType", "customer",
+                        "fileName", "customers.csv",
+                        "fileSize", 2048L
+                )));
+
+        assertEquals("月导入批次数已达套餐限制（当前 5，限制 5），请升级套餐或联系平台临时扩容。", exception.getMessage());
+        verify(actionPermissionService).requireAction(88L, 10L, "admin", "import.upload", "import_job", null);
+        verify(limitGuardService).assertQuotaAvailable(88L, "import.batch.create", 1L);
         verify(jobMapper, never()).insert(any(TenantImportJob.class));
         verify(batchMapper, never()).insert(any(TenantImportBatch.class));
     }

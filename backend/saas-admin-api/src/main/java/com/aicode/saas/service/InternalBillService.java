@@ -18,10 +18,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 
 /**
  * 内部账单服务，负责平台维护租户订阅应收口径和内部状态，不接真实支付、发票或税务系统。
@@ -108,6 +110,27 @@ public class InternalBillService {
         writeBillAudit(actorUserId, tenant.getId(), bill, "internal_bill.created", null, status,
                 "创建内部账单", "normal");
         return billRow(bill);
+    }
+
+    /**
+     * 查询指定租户的内部账单列表，平台商业运营页只展示内部应收字段。
+     */
+    public List<Map<String, Object>> internalBills(String actorRoleScope, String actorRoleCode, Long tenantId) {
+        requirePlatformBillPermission(actorRoleScope, actorRoleCode);
+        Tenant tenant = requireTenant(tenantId);
+        List<InternalBill> bills = requireBillMapper().selectList(new QueryWrapper<InternalBill>()
+                .eq("tenant_id", tenant.getId())
+                .orderByDesc("period_end")
+                .orderByDesc("id")
+                .last("limit 100"));
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (bills == null) {
+            return rows;
+        }
+        for (InternalBill bill : bills) {
+            rows.add(billRow(bill));
+        }
+        return rows;
     }
 
     /**

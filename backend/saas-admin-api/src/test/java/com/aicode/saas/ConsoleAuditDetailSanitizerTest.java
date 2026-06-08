@@ -52,6 +52,8 @@ class ConsoleAuditDetailSanitizerTest {
         assertEquals(true, ConsoleAuditDetailSanitizer.containsSensitiveCredential("临时密码 123456"));
         assertEquals(true, ConsoleAuditDetailSanitizer.containsSensitiveCredential("private key 等待处理"));
         assertEquals(true, ConsoleAuditDetailSanitizer.containsSensitiveCredential("外部凭据已转交"));
+        assertEquals(true, ConsoleAuditDetailSanitizer.containsSensitiveCredential("客户提供收款凭据截图"));
+        assertEquals(true, ConsoleAuditDetailSanitizer.containsSensitiveCredential("包含外部支付信息 payment receipt"));
         assertEquals(false, ConsoleAuditDetailSanitizer.containsSensitiveCredential("下周二完成管理员培训"));
     }
 }

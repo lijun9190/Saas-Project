@@ -207,3 +207,38 @@ test('真实 CRM 风险登记表覆盖试点发布反馈验收闭环风险和关
   assert(riskRegister.includes('PilotRegressionChecklistServiceTest'))
   assert(riskRegister.includes('pilotAcceptanceDashboard.test.js'))
 })
+
+test('真实 CRM 风险登记表覆盖正式商用套餐订阅和内部账单风险边界', () => {
+  const riskRegister = readDoc('docs/real-crm-risk-register.md')
+
+  ;[
+    '套餐权益误配',
+    '用量统计不准',
+    '超限误拦截',
+    '试用转正式误操作',
+    '内部账单金额错误',
+    '折扣滥用',
+    '被误认为真实发票'
+  ].forEach(keyword => {
+    assert(riskRegister.includes(keyword))
+  })
+  ;['影响', '触发场景', '缓解措施', '验收方式'].forEach(keyword => {
+    assert(riskRegister.includes(keyword))
+  })
+  assert(riskRegister.includes('正式商用套餐、订阅权益与内部账单闭环风险'))
+  assert(riskRegister.includes('不接真实支付、发票、税务和外部财务系统'))
+  assert(riskRegister.includes('内部账单只作为平台运营和商务跟进口径'))
+  ;[
+    'CommercialPlanServiceTest',
+    'CommercialEntitlementServiceTest',
+    'CommercialUsageMeterServiceTest',
+    'CommercialSubscriptionServiceTest',
+    'CommercialLimitGuardServiceTest',
+    'InternalBillServiceTest',
+    'CommercialFollowupServiceTest',
+    'CommercialInvoiceServiceTest',
+    'commercialBilling.test.js'
+  ].forEach(keyword => {
+    assert(riskRegister.includes(keyword))
+  })
+})

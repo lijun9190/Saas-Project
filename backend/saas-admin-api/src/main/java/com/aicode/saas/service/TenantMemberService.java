@@ -8,6 +8,7 @@ import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -23,6 +24,7 @@ public class TenantMemberService {
     private final ObjectProvider<UserAccountMapper> userAccountMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final ObjectProvider<PlanEntitlementService> planEntitlementServiceProvider;
+    private ObjectProvider<CommercialLimitGuardService> commercialLimitGuardServiceProvider;
 
     /**
      * 注入成员管理所需 Mapper 和套餐权益服务，Mapper 不可用时列表保留演示兜底。
@@ -35,6 +37,14 @@ public class TenantMemberService {
         this.userAccountMapperProvider = userAccountMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
         this.planEntitlementServiceProvider = planEntitlementServiceProvider;
+    }
+
+    /**
+     * 注入正式商用限额守卫，成员邀请入口需要返回结构化超限提示。
+     */
+    @Autowired(required = false)
+    public void setCommercialLimitGuardServiceProvider(ObjectProvider<CommercialLimitGuardService> commercialLimitGuardServiceProvider) {
+        this.commercialLimitGuardServiceProvider = commercialLimitGuardServiceProvider;
     }
 
     /**
@@ -162,6 +172,11 @@ public class TenantMemberService {
      * 在邀请成员前执行套餐成员容量校验，避免成员管理入口绕过套餐权益限制。
      */
     private void ensureMemberCapacity(Long tenantId) {
+        CommercialLimitGuardService limitGuardService = commercialLimitGuardServiceProvider == null
+                ? null : commercialLimitGuardServiceProvider.getIfAvailable();
+        if (limitGuardService != null) {
+            limitGuardService.assertQuotaAvailable(tenantId, "member.create", 1L);
+        }
         PlanEntitlementService entitlementService = planEntitlementServiceProvider.getIfAvailable();
         if (entitlementService != null) {
             entitlementService.ensureMemberCapacity(tenantId);

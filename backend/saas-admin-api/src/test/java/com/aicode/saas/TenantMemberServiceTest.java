@@ -6,6 +6,8 @@ import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
+import com.aicode.saas.service.CommercialLimitExceededException;
+import com.aicode.saas.service.CommercialLimitGuardService;
 import com.aicode.saas.service.PlanEntitlementService;
 import com.aicode.saas.service.TenantMemberService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -19,8 +21,11 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -95,6 +100,34 @@ class TenantMemberServiceTest {
         ArgumentCaptor<AuditLog> auditLogCaptor = ArgumentCaptor.forClass(AuditLog.class);
         verify(auditLogMapper).insert(auditLogCaptor.capture());
         assertEquals("member.invited", auditLogCaptor.getValue().getAction());
+    }
+
+    /**
+     * 验证邀请成员入口先执行正式商用限额守卫，超限时不写入成员关系。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBlockInviteWhenCommercialMemberLimitExceeded() {
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        CommercialLimitGuardService limitGuardService = mock(CommercialLimitGuardService.class);
+        doThrow(new CommercialLimitExceededException("member.create", "member.limit", "成员数",
+                20L, 20L, 1L, "请升级套餐或联系平台设置短期豁免后再邀请成员。"))
+                .when(limitGuardService).assertQuotaAvailable(88L, "member.create", 1L);
+        TenantMemberService service = new TenantMemberService(provider(tenantMemberMapper),
+                provider(userAccountMapper), missingProvider(), missingProvider());
+        service.setCommercialLimitGuardServiceProvider(provider(limitGuardService));
+
+        CommercialLimitExceededException exception = assertThrows(CommercialLimitExceededException.class,
+                () -> service.inviteTenantMember(88L, 10L, map(
+                        "email", "sales@example.com",
+                        "roleCode", "member"
+                )));
+
+        assertEquals("成员数已达套餐限制（当前 20，限制 20），请升级套餐或联系平台临时扩容。", exception.getMessage());
+        verify(limitGuardService).assertQuotaAvailable(88L, "member.create", 1L);
+        verify(userAccountMapper, never()).selectOne(any(QueryWrapper.class));
+        verify(tenantMemberMapper, never()).insert(any(TenantMember.class));
     }
 
     /**

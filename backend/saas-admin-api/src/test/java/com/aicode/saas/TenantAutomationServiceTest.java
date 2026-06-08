@@ -6,6 +6,8 @@ import com.aicode.saas.module.crm.mapper.AutomationExecutionLogMapper;
 import com.aicode.saas.module.crm.mapper.AutomationRuleMapper;
 import com.aicode.saas.module.crm.model.AutomationExecutionLog;
 import com.aicode.saas.module.crm.model.AutomationRule;
+import com.aicode.saas.service.CommercialLimitExceededException;
+import com.aicode.saas.service.CommercialLimitGuardService;
 import com.aicode.saas.service.PlanEntitlementService;
 import com.aicode.saas.service.TenantAutomationService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -22,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -192,6 +195,33 @@ class TenantAutomationServiceTest {
                 )));
 
         assertEquals("自动化规则数量已达套餐上限", exception.getMessage());
+        verify(automationRuleMapper, never()).insert(any(AutomationRule.class));
+    }
+
+    /**
+     * 验证自动化规则创建入口先执行正式商用规则数量限制，超限时不写入规则。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBlockAutomationRuleCreateWhenCommercialRuleLimitExceeded() {
+        AutomationRuleMapper automationRuleMapper = mock(AutomationRuleMapper.class);
+        CommercialLimitGuardService limitGuardService = mock(CommercialLimitGuardService.class);
+        doThrow(new CommercialLimitExceededException("automation.rule.create", "automation.rule.limit", "自动化规则数",
+                3L, 3L, 1L, "请升级套餐或联系平台设置短期豁免后再创建自动化规则。"))
+                .when(limitGuardService).assertQuotaAvailable(88L, "automation.rule.create", 1L);
+        TenantAutomationService service = new TenantAutomationService(provider(automationRuleMapper),
+                missingProvider(), missingProvider(), missingProvider());
+        service.setCommercialLimitGuardServiceProvider(provider(limitGuardService));
+
+        CommercialLimitExceededException exception = assertThrows(CommercialLimitExceededException.class,
+                () -> service.createTenantAutomationRule(88L, 10L, map(
+                        "name", "逾期线索提醒",
+                        "triggerType", "lead_overdue",
+                        "actionType", "create_follow_task"
+                )));
+
+        assertEquals("自动化规则数已达套餐限制（当前 3，限制 3），请升级套餐或联系平台临时扩容。", exception.getMessage());
+        verify(limitGuardService).assertQuotaAvailable(88L, "automation.rule.create", 1L);
         verify(automationRuleMapper, never()).insert(any(AutomationRule.class));
     }
 

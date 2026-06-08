@@ -292,6 +292,96 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证正式商用限额豁免表记录租户、动作、权益、原因、有效期和创建人，便于平台短期放行可审计。
+     */
+    @Test
+    void shouldPersistCommercialLimitExemptionTable() throws IOException {
+        String exemptionDefinition = tableDefinition("billing_commercial_limit_exemption", "商业限额豁免表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(exemptionDefinition)
+                .find());
+        assertTrue(Pattern.compile("action_code\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'豁免动作编码'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(exemptionDefinition)
+                .find());
+        assertTrue(Pattern.compile("entitlement_code\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'权益编码'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(exemptionDefinition)
+                .find());
+        assertTrue(Pattern.compile("reason\\s+VARCHAR\\(500\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'豁免原因'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(exemptionDefinition)
+                .find());
+        assertTrue(Pattern.compile("valid_until\\s+DATETIME\\s+NOT\\s+NULL\\s+COMMENT\\s+'豁免有效期'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(exemptionDefinition)
+                .find());
+        assertTrue(Pattern.compile("active\\s+TINYINT\\(1\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+1\\s+COMMENT\\s+'是否有效'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(exemptionDefinition)
+                .find());
+        assertTrue(Pattern.compile("created_by_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'创建人用户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(exemptionDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_commercial_limit_exemption_active\\s+\\(tenant_id,\\s*action_code,\\s*active,\\s*valid_until\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(exemptionDefinition)
+                .find());
+    }
+
+    /**
+     * 验证商业跟进记录表属于平台侧商业运营域，记录报价、折扣、待确认事项和下一步时间。
+     */
+    @Test
+    void shouldPersistCommercialFollowupTableWithoutCrmOrInvoiceFields() throws IOException {
+        String followupDefinition = tableDefinition("billing_commercial_followup", "商业跟进记录表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(followupDefinition)
+                .find());
+        assertTrue(Pattern.compile("subscription_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'订阅ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(followupDefinition)
+                .find());
+        assertTrue(Pattern.compile("internal_bill_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'内部账单ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(followupDefinition)
+                .find());
+        assertTrue(Pattern.compile("quote_communication\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'报价沟通摘要'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(followupDefinition)
+                .find());
+        assertTrue(Pattern.compile("discount_reason\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'折扣原因'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(followupDefinition)
+                .find());
+        assertTrue(Pattern.compile("pending_items\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'待确认事项'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(followupDefinition)
+                .find());
+        assertTrue(Pattern.compile("next_follow_at\\s+DATETIME\\s+NULL\\s+COMMENT\\s+'下一步跟进时间'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(followupDefinition)
+                .find());
+        assertTrue(Pattern.compile("todo_status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'none'\\s+COMMENT\\s+'平台待办状态：none无，pending待跟进，completed已完成，canceled已取消'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(followupDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_commercial_followup_tenant_next\\s+\\(tenant_id,\\s*todo_status,\\s*next_follow_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(followupDefinition)
+                .find());
+        assertFalse(Pattern.compile("\\b(crm_follow|customer_follow|invoice_no|tax_no|external_finance|payment_channel)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(followupDefinition)
+                .find());
+    }
+
+    /**
      * 验证正式商用套餐权益补丁只补结构，不包含清库、删表或截断等高风险语句。
      */
     @Test
@@ -302,6 +392,44 @@ class DatabaseSchemaTest {
         assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS billing_plan_entitlement"));
         assertTrue(sql.contains("UNIQUE KEY uk_plan_entitlement (plan_code, entitlement_code)"));
         assertTrue(sql.contains("INDEX idx_plan_entitlement_type (plan_code, entitlement_type, display_order)"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
+     * 验证正式商用限额豁免补丁只创建短期豁免表，不包含清空、删除或真实支付字段。
+     */
+    @Test
+    void shouldKeepCommercialLimitExemptionSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/commercial_limit_exemption_schema_patch.sql");
+
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS billing_commercial_limit_exemption"));
+        assertTrue(sql.contains("INDEX idx_commercial_limit_exemption_active (tenant_id, action_code, active, valid_until)"));
+        assertFalse(Pattern.compile("\\b(invoice|tax|payment_channel|external_finance|real_invoice)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
+     * 验证商业跟进补丁只创建平台侧跟进记录表，不包含 CRM 跟进、真实发票、支付或外部财务字段。
+     */
+    @Test
+    void shouldKeepCommercialFollowupSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/commercial_followup_schema_patch.sql");
+
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS billing_commercial_followup"));
+        assertTrue(sql.contains("INDEX idx_commercial_followup_tenant_next (tenant_id, todo_status, next_follow_at)"));
+        assertFalse(Pattern.compile("\\b(crm_follow|customer_follow|invoice_no|tax_no|external_finance|payment_channel|real_invoice)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
         assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(sql)
