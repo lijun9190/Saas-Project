@@ -133,19 +133,9 @@
 
 目标：把 JWT 存储和偏旧依赖栈纳入独立路线，避免和本轮缺陷修复互相放大风险。
 
-### 7.1 `[ ]` JWT 存储与会话保护方案
+### 7.1 `[x]` JWT 存储与会话保护方案
 
-范围：
-
-- 对应 `review.md` 第 6 条。
-- 评估 HttpOnly、Secure、SameSite Cookie 会话方案，以及继续使用 Bearer Token 时的补偿措施。
-- 明确 access token 有效期、刷新、吊销、平台管理员强化保护和 CSP 策略。
-- 输出独立方案或后续执行清单，不在本步骤直接大改认证架构。
-
-验收：
-
-- 形成可评审的会话安全方案，明确短期补丁和中长期改造边界。
-- 不输出任何真实 Token 或密钥。
+已完成 `docs/jwt-session-security-plan.md`，覆盖 Bearer 短期补偿、HttpOnly/Secure/SameSite Cookie 中长期改造、access token 有效期、刷新、吊销、平台管理员强化和 CSP 策略，文档测试通过且不含敏感信息。
 
 ### 7.2 `[ ]` 依赖栈升级与审计方案
 
