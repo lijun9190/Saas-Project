@@ -58,7 +58,12 @@ public class PlatformPlanQueryService {
                 return new Plan(
                         String.valueOf(demoPlan.get("code")),
                         String.valueOf(demoPlan.get("name")),
+                        String.valueOf(demoPlan.get("description")),
+                        String.valueOf(demoPlan.get("status")),
+                        String.valueOf(demoPlan.get("billingCycle")),
                         (Integer) demoPlan.get("priceCent"),
+                        String.valueOf(demoPlan.get("priceMode")),
+                        (Integer) demoPlan.get("sortOrder"),
                         (Integer) demoPlan.get("memberLimit"),
                         (Integer) demoPlan.get("customerLimit"),
                         (Integer) demoPlan.get("leadLimit"),
@@ -88,7 +93,12 @@ public class PlatformPlanQueryService {
         return row(
                 "code", plan.getCode(),
                 "name", plan.getName(),
+                "description", plan.getDescription(),
+                "status", plan.getStatus(),
+                "billingCycle", plan.getBillingCycle(),
                 "priceCent", plan.getPriceCent(),
+                "priceMode", plan.getPriceMode(),
+                "sortOrder", plan.getSortOrder(),
                 "memberLimit", plan.getMemberLimit(),
                 "customerLimit", plan.getCustomerLimit(),
                 "leadLimit", plan.getLeadLimit(),
@@ -105,13 +115,19 @@ public class PlatformPlanQueryService {
      */
     private List<Map<String, Object>> demoPlans() {
         List<Map<String, Object>> rows = new ArrayList<>();
-        rows.add(row("code", "free", "name", "免费版", "priceCent", 0, "memberLimit", 3, "customerLimit", 20,
+        rows.add(row("code", "free", "name", "免费版", "description", "适合体验和演示的免费套餐",
+                "status", "active", "billingCycle", "monthly", "priceCent", 0, "priceMode", "free",
+                "sortOrder", 10, "memberLimit", 3, "customerLimit", 20,
                 "leadLimit", 50, "exportEnabled", false, "analyticsEnabled", false,
                 "monthlyExportLimit", 0, "automationRuleLimit", 0, "reportLevel", "none"));
-        rows.add(row("code", "basic", "name", "基础版", "priceCent", 9900, "memberLimit", 20, "customerLimit", 500,
+        rows.add(row("code", "basic", "name", "基础版", "description", "适合小团队正式使用的基础套餐",
+                "status", "active", "billingCycle", "monthly", "priceCent", 9900, "priceMode", "fixed",
+                "sortOrder", 20, "memberLimit", 20, "customerLimit", 500,
                 "leadLimit", 2000, "exportEnabled", true, "analyticsEnabled", false,
                 "monthlyExportLimit", 20, "automationRuleLimit", 3, "reportLevel", "basic"));
-        rows.add(row("code", "professional", "name", "专业版", "priceCent", 29900, "memberLimit", 100, "customerLimit", 5000,
+        rows.add(row("code", "professional", "name", "专业版", "description", "适合需要高级报表和自动化的成长团队",
+                "status", "active", "billingCycle", "monthly", "priceCent", 29900, "priceMode", "fixed",
+                "sortOrder", 30, "memberLimit", 100, "customerLimit", 5000,
                 "leadLimit", 20000, "exportEnabled", true, "analyticsEnabled", true,
                 "monthlyExportLimit", 200, "automationRuleLimit", 20, "reportLevel", "advanced"));
         return rows;

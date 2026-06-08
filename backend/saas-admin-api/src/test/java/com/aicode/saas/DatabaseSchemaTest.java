@@ -111,6 +111,101 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证正式商用套餐表包含描述、状态、周期、价格口径和排序字段，平台套餐管理不能继续只依赖早期容量字段。
+     */
+    @Test
+    void shouldPersistCommercialPlanBaselineFields() throws IOException {
+        String planDefinition = tableDefinition("billing_plan", "套餐定义表");
+
+        assertTrue(Pattern.compile("description\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'套餐说明'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(planDefinition)
+                .find());
+        assertTrue(Pattern.compile("status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'active'\\s+COMMENT\\s+'套餐状态：active启用，inactive停用，archived归档'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(planDefinition)
+                .find());
+        assertTrue(Pattern.compile("billing_cycle\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'monthly'\\s+COMMENT\\s+'适用周期：monthly月付，yearly年付，trial试用'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(planDefinition)
+                .find());
+        assertTrue(Pattern.compile("price_mode\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'fixed'\\s+COMMENT\\s+'价格口径：fixed固定价，negotiated商务议价，free免费'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(planDefinition)
+                .find());
+        assertTrue(Pattern.compile("sort_order\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'展示排序'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(planDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_billing_plan_status_sort\\s+\\(status,\\s*sort_order\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(planDefinition)
+                .find());
+    }
+
+    /**
+     * 验证正式商用权益表按套餐维护功能、数量和用量权益，并明确是否允许超限。
+     */
+    @Test
+    void shouldPersistCommercialPlanEntitlementTable() throws IOException {
+        String entitlementDefinition = tableDefinition("billing_plan_entitlement", "套餐权益定义表");
+
+        assertTrue(Pattern.compile("plan_code\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'套餐编码'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(entitlementDefinition)
+                .find());
+        assertTrue(Pattern.compile("entitlement_code\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'权益编码'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(entitlementDefinition)
+                .find());
+        assertTrue(Pattern.compile("entitlement_name\\s+VARCHAR\\(128\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'权益名称'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(entitlementDefinition)
+                .find());
+        assertTrue(Pattern.compile("entitlement_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'权益类型：feature功能，quantity数量，usage用量'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(entitlementDefinition)
+                .find());
+        assertTrue(Pattern.compile("enabled\\s+TINYINT\\(1\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+1\\s+COMMENT\\s+'是否启用'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(entitlementDefinition)
+                .find());
+        assertTrue(Pattern.compile("limit_value\\s+INT\\s+NULL\\s+COMMENT\\s+'权益限制值，功能权益可为空'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(entitlementDefinition)
+                .find());
+        assertTrue(Pattern.compile("allow_overage\\s+TINYINT\\(1\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'是否允许超限'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(entitlementDefinition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_plan_entitlement\\s+\\(plan_code,\\s*entitlement_code\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(entitlementDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_plan_entitlement_type\\s+\\(plan_code,\\s*entitlement_type,\\s*display_order\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(entitlementDefinition)
+                .find());
+    }
+
+    /**
+     * 验证正式商用套餐权益补丁只补结构，不包含清库、删表或截断等高风险语句。
+     */
+    @Test
+    void shouldKeepCommercialPlanEntitlementSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/commercial_plan_entitlement_schema_patch.sql");
+
+        assertTrue(sql.contains("ALTER TABLE billing_plan"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS billing_plan_entitlement"));
+        assertTrue(sql.contains("UNIQUE KEY uk_plan_entitlement (plan_code, entitlement_code)"));
+        assertTrue(sql.contains("INDEX idx_plan_entitlement_type (plan_code, entitlement_type, display_order)"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
      * 验证异常订单处理历史独立成表，避免只在订单主表保留最后一次人工处理结果。
      */
     @Test

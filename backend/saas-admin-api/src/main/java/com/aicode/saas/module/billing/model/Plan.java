@@ -11,7 +11,12 @@ public class Plan {
     @TableId
     private String code;
     private String name;
+    private String description;
+    private String status;
+    private String billingCycle;
     private int priceCent;
+    private String priceMode;
+    private int sortOrder;
     private int memberLimit;
     private int customerLimit;
     private int leadLimit;
@@ -43,9 +48,25 @@ public class Plan {
     public Plan(String code, String name, int priceCent, int memberLimit, int customerLimit, int leadLimit,
                 boolean exportEnabled, boolean analyticsEnabled, int monthlyExportLimit,
                 int automationRuleLimit, String reportLevel) {
+        this(code, name, null, "active", "monthly", priceCent, "fixed", 0, memberLimit, customerLimit,
+                leadLimit, exportEnabled, analyticsEnabled, monthlyExportLimit, automationRuleLimit, reportLevel);
+    }
+
+    /**
+     * 创建正式商用套餐定义，包含平台维护所需的状态、周期、价格口径和排序字段。
+     */
+    public Plan(String code, String name, String description, String status, String billingCycle,
+                int priceCent, String priceMode, int sortOrder, int memberLimit, int customerLimit, int leadLimit,
+                boolean exportEnabled, boolean analyticsEnabled, int monthlyExportLimit,
+                int automationRuleLimit, String reportLevel) {
         this.code = code;
         this.name = name;
+        this.description = description;
+        this.status = status;
+        this.billingCycle = billingCycle;
         this.priceCent = priceCent;
+        this.priceMode = priceMode;
+        this.sortOrder = sortOrder;
         this.memberLimit = memberLimit;
         this.customerLimit = customerLimit;
         this.leadLimit = leadLimit;
@@ -73,9 +94,28 @@ public class Plan {
         this.reportLevel = defaultReportLevel(code);
     }
 
+    /**
+     * 更新正式商用套餐基线字段，平台配置页维护套餐说明、状态、周期和展示排序时使用。
+     */
+    public void updateCommercialDefinition(String name, String description, String status, String billingCycle,
+                                           int priceCent, String priceMode, int sortOrder) {
+        this.name = name;
+        this.description = description;
+        this.status = status;
+        this.billingCycle = billingCycle;
+        this.priceCent = priceCent;
+        this.priceMode = priceMode;
+        this.sortOrder = sortOrder;
+    }
+
     public String getCode() { return code; }
     public String getName() { return name; }
+    public String getDescription() { return description; }
+    public String getStatus() { return status == null ? "active" : status; }
+    public String getBillingCycle() { return billingCycle == null ? "monthly" : billingCycle; }
     public int getPriceCent() { return priceCent; }
+    public String getPriceMode() { return priceMode == null ? "fixed" : priceMode; }
+    public int getSortOrder() { return sortOrder; }
     public int getMemberLimit() { return memberLimit; }
     public int getCustomerLimit() { return customerLimit; }
     public int getLeadLimit() { return leadLimit; }

@@ -1,36 +1,36 @@
-# CRM 准商业试点发布与客户反馈闭环执行步骤
+# CRM 正式商用套餐、订阅权益与内部账单闭环执行步骤
 
-> 本文件覆盖上一轮数据导入、迁移与质量治理闭环目标，用于推进 CRM 从“功能完整且可迁移上线”升级为“可控试点发布、可收集客户反馈、可跟踪问题修复、可决策扩大试点”的准商业发布能力。本轮不接入外部工单、外部 IM、真实支付、应用商店或生产部署。
+> 本文件覆盖上一轮准商业试点发布与客户反馈闭环目标，用于推进 CRM 从“可控试点发布”升级为“可管理套餐、可控制权益、可跟踪订阅、可形成内部账单口径”的正式商用准备能力。本轮不接入真实支付、发票开具、税务系统、外部财务系统或生产部署。
 
 ## 执行原则
 
 - 每个步骤都必须产出可运行、可测试、可回退的增量能力。
 - 后端能力必须优先补测试，先看到失败测试，再实现生产代码。
 - 新增或修改的类、方法和关键业务逻辑必须添加简洁中文注释，说明业务意图或实现原因。
-- 试点发布、反馈、问题、验收和版本记录必须按租户隔离，并受平台/租户角色和动作权限约束。
-- 试点反馈可以由平台运营登记或租户管理员站内提交，第一版不接外部工单、邮件、IM 或客服系统。
-- 发布门禁只做准商业试点内部准入判断，不自动触发真实生产部署、计费、合同或外部通知。
-- 客户反馈和问题记录不得保存密码、Token、密钥、连接串、证书、附件本地路径或其他敏感凭据。
+- 套餐、权益、订阅、用量、账单和限额判断必须在后端执行租户隔离、平台权限和动作权限校验，前端不能作为安全边界。
+- 本轮只做内部商用口径和状态管理，不接真实支付渠道、自动扣款、在线收银、发票开具、税务系统或外部财务系统。
+- 内部账单用于平台运营和商务跟进，不作为法律发票、财务凭证或自动收款依据。
+- 套餐限额必须可解释，超限提示要明确到模块、当前用量、限制值和处理建议。
 - 数据库结构改动必须同步更新 `backend/saas-admin-api/src/main/resources/db/schema.sql`，必要时新增受控补丁脚本；只要 MySQL 脚本有变动，任务完成前必须将对应变更同步应用到本地 `application-dev.yml` 指向的开发数据库，并验证本地库表、字段和关键索引与脚本一致。
 - 已完成任务必须整体精简为一行高信号结果，可简要保留关键验收状态；不继续保留范围、建议文件、详细验证命令等执行展开内容。
 - 连续执行多轮任务时，必须在本次连续执行范围全部完成并验证后统一提交一次代码；不允许每完成一轮就提交一次。
 - 如只执行单轮任务，则该轮完成并验证后再提交；提交前必须确认 `git status`，提交信息必须使用中文。
 - 不主动读取 `.env`、凭据、密钥、Token 或证书文件。
 - 涉及 Git 提交时，提交信息必须使用中文。
-- 本轮不引入 Redis 缓存，不接入外部工单、外部 IM、邮件、短信、企微、钉钉、飞书、真实支付、应用商店、灰度发布平台或生产部署。
+- 本轮不引入 Redis 缓存，不接入真实支付、微信支付、支付宝、Stripe、发票、税务、外部财务、外部合同、邮件、短信、企微、钉钉、飞书或生产部署。
 
 ## 业务边界
 
-- 试点发布第一版只管理内部试点批次、租户准入、版本记录和验收状态，不做真实发布流水线。
-- 客户反馈第一版只做站内反馈和平台运营登记，不接第三方客服系统。
-- 问题登记第一版覆盖 bug、需求、配置问题、培训问题和数据问题，不替代研发项目管理系统。
-- 试点验收看板只聚合试点租户使用状态、阻塞问题和验收结果，不展示租户敏感业务明细。
-- 回归清单第一版以人工勾选和测试记录为主，不自动执行生产发布。
+- 套餐第一版覆盖功能权益、数量限额、用量统计、订阅状态、内部账单和商务跟进，不做真实支付。
+- 订阅状态第一版支持试用中、待转正式、正式、暂停、到期、取消和归档。
+- 用量统计优先基于已有业务元数据，不扫描文件内容，不读取敏感业务明细。
+- 内部账单只记录应收口径、账期、金额、折扣、状态和备注，不生成发票，不推送外部系统。
+- 超限控制第一版以阻止新增和明确提示为主，不自动删除历史数据。
 
 ## 通用验证命令
 
-- 试点发布后端窄范围测试：`mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=PilotReleaseGateServiceTest,PilotReleaseVersionServiceTest,PilotTenantAcceptanceServiceTest" test`
-- 反馈问题后端窄范围测试：`mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=PilotFeedbackServiceTest,PilotIssueServiceTest,PilotRegressionChecklistServiceTest" test`
+- 套餐权益后端窄范围测试：`mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialPlanServiceTest,CommercialEntitlementServiceTest,CommercialUsageMeterServiceTest" test`
+- 订阅账单后端窄范围测试：`mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialSubscriptionServiceTest,CommercialInvoiceServiceTest,CommercialLimitGuardServiceTest" test`
 - 后端全量测试：`mvn -f pom.xml -pl backend/saas-admin-api test`
 - 前端构建：`cd web-admin && npm run build`
 
@@ -49,88 +49,244 @@
 - 准商业安全与运维保障闭环：已完成系统健康检查、异常事件聚合、任务失败记录、容量限额摘要、安全运营摘要、平台安全运维页面、风险验收和全量收口，覆盖安全运维 1.1-4.4。
 - 数据导入、迁移与质量治理闭环：已完成导入任务、模板预检、客户/联系人/线索/商机/合同/工单/活动导入、错误报告、重复治理、批次回滚、风险验收和全量收口，覆盖数据导入 1.1-4.4。
 - 准商业试点发布与客户反馈闭环：已完成试点发布门禁、版本记录、客户反馈、问题处理、验收看板、回归清单、风险登记、手工验收脚本和全量收口，覆盖试点发布反馈 1.1-4.3。
-- 本次连续执行已完成：2.4、3.1、3.2、3.3、3.4、4.1、4.2、4.3。
+- 正式商用套餐与权益模型基线：已完成套餐基线字段、套餐权益定义表、平台维护权限、租户只读摘要、平台审计和本地开发库结构同步，`DatabaseSchemaTest`、`CommercialPlanServiceTest`、`CommercialEntitlementServiceTest` 通过。
 
 ---
 
-## 目标一：试点发布门禁与版本记录
+## 目标一：套餐与权益模型
 
-目标：建立试点租户进入准商业试用前的发布门禁和版本记录，确保试点可控、可追踪、可回退说明清晰。
+目标：建立正式商用的套餐、权益和限额底座，让平台能明确每个租户购买或试用的能力边界。
 
-### 1.1 `[x]` 试点发布门禁模型
+### 1.1 `[x]` 套餐与权益模型基线
 
-完成：已新增试点发布门禁表、补丁、模型、Mapper 和服务，覆盖八类门禁项、状态流转、豁免强校验、租户隔离、平台权限和审计；`mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=DatabaseSchemaTest,PilotReleaseGateServiceTest" test` 通过，并已同步验证本地开发库表结构。
+已完成套餐基线字段、套餐权益定义表、平台维护权限、租户只读摘要、平台审计和本地开发库结构同步，`DatabaseSchemaTest`、`CommercialPlanServiceTest`、`CommercialEntitlementServiceTest` 通过。
 
-### 1.2 `[x]` 发布前检查聚合
+### 1.2 `[ ]` 功能权益控制
 
-完成：已新增发布前检查聚合和快照表，汇总门禁、交付、初始化、配置、导入、健康、安全运维、容量和关键权限摘要并输出准入结论；1.2 窄测 20 测、schema/门禁 98 测通过，开发库快照表已同步验证。
+范围：
 
-### 1.3 `[x]` 版本发布记录
+- 定义 CRM 模块功能权益，例如自动化、文件资料、报表导出、数据导入、客户成功、审批、公海和安全运维。
+- 后端关键入口按租户当前套餐判断功能是否可用。
+- 前端菜单和按钮按权益展示或禁用，但后端仍为最终校验。
+- 权益拒绝必须返回稳定业务错误和升级建议。
 
-完成：已新增版本发布记录、租户当前版本和升级历史表，覆盖版本号校验、敏感发布内容拒绝、适用租户同步升级和最近升级摘要；`PilotReleaseVersionServiceTest,DatabaseSchemaTest` 96 测通过，开发库三张版本表已同步验证。
+验证：
 
-### 1.4 `[x]` 试点发布工作台页面
+- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialEntitlementServiceTest,ButtonPermissionServiceTest" test`
+- `node web-admin/tests/commercialEntitlements.test.js`
 
-完成：已新增平台试点发布工作台、路由菜单、API 封装和后端聚合接口，展示试点租户、门禁结论、当前版本、阻塞项和最近升级记录并支持四类筛选；`pilotReleaseWorkbench.test.js`、`PilotReleaseWorkbenchServiceTest` 和前端构建通过。
+### 1.3 `[ ]` 数量限额与用量口径
 
----
+范围：
 
-## 目标二：客户反馈与问题登记
+- 定义成员数、客户数、线索数、商机数、合同数、附件容量、自动化规则数、导出次数、导入批次数等限额。
+- 用量统计优先读取业务元数据，不扫描附件文件内容。
+- 用量统计必须按租户隔离，并支持平台侧查看摘要。
+- 限额口径必须可测试，避免套餐页、拦截器和运营后台解释不一致。
 
-目标：让平台方能系统化记录试点客户反馈和问题，并区分 bug、需求、配置、培训和数据问题。
+验证：
 
-### 2.1 `[x]` 反馈与问题模型
+- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialUsageMeterServiceTest,TenantAttachmentQuotaServiceTest" test`
 
-完成：已新增试点反馈和问题模型、Mapper、服务、补丁和 schema，覆盖受控分类/优先级/严重级别/状态、平台登记、租户归属、敏感内容拒绝和审计；`PilotFeedbackServiceTest,PilotIssueServiceTest,ConsoleAuditDetailSanitizerTest,DatabaseSchemaTest` 104 测通过，开发库两张表已同步验证。
+### 1.4 `[ ]` 套餐管理前端页面
 
-### 2.2 `[x]` 反馈提交与平台登记入口
+范围：
 
-完成：已新增租户管理员站内反馈提交/查询、平台代租户登记反馈和问题 API，租户侧以登录态租户隔离，平台侧复用权限校验并写入审计，不接外部工单或 IM；`PilotFeedbackServiceTest,PilotIssueServiceTest` 10 测和 `pilotFeedback.test.js` 通过。
+- 新增平台套餐管理页面，支持查看、创建、编辑、启停套餐和维护权益。
+- 展示套餐价格口径、权益列表、限额说明和适用周期。
+- 页面入口按平台权限展示。
+- 不展示真实支付渠道、收款码或外部财务信息。
 
-### 2.3 `[x]` 问题处理流程
+验证：
 
-完成：已新增问题处理状态更新、负责人/优先级/处理备注/关闭原因、阻塞试点标记、重复问题关联和处理历史表，验收阻塞摘要可读取未关闭阻塞问题；`PilotIssueServiceTest,PilotTenantAcceptanceServiceTest,DatabaseSchemaTest` 101 测通过，开发库历史表已同步验证。
-
-### 2.4 `[x]` 反馈与问题前端页面
-
-完成：已新增平台试点反馈页面和租户站内反馈入口，覆盖反馈/问题列表、筛选、详情、处理状态、敏感内容提示与移动端布局；`pilotFeedback.test.js` 和前端构建通过。
-
----
-
-## 目标三：试点验收看板与回归清单
-
-目标：让平台方可判断试点租户是否达到可扩大试用或正式使用条件，并固化发布前后回归清单。
-
-### 3.1 `[x]` 试点验收指标
-
-完成：已新增试点验收指标聚合，覆盖活跃度、核心流程、导入、报表、反馈、阻塞问题、健康状态和验收建议，且不返回敏感业务明细；3.1 窄测 12 测通过。
-
-### 3.2 `[x]` 试点验收状态管理
-
-完成：已新增试点验收状态与历史表、模型、Mapper 和状态流转服务，记录负责人、验收时间、结论、备注和平台审计，退出试点不删除租户数据；100 项服务/schema 测试通过，开发库两张验收表已同步验证。
-
-### 3.3 `[x]` 发布回归清单
-
-完成：已新增试点发布回归清单项表、模型、Mapper 和服务，按租户/版本保存 12 类回归项，支持待检查、通过、失败、跳过、备注和失败关联同租户问题；计划窄测 10 测通过，开发库清单表已同步验证。
-
-### 3.4 `[x]` 试点验收看板前端
-
-完成：已新增平台试点验收看板、API、路由菜单和后端接口，展示验收状态、聚合指标、阻塞问题、回归清单和验收结论并支持筛选与详情入口；`pilotAcceptanceDashboard.test.js`、前端构建和 9 项后端 wiring 测试通过。
+- `node web-admin/tests/commercialPlans.test.js`
+- `cd web-admin && npm run build`
 
 ---
 
-## 目标四：试点风险、发布验收和收口
+## 目标二：订阅生命周期与试用转正式
 
-目标：把试点发布、客户反馈、问题处理和验收决策纳入准商业风险门禁，为扩大试点提供可追踪依据。
+目标：让平台能管理租户从试用到正式使用的订阅状态，并让租户清楚当前套餐、到期时间和权益限制。
 
-### 4.1 `[x]` 试点风险登记更新
+### 2.1 `[ ]` 租户订阅模型
 
-完成：已补充试点发布、反馈、问题处理、版本记录、回归清单和验收结论失真等 7 类风险，明确发布门禁、问题审计、敏感信息脱敏、回归清单和验收看板为关键门禁；`realCrmRiskRegister.test.js` 通过。
+范围：
 
-### 4.2 `[x]` 试点手工验收脚本更新
+- 新增租户订阅模型，记录租户、套餐、订阅状态、开始时间、结束时间、试用标记、续费提醒时间和备注。
+- 状态支持试用中、待转正式、正式、暂停、到期、取消和归档。
+- 状态变更必须记录历史、操作人、原因和时间。
+- 订阅状态不触发真实扣费或外部通知。
 
-完成：已补充试点发布门禁、版本记录、反馈提交、问题处理、阻塞问题、验收看板、回归清单、试点结论和扩大试点模板，明确外部工单、外部 IM、真实支付、灰度平台、生产部署和应用商店发布暂缓；`realCrmManualAcceptanceScript.test.js` 通过。
+建议文件：
 
-### 4.3 `[x]` 后端全量测试和前端构建收口
+- `CommercialSubscriptionService.java`
+- `CommercialSubscriptionServiceTest.java`
 
-完成：已完成试点闭环后端窄测 36 测、后端全量 1223 测、试点发布/反馈/验收/风险/手工脚本 Node 测试和前端构建验证，构建仅保留既有 bundle size 警告。
+验证：
+
+- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialSubscriptionServiceTest,PlatformTenantLifecycleServiceTest" test`
+
+### 2.2 `[ ]` 试用转正式流程
+
+范围：
+
+- 支持从试点验收通过的租户创建正式订阅。
+- 转正式时必须选择套餐、订阅周期、开始/结束时间和商务备注。
+- 转正式前校验试点门禁、阻塞问题、验收结论和当前租户状态。
+- 转正式操作写入平台审计和租户运营历史。
+
+验证：
+
+- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialSubscriptionServiceTest,PilotTenantAcceptanceServiceTest,PlatformTenantLifecycleServiceTest" test`
+
+### 2.3 `[ ]` 到期提醒与暂停规则
+
+范围：
+
+- 支持订阅到期前提醒摘要、到期状态计算和平台侧待处理列表。
+- 到期后第一版只限制新增高消耗资源，不删除历史数据。
+- 暂停状态下租户登录和只读访问策略必须明确。
+- 暂停、恢复和取消都必须填写原因并写入审计。
+
+验证：
+
+- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialSubscriptionServiceTest,CommercialLimitGuardServiceTest" test`
+
+### 2.4 `[ ]` 租户订阅前端入口
+
+范围：
+
+- 平台租户详情展示当前套餐、订阅状态、到期时间、权益用量和状态历史。
+- 租户侧设置页展示当前套餐、权益摘要、用量和到期提醒。
+- 平台侧支持试用转正式、暂停、恢复和取消。
+- 页面必须明确本轮不支持在线支付。
+
+验证：
+
+- `node web-admin/tests/commercialSubscriptions.test.js`
+- `cd web-admin && npm run build`
+
+---
+
+## 目标三：内部账单、用量拦截与商务跟进
+
+目标：形成不接真实支付的内部应收和跟进口径，并在业务操作中执行套餐限额保护。
+
+### 3.1 `[ ]` 内部账单模型
+
+范围：
+
+- 新增内部账单模型，记录租户、订阅、账期、套餐金额、折扣、应收金额、状态、创建人和备注。
+- 状态支持草稿、待确认、已确认、已作废和已归档。
+- 内部账单不得标记为真实发票，不生成税务信息。
+- 作废账单必须填写原因并写入审计。
+
+建议文件：
+
+- `CommercialInvoiceService.java`
+- `CommercialInvoiceServiceTest.java`
+
+验证：
+
+- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialInvoiceServiceTest,CommercialSubscriptionServiceTest" test`
+
+### 3.2 `[ ]` 用量超限拦截
+
+范围：
+
+- 在成员创建、客户创建、附件上传、自动化规则创建、导出和导入入口接入限额判断。
+- 超限时返回模块、当前用量、限制值和升级建议。
+- 超限不影响已有数据读取。
+- 平台管理员可设置短期豁免，豁免必须记录原因和有效期。
+
+验证：
+
+- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialLimitGuardServiceTest,TenantMemberServiceTest,TenantAttachmentQuotaServiceTest,TenantReportExportServiceTest,TenantImportJobServiceTest" test`
+
+### 3.3 `[ ]` 商务跟进记录
+
+范围：
+
+- 支持平台商务记录订阅跟进、报价沟通、折扣原因、待确认事项和下一步跟进时间。
+- 跟进记录属于平台侧，不进入租户 CRM 客户跟进。
+- 跟进内容不得保存密码、Token、密钥、收款凭据或外部支付信息。
+- 到期、超限和待确认账单可生成平台侧跟进待办。
+
+验证：
+
+- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialFollowupServiceTest,CommercialInvoiceServiceTest,ConsoleAuditDetailSanitizerTest" test`
+
+### 3.4 `[ ]` 内部账单和用量前端页面
+
+范围：
+
+- 新增平台商业运营页面，展示租户订阅、用量、内部账单、超限状态和商务跟进。
+- 支持创建账单、确认账单、作废账单、记录跟进和查看用量明细摘要。
+- 不展示真实支付入口、发票开具入口或外部财务同步入口。
+- 金额和折扣操作按平台动作权限控制。
+
+验证：
+
+- `node web-admin/tests/commercialBilling.test.js`
+- `cd web-admin && npm run build`
+
+---
+
+## 目标四：商用风险、验收和收口
+
+目标：把套餐、订阅、限额、内部账单和试用转正式纳入准商业风险门禁，明确与真实支付/财务系统的边界。
+
+### 4.1 `[ ]` 商用风险登记更新
+
+范围：
+
+- 风险登记新增套餐权益误配、用量统计不准、超限误拦截、试用转正式误操作、内部账单金额错误、折扣滥用和被误认为真实发票风险。
+- 每个风险必须包含影响、触发场景、缓解措施和验收方式。
+- 明确不接真实支付、发票、税务和外部财务系统。
+
+建议文件：
+
+- `docs/real-crm-risk-register.md`
+- `web-admin/tests/realCrmRiskRegister.test.js`
+
+验证：
+
+- `node web-admin/tests/realCrmRiskRegister.test.js`
+
+### 4.2 `[ ]` 商用手工验收脚本更新
+
+范围：
+
+- 手工验收脚本覆盖套餐配置、权益控制、用量统计、试用转正式、到期提醒、超限拦截、内部账单和商务跟进。
+- 增加“本轮内部账单不是发票、不接真实支付”的验收确认项。
+- 覆盖租户侧套餐权益展示和平台侧商业运营视图。
+
+建议文件：
+
+- `docs/real-crm-manual-acceptance-script.md`
+- `web-admin/tests/realCrmManualAcceptanceScript.test.js`
+
+验证：
+
+- `node web-admin/tests/realCrmManualAcceptanceScript.test.js`
+
+### 4.3 `[ ]` 后端全量测试和前端构建收口
+
+范围：
+
+- 跑套餐权益、订阅、内部账单、限额拦截和商务跟进相关后端窄测。
+- 跑后端全量测试。
+- 跑套餐、订阅、内部账单相关 Node 行为测试和前端构建。
+- 完成后将本轮完成项精简写入“已完成任务”，并将 `plan.md` 更新到下一轮待领取步骤或全部完成状态。
+
+验证：
+
+- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialPlanServiceTest,CommercialEntitlementServiceTest,CommercialUsageMeterServiceTest,CommercialSubscriptionServiceTest,CommercialInvoiceServiceTest,CommercialLimitGuardServiceTest,CommercialFollowupServiceTest" test`
+- `mvn -f pom.xml -pl backend/saas-admin-api test`
+- `node web-admin/tests/commercialPlans.test.js`
+- `node web-admin/tests/commercialEntitlements.test.js`
+- `node web-admin/tests/commercialSubscriptions.test.js`
+- `node web-admin/tests/commercialBilling.test.js`
+- `node web-admin/tests/realCrmRiskRegister.test.js`
+- `node web-admin/tests/realCrmManualAcceptanceScript.test.js`
+- `cd web-admin && npm run build`
