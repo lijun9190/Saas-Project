@@ -22,6 +22,7 @@ public class TenantReportExportService {
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final TenantReportExportPermissionService reportExportPermissionService;
     private final TenantReportExportAuditService reportExportAuditService;
+    private ObjectProvider<PlanEntitlementService> planEntitlementServiceProvider;
 
     /**
      * 注入审计 Mapper，报表导出属于敏感读操作，成功导出必须留痕。
@@ -51,12 +52,21 @@ public class TenantReportExportService {
     }
 
     /**
+     * 注入套餐权益服务，报表导出入口必须由后端校验报表导出功能权益。
+     */
+    @Autowired(required = false)
+    public void setPlanEntitlementServiceProvider(ObjectProvider<PlanEntitlementService> planEntitlementServiceProvider) {
+        this.planEntitlementServiceProvider = planEntitlementServiceProvider;
+    }
+
+    /**
      * 导出指定报表的 CSV 包，返回文件名、内容、筛选范围和指标口径供前端下载与展示。
      */
     public Map<String, Object> exportReport(Long tenantId, Long actorUserId, String reportName,
                                             String scopeDescription, String operatorName,
                                             List<String> metricDefinitions, List<String> headers,
                                             List<? extends List<?>> rows) {
+        ensureReportExportFeatureEnabled(tenantId);
         String csv = ConsoleCsvExporter.reportCsv(reportName, scopeDescription, operatorName,
                 metricDefinitions, headers, rows);
         writeAudit(tenantId, actorUserId, reportName, scopeDescription);
@@ -75,6 +85,7 @@ public class TenantReportExportService {
                                                   String reportName, String scopeDescription, String operatorName,
                                                   List<String> metricDefinitions, List<String> requestedFields,
                                                   List<Map<String, Object>> rawRows) {
+        ensureReportExportFeatureEnabled(tenantId);
         List<Map<String, Object>> sourceRows = rawRows == null ? new ArrayList<>() : rawRows;
         if (sourceRows.size() > MAX_DETAIL_EXPORT_ROWS) {
             String message = "报表导出明细超过 5000 行，请缩小筛选范围后重试";
@@ -103,6 +114,17 @@ public class TenantReportExportService {
                 "maskedFields", sanitized.get("maskedFields"),
                 "task", task
         );
+    }
+
+    /**
+     * 校验报表导出功能权益，导出读取明细前先阻断未开通套餐。
+     */
+    private void ensureReportExportFeatureEnabled(Long tenantId) {
+        PlanEntitlementService entitlementService = planEntitlementServiceProvider == null
+                ? null : planEntitlementServiceProvider.getIfAvailable();
+        if (entitlementService != null) {
+            entitlementService.ensureFeatureEnabled(tenantId, CommercialFeatureEntitlements.REPORT_EXPORT);
+        }
     }
 
     /**

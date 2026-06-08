@@ -123,22 +123,22 @@ export default {
         { path: '/tenant/notifications', label: '通知中心', permission: 'dashboard.view' },
         { path: '/tenant/crm/opportunities', label: '商机管理', permission: 'crm.opportunity.manage' },
         { path: '/tenant/crm/products', label: '产品目录', permission: 'crm.opportunity.manage' },
-        { path: '/tenant/crm/automation-rules', label: '自动化规则', permission: 'crm.opportunity.manage' },
-        { path: '/tenant/crm/approvals', label: '审批中心', permission: 'crm.opportunity.manage' },
-        { path: '/tenant/crm/customer-success', label: '客户成功', permission: 'crm.customer.manage' },
+        { path: '/tenant/crm/automation-rules', label: '自动化规则', permission: 'crm.opportunity.manage', entitlement: 'automation.enabled' },
+        { path: '/tenant/crm/approvals', label: '审批中心', permission: 'crm.opportunity.manage', entitlement: 'approval.enabled' },
+        { path: '/tenant/crm/customer-success', label: '客户成功', permission: 'crm.customer.manage', entitlement: 'customer.success' },
         { path: '/tenant/crm/configuration', label: 'CRM 配置', permission: 'crm.settings.manage' },
         { path: '/tenant/crm/business-config', label: '配置中心', permission: 'crm.config.view' },
-        { path: '/tenant/crm/import-center', label: '导入中心', permission: 'crm.customer.manage' },
+        { path: '/tenant/crm/import-center', label: '导入中心', permission: 'crm.customer.manage', entitlement: 'data.import' },
         { path: '/tenant/pilot-feedback', label: '试点反馈', permission: 'tenant.profile.manage' },
-        { path: '/tenant/crm/priority-customers', label: '重点客户', permission: 'crm.customer.manage' },
-        { path: '/tenant/crm/report-center', label: '报表中心', permission: 'crm.opportunity.manage' },
-        { path: '/tenant/crm/business-goals', label: '经营目标', permission: 'crm.opportunity.manage' },
-        { path: '/tenant/crm/reports', label: '报表配置', permission: 'crm.opportunity.manage' },
+        { path: '/tenant/crm/priority-customers', label: '重点客户', permission: 'crm.customer.manage', entitlement: 'customer.success' },
+        { path: '/tenant/crm/report-center', label: '报表中心', permission: 'crm.opportunity.manage', entitlement: 'report.export' },
+        { path: '/tenant/crm/business-goals', label: '经营目标', permission: 'crm.opportunity.manage', entitlement: 'report.export' },
+        { path: '/tenant/crm/reports', label: '报表配置', permission: 'crm.opportunity.manage', entitlement: 'report.export' },
         { path: '/tenant/crm/leads', label: '线索管理', permission: 'crm.lead.manage' },
         { path: '/tenant/crm/lead-forms', label: '公开表单', permission: 'crm.lead.manage' },
         { path: '/tenant/crm/customers', label: '客户管理', permission: 'crm.customer.manage' },
         { path: '/tenant/billing', label: '套餐订阅', permission: 'billing.manage' }
-      ].filter(item => this.hasTenantPermission(item.permission))
+      ].filter(item => this.hasTenantPermission(item.permission) && this.hasTenantCommercialEntitlement(item.entitlement))
     }
   },
   watch: {
@@ -156,6 +156,21 @@ export default {
       const permissions = this.$store.state.tenantPermissions || []
       return permissions.length === 0 || permissions.indexOf(permission) >= 0 || this.isCoveredByLegacyCrmPermission(permission, permissions)
     },
+    // 判断商业套餐是否允许展示租户菜单；权益摘要未加载时暂不隐藏，最终仍以后端校验为准。
+    hasTenantCommercialEntitlement(entitlement) {
+      if (!entitlement) {
+        return true
+      }
+      const commercialEntitlements = this.$store.state.tenantCommercialEntitlements
+      if (commercialEntitlements == null) {
+        return true
+      }
+      if (Array.isArray(commercialEntitlements.enabledFeatureCodes)) {
+        return commercialEntitlements.enabledFeatureCodes.indexOf(entitlement) >= 0
+      }
+      const feature = commercialEntitlements.features && commercialEntitlements.features[entitlement]
+      return Boolean(feature && feature.enabled === true)
+    },
     // 兼容旧版本只返回 crm.manage 的权限摘要，避免权限拆分后隐藏已有 CRM 菜单。
     isCoveredByLegacyCrmPermission(permission, permissions) {
       return permission && permission.indexOf('crm.') === 0 && permissions.indexOf('crm.manage') >= 0
@@ -171,6 +186,7 @@ export default {
         const data = response.data.data || {}
         this.$store.commit('setTenantPermissions', data.permissions || [])
         this.$store.commit('setTenantButtonPermissions', data.buttonPermissions)
+        this.$store.commit('setTenantCommercialEntitlements', data.commercialEntitlements)
       } catch (error) {
         // 权限接口异常不能替代后端鉴权，保留当前菜单并由具体接口继续返回错误。
       }

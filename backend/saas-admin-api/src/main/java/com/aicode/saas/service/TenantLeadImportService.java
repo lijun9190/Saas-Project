@@ -419,6 +419,8 @@ public class TenantLeadImportService {
         }
         PlanEntitlementService service = planEntitlementService();
         if (service != null) {
+            // 批量导入必须先校验数据导入功能权益，再按实际新增数量占用线索容量。
+            service.ensureFeatureEnabled(tenantId, CommercialFeatureEntitlements.DATA_IMPORT);
             service.ensureLeadCapacity(tenantId, requestedCount);
         }
     }

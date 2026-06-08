@@ -7,7 +7,9 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 租户附件容量服务，基于未删除附件元数据统计容量占用。
@@ -75,6 +77,31 @@ public class TenantAttachmentQuotaService {
             }
         }
         return total;
+    }
+
+    /**
+     * 生成附件容量摘要，供正式商用用量口径和租户侧展示复用。
+     */
+    public Map<String, Object> usageSummary(Long tenantId) {
+        long usedBytes = usedBytes(tenantId);
+        long limitBytes = storageProperties.getTenantQuotaBytes();
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("tenantId", tenantId);
+        summary.put("usedBytes", usedBytes);
+        summary.put("limitBytes", limitBytes);
+        summary.put("remainingBytes", Math.max(limitBytes - usedBytes, 0L));
+        summary.put("usedMb", bytesToMb(usedBytes));
+        summary.put("limitMb", bytesToMb(limitBytes));
+        summary.put("usageSource", "crm_attachment.file_size");
+        return summary;
+    }
+
+    /**
+     * 将字节数向上取整为 MB，容量展示和套餐限额都使用相同换算方式。
+     */
+    private long bytesToMb(long bytes) {
+        long mb = 1024L * 1024L;
+        return bytes <= 0L ? 0L : (bytes + mb - 1L) / mb;
     }
 
     private AttachmentMapper requireAttachmentMapper() {

@@ -219,6 +219,8 @@ public class TenantAutomationService {
         if (entitlementService == null) {
             return;
         }
+        // 自动化属于正式商用功能权益，数量额度校验前先确认当前套餐已开通模块。
+        entitlementService.ensureFeatureEnabled(tenantId, CommercialFeatureEntitlements.AUTOMATION_ENABLED);
         PlanEntitlementService.PlanEntitlement entitlement = entitlementService.currentEntitlement(tenantId);
         Long currentCount = mapper.selectCount(tenantScope(tenantId).automationRuleQuery()
                 .eq("status", "active"));

@@ -23,6 +23,17 @@ const BUTTON_PERMISSION_FALLBACKS = {
   'crm.opportunity.stage': ['crm.opportunity.manage', 'crm.manage']
 }
 
+const BUTTON_ENTITLEMENT_REQUIREMENTS = {
+  'crm.customer.export': 'report.export',
+  'crm.contact.export': 'report.export',
+  'crm.metrics.amount.view': 'report.export',
+  'crm.import.upload': 'data.import',
+  'crm.contact.import': 'data.import',
+  'crm.data.import': 'data.import',
+  'crm.attachment.delete': 'files.enabled',
+  'crm.approval.approve': 'approval.enabled'
+}
+
 // 根据按钮编码推断服务端按钮权限分组，保持和 /api/tenant/permissions/me 返回结构一致。
 function buttonGroup(buttonCode) {
   if (!buttonCode || buttonCode.indexOf('.') < 0) {
@@ -40,28 +51,47 @@ function isCoveredByFallbackPermission(buttonCode, permissions) {
   return fallbackPermissions.some(permission => permissions.indexOf(permission) >= 0)
 }
 
-// 判断当前页面是否展示指定按钮；前端只做体验层过滤，最终权限仍以后端接口校验为准。
-function canUseButton(buttonPermissions, buttonCode, permissions) {
-  if (!buttonCode) {
-    return false
+// 判断商业功能权益是否允许展示该按钮；权益摘要缺失时保留入口，由后端兜底拦截。
+function isCoveredByCommercialEntitlement(buttonCode, commercialEntitlements) {
+  const featureCode = BUTTON_ENTITLEMENT_REQUIREMENTS[buttonCode]
+  if (!featureCode || commercialEntitlements == null) {
+    return true
   }
-  if (buttonPermissions == null) {
-    if (Array.isArray(permissions) && permissions.length === 0) {
-      return true
-    }
-    return Array.isArray(permissions) ? isCoveredByFallbackPermission(buttonCode, permissions) : true
+  if (Array.isArray(commercialEntitlements.enabledFeatureCodes)) {
+    return commercialEntitlements.enabledFeatureCodes.indexOf(featureCode) >= 0
   }
-  if (Array.isArray(buttonPermissions)) {
-    return buttonPermissions.indexOf(buttonCode) >= 0
-  }
-  const group = buttonGroup(buttonCode)
-  const groupButtons = buttonPermissions[group]
-  if (Array.isArray(groupButtons)) {
-    return groupButtons.indexOf(buttonCode) >= 0
+  const feature = commercialEntitlements.features && commercialEntitlements.features[featureCode]
+  if (feature && Object.prototype.hasOwnProperty.call(feature, 'enabled')) {
+    return feature.enabled === true
   }
   return false
 }
 
+// 判断当前页面是否展示指定按钮；前端只做体验层过滤，最终权限仍以后端接口校验为准。
+function canUseButton(buttonPermissions, buttonCode, permissions, commercialEntitlements) {
+  if (!buttonCode) {
+    return false
+  }
+  let allowedByPermission = false
+  if (buttonPermissions == null) {
+    if (Array.isArray(permissions) && permissions.length === 0) {
+      allowedByPermission = true
+    } else {
+      allowedByPermission = Array.isArray(permissions) ? isCoveredByFallbackPermission(buttonCode, permissions) : true
+    }
+  } else if (Array.isArray(buttonPermissions)) {
+    allowedByPermission = buttonPermissions.indexOf(buttonCode) >= 0
+  } else {
+    const group = buttonGroup(buttonCode)
+    const groupButtons = buttonPermissions[group]
+    if (Array.isArray(groupButtons)) {
+      allowedByPermission = groupButtons.indexOf(buttonCode) >= 0
+    }
+  }
+  return allowedByPermission && isCoveredByCommercialEntitlement(buttonCode, commercialEntitlements)
+}
+
 module.exports = {
-  canUseButton
+  canUseButton,
+  isCoveredByCommercialEntitlement
 }

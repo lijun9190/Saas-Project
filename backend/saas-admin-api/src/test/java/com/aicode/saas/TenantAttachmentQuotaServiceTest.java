@@ -9,6 +9,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -59,6 +60,39 @@ class TenantAttachmentQuotaServiceTest {
                 () -> service.assertTenantQuotaAvailable(88L, 2L * 1024L * 1024L));
 
         assertEquals("单文件大小超过租户规则限制", exception.getMessage());
+    }
+
+    /**
+     * 验证附件容量摘要只使用附件元数据，返回字节和 MB 两种口径供套餐用量统一展示。
+     */
+    @Test
+    void shouldBuildAttachmentUsageSummaryFromMetadataOnly() {
+        AttachmentMapper attachmentMapper = mock(AttachmentMapper.class);
+        StorageProperties properties = new StorageProperties();
+        properties.setTenantQuotaBytes(10L * 1024L * 1024L);
+        Attachment deleted = new Attachment(7003L, 88L, "customer", 501L, 501L,
+                "deleted.pdf", "application/pdf", 5L * 1024L * 1024L,
+                "tenant/88/customer/501/deleted.pdf", 10L);
+        deleted.markDeletedForTest(java.time.LocalDateTime.now());
+        when(attachmentMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Attachment(7001L, 88L, "customer", 501L, 501L,
+                        "a.pdf", "application/pdf", 1024L * 1024L,
+                        "tenant/88/customer/501/a.pdf", 10L),
+                new Attachment(7002L, 99L, "customer", 501L, 501L,
+                        "other.pdf", "application/pdf", 9L * 1024L * 1024L,
+                        "tenant/99/customer/501/other.pdf", 10L),
+                deleted
+        ));
+        TenantAttachmentQuotaService service = new TenantAttachmentQuotaService(provider(attachmentMapper), properties);
+
+        Map<String, Object> summary = service.usageSummary(88L);
+
+        assertEquals(88L, summary.get("tenantId"));
+        assertEquals(1024L * 1024L, summary.get("usedBytes"));
+        assertEquals(10L * 1024L * 1024L, summary.get("limitBytes"));
+        assertEquals(1L, summary.get("usedMb"));
+        assertEquals(10L, summary.get("limitMb"));
+        assertEquals("crm_attachment.file_size", summary.get("usageSource"));
     }
 
     @SuppressWarnings("unchecked")

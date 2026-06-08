@@ -3,8 +3,10 @@ package com.aicode.saas.service;
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.billing.mapper.PlanEntitlementMapper;
 import com.aicode.saas.module.billing.mapper.PlanMapper;
+import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.PlanEntitlementDefinition;
+import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.service.support.PlatformAuditWriter;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
@@ -15,6 +17,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Arrays;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +32,7 @@ public class CommercialEntitlementService {
 
     private final ObjectProvider<PlanMapper> planMapperProvider;
     private final ObjectProvider<PlanEntitlementMapper> entitlementMapperProvider;
+    private final ObjectProvider<SubscriptionMapper> subscriptionMapperProvider;
     private final PlatformAuditWriter platformAuditWriter;
     private final RbacPermissionService rbacPermissionService;
 
@@ -38,11 +43,23 @@ public class CommercialEntitlementService {
     public CommercialEntitlementService(ObjectProvider<PlanMapper> planMapperProvider,
                                         ObjectProvider<PlanEntitlementMapper> entitlementMapperProvider,
                                         ObjectProvider<AuditLogMapper> auditLogMapperProvider,
-                                        RbacPermissionService rbacPermissionService) {
+                                        RbacPermissionService rbacPermissionService,
+                                        ObjectProvider<SubscriptionMapper> subscriptionMapperProvider) {
         this.planMapperProvider = planMapperProvider;
         this.entitlementMapperProvider = entitlementMapperProvider;
+        this.subscriptionMapperProvider = subscriptionMapperProvider;
         this.platformAuditWriter = new PlatformAuditWriter(auditLogMapperProvider);
         this.rbacPermissionService = rbacPermissionService;
+    }
+
+    /**
+     * 兼容旧测试构造器，未注入订阅 Mapper 时仍可维护和读取套餐权益定义。
+     */
+    public CommercialEntitlementService(ObjectProvider<PlanMapper> planMapperProvider,
+                                        ObjectProvider<PlanEntitlementMapper> entitlementMapperProvider,
+                                        ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                        RbacPermissionService rbacPermissionService) {
+        this(planMapperProvider, entitlementMapperProvider, auditLogMapperProvider, rbacPermissionService, null);
     }
 
     /**
@@ -107,6 +124,77 @@ public class CommercialEntitlementService {
     }
 
     /**
+     * 返回正式商用 CRM 功能权益目录，编码作为后端拦截和前端展示过滤的稳定契约。
+     */
+    public List<Map<String, Object>> crmFeatureCatalog() {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (CommercialFeatureEntitlements.FeatureDefinition definition : CommercialFeatureEntitlements.catalog()) {
+            rows.add(definition.toRow());
+        }
+        return rows;
+    }
+
+    /**
+     * 查询当前租户订阅套餐下的功能权益摘要，缺失的功能权益按未开通处理。
+     */
+    public Map<String, Object> tenantFeatureEntitlements(Long tenantId) {
+        Subscription subscription = activeSubscription(tenantId);
+        String planCode = requiredCode(subscription.getPlanCode(), "套餐编码不能为空", 32);
+        List<PlanEntitlementDefinition> entitlements = requireEntitlementMapper()
+                .selectList(new QueryWrapper<PlanEntitlementDefinition>()
+                        .eq("plan_code", planCode)
+                        .eq("entitlement_type", "feature")
+                        .orderByAsc("display_order")
+                        .orderByAsc("id"));
+        Map<String, PlanEntitlementDefinition> definitions = featureDefinitionMap(planCode, entitlements);
+        Map<String, Object> features = new LinkedHashMap<>();
+        List<String> enabledFeatureCodes = new ArrayList<>();
+        for (CommercialFeatureEntitlements.FeatureDefinition catalogItem : CommercialFeatureEntitlements.catalog()) {
+            PlanEntitlementDefinition entitlement = definitions.get(catalogItem.getFeatureCode());
+            boolean enabled = entitlement != null && entitlement.isEnabled();
+            if (enabled) {
+                enabledFeatureCodes.add(catalogItem.getFeatureCode());
+            }
+            features.put(catalogItem.getFeatureCode(), featureRow(catalogItem, entitlement, enabled));
+        }
+        return row(
+                "tenantId", tenantId,
+                "planCode", planCode,
+                "enabledFeatureCodes", enabledFeatureCodes,
+                "features", features,
+                "catalog", crmFeatureCatalog()
+        );
+    }
+
+    /**
+     * 后端关键入口调用该方法判断当前租户是否开通指定功能权益，拒绝时返回稳定业务错误。
+     */
+    public void ensureTenantFeatureEnabled(Long tenantId, String featureCode) {
+        String normalizedFeatureCode = CommercialFeatureEntitlements.normalizeFeatureCode(featureCode);
+        if (!isTenantFeatureEnabled(tenantId, normalizedFeatureCode)) {
+            throw new CommercialEntitlementDeniedException(
+                    CommercialFeatureEntitlements.definition(normalizedFeatureCode));
+        }
+    }
+
+    /**
+     * 判断当前租户订阅套餐是否启用指定功能权益，未知功能按未开通处理。
+     */
+    @SuppressWarnings("unchecked")
+    public boolean isTenantFeatureEnabled(Long tenantId, String featureCode) {
+        String normalizedFeatureCode = CommercialFeatureEntitlements.normalizeFeatureCode(featureCode);
+        Object features = tenantFeatureEntitlements(tenantId).get("features");
+        if (!(features instanceof Map)) {
+            return false;
+        }
+        Object feature = ((Map<String, Object>) features).get(normalizedFeatureCode);
+        if (!(feature instanceof Map)) {
+            return false;
+        }
+        return Boolean.TRUE.equals(((Map<?, ?>) feature).get("enabled"));
+    }
+
+    /**
      * 将权益模型转换为平台和租户都可读取的展示字段，不返回内部审计信息。
      */
     public Map<String, Object> entitlementRow(PlanEntitlementDefinition entitlement) {
@@ -121,6 +209,53 @@ public class CommercialEntitlementService {
                 "unit", entitlement.getUnit(),
                 "allowOverage", entitlement.isAllowOverage(),
                 "displayOrder", entitlement.getDisplayOrder()
+        );
+    }
+
+    /**
+     * 查询当前租户 active 订阅，功能权益必须以服务端当前订阅为事实来源。
+     */
+    private Subscription activeSubscription(Long tenantId) {
+        SubscriptionMapper subscriptionMapper = requireSubscriptionMapper();
+        Subscription subscription = subscriptionMapper.selectOne(new QueryWrapper<Subscription>()
+                .eq("tenant_id", tenantId)
+                .eq("status", "active"));
+        if (subscription == null || !"active".equals(subscription.getStatus())) {
+            throw new IllegalStateException("当前租户未开通有效订阅");
+        }
+        return subscription;
+    }
+
+    /**
+     * 按权益编码索引套餐功能权益，忽略 Mapper 异常返回中的跨套餐或非功能记录。
+     */
+    private Map<String, PlanEntitlementDefinition> featureDefinitionMap(String planCode,
+                                                                        List<PlanEntitlementDefinition> entitlements) {
+        if (entitlements == null || entitlements.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<String, PlanEntitlementDefinition> definitions = new HashMap<>();
+        for (PlanEntitlementDefinition entitlement : entitlements) {
+            if (entitlement != null
+                    && planCode.equals(entitlement.getPlanCode())
+                    && "feature".equals(entitlement.getEntitlementType())) {
+                definitions.put(entitlement.getEntitlementCode(), entitlement);
+            }
+        }
+        return definitions;
+    }
+
+    /**
+     * 构造单个功能权益展示行，缺失的套餐定义按未启用返回但保留升级建议。
+     */
+    private Map<String, Object> featureRow(CommercialFeatureEntitlements.FeatureDefinition catalogItem,
+                                           PlanEntitlementDefinition entitlement, boolean enabled) {
+        return row(
+                "featureCode", catalogItem.getFeatureCode(),
+                "moduleName", catalogItem.getModuleName(),
+                "enabled", enabled,
+                "entitlementName", entitlement == null ? catalogItem.getModuleName() : entitlement.getEntitlementName(),
+                "upgradeSuggestion", catalogItem.getUpgradeSuggestion()
         );
     }
 
@@ -167,6 +302,17 @@ public class CommercialEntitlementService {
         PlanEntitlementMapper mapper = entitlementMapperProvider.getIfAvailable();
         if (mapper == null) {
             throw new IllegalStateException("套餐权益组件不可用");
+        }
+        return mapper;
+    }
+
+    /**
+     * 获取订阅 Mapper，租户功能权益必须绑定当前 active 订阅而不是前端传入套餐。
+     */
+    private SubscriptionMapper requireSubscriptionMapper() {
+        SubscriptionMapper mapper = subscriptionMapperProvider == null ? null : subscriptionMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("订阅查询组件不可用");
         }
         return mapper;
     }

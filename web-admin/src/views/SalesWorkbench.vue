@@ -583,7 +583,8 @@ export default {
       return buttonPermissionHelper.canUseButton(
         this.$store.state.tenantButtonPermissions,
         buttonCode,
-        this.$store.state.tenantPermissions
+        this.$store.state.tenantPermissions,
+        this.$store.state.tenantCommercialEntitlements
       )
     },
     // 加载销售工作台和商机列表，免费版返回套餐锁定提示。

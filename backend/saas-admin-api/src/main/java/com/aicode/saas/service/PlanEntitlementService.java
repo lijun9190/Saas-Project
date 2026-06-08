@@ -3,10 +3,12 @@ package com.aicode.saas.service;
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.billing.mapper.EntitlementUsageMapper;
+import com.aicode.saas.module.billing.mapper.PlanEntitlementMapper;
 import com.aicode.saas.module.billing.mapper.PlanMapper;
 import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
 import com.aicode.saas.module.billing.model.EntitlementUsage;
 import com.aicode.saas.module.billing.model.Plan;
+import com.aicode.saas.module.billing.model.PlanEntitlementDefinition;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
@@ -37,6 +39,7 @@ public class PlanEntitlementService {
     private final ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final ObjectProvider<EntitlementUsageMapper> entitlementUsageMapperProvider;
+    private final ObjectProvider<PlanEntitlementMapper> planEntitlementMapperProvider;
 
     /**
      * 注入订阅、套餐和用量 Mapper，业务接口只需要传入服务端可信租户编号。
@@ -48,7 +51,8 @@ public class PlanEntitlementService {
                                   ObjectProvider<LeadMapper> leadMapperProvider,
                                   ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
                                   ObjectProvider<AuditLogMapper> auditLogMapperProvider,
-                                  ObjectProvider<EntitlementUsageMapper> entitlementUsageMapperProvider) {
+                                  ObjectProvider<EntitlementUsageMapper> entitlementUsageMapperProvider,
+                                  ObjectProvider<PlanEntitlementMapper> planEntitlementMapperProvider) {
         this.subscriptionMapperProvider = subscriptionMapperProvider;
         this.planMapperProvider = planMapperProvider;
         this.customerMapperProvider = customerMapperProvider;
@@ -56,6 +60,21 @@ public class PlanEntitlementService {
         this.tenantMemberMapperProvider = tenantMemberMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
         this.entitlementUsageMapperProvider = entitlementUsageMapperProvider;
+        this.planEntitlementMapperProvider = planEntitlementMapperProvider;
+    }
+
+    /**
+     * 兼容未接入正式权益表前的构造路径，旧测试仍可只校验套餐主表布尔字段。
+     */
+    public PlanEntitlementService(ObjectProvider<SubscriptionMapper> subscriptionMapperProvider,
+                                  ObjectProvider<PlanMapper> planMapperProvider,
+                                  ObjectProvider<CustomerMapper> customerMapperProvider,
+                                  ObjectProvider<LeadMapper> leadMapperProvider,
+                                  ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                                  ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                  ObjectProvider<EntitlementUsageMapper> entitlementUsageMapperProvider) {
+        this(subscriptionMapperProvider, planMapperProvider, customerMapperProvider, leadMapperProvider,
+                tenantMemberMapperProvider, auditLogMapperProvider, entitlementUsageMapperProvider, null);
     }
 
     /**
@@ -193,17 +212,64 @@ public class PlanEntitlementService {
      */
     public void ensureFeatureEnabled(Long tenantId, String featureCode) {
         PlanEntitlement entitlement = currentEntitlement(tenantId);
-        boolean enabled;
-        if ("export".equals(featureCode)) {
-            enabled = entitlement.isExportEnabled();
-        } else if ("analytics".equals(featureCode)) {
-            enabled = entitlement.isAnalyticsEnabled();
-        } else {
-            enabled = false;
+        String normalizedFeatureCode = CommercialFeatureEntitlements.normalizeFeatureCode(featureCode);
+        Boolean commercialEnabled = commercialFeatureEnabled(entitlement.getPlanCode(), normalizedFeatureCode);
+        if (commercialEnabled != null) {
+            if (!commercialEnabled) {
+                throw new CommercialEntitlementDeniedException(
+                        CommercialFeatureEntitlements.definition(normalizedFeatureCode));
+            }
+            return;
+        }
+        boolean enabled = legacyFeatureEnabled(entitlement, featureCode, normalizedFeatureCode);
+        if (!enabled && isCommercialFeatureCode(normalizedFeatureCode)) {
+            throw new CommercialEntitlementDeniedException(
+                    CommercialFeatureEntitlements.definition(normalizedFeatureCode));
         }
         if (!enabled) {
             throw new IllegalStateException("当前套餐未开通该功能");
         }
+    }
+
+    /**
+     * 从正式权益定义表读取功能开关；未配置该功能时返回 null 交由历史字段兜底。
+     */
+    private Boolean commercialFeatureEnabled(String planCode, String featureCode) {
+        PlanEntitlementMapper mapper = planEntitlementMapperProvider == null ? null : planEntitlementMapperProvider.getIfAvailable();
+        if (mapper == null || featureCode == null || featureCode.trim().isEmpty()) {
+            return null;
+        }
+        PlanEntitlementDefinition entitlement = mapper.selectOne(new QueryWrapper<PlanEntitlementDefinition>()
+                .eq("plan_code", planCode)
+                .eq("entitlement_code", featureCode)
+                .eq("entitlement_type", "feature"));
+        return entitlement == null ? null : entitlement.isEnabled();
+    }
+
+    /**
+     * 保留历史套餐主表布尔字段语义，确保旧导出和经营看板测试不受正式权益表改造影响。
+     */
+    private boolean legacyFeatureEnabled(PlanEntitlement entitlement, String originalFeatureCode,
+                                         String normalizedFeatureCode) {
+        if ("export".equals(originalFeatureCode) || CommercialFeatureEntitlements.REPORT_EXPORT.equals(normalizedFeatureCode)) {
+            return entitlement.isExportEnabled();
+        }
+        if ("analytics".equals(originalFeatureCode)) {
+            return entitlement.isAnalyticsEnabled();
+        }
+        return false;
+    }
+
+    /**
+     * 判断编码是否属于正式商用功能权益目录，目录内未配置时按未开通处理。
+     */
+    private boolean isCommercialFeatureCode(String featureCode) {
+        for (CommercialFeatureEntitlements.FeatureDefinition definition : CommercialFeatureEntitlements.catalog()) {
+            if (definition.getFeatureCode().equals(featureCode)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

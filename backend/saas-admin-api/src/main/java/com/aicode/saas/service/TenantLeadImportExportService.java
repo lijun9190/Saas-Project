@@ -631,6 +631,8 @@ public class TenantLeadImportExportService {
     private void ensureLeadCapacity(Long tenantId, int requestedCount) {
         PlanEntitlementService entitlementService = planEntitlementServiceProvider.getIfAvailable();
         if (entitlementService != null) {
+            // 导入属于正式商用功能权益，容量校验前先确认当前套餐开通数据导入模块。
+            entitlementService.ensureFeatureEnabled(tenantId, CommercialFeatureEntitlements.DATA_IMPORT);
             entitlementService.ensureLeadCapacity(tenantId, requestedCount);
         }
     }

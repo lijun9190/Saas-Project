@@ -1,6 +1,7 @@
 package com.aicode.saas.common;
 
 import com.aicode.saas.security.RateLimitExceededException;
+import com.aicode.saas.service.CommercialEntitlementDeniedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -15,6 +16,15 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
     private static final Logger LOGGER = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    /**
+     * 处理正式商用功能权益拒绝，返回稳定业务码和升级建议供前端展示。
+     */
+    @ExceptionHandler(CommercialEntitlementDeniedException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ApiResponse<?> handleCommercialEntitlementDenied(CommercialEntitlementDeniedException exception) {
+        return ApiResponse.fail(4601, exception.getMessage(), exception.toResponseData());
+    }
 
     /**
      * 处理参数和业务状态异常，避免异常堆栈直接暴露给前端。

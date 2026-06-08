@@ -223,7 +223,8 @@ export default {
       return buttonPermissionHelper.canUseButton(
         this.$store.state.tenantButtonPermissions,
         buttonCode,
-        this.$store.state.tenantPermissions
+        this.$store.state.tenantPermissions,
+        this.$store.state.tenantCommercialEntitlements
       )
     },
     // 加载导入中心模板，后端返回字段白名单、字典和阶段选项。

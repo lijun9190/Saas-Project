@@ -42,6 +42,7 @@ public class TenantAttachmentService {
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final ObjectProvider<TenantAttachmentQuotaService> quotaServiceProvider;
     private ObjectProvider<TenantDataScopeService> tenantDataScopeServiceProvider;
+    private ObjectProvider<PlanEntitlementService> planEntitlementServiceProvider;
 
     /**
      * 注入附件服务依赖，附件读写始终先解析业务对象和客户数据范围。
@@ -87,11 +88,20 @@ public class TenantAttachmentService {
     }
 
     /**
+     * 注入套餐权益服务，附件上传入口会校验文件资料功能是否已开通。
+     */
+    @Autowired(required = false)
+    public void setPlanEntitlementServiceProvider(ObjectProvider<PlanEntitlementService> planEntitlementServiceProvider) {
+        this.planEntitlementServiceProvider = planEntitlementServiceProvider;
+    }
+
+    /**
      * 上传业务附件，文件路径由存储服务生成，前端只能提交文件名、类型和内容。
      */
     public Map<String, Object> upload(Long tenantId, Long actorUserId, String roleCode,
                                       String objectType, Long objectId, Map<String, Object> body) {
         ObjectScope scope = resolveScope(tenantId, actorUserId, roleCode, objectType, objectId);
+        ensureFileFeatureEnabled(tenantId);
         String fileName = requiredString(body.get("fileName"), "文件名不能为空");
         String contentType = requiredString(body.get("contentType"), "文件类型不能为空");
         byte[] bytes = fileBytes(body.get("content"));
@@ -108,6 +118,17 @@ public class TenantAttachmentService {
         writeAudit(tenantId, actorUserId, "attachment.uploaded", scope.objectType, scope.objectId, "normal",
                 auditDetail(attachment));
         return attachmentRow(attachment);
+    }
+
+    /**
+     * 校验文件资料功能权益，前端隐藏上传入口不能替代后端最终拦截。
+     */
+    private void ensureFileFeatureEnabled(Long tenantId) {
+        PlanEntitlementService entitlementService = planEntitlementServiceProvider == null
+                ? null : planEntitlementServiceProvider.getIfAvailable();
+        if (entitlementService != null) {
+            entitlementService.ensureFeatureEnabled(tenantId, CommercialFeatureEntitlements.FILES_ENABLED);
+        }
     }
 
     /**

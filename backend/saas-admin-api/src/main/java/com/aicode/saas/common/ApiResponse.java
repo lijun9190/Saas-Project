@@ -31,6 +31,13 @@ public class ApiResponse<T> {
         return new ApiResponse<>(code, message, null);
     }
 
+    /**
+     * 返回带结构化业务数据的失败响应，用于前端展示稳定错误码和处理建议。
+     */
+    public static <T> ApiResponse<T> fail(int code, String message, T data) {
+        return new ApiResponse<>(code, message, data);
+    }
+
     public int getCode() { return code; }
     public String getMessage() { return message; }
     public T getData() { return data; }

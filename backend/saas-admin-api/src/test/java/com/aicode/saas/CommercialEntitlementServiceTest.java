@@ -4,9 +4,12 @@ import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.billing.mapper.PlanEntitlementMapper;
 import com.aicode.saas.module.billing.mapper.PlanMapper;
+import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.PlanEntitlementDefinition;
+import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.service.CommercialEntitlementService;
+import com.aicode.saas.service.CommercialEntitlementDeniedException;
 import com.aicode.saas.service.RbacPermissionService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -21,6 +24,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -146,6 +150,76 @@ class CommercialEntitlementServiceTest {
     }
 
     /**
+     * 验证正式商用 CRM 功能权益编码稳定覆盖关键模块，前后端都依赖这些编码做体验过滤和后端拦截。
+     */
+    @Test
+    void shouldReturnStableCrmFeatureEntitlementCatalog() {
+        CommercialEntitlementService service = service(mock(PlanMapper.class), mock(PlanEntitlementMapper.class),
+                mock(AuditLogMapper.class), mock(RbacPermissionService.class));
+
+        List<Map<String, Object>> catalog = service.crmFeatureCatalog();
+
+        assertEquals(Arrays.asList(
+                "automation.enabled",
+                "files.enabled",
+                "report.export",
+                "data.import",
+                "customer.success",
+                "approval.enabled",
+                "customer.pool",
+                "security.ops"
+        ), Arrays.asList(
+                catalog.get(0).get("featureCode"),
+                catalog.get(1).get("featureCode"),
+                catalog.get(2).get("featureCode"),
+                catalog.get(3).get("featureCode"),
+                catalog.get(4).get("featureCode"),
+                catalog.get(5).get("featureCode"),
+                catalog.get(6).get("featureCode"),
+                catalog.get(7).get("featureCode")
+        ));
+        assertEquals("自动化", catalog.get(0).get("moduleName"));
+        assertEquals("安全运维", catalog.get(7).get("moduleName"));
+        assertTrue(String.valueOf(catalog.get(2).get("upgradeSuggestion")).contains("升级套餐"));
+    }
+
+    /**
+     * 验证租户当前订阅套餐会从正式权益表读取功能开关，关闭的权益返回稳定错误码和升级建议。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCheckCurrentTenantPlanFeatureEntitlementAndExposeUpgradeSuggestion() {
+        PlanMapper planMapper = mock(PlanMapper.class);
+        PlanEntitlementMapper entitlementMapper = mock(PlanEntitlementMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(9L, 88L, "basic", "manual"));
+        when(entitlementMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new PlanEntitlementDefinition(1L, "basic", "automation.enabled", "自动化",
+                        "feature", true, null, "开关", false, 10),
+                new PlanEntitlementDefinition(2L, "basic", "report.export", "报表导出",
+                        "feature", false, null, "开关", false, 20)
+        ));
+        CommercialEntitlementService service = service(planMapper, entitlementMapper, mock(AuditLogMapper.class),
+                mock(RbacPermissionService.class), subscriptionMapper);
+
+        Map<String, Object> summary = service.tenantFeatureEntitlements(88L);
+
+        assertEquals("basic", summary.get("planCode"));
+        assertTrue(((List<String>) summary.get("enabledFeatureCodes")).contains("automation.enabled"));
+        assertFalse(((List<String>) summary.get("enabledFeatureCodes")).contains("report.export"));
+        assertNotNull(((Map<String, Object>) summary.get("features")).get("customer.success"));
+
+        CommercialEntitlementDeniedException error = assertThrows(CommercialEntitlementDeniedException.class,
+                () -> service.ensureTenantFeatureEnabled(88L, "report.export"));
+        assertEquals("COMMERCIAL_FEATURE_DISABLED", error.getErrorCode());
+        assertEquals("report.export", error.getFeatureCode());
+        assertEquals("报表导出", error.getModuleName());
+        assertEquals("报表导出未在当前套餐开通，请升级套餐后使用。", error.getMessage());
+        assertTrue(error.getUpgradeSuggestion().contains("升级套餐"));
+    }
+
+    /**
      * 创建权益服务测试实例，统一注入可控 Mapper 和平台权限服务。
      */
     private CommercialEntitlementService service(PlanMapper planMapper,
@@ -154,6 +228,18 @@ class CommercialEntitlementServiceTest {
                                                  RbacPermissionService rbacPermissionService) {
         return new CommercialEntitlementService(provider(planMapper), provider(entitlementMapper),
                 provider(auditLogMapper), rbacPermissionService);
+    }
+
+    /**
+     * 创建带订阅 Mapper 的权益服务测试实例，用于验证租户当前套餐下的功能权益判断。
+     */
+    private CommercialEntitlementService service(PlanMapper planMapper,
+                                                 PlanEntitlementMapper entitlementMapper,
+                                                 AuditLogMapper auditLogMapper,
+                                                 RbacPermissionService rbacPermissionService,
+                                                 SubscriptionMapper subscriptionMapper) {
+        return new CommercialEntitlementService(provider(planMapper), provider(entitlementMapper),
+                provider(auditLogMapper), rbacPermissionService, provider(subscriptionMapper));
     }
 
     /**

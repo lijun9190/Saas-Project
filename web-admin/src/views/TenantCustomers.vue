@@ -1128,7 +1128,8 @@ export default {
       return buttonPermissionHelper.canUseButton(
         this.$store.state.tenantButtonPermissions,
         buttonCode,
-        this.$store.state.tenantPermissions
+        this.$store.state.tenantPermissions,
+        this.$store.state.tenantCommercialEntitlements
       )
     },
     // 客户筛选对象由父页面维护，子组件只上报字段变更，避免 prop 隐式写入。

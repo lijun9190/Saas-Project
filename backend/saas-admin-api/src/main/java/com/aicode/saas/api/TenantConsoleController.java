@@ -3,6 +3,7 @@ package com.aicode.saas.api;
 import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.security.SecurityUsers;
 import com.aicode.saas.security.TenantContext;
+import com.aicode.saas.service.ButtonPermissionService;
 import com.aicode.saas.service.PlatformPlanQueryService;
 import com.aicode.saas.service.RbacPermissionService;
 import com.aicode.saas.service.TenantBossDashboardQueryService;
@@ -220,6 +221,7 @@ public class TenantConsoleController {
     private TenantHandoverService tenantHandoverService;
     private TenantLeadFormService tenantLeadFormService;
     private PilotFeedbackService pilotFeedbackService;
+    private ButtonPermissionService buttonPermissionService;
     private final RbacPermissionService rbacPermissionService;
     private final SecurityUsers securityUsers;
 
@@ -543,6 +545,14 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantCustomerCommunicationService(TenantCustomerCommunicationService tenantCustomerCommunicationService) {
         this.tenantCustomerCommunicationService = tenantCustomerCommunicationService;
+    }
+
+    /**
+     * 注入按钮权限组合服务，租户权限摘要会叠加套餐功能权益过滤按钮。
+     */
+    @Autowired(required = false)
+    public void setButtonPermissionService(ButtonPermissionService buttonPermissionService) {
+        this.buttonPermissionService = buttonPermissionService;
     }
 
     /**
@@ -2969,6 +2979,10 @@ public class TenantConsoleController {
     @GetMapping("/permissions/me")
     public ApiResponse<Map<String, Object>> currentPermissions(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
+        if (buttonPermissionService != null) {
+            return ApiResponse.success(buttonPermissionService.currentTenantPermissions(context.getTenantId(),
+                    context.getRoleCode()));
+        }
         return ApiResponse.success(rbacPermissionService.currentPermissions("tenant", context.getRoleCode()));
     }
 

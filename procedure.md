@@ -61,32 +61,13 @@
 
 已完成套餐基线字段、套餐权益定义表、平台维护权限、租户只读摘要、平台审计和本地开发库结构同步，`DatabaseSchemaTest`、`CommercialPlanServiceTest`、`CommercialEntitlementServiceTest` 通过。
 
-### 1.2 `[ ]` 功能权益控制
+### 1.2 `[x]` 功能权益控制
 
-范围：
+已完成 CRM 功能权益编码、租户套餐功能摘要、按钮权限叠加商业权益、菜单按钮过滤和结构化升级提示，`CommercialEntitlementServiceTest`、`ButtonPermissionServiceTest`、`commercialEntitlements.test.js` 通过。
 
-- 定义 CRM 模块功能权益，例如自动化、文件资料、报表导出、数据导入、客户成功、审批、公海和安全运维。
-- 后端关键入口按租户当前套餐判断功能是否可用。
-- 前端菜单和按钮按权益展示或禁用，但后端仍为最终校验。
-- 权益拒绝必须返回稳定业务错误和升级建议。
+### 1.3 `[x]` 数量限额与用量口径
 
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialEntitlementServiceTest,ButtonPermissionServiceTest" test`
-- `node web-admin/tests/commercialEntitlements.test.js`
-
-### 1.3 `[ ]` 数量限额与用量口径
-
-范围：
-
-- 定义成员数、客户数、线索数、商机数、合同数、附件容量、自动化规则数、导出次数、导入批次数等限额。
-- 用量统计优先读取业务元数据，不扫描附件文件内容。
-- 用量统计必须按租户隔离，并支持平台侧查看摘要。
-- 限额口径必须可测试，避免套餐页、拦截器和运营后台解释不一致。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialUsageMeterServiceTest,TenantAttachmentQuotaServiceTest" test`
+已完成成员、客户、线索、商机、合同、附件容量、自动化规则、导出和导入批次统一用量口径，附件容量仅基于元数据统计，`CommercialUsageMeterServiceTest`、`TenantAttachmentQuotaServiceTest` 通过。
 
 ### 1.4 `[ ]` 套餐管理前端页面
 
