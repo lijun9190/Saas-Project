@@ -4,6 +4,7 @@ import com.aicode.saas.api.PlatformConsoleController;
 import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.service.CommercialEntitlementService;
 import com.aicode.saas.service.CommercialPlanService;
+import com.aicode.saas.service.CommercialSubscriptionService;
 import com.aicode.saas.service.PlatformAuditLogQueryService;
 import com.aicode.saas.service.PlatformLoginLogQueryService;
 import com.aicode.saas.service.PlatformMetricsQueryService;
@@ -167,6 +168,57 @@ class PlatformConsoleControllerTest {
 
         assertEquals(saved, response.getData());
         verify(entitlementService).savePlanEntitlement(2L, "platform", "platform_admin", "growth", body);
+    }
+
+    /**
+     * 验证正式商用订阅入口透传平台身份和租户编号到订阅服务，不触发旧在线支付链路。
+     */
+    @Test
+    void shouldExposeCommercialSubscriptionOperationsFromPlatformService() {
+        CommercialSubscriptionService subscriptionService = mock(CommercialSubscriptionService.class);
+        List<Map<String, Object>> subscriptions = Collections.singletonList(map("tenantId", 88L,
+                "planCode", "growth", "status", "trialing"));
+        List<Map<String, Object>> history = Collections.singletonList(map("tenantId", 88L,
+                "fromStatus", "trialing", "toStatus", "formal"));
+        Map<String, Object> convertBody = map("planCode", "growth", "reason", "试点验收通过");
+        Map<String, Object> statusBody = map("status", "suspended", "reason", "客户申请暂停");
+        Map<String, Object> converted = map("tenantId", 88L, "status", "formal");
+        Map<String, Object> changed = map("tenantId", 88L, "status", "suspended");
+        when(subscriptionService.subscriptionExpiryWorklist("platform", "platform_admin"))
+                .thenReturn(subscriptions);
+        when(subscriptionService.subscriptionStatusHistory("platform", "platform_admin", 88L))
+                .thenReturn(history);
+        when(subscriptionService.convertPilotToFormal(2L, "platform", "platform_admin", 88L, convertBody))
+                .thenReturn(converted);
+        when(subscriptionService.changeSubscriptionStatus(2L, "platform", "platform_admin", 88L, statusBody))
+                .thenReturn(changed);
+        PlatformConsoleController controller = new PlatformConsoleController(mock(RbacPermissionService.class),
+                mock(PlatformPlanQueryService.class), mock(PlatformPlanCommandService.class),
+                mock(PlatformUserQueryService.class), mock(PlatformUserCommandService.class),
+                mock(PlatformOrderQueryService.class), mock(PlatformOrderCommandService.class),
+                mock(PlatformPaymentOperationsQueryService.class), mock(PlatformProductionHealthService.class),
+                mock(PlatformSubscriptionExpiryQueryService.class), mock(PlatformSubscriptionExpiryCommandService.class),
+                mock(TenantBillingService.class), mock(PlatformAuditLogQueryService.class),
+                mock(PlatformLoginLogQueryService.class));
+        controller.setCommercialSubscriptionService(subscriptionService);
+
+        ApiResponse<List<Map<String, Object>>> listResponse =
+                controller.commercialSubscriptions(platformAuthentication());
+        ApiResponse<List<Map<String, Object>>> historyResponse =
+                controller.commercialSubscriptionStatusHistory(platformAuthentication(), 88L);
+        ApiResponse<Map<String, Object>> convertResponse =
+                controller.convertCommercialSubscriptionToFormal(platformAuthentication(), 88L, convertBody);
+        ApiResponse<Map<String, Object>> statusResponse =
+                controller.updateCommercialSubscriptionStatus(platformAuthentication(), 88L, statusBody);
+
+        assertEquals(subscriptions, listResponse.getData());
+        assertEquals(history, historyResponse.getData());
+        assertEquals(converted, convertResponse.getData());
+        assertEquals(changed, statusResponse.getData());
+        verify(subscriptionService).subscriptionExpiryWorklist("platform", "platform_admin");
+        verify(subscriptionService).subscriptionStatusHistory("platform", "platform_admin", 88L);
+        verify(subscriptionService).convertPilotToFormal(2L, "platform", "platform_admin", 88L, convertBody);
+        verify(subscriptionService).changeSubscriptionStatus(2L, "platform", "platform_admin", 88L, statusBody);
     }
 
     /**

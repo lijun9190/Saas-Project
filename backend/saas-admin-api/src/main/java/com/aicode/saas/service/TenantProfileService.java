@@ -16,6 +16,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -169,7 +171,7 @@ public class TenantProfileService {
         if (tenant == null) {
             return null;
         }
-        Subscription subscription = loadActiveSubscription(tenantId);
+        Subscription subscription = loadCurrentSubscription(tenantId);
         Plan plan = loadPlan(subscription);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("tenantId", tenant.getId());
@@ -190,15 +192,48 @@ public class TenantProfileService {
     }
 
     /**
-     * 查询当前租户的生效订阅，套餐摘要以这条记录为准。
+     * 查询当前租户正式商用订阅摘要，供租户设置页展示套餐、权益、用量和到期提醒。
      */
-    private Subscription loadActiveSubscription(Long tenantId) {
+    public Map<String, Object> commercialSubscriptionSummary(Long tenantId) {
+        Tenant tenant = requireTenantMapper().selectById(tenantId);
+        if (tenant == null) {
+            throw new IllegalArgumentException("企业不存在");
+        }
+        Subscription subscription = loadCurrentSubscription(tenantId);
+        Plan plan = loadPlan(subscription);
+        int memberLimit = plan == null ? 20 : plan.getMemberLimit();
+        int customerLimit = plan == null ? 20 : plan.getCustomerLimit();
+        int leadLimit = plan == null ? 50 : plan.getLeadLimit();
+        Long memberUsage = countTenantMembers(tenantId);
+        Long customerUsage = countCustomers(tenantId);
+        Long leadUsage = countLeads(tenantId);
+        String planCode = subscription == null ? "free" : subscription.getPlanCode();
+        String planName = plan == null ? "免费版" : plan.getName();
+        return row(
+                "tenantId", tenant.getId(),
+                "tenantName", tenant.getName(),
+                "planCode", planCode,
+                "planName", planName,
+                "subscription", subscriptionSummaryRow(subscription),
+                "usageRows", usageRows(memberUsage, memberLimit, customerUsage, customerLimit, leadUsage, leadLimit),
+                "entitlementSummary", entitlementSummary(plan),
+                "onlinePaymentSupported", false
+        );
+    }
+
+    /**
+     * 查询当前租户的商用订阅，套餐摘要以最新未归档订阅为准，兼容 formal、trialing 和 suspended 等状态。
+     */
+    private Subscription loadCurrentSubscription(Long tenantId) {
         SubscriptionMapper subscriptionMapper = subscriptionMapperProvider.getIfAvailable();
         if (subscriptionMapper == null) {
             return null;
         }
         return subscriptionMapper.selectOne(tenantScope(tenantId).subscriptionQuery()
-                .eq("status", "active"));
+                .notIn("status", "canceled", "archived")
+                .orderByDesc("started_at")
+                .orderByDesc("id")
+                .last("limit 1"));
     }
 
     /**
@@ -246,6 +281,106 @@ public class TenantProfileService {
             return 0L;
         }
         return leadMapper.selectCount(tenantScope(tenantId).leadQuery());
+    }
+
+    /**
+     * 构造订阅摘要行，订阅缺失时返回免费版占位信息，页面仍能展示明确边界。
+     */
+    private Map<String, Object> subscriptionSummaryRow(Subscription subscription) {
+        if (subscription == null) {
+            return row("subscriptionId", null, "status", "inactive", "startedAt", null,
+                    "endedAt", null, "expiresAt", null, "trial", false, "renewalReminderAt", null,
+                    "expiryStatus", "unknown", "remainingDays", null, "accessPolicy", "normal");
+        }
+        return row(
+                "subscriptionId", subscription.getId(),
+                "status", subscription.getStatus(),
+                "source", subscription.getSource(),
+                "startedAt", subscription.getStartedAt(),
+                "endedAt", subscription.getEndedAt(),
+                "expiresAt", subscription.getExpiresAt(),
+                "trial", subscription.isTrial(),
+                "renewalReminderAt", subscription.getRenewalReminderAt(),
+                "remark", subscription.getRemark(),
+                "expiryStatus", subscriptionExpiryStatus(subscription),
+                "remainingDays", remainingDays(subscription),
+                "accessPolicy", subscriptionAccessPolicy(subscription)
+        );
+    }
+
+    /**
+     * 构造套餐核心用量摘要，设置页只展示聚合数量，不暴露跨租户明细。
+     */
+    private List<Map<String, Object>> usageRows(Long memberUsage, int memberLimit,
+                                                Long customerUsage, int customerLimit,
+                                                Long leadUsage, int leadLimit) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        rows.add(row("label", "成员数", "used", memberUsage, "limit", memberLimit, "unit", "人"));
+        rows.add(row("label", "客户数", "used", customerUsage, "limit", customerLimit, "unit", "个"));
+        rows.add(row("label", "线索数", "used", leadUsage, "limit", leadLimit, "unit", "条"));
+        return rows;
+    }
+
+    /**
+     * 构造套餐权益摘要，页面只呈现内部套餐功能开关和限额，不包含任何支付或外部财务字段。
+     */
+    private List<Map<String, Object>> entitlementSummary(Plan plan) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        rows.add(row("label", "允许导出", "enabled", plan != null && plan.isExportEnabled(),
+                "value", plan == null ? 0 : plan.getMonthlyExportLimit(), "unit", "次/月"));
+        rows.add(row("label", "数据看板", "enabled", plan != null && plan.isAnalyticsEnabled(),
+                "value", plan != null && plan.isAnalyticsEnabled() ? "已开通" : "未开通", "unit", ""));
+        rows.add(row("label", "自动化规则", "enabled", plan != null && plan.getAutomationRuleLimit() > 0,
+                "value", plan == null ? 0 : plan.getAutomationRuleLimit(), "unit", "条"));
+        rows.add(row("label", "报表等级", "enabled", plan != null && !"none".equals(plan.getReportLevel()),
+                "value", plan == null ? "none" : plan.getReportLevel(), "unit", ""));
+        return rows;
+    }
+
+    /**
+     * 计算订阅到期状态，租户设置页据此展示续期提醒优先级。
+     */
+    private String subscriptionExpiryStatus(Subscription subscription) {
+        if (subscription == null || subscription.getEndedAt() == null) {
+            return "unknown";
+        }
+        if ("expired".equals(subscription.getStatus()) || subscription.getEndedAt().isBefore(LocalDateTime.now())) {
+            return "expired";
+        }
+        Long days = remainingDays(subscription);
+        if (days != null && days <= 7L) {
+            return "expiringSoon";
+        }
+        return "active";
+    }
+
+    /**
+     * 计算剩余自然天数，过期订阅统一展示为 0 天，避免前端出现负数。
+     */
+    private Long remainingDays(Subscription subscription) {
+        if (subscription == null || subscription.getEndedAt() == null) {
+            return null;
+        }
+        long days = ChronoUnit.DAYS.between(LocalDateTime.now().toLocalDate(),
+                subscription.getEndedAt().toLocalDate());
+        return Math.max(0L, days);
+    }
+
+    /**
+     * 解释订阅访问策略，暂停和到期保留只读访问提示，取消类订阅不再允许正常访问。
+     */
+    private String subscriptionAccessPolicy(Subscription subscription) {
+        String status = subscription == null ? null : subscription.getStatus();
+        if ("suspended".equals(status)) {
+            return "login_allowed_readonly";
+        }
+        if ("expired".equals(subscriptionExpiryStatus(subscription))) {
+            return "login_allowed_readonly_high_consumption_blocked";
+        }
+        if ("canceled".equals(status) || "archived".equals(status)) {
+            return "login_denied";
+        }
+        return "normal";
     }
 
     /**

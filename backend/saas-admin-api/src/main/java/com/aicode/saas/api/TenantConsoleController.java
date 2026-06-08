@@ -2974,6 +2974,15 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询当前租户正式商用订阅摘要，只返回套餐、用量、权益和到期提醒等只读字段。
+     */
+    @GetMapping("/commercial-subscription/summary")
+    public ApiResponse<Map<String, Object>> commercialSubscriptionSummary(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantProfileService.commercialSubscriptionSummary(context.getTenantId()));
+    }
+
+    /**
      * 查询当前租户用户权限摘要，权限来自服务端角色上下文和 RBAC 服务。
      */
     @GetMapping("/permissions/me")

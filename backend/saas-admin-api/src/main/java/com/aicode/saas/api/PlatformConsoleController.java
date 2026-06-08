@@ -5,6 +5,7 @@ import com.aicode.saas.security.CurrentUser;
 import com.aicode.saas.security.LoginUser;
 import com.aicode.saas.service.CommercialEntitlementService;
 import com.aicode.saas.service.CommercialPlanService;
+import com.aicode.saas.service.CommercialSubscriptionService;
 import com.aicode.saas.service.PlatformAuditLogQueryService;
 import com.aicode.saas.service.PlatformLoginLogQueryService;
 import com.aicode.saas.service.PlatformMetricsQueryService;
@@ -92,6 +93,7 @@ public class PlatformConsoleController {
     private PilotRegressionChecklistService pilotRegressionChecklistService;
     private CommercialPlanService commercialPlanService;
     private CommercialEntitlementService commercialEntitlementService;
+    private CommercialSubscriptionService commercialSubscriptionService;
 
     /**
      * 保留平台指标迁移前测试构造器，平台控制器不再接收旧控制台门面。
@@ -310,6 +312,14 @@ public class PlatformConsoleController {
     @Autowired(required = false)
     public void setCommercialEntitlementService(CommercialEntitlementService commercialEntitlementService) {
         this.commercialEntitlementService = commercialEntitlementService;
+    }
+
+    /**
+     * 注入正式商用订阅服务，平台订阅页通过该服务维护内部订阅状态和状态历史。
+     */
+    @Autowired(required = false)
+    public void setCommercialSubscriptionService(CommercialSubscriptionService commercialSubscriptionService) {
+        this.commercialSubscriptionService = commercialSubscriptionService;
     }
 
     /**
@@ -1095,6 +1105,16 @@ public class PlatformConsoleController {
     }
 
     /**
+     * 获取正式商用订阅服务，缺失时阻止订阅状态维护入口返回不可信结果。
+     */
+    private CommercialSubscriptionService requireCommercialSubscriptionService() {
+        if (commercialSubscriptionService == null) {
+            throw new IllegalStateException("正式商用订阅服务不可用");
+        }
+        return commercialSubscriptionService;
+    }
+
+    /**
      * 查询平台用户列表。
      */
     @GetMapping("/users")
@@ -1368,6 +1388,49 @@ public class PlatformConsoleController {
         LoginUser user = CurrentUser.from(authentication);
         return ApiResponse.success(requireCommercialEntitlementService().savePlanEntitlement(
                 CurrentUser.userId(authentication), user.getUserType(), user.getRoleCode(), planCode, body));
+    }
+
+    /**
+     * 查询正式商用订阅运营列表，只返回内部订阅状态、到期和访问策略字段。
+     */
+    @GetMapping("/commercial-subscriptions")
+    public ApiResponse<List<Map<String, Object>>> commercialSubscriptions(Authentication authentication) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireCommercialSubscriptionService().subscriptionExpiryWorklist(
+                user.getUserType(), user.getRoleCode()));
+    }
+
+    /**
+     * 查询单租户订阅状态历史，供平台订阅页展示暂停、恢复、取消和转正式轨迹。
+     */
+    @GetMapping("/tenants/{tenantId}/commercial-subscriptions/status-history")
+    public ApiResponse<List<Map<String, Object>>> commercialSubscriptionStatusHistory(
+            Authentication authentication, @PathVariable Long tenantId) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireCommercialSubscriptionService().subscriptionStatusHistory(
+                user.getUserType(), user.getRoleCode(), tenantId));
+    }
+
+    /**
+     * 将试点租户转为正式订阅，只写内部订阅和生命周期历史，不触发在线支付或外部通知。
+     */
+    @PostMapping("/tenants/{tenantId}/commercial-subscriptions/convert-formal")
+    public ApiResponse<Map<String, Object>> convertCommercialSubscriptionToFormal(
+            Authentication authentication, @PathVariable Long tenantId, @RequestBody Map<String, Object> body) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireCommercialSubscriptionService().convertPilotToFormal(
+                CurrentUser.userId(authentication), user.getUserType(), user.getRoleCode(), tenantId, body));
+    }
+
+    /**
+     * 更新租户订阅状态，支持暂停、恢复和取消等内部运营动作并写入状态历史。
+     */
+    @PatchMapping("/tenants/{tenantId}/commercial-subscriptions/status")
+    public ApiResponse<Map<String, Object>> updateCommercialSubscriptionStatus(
+            Authentication authentication, @PathVariable Long tenantId, @RequestBody Map<String, Object> body) {
+        LoginUser user = CurrentUser.from(authentication);
+        return ApiResponse.success(requireCommercialSubscriptionService().changeSubscriptionStatus(
+                CurrentUser.userId(authentication), user.getUserType(), user.getRoleCode(), tenantId, body));
     }
 
     /**

@@ -5,6 +5,11 @@ export function fetchTenantCurrent() {
   return request.get('/api/tenant/current')
 }
 
+// 查询当前租户正式商用订阅摘要，只展示套餐、权益、用量和到期提醒。
+export function fetchTenantCommercialSubscriptionSummary() {
+  return request.get('/api/tenant/commercial-subscription/summary')
+}
+
 // 查询租户经营看板摘要，后端会校验当前套餐是否开通数据看板。
 export function fetchTenantDashboard() {
   return request.get('/api/tenant/dashboard')

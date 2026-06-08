@@ -365,6 +365,26 @@ class TenantConsoleControllerTest {
     }
 
     /**
+     * 验证租户订阅摘要入口直接调用租户资料服务，页面只读展示不进入账单支付链路。
+     */
+    @Test
+    void shouldLoadCommercialSubscriptionSummaryFromDedicatedProfileService() {
+        TenantProfileService tenantProfileService = mock(TenantProfileService.class);
+        Map<String, Object> summary = map("tenantId", 88L, "planCode", "growth",
+                "onlinePaymentSupported", false);
+        when(tenantProfileService.commercialSubscriptionSummary(88L)).thenReturn(summary);
+        TenantConsoleController controller = new TenantConsoleController(mock(RbacPermissionService.class),
+                mock(SecurityUsers.class), tenantProfileService);
+
+        ApiResponse<Map<String, Object>> response =
+                controller.commercialSubscriptionSummary(tenantAuthentication());
+
+        assertEquals(summary, response.getData());
+        verify(tenantProfileService).ensureTenantActive(88L);
+        verify(tenantProfileService).commercialSubscriptionSummary(88L);
+    }
+
+    /**
      * 验证租户看板直接调用租户资料服务，由领域服务负责套餐权益和摘要聚合。
      */
     @Test

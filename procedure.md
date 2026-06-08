@@ -91,19 +91,9 @@
 
 已完成到期提醒待处理列表、到期状态和访问策略计算、暂停原因审计，以及到期/暂停高消耗新增动作拦截，`CommercialSubscriptionServiceTest`、`CommercialLimitGuardServiceTest` 通过。
 
-### 2.4 `[ ]` 租户订阅前端入口
+### 2.4 `[x]` 租户订阅前端入口
 
-范围：
-
-- 平台租户详情展示当前套餐、订阅状态、到期时间、权益用量和状态历史。
-- 租户侧设置页展示当前套餐、权益摘要、用量和到期提醒。
-- 平台侧支持试用转正式、暂停、恢复和取消。
-- 页面必须明确本轮不支持在线支付。
-
-验证：
-
-- `node web-admin/tests/commercialSubscriptions.test.js`
-- `cd web-admin && npm run build`
+已完成平台订阅管理入口、租户设置订阅摘要、状态历史和试用转正式/暂停/恢复/取消动作，并明确不支持在线支付；`commercialSubscriptions.test.js`、前端 build 和相关后端读模型/控制器测试通过。
 
 ---
 

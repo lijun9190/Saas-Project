@@ -70,6 +70,60 @@
       </el-form>
     </el-card>
 
+    <el-card shadow="never" class="settings-card subscription-card" v-loading="subscriptionLoading">
+      <div slot="header" class="card-head">
+        <div>
+          <strong>当前套餐</strong>
+          <p>展示当前企业订阅、权益摘要、用量和到期提醒，本轮不支持在线支付。</p>
+        </div>
+      </div>
+      <div class="subscription-summary">
+        <div class="subscription-main">
+          <div>
+            <span>套餐</span>
+            <strong>{{ subscriptionSummary.planName || '-' }}</strong>
+          </div>
+          <div>
+            <span>订阅状态</span>
+            <strong>{{ subscriptionStatusText(subscriptionStatus.status) }}</strong>
+          </div>
+          <div>
+            <span>到期时间</span>
+            <strong>{{ formatTime(subscriptionStatus.endedAt || subscriptionStatus.expiresAt) }}</strong>
+          </div>
+          <div>
+            <span>到期提醒</span>
+            <strong>{{ formatTime(subscriptionStatus.renewalReminderAt) }}</strong>
+          </div>
+        </div>
+        <div class="subscription-block">
+          <div class="section-bar">
+            <strong>用量</strong>
+          </div>
+          <div class="usage-grid">
+            <div v-for="item in subscriptionUsageRows" :key="item.label">
+              <span>{{ item.label }}</span>
+              <strong>{{ item.used }} / {{ item.limit }}{{ item.unit || '' }}</strong>
+            </div>
+          </div>
+        </div>
+        <div class="subscription-block">
+          <div class="section-bar">
+            <strong>权益摘要</strong>
+          </div>
+          <div class="entitlement-grid">
+            <div v-for="item in subscriptionEntitlements" :key="item.label">
+              <span>{{ item.label }}</span>
+              <el-tag size="mini" :type="item.enabled ? 'success' : 'info'">
+                {{ item.enabled ? '已开通' : '未开通' }}
+              </el-tag>
+              <strong>{{ entitlementValueText(item) }}</strong>
+            </div>
+          </div>
+        </div>
+      </div>
+    </el-card>
+
     <el-card shadow="never" class="settings-card sales-process-card" v-loading="salesProcessLoading">
       <div slot="header" class="card-head sales-process-head">
         <div>
@@ -219,6 +273,7 @@
 <script>
 import {
   fetchTenantCurrent,
+  fetchTenantCommercialSubscriptionSummary,
   fetchTenantSalesProcess,
   updateTenantCurrent,
   updateTenantSalesProcess
@@ -273,6 +328,12 @@ export default {
       loading: false,
       saving: false,
       form: createEmptyForm(),
+      subscriptionLoading: false,
+      subscriptionSummary: {
+        subscription: {},
+        usageRows: [],
+        entitlementSummary: []
+      },
       salesProcessLoading: false,
       salesProcessSaving: false,
       salesProcessForm: createDefaultSalesProcessForm(),
@@ -291,10 +352,23 @@ export default {
     currentPipeline() {
       const pipeline = this.salesProcessForm.pipelines.find(item => item.pipelineCode === this.activePipelineCode)
       return pipeline || this.salesProcessForm.pipelines[0]
+    },
+    // 当前订阅状态字段来自订阅摘要，缺失时返回空对象避免模板报错。
+    subscriptionStatus() {
+      return this.subscriptionSummary.subscription || {}
+    },
+    // 当前订阅用量行由服务端聚合，前端只做空数组兜底。
+    subscriptionUsageRows() {
+      return this.subscriptionSummary.usageRows || []
+    },
+    // 当前套餐权益摘要由服务端生成，前端不推导真实权限结果。
+    subscriptionEntitlements() {
+      return this.subscriptionSummary.entitlementSummary || []
     }
   },
   async created() {
     await this.loadTenantProfile()
+    await this.loadCommercialSubscriptionSummary()
     await this.loadSalesProcess()
   },
   methods: {
@@ -318,6 +392,26 @@ export default {
         contactPhone: data.contactPhone || '',
         contactEmail: data.contactEmail || '',
         address: data.address || ''
+      }
+    },
+    // 加载当前租户订阅摘要，用于企业设置页只读展示套餐、权益和到期提醒。
+    async loadCommercialSubscriptionSummary() {
+      this.subscriptionLoading = true
+      try {
+        const response = await fetchTenantCommercialSubscriptionSummary()
+        this.subscriptionSummary = response.data.data || {
+          subscription: {},
+          usageRows: [],
+          entitlementSummary: []
+        }
+      } catch (error) {
+        this.subscriptionSummary = {
+          subscription: {},
+          usageRows: [],
+          entitlementSummary: []
+        }
+      } finally {
+        this.subscriptionLoading = false
       }
     },
     // 提交企业资料前先做前端校验，避免无效名称和错误邮箱直接打到后端。
@@ -494,6 +588,35 @@ export default {
       } finally {
         this.salesProcessSaving = false
       }
+    },
+    // 格式化订阅时间字段，空值统一显示短横线。
+    formatTime(value) {
+      if (!value) {
+        return '-'
+      }
+      return String(value).replace('T', ' ')
+    },
+    // 将订阅状态枚举转换为租户侧可读中文。
+    subscriptionStatusText(status) {
+      const labels = {
+        active: '启用',
+        trialing: '试用中',
+        pending_formal: '待转正式',
+        formal: '正式',
+        suspended: '暂停',
+        expired: '已到期',
+        canceled: '已取消',
+        archived: '已归档',
+        inactive: '未开通'
+      }
+      return labels[status] || status || '-'
+    },
+    // 展示权益值和单位，布尔权益没有额度时只展示开通状态。
+    entitlementValueText(item) {
+      if (item.value === null || item.value === undefined || item.value === '') {
+        return '-'
+      }
+      return `${item.value}${item.unit || ''}`
     }
   }
 }
@@ -505,6 +628,10 @@ export default {
 }
 
 .sales-process-card {
+  margin-top: 16px;
+}
+
+.subscription-card {
   margin-top: 16px;
 }
 
@@ -541,6 +668,53 @@ export default {
   margin-top: 16px;
 }
 
+.subscription-main,
+.usage-grid,
+.entitlement-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.usage-grid,
+.entitlement-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.subscription-main div,
+.usage-grid div,
+.entitlement-grid div {
+  min-width: 0;
+  padding: 12px;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.subscription-main span,
+.usage-grid span,
+.entitlement-grid span {
+  display: block;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.subscription-main strong,
+.usage-grid strong,
+.entitlement-grid strong {
+  display: block;
+  margin-top: 6px;
+  color: #111827;
+  font-size: 14px;
+  line-height: 20px;
+  word-break: break-word;
+}
+
+.subscription-block {
+  margin-top: 16px;
+}
+
 .section-bar {
   margin-bottom: 10px;
 }
@@ -562,5 +736,14 @@ export default {
 
 .full-width {
   width: 100%;
+}
+
+@media (max-width: 900px) {
+  .subscription-main,
+  .usage-grid,
+  .entitlement-grid,
+  .developer-settings-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

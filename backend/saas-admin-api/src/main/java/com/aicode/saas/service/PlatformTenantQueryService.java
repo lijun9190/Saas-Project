@@ -142,7 +142,7 @@ public class PlatformTenantQueryService {
      * 将真实租户记录转换为平台租户列表字段，并聚合当前订阅和客户用量。
      */
     public Map<String, Object> platformTenantRow(Tenant tenant) {
-        Subscription subscription = loadActiveSubscription(tenant.getId());
+        Subscription subscription = loadCurrentSubscription(tenant.getId());
         Plan plan = loadPlan(subscription);
         String planCode = subscription == null ? "free" : subscription.getPlanCode();
         int customerLimit = plan == null ? 20 : plan.getCustomerLimit();
@@ -255,7 +255,7 @@ public class PlatformTenantQueryService {
         if (tenant == null) {
             throw new IllegalArgumentException("企业不存在");
         }
-        Subscription subscription = loadActiveSubscription(tenantId);
+        Subscription subscription = loadCurrentSubscription(tenantId);
         Plan plan = loadPlan(subscription);
         int customerLimit = plan == null ? 20 : plan.getCustomerLimit();
         return row(
@@ -329,15 +329,18 @@ public class PlatformTenantQueryService {
     }
 
     /**
-     * 查询当前租户的生效订阅，套餐摘要以这条记录为准。
+     * 查询当前租户的商用订阅，套餐摘要以最新未归档订阅为准，兼容正式商用状态。
      */
-    private Subscription loadActiveSubscription(Long tenantId) {
+    private Subscription loadCurrentSubscription(Long tenantId) {
         SubscriptionMapper subscriptionMapper = subscriptionMapperProvider.getIfAvailable();
         if (subscriptionMapper == null) {
             return null;
         }
         return subscriptionMapper.selectOne(tenantScope(tenantId).subscriptionQuery()
-                .eq("status", "active"));
+                .notIn("status", "canceled", "archived")
+                .orderByDesc("started_at")
+                .orderByDesc("id")
+                .last("limit 1"));
     }
 
     /**

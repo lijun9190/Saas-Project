@@ -250,6 +250,26 @@ export function fetchPlatformSubscriptionExpiryReminderHistory(tenantId) {
   return request.get(`/api/platform/subscription-expiries/${tenantId}/reminders`)
 }
 
+// 查询正式商用订阅运营列表，只返回内部订阅状态、到期和访问策略字段。
+export function fetchPlatformCommercialSubscriptions(params = {}) {
+  return request.get('/api/platform/commercial-subscriptions', { params })
+}
+
+// 查询指定租户订阅状态历史，供平台追溯暂停、恢复、取消和转正式动作。
+export function fetchPlatformCommercialSubscriptionHistory(tenantId) {
+  return request.get(`/api/platform/tenants/${tenantId}/commercial-subscriptions/status-history`)
+}
+
+// 将试点租户转为正式订阅，只触发内部订阅状态和生命周期流转。
+export function convertPlatformTenantSubscriptionToFormal(tenantId, data) {
+  return request.post(`/api/platform/tenants/${tenantId}/commercial-subscriptions/convert-formal`, data)
+}
+
+// 更新租户订阅状态，平台可登记暂停、恢复或取消原因并写入状态历史。
+export function updatePlatformCommercialSubscriptionStatus(tenantId, data) {
+  return request.patch(`/api/platform/tenants/${tenantId}/commercial-subscriptions/status`, data)
+}
+
 // 查询单个租户详情，供平台运营查看订阅、使用量和近期订单。
 export function fetchPlatformTenantDetail(tenantId) {
   return request.get(`/api/platform/tenants/${tenantId}`)

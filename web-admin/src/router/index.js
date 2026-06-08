@@ -43,6 +43,7 @@ const router = new Router({
     { path: '/platform/pilot-acceptance', component: view('PlatformPilotAcceptanceDashboard'), meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/security-ops', component: view('PlatformSecurityOps'), meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/subscription-expiries', component: view('PlatformSubscriptionExpiries'), meta: { requiresAuth: true, space: 'platform' } },
+    { path: '/platform/commercial-subscriptions', component: view('PlatformCommercialSubscriptions'), meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/customer-success', component: view('PlatformTenantSuccess'), meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/users', component: view('PlatformUsers'), meta: { requiresAuth: true, space: 'platform' } },
     { path: '/platform/rbac/roles', component: view('PlatformRolePermissions'), meta: { requiresAuth: true, space: 'platform' } },

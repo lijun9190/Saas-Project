@@ -17,6 +17,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 
+import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -92,6 +94,52 @@ class TenantProfileServiceTest {
         assertEquals("tenant.profile_updated", auditLogCaptor.getValue().getAction());
         assertEquals("企业资料更新为名称=新企业，行业=企业服务，联系人=王经理",
                 auditLogCaptor.getValue().getDetail());
+    }
+
+    /**
+     * 验证租户订阅摘要按正式商用状态展示套餐、到期提醒、权益摘要和用量。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildCommercialSubscriptionSummaryForTenantSettings() {
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        LocalDateTime startedAt = LocalDateTime.of(2026, 6, 1, 0, 0);
+        LocalDateTime endedAt = LocalDateTime.of(2027, 5, 31, 23, 59);
+        LocalDateTime renewalReminderAt = LocalDateTime.of(2027, 5, 1, 9, 0);
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "星河科技"));
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Subscription(31L, 88L,
+                "growth", "formal", startedAt, endedAt, false, renewalReminderAt, "正式订阅", "pilot_conversion"));
+        when(planMapper.selectById("growth")).thenReturn(new Plan("growth", "增长版", "正式套餐",
+                "active", "yearly", 199000, "fixed", 20, 30, 3000, 10000,
+                true, true, 100, 10, "advanced"));
+        when(tenantMemberMapper.selectCount(any(QueryWrapper.class))).thenReturn(12L);
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(360L);
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(800L);
+        TenantProfileService service = new TenantProfileService(provider(tenantMapper), provider(planMapper),
+                provider(tenantMemberMapper), provider(subscriptionMapper), provider(customerMapper),
+                provider(leadMapper), missingProvider(), missingProvider());
+
+        Map<String, Object> summary = service.commercialSubscriptionSummary(88L);
+
+        Map<String, Object> subscription = (Map<String, Object>) summary.get("subscription");
+        assertEquals("growth", summary.get("planCode"));
+        assertEquals("增长版", summary.get("planName"));
+        assertEquals("formal", subscription.get("status"));
+        assertEquals(endedAt, subscription.get("endedAt"));
+        assertEquals(renewalReminderAt, subscription.get("renewalReminderAt"));
+        List<Map<String, Object>> usageRows = (List<Map<String, Object>>) summary.get("usageRows");
+        assertEquals("成员数", usageRows.get(0).get("label"));
+        assertEquals(12L, usageRows.get(0).get("used"));
+        assertEquals(30, usageRows.get(0).get("limit"));
+        List<Map<String, Object>> entitlementSummary = (List<Map<String, Object>>) summary.get("entitlementSummary");
+        assertEquals("允许导出", entitlementSummary.get(0).get("label"));
+        assertEquals(true, entitlementSummary.get(0).get("enabled"));
+        assertEquals(false, summary.get("onlinePaymentSupported"));
     }
 
     /**
