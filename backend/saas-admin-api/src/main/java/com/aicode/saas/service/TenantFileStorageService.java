@@ -70,7 +70,7 @@ public interface TenantFileStorageService {
         }
 
         /**
-         * 返回通过白名单校验的 MIME 类型。
+         * 返回服务端根据真实内容判定后的安全 MIME 类型。
          */
         public String getContentType() {
             return contentType;

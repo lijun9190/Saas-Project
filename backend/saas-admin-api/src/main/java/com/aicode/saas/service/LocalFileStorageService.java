@@ -7,6 +7,10 @@ import org.springframework.stereotype.Service;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -22,6 +26,7 @@ import java.util.regex.Pattern;
 @ConditionalOnProperty(prefix = "saas.storage", name = "provider", havingValue = "local", matchIfMissing = true)
 public class LocalFileStorageService implements TenantFileStorageService {
     private static final Pattern SAFE_OBJECT_TYPE = Pattern.compile("[a-zA-Z0-9_-]+");
+    private static final String APPLICATION_OCTET_STREAM = "application/octet-stream";
     private final StorageProperties properties;
 
     /**
@@ -58,13 +63,15 @@ public class LocalFileStorageService implements TenantFileStorageService {
         String safeFileName = sanitizeFileName(originalFileName);
         validateSize(fileSize);
         validateFileType(safeFileName, contentType);
-        String storageKey = generateStorageKey(tenantId, objectType, objectId, safeFileName, date);
-        Path target = resolveStorageKey(storageKey);
         try {
-            Files.createDirectories(target.getParent());
             byte[] bytes = readInput(inputStream, fileSize);
+            String safeContentType = detectSafeContentType(safeFileName, bytes);
+            validateDetectedContentType(safeContentType);
+            String storageKey = generateStorageKey(tenantId, objectType, objectId, safeFileName, date);
+            Path target = resolveStorageKey(storageKey);
+            Files.createDirectories(target.getParent());
             Files.write(target, bytes);
-            return new StoredFile(storageKey, safeFileName, contentType, bytes.length);
+            return new StoredFile(storageKey, safeFileName, safeContentType, bytes.length);
         } catch (IOException ex) {
             throw new IllegalStateException("文件写入失败，请稍后重试", ex);
         }
@@ -163,6 +170,117 @@ public class LocalFileStorageService implements TenantFileStorageService {
                 || contentType == null || !properties.getAllowedContentTypes().contains(contentType)) {
             throw new IllegalArgumentException("文件类型不允许");
         }
+    }
+
+    /**
+     * 校验服务端识别出的真实 MIME，未知类型统一降级为下载附件类型。
+     */
+    private void validateDetectedContentType(String safeContentType) {
+        if (!APPLICATION_OCTET_STREAM.equals(safeContentType)
+                && !properties.getAllowedContentTypes().contains(safeContentType)) {
+            throw new IllegalArgumentException("文件类型不允许");
+        }
+    }
+
+    /**
+     * 基于文件头和安全文本特征识别 MIME，避免保存前端可伪造的声明类型。
+     */
+    private String detectSafeContentType(String safeFileName, byte[] bytes) {
+        String extension = extensionOf(safeFileName);
+        if (hasPrefix(bytes, 0x25, 0x50, 0x44, 0x46, 0x2D)) {
+            return "application/pdf";
+        }
+        if (hasPrefix(bytes, 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)) {
+            return "image/png";
+        }
+        if (hasPrefix(bytes, 0xFF, 0xD8, 0xFF)) {
+            return "image/jpeg";
+        }
+        if (hasPrefix(bytes, 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1)) {
+            return legacyOfficeContentType(extension);
+        }
+        if (hasPrefix(bytes, 0x50, 0x4B, 0x03, 0x04)) {
+            return openXmlContentType(extension);
+        }
+        if (isPlainUtf8Text(bytes)) {
+            return "text/plain";
+        }
+        return APPLICATION_OCTET_STREAM;
+    }
+
+    /**
+     * 从安全文件名中提取小写扩展名，缺失扩展名时返回空字符串。
+     */
+    private String extensionOf(String safeFileName) {
+        int dot = safeFileName.lastIndexOf('.');
+        return dot < 0 ? "" : safeFileName.substring(dot + 1).toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * 根据二进制文件头判断是否匹配指定签名。
+     */
+    private boolean hasPrefix(byte[] bytes, int... signature) {
+        if (bytes == null || bytes.length < signature.length) {
+            return false;
+        }
+        for (int i = 0; i < signature.length; i++) {
+            if ((bytes[i] & 0xFF) != signature[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 旧版 Office 复合文档共用魔数，只能结合扩展名落到允许的安全 MIME。
+     */
+    private String legacyOfficeContentType(String extension) {
+        if ("doc".equals(extension)) {
+            return "application/msword";
+        }
+        if ("xls".equals(extension)) {
+            return "application/vnd.ms-excel";
+        }
+        return APPLICATION_OCTET_STREAM;
+    }
+
+    /**
+     * OOXML 文档底层是 ZIP，当前阶段结合扩展名区分 Word 和 Excel 文件。
+     */
+    private String openXmlContentType(String extension) {
+        if ("docx".equals(extension)) {
+            return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        }
+        if ("xlsx".equals(extension)) {
+            return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        }
+        return APPLICATION_OCTET_STREAM;
+    }
+
+    /**
+     * 识别可安全按纯文本处理的 UTF-8 内容，拒绝控制字符和乱码字节。
+     */
+    private boolean isPlainUtf8Text(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) {
+            return false;
+        }
+        String text;
+        try {
+            text = StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString();
+        } catch (CharacterCodingException ex) {
+            return false;
+        }
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (Character.isISOControl(ch) && ch != '\r' && ch != '\n' && ch != '\t' && ch != '\f') {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

@@ -90,6 +90,32 @@ class TenantAttachmentServiceTest {
     }
 
     /**
+     * 验证附件上传元数据保存服务端识别出的安全 MIME，而不是前端声明的 MIME。
+     */
+    @Test
+    void shouldPersistServerDetectedContentTypeWhenDeclaredContentTypeIsSpoofed() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        AttachmentMapper attachmentMapper = mock(AttachmentMapper.class);
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "未来客户", 10L, null, "陈总"));
+        when(attachmentMapper.insert(any(Attachment.class))).thenAnswer(invocation -> {
+            Attachment attachment = invocation.getArgument(0);
+            attachment.assignIdForTest(7003L);
+            return 1;
+        });
+        TenantAttachmentService service = newService(customerMapper, attachmentMapper);
+
+        Map<String, Object> row = service.upload(88L, 10L, "member", "customer", 501L,
+                map("fileName", "凭证.png", "contentType", "application/pdf",
+                        "content", Arrays.asList(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)));
+
+        assertEquals("image/png", row.get("contentType"));
+        ArgumentCaptor<Attachment> captor = ArgumentCaptor.forClass(Attachment.class);
+        verify(attachmentMapper).insert(captor.capture());
+        assertEquals("image/png", captor.getValue().getContentType());
+    }
+
+    /**
      * 验证附件列表只返回未删除元数据，且列表响应不包含本地存储键。
      */
     @Test

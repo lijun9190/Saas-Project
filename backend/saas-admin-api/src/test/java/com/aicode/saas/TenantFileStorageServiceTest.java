@@ -86,6 +86,39 @@ class TenantFileStorageServiceTest {
     }
 
     /**
+     * 验证声明 MIME 和扩展名被伪造时，存储结果使用服务端从文件头识别出的真实 MIME。
+     */
+    @Test
+    void shouldUseServerDetectedMimeWhenDeclaredContentTypeAndExtensionAreSpoofed() {
+        StorageProperties properties = properties();
+        properties.setMaxFileSizeBytes(16L);
+        TenantFileStorageService service = new LocalFileStorageService(properties);
+        byte[] pngBytes = pngBytes();
+
+        TenantFileStorageService.StoredFile stored = service.store(88L, "customer", 501L,
+                "contract.pdf", "application/pdf", new ByteArrayInputStream(pngBytes), pngBytes.length,
+                LocalDate.of(2026, 6, 2));
+
+        assertEquals("image/png", stored.getContentType());
+    }
+
+    /**
+     * 验证无法安全识别真实类型时，不回写前端声明 MIME，而是降级为附件下载类型。
+     */
+    @Test
+    void shouldFallbackToOctetStreamWhenContentTypeCannotBeRecognized() {
+        TenantFileStorageService service = new LocalFileStorageService(properties());
+        byte[] unknownBytes = new byte[]{0, 1, 2, 3, 4};
+
+        TenantFileStorageService.StoredFile stored = service.store(88L, "customer", 501L,
+                "contract.pdf", "application/pdf", new ByteArrayInputStream(unknownBytes), unknownBytes.length,
+                LocalDate.of(2026, 6, 2));
+
+        assertEquals("application/octet-stream", stored.getContentType());
+        assertTrue(service.exists(stored.getStorageKey()));
+    }
+
+    /**
      * 验证本地 provider 拒绝路径穿越、绝对路径和根目录外 storageKey。
      */
     @Test
@@ -141,5 +174,12 @@ class TenantFileStorageServiceTest {
      */
     private ByteArrayInputStream stream(String value) {
         return new ByteArrayInputStream(value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * 返回最小 PNG 文件头字节，用于验证服务端魔数识别逻辑。
+     */
+    private byte[] pngBytes() {
+        return new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
     }
 }

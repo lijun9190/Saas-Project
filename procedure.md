@@ -105,21 +105,9 @@
 
 目标：提升附件上传下载安全性和并发稳定性，避免只相信扩展名、声明 MIME 和 JSON 中的完整字节数组。
 
-### 5.1 `[ ]` 附件真实类型识别
+### 5.1 `[x]` 附件真实类型识别
 
-范围：
-
-- 对应 `review.md` 第 8 条。
-- 调整 `backend/saas-admin-api/src/main/java/com/aicode/saas/service/LocalFileStorageService.java` 和附件上传链路。
-- 服务端读取文件头部字节识别真实类型，保存服务端判定后的安全 MIME。
-- 扩展名、声明 MIME 和真实类型冲突时，以服务端识别为准；无法识别时使用 `application/octet-stream` 并强制附件下载。
-- 文档类附件的异步安全扫描仅做后续规划，不阻塞本步骤。
-
-验收：
-
-- 伪造扩展名或声明 MIME 的上传不能绕过服务端类型校验。
-- 附件元数据中的 `contentType` 来自服务端安全判定。
-- 附件相关后端窄范围测试通过。
+已完成附件服务端真实 MIME 识别，声明 MIME 或扩展名冲突时保存服务端判定类型，未知内容降级为 `application/octet-stream`，附件后端窄测 20 项通过。
 
 ### 5.2 `[ ]` 附件上传下载流式改造
 
