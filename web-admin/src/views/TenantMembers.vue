@@ -24,7 +24,9 @@
     <el-table :data="members" v-loading="loading" stripe>
       <el-table-column prop="name" label="姓名" min-width="140" />
       <el-table-column prop="email" label="邮箱" min-width="220" />
-      <el-table-column prop="roleCode" label="角色" width="120" />
+      <el-table-column label="角色" width="120">
+        <template slot-scope="{ row }">{{ roleName(row.roleCode) }}</template>
+      </el-table-column>
       <el-table-column label="部门" width="140">
         <template slot-scope="{ row }">{{ departmentName(row.departmentId) }}</template>
       </el-table-column>
@@ -281,6 +283,15 @@ export default {
     departmentName(departmentId) {
       const department = this.departments.find(item => item.id === departmentId)
       return department ? department.departmentName : '未分配'
+    },
+    // 将后端角色编码转换为业务可读中文，未知角色保留原编码便于排查配置问题。
+    roleName(roleCode) {
+      const roleNames = {
+        owner: '企业所有者',
+        admin: '管理员',
+        member: '普通成员'
+      }
+      return roleNames[roleCode] || roleCode || '-'
     },
     // 打开邀请弹窗时重置表单，避免上一次输入影响下一次邀请。
     openInviteDialog() {

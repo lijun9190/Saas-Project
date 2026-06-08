@@ -2,13 +2,21 @@ const assert = require('assert')
 const fs = require('fs')
 const path = require('path')
 
+const tests = []
+
 function test(name, fn) {
-  try {
-    fn()
-    console.log(`PASS ${name}`)
-  } catch (error) {
-    console.error(`FAIL ${name}`)
-    throw error
+  tests.push({ name, fn })
+}
+
+async function runTests() {
+  for (const item of tests) {
+    try {
+      await item.fn()
+      console.log(`PASS ${item.name}`)
+    } catch (error) {
+      console.error(`FAIL ${item.name}`)
+      throw error
+    }
   }
 }
 
@@ -59,21 +67,75 @@ function createAxiosStub() {
   }
 }
 
-test('未配置接口地址时默认请求本地后端端口', () => {
-  const axiosStub = createAxiosStub()
-  loadRequestApi({
-    axios: axiosStub.axios,
-    message: { error() {} },
-    router: {
-      currentRoute: { path: '/login', query: {} },
-      replace() {}
-    }
-  })
+// 等待请求拦截器返回值 settle，超时结果用于识别永久 pending 的 Promise。
+async function waitForSettlement(promise) {
+  let capturedError = null
+  let finallyRan = false
+  const state = await Promise.race([
+    promise
+      .then(() => 'resolved')
+      .catch(error => {
+        capturedError = error
+        return 'rejected'
+      })
+      .finally(() => {
+        finallyRan = true
+      }),
+    new Promise(resolve => setTimeout(() => resolve('pending'), 10))
+  ])
+  return { state, error: capturedError, finallyRan }
+}
 
-  assert.strictEqual(axiosStub.handlers.createConfig.baseURL, 'http://localhost:8088')
+test('未配置接口地址时默认使用同源相对接口路径', () => {
+  const originalApiBase = process.env.VUE_APP_API_BASE
+  delete process.env.VUE_APP_API_BASE
+  const axiosStub = createAxiosStub()
+  try {
+    loadRequestApi({
+      axios: axiosStub.axios,
+      message: { error() {} },
+      router: {
+        currentRoute: { path: '/login', query: {} },
+        replace() {}
+      }
+    })
+  } finally {
+    if (originalApiBase === undefined) {
+      delete process.env.VUE_APP_API_BASE
+    } else {
+      process.env.VUE_APP_API_BASE = originalApiBase
+    }
+  }
+
+  assert.strictEqual(axiosStub.handlers.createConfig.baseURL, '')
+  assert.notStrictEqual(axiosStub.handlers.createConfig.baseURL, 'http://localhost:8088')
 })
 
-test('登录页收到 401 时不重复跳转登录页', () => {
+test('显式配置接口地址时使用构建配置', () => {
+  const originalApiBase = process.env.VUE_APP_API_BASE
+  process.env.VUE_APP_API_BASE = 'https://api.example.test'
+  const axiosStub = createAxiosStub()
+  try {
+    loadRequestApi({
+      axios: axiosStub.axios,
+      message: { error() {} },
+      router: {
+        currentRoute: { path: '/login', query: {} },
+        replace() {}
+      }
+    })
+  } finally {
+    if (originalApiBase === undefined) {
+      delete process.env.VUE_APP_API_BASE
+    } else {
+      process.env.VUE_APP_API_BASE = originalApiBase
+    }
+  }
+
+  assert.strictEqual(axiosStub.handlers.createConfig.baseURL, 'https://api.example.test')
+})
+
+test('登录页收到登录接口 401 时向页面传播账号密码错误', async () => {
   const replaceCalls = []
   const axiosStub = createAxiosStub()
   loadRequestApi({
@@ -87,15 +149,20 @@ test('登录页收到 401 时不重复跳转登录页', () => {
     }
   })
 
-  axiosStub.handlers.responseError({
+  const result = axiosStub.handlers.responseError({
     response: {
       status: 401,
       config: { url: '/api/auth/login' },
       data: { message: '账号或密码错误' }
     }
-  }).catch(() => {})
+  })
+  const settled = await waitForSettlement(result)
 
   assert.deepStrictEqual(replaceCalls, [])
+  assert.strictEqual(settled.state, 'rejected')
+  assert.strictEqual(settled.finallyRan, true)
+  assert.strictEqual(settled.error.response.data.message, '账号或密码错误')
+  assert.strictEqual(settled.error.isAuthExpired, undefined)
 })
 
 test('非登录页收到 401 时跳转登录页', () => {
@@ -123,7 +190,39 @@ test('非登录页收到 401 时跳转登录页', () => {
   assert.deepStrictEqual(replaceCalls, ['/login'])
 })
 
-test('非登录页收到 401 时不再向页面 catch 传播错误', async () => {
+test('非登录页收到 401 时吞掉登录跳转取消错误', () => {
+  const replaceCalls = []
+  const catchCalls = []
+  const axiosStub = createAxiosStub()
+  loadRequestApi({
+    axios: axiosStub.axios,
+    message: { error() {} },
+    router: {
+      currentRoute: { path: '/tenant/crm/sales-workbench', query: {} },
+      replace(target) {
+        replaceCalls.push(target)
+        return {
+          catch(handler) {
+            catchCalls.push(handler)
+          }
+        }
+      }
+    }
+  })
+
+  axiosStub.handlers.responseError({
+    response: {
+      status: 401,
+      config: { url: '/api/tenant/crm/sales-workbench' },
+      data: { message: '未登录' }
+    }
+  }).catch(() => {})
+
+  assert.deepStrictEqual(replaceCalls, ['/login'])
+  assert.strictEqual(catchCalls.length, 1)
+})
+
+test('非登录页收到 401 时 reject 认证过期错误并执行 finally', async () => {
   const replaceCalls = []
   const messageCalls = []
   const axiosStub = createAxiosStub()
@@ -145,15 +244,16 @@ test('非登录页收到 401 时不再向页面 catch 传播错误', async () =>
       data: { message: '登录已过期' }
     }
   })
-  let settled = false
-  result.then(() => {
-    settled = true
-  }).catch(() => {
-    settled = true
-  })
-  await new Promise(resolve => setTimeout(resolve, 0))
+  const settled = await waitForSettlement(result)
 
   assert.deepStrictEqual(replaceCalls, ['/login'])
   assert.deepStrictEqual(messageCalls, [])
-  assert.strictEqual(settled, false)
+  assert.strictEqual(settled.state, 'rejected')
+  assert.strictEqual(settled.finallyRan, true)
+  assert.strictEqual(settled.error.isAuthExpired, true)
+})
+
+runTests().catch(error => {
+  process.exitCode = 1
+  throw error
 })

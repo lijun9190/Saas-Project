@@ -1,14 +1,15 @@
 import Vue from 'vue'
 import Vuex from 'vuex'
+import { safeParseLocalStorage, isValidStoredUser, isValidStringArray, isValidButtonPermissions, isValidCommercialEntitlements } from '../utils/localStorage'
 
 Vue.use(Vuex)
 
 export default new Vuex.Store({
   state: {
-    user: JSON.parse(window.localStorage.getItem('saas_user') || 'null'),
-    tenantPermissions: JSON.parse(window.localStorage.getItem('saas_tenant_permissions') || '[]'),
-    tenantButtonPermissions: JSON.parse(window.localStorage.getItem('saas_tenant_button_permissions') || 'null'),
-    tenantCommercialEntitlements: JSON.parse(window.localStorage.getItem('saas_tenant_commercial_entitlements') || 'null'),
+    user: safeParseLocalStorage('saas_user', null, isValidStoredUser),
+    tenantPermissions: safeParseLocalStorage('saas_tenant_permissions', [], isValidStringArray),
+    tenantButtonPermissions: safeParseLocalStorage('saas_tenant_button_permissions', null, isValidButtonPermissions),
+    tenantCommercialEntitlements: safeParseLocalStorage('saas_tenant_commercial_entitlements', null, isValidCommercialEntitlements),
     tenant: {
       name: '星河科技',
       plan: '免费版',

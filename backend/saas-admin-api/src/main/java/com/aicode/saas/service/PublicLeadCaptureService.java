@@ -22,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class PublicLeadCaptureService {
     private static final int MAX_SUBMISSIONS_PER_WINDOW = 5;
     private static final long RATE_LIMIT_WINDOW_SECONDS = 300L;
+    private static final int MAX_RATE_WINDOW_ENTRIES = 10000;
 
     private final ObjectProvider<TenantLeadFormMapper> tenantLeadFormMapperProvider;
     private final ObjectProvider<LeadMapper> leadMapperProvider;
@@ -85,6 +86,8 @@ public class PublicLeadCaptureService {
     private void checkRateLimit(String formKey, String clientIp) {
         String key = formKey + ":" + optionalString(clientIp);
         LocalDateTime now = LocalDateTime.now();
+        cleanupExpiredRateWindows(now);
+        ensureRateWindowCapacity(key);
         RateWindow window = rateWindows.compute(key, (ignored, oldWindow) -> {
             if (oldWindow == null || oldWindow.startedAt.plusSeconds(RATE_LIMIT_WINDOW_SECONDS).isBefore(now)) {
                 return new RateWindow(now, 1);
@@ -95,6 +98,29 @@ public class PublicLeadCaptureService {
         if (window.count > MAX_SUBMISSIONS_PER_WINDOW) {
             throw new RateLimitExceededException("公开线索提交过于频繁");
         }
+    }
+
+    /**
+     * 清理已经过期的限流窗口，避免大量一次性来源长期占用进程内存。
+     */
+    private void cleanupExpiredRateWindows(LocalDateTime now) {
+        rateWindows.entrySet().removeIf(entry -> isRateWindowExpired(entry.getValue(), now));
+    }
+
+    /**
+     * 新增来源前检查窗口总量，超过上限时拒绝新来源但允许已有来源继续按频率限流。
+     */
+    private void ensureRateWindowCapacity(String key) {
+        if (!rateWindows.containsKey(key) && rateWindows.size() >= MAX_RATE_WINDOW_ENTRIES) {
+            throw new RateLimitExceededException("公开线索来源过多，请稍后再试");
+        }
+    }
+
+    /**
+     * 判断限流窗口是否已经过期，过期标准与重新计数逻辑保持一致。
+     */
+    private boolean isRateWindowExpired(RateWindow window, LocalDateTime now) {
+        return window.startedAt.plusSeconds(RATE_LIMIT_WINDOW_SECONDS).isBefore(now);
     }
 
     /**

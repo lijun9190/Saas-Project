@@ -4,6 +4,27 @@ dist/
 .idea/
 .vscode/
 *.log
+review*.md
 .codex-worktrees/
 .worktrees/
 data/uploads/
+
+# Local sensitive config and credentials
+.env
+.env.*
+!.env.example
+!.env.*.example
+application-local.yml
+application-local.yaml
+application-*.local.yml
+application-*.local.yaml
+*.local.yml
+*.local.yaml
+credentials/
+*.credentials
+*.secret
+*.key
+*.pem
+*.p12
+*.pfx
+*.crt

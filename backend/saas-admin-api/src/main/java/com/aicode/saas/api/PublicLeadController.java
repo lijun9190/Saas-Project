@@ -39,13 +39,9 @@ public class PublicLeadController {
     }
 
     /**
-     * 获取客户端地址，优先使用代理转发头，失败时回退 Servlet 远端地址。
+     * 获取限流来源地址，公开入口默认不信任调用方可伪造的代理转发头。
      */
     private String clientIp(HttpServletRequest request) {
-        String forwardedFor = request.getHeader("X-Forwarded-For");
-        if (forwardedFor != null && !forwardedFor.trim().isEmpty()) {
-            return forwardedFor.split(",")[0].trim();
-        }
         return request.getRemoteAddr();
     }
 }

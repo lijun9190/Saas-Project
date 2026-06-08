@@ -1,5 +1,6 @@
 import Vue from 'vue'
 import Router from 'vue-router'
+import { safeParseLocalStorage, isValidStoredUser } from '../utils/localStorage'
 
 Vue.use(Router)
 
@@ -59,7 +60,7 @@ const router = new Router({
 // 路由守卫负责登录态校验和双后台空间隔离。
 router.beforeEach((to, from, next) => {
   const token = window.localStorage.getItem('saas_token')
-  const user = JSON.parse(window.localStorage.getItem('saas_user') || 'null')
+  const user = safeParseLocalStorage('saas_user', null, isValidStoredUser)
   if (to.meta.requiresAuth && !token) {
     next('/login')
     return

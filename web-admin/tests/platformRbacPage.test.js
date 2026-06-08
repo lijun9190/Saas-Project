@@ -39,8 +39,8 @@ test('平台角色权限维护页面接入平台路由和侧边栏入口', () =>
   const routerSource = readProjectFile('src/router/index.js')
   const appSource = readProjectFile('src/App.vue')
 
-  assert(routerSource.includes("import PlatformRolePermissions from '../views/PlatformRolePermissions.vue'"))
   assert(routerSource.includes("path: '/platform/rbac/roles'"))
+  assert(routerSource.includes("component: view('PlatformRolePermissions')"))
   assert(appSource.includes("path: '/platform/rbac/roles', label: '角色权限'"))
 })
 
@@ -50,9 +50,8 @@ test('平台权限字典维护拆分为独立平台页面和路由入口', () =>
   const permissionSource = readProjectFile('src/views/PlatformPermissions.vue')
   const appSource = readProjectFile('src/App.vue')
 
-  assert(routerSource.includes("import PlatformPermissions from '../views/PlatformPermissions.vue'"))
   assert(routerSource.includes("path: '/platform/rbac/permissions'"))
-  assert(routerSource.includes('component: PlatformPermissions'))
+  assert(routerSource.includes("component: view('PlatformPermissions')"))
   assert(appSource.includes("path: '/platform/rbac/permissions', label: '权限字典'"))
   assert(roleSource.includes("this.$router.push('/platform/rbac/permissions')"))
   assert(roleSource.includes('权限字典'))

@@ -1,136 +1,207 @@
-# CRM 正式商用套餐、订阅权益与内部账单闭环执行步骤
+# Claude Review 意见整改闭环执行步骤
 
-> 本文件覆盖上一轮准商业试点发布与客户反馈闭环目标，用于推进 CRM 从“可控试点发布”升级为“可管理套餐、可控制权益、可跟踪订阅、可形成内部账单口径”的正式商用准备能力。本轮不接入真实支付、发票开具、税务系统、外部财务系统或生产部署。
+> 本文件根据 `review.md` 覆写，用于推进 Claude Review 采纳项的安全、稳定性和工程化整改。`application.yml` 中默认激活 `dev` 的配置按用户要求忽略，本轮不得删除或修改 `spring.profiles.active: dev`。
 
 ## 执行原则
 
 - 每个步骤都必须产出可运行、可测试、可回退的增量能力。
 - 后端能力必须优先补测试，先看到失败测试，再实现生产代码。
 - 新增或修改的类、方法和关键业务逻辑必须添加简洁中文注释，说明业务意图或实现原因。
-- 套餐、权益、订阅、用量、账单和限额判断必须在后端执行租户隔离、平台权限和动作权限校验，前端不能作为安全边界。
-- 本轮只做内部商用口径和状态管理，不接真实支付渠道、自动扣款、在线收银、发票开具、税务系统或外部财务系统。
-- 内部账单用于平台运营和商务跟进，不作为法律发票、财务凭证或自动收款依据。
-- 套餐限额必须可解释，超限提示要明确到模块、当前用量、限制值和处理建议。
+- 公开接口、认证、限流、附件、数据库迁移和本地缓存解析属于本轮重点，必须优先保证安全边界和失败可恢复。
+- 前端不能作为安全边界；鉴权、权限、限流、文件类型判定和数据一致性必须由后端兜底。
+- 本轮不接入真实支付、发票、税务、外部财务、外部合同、邮件、短信、企微、钉钉、飞书或生产部署。
+- 本轮不主动读取 `.env`、凭据、密钥、Token 或证书文件；如发现硬编码凭据，只做脱敏提示并建议迁移到安全配置。
 - 数据库结构改动必须同步更新 `backend/saas-admin-api/src/main/resources/db/schema.sql`，必要时新增受控补丁脚本；只要 MySQL 脚本有变动，任务完成前必须将对应变更同步应用到本地 `application-dev.yml` 指向的开发数据库，并验证本地库表、字段和关键索引与脚本一致。
+- SQL patch 整改不得直接清空、删除或截断数据库对象；涉及高风险数据库操作必须先说明风险并取得明确确认。
 - 已完成任务必须整体精简为一行高信号结果，可简要保留关键验收状态；不继续保留范围、建议文件、详细验证命令等执行展开内容。
+- `plan.md` 只记录下一轮待执行任务，不记录已完成任务，不写本轮执行过程、验证结果或完成总结。
 - 连续执行多轮任务时，必须在本次连续执行范围全部完成并验证后统一提交一次代码；不允许每完成一轮就提交一次。
 - 如只执行单轮任务，则该轮完成并验证后再提交；提交前必须确认 `git status`，提交信息必须使用中文。
-- 不主动读取 `.env`、凭据、密钥、Token 或证书文件。
-- 涉及 Git 提交时，提交信息必须使用中文。
-- 本轮不引入 Redis 缓存，不接入真实支付、微信支付、支付宝、Stripe、发票、税务、外部财务、外部合同、邮件、短信、企微、钉钉、飞书或生产部署。
 
-## 业务边界
+## 本轮边界
 
-- 套餐第一版覆盖功能权益、数量限额、用量统计、订阅状态、内部账单和商务跟进，不做真实支付。
-- 订阅状态第一版支持试用中、待转正式、正式、暂停、到期、取消和归档。
-- 用量统计优先基于已有业务元数据，不扫描文件内容，不读取敏感业务明细。
-- 内部账单只记录应收口径、账期、金额、折扣、状态和备注，不生成发票，不推送外部系统。
-- 超限控制第一版以阻止新增和明确提示为主，不自动删除历史数据。
+- 忽略项：`review.md` 第 1 条默认激活 `dev` profile，不进入本轮修复排序。
+- 采纳项：`review.md` 第 2、3、4、5、6、7、8、9、10、13、15 条。
+- 部分采纳项：`review.md` 第 11、12、14 条，按真实影响降级后处理。
+- 公开线索短期限流优先做进程内安全收敛；多实例 Redis、网关或 WAF 限流作为后续架构升级议题，不阻塞本轮缺陷修复。
+- JWT 存储方案和依赖栈升级属于路线规划任务，不与本轮高优先级缺陷混在一个提交中大改。
 
 ## 通用验证命令
 
-- 套餐权益后端窄范围测试：`mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialPlanServiceTest,CommercialEntitlementServiceTest,CommercialUsageMeterServiceTest" test`
-- 订阅账单后端窄范围测试：`mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialSubscriptionServiceTest,CommercialInvoiceServiceTest,CommercialLimitGuardServiceTest" test`
-- 后端全量测试：`mvn -f pom.xml -pl backend/saas-admin-api test`
+- 公开线索后端窄范围测试：`mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=PublicLeadCaptureServiceTest" test`
+- 前端认证与请求处理测试：`node web-admin/tests/requestLoginRedirect.test.js`
+- 租户成员前端行为测试：`node web-admin/tests/tenantMembers.test.js`
+- 附件后端窄范围测试：`mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantAttachmentServiceTest,TenantFileStorageServiceTest,TenantCustomerAttachmentServiceTest,TenantContractAttachmentServiceTest,TenantTicketAttachmentServiceTest,TenantVisitAttachmentServiceTest,TenantApprovalAttachmentControllerTest" test`
+- 数据库结构测试：`mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=DatabaseSchemaTest" test`
+- 前端统一测试入口：`cd web-admin && npm run test`
 - 前端构建：`cd web-admin && npm run build`
+- 后端全量测试：`mvn -f pom.xml -pl backend/saas-admin-api test`
 
 ---
 
 ## 已完成任务
 
-- 自动化真实动作执行器：已完成动作契约、站内真实动作、触发接入、幂等保护、日志解释和风险验收更新，覆盖自动化 1.1-4.3。
-- 文件资料与本地存储闭环：已完成 local provider、真实附件上传下载、鉴权审计、清理限额、客户/合同/工单/拜访资料入口和验收收口，覆盖文件资料 1.1-4.4。
-- 客户成功与续约经营闭环：已完成客户健康度、续约风险预警、客户成功工作台、客户交接、经营指标、风险验收和全量收口，覆盖客户成功 1.1-4.4。
-- 组织权限与协作升级：已完成部门团队、成员归属、数据范围、动作权限、对象协作、站内审批、客户转移、公海领取回收和全量收口，覆盖组织协作 1.1-4.4。
-- 评审问题修复：已完成前端大组件拆分、路由懒加载、JWT 会话版本、后端入口拆分、客户备注软删除、动态查询安全复查、风险登记和全量测试收口，覆盖评审修复 1.1-5.3。
-- 报表导出与经营分析闭环：已完成统一报表中心、指标口径、安全导出、导出审计、保存视图、经营目标、风险验收和全量收口，覆盖报表经营 1.1-4.3。
-- 租户业务配置中心与自助初始化闭环：已完成字典阶段配置、字段显示、业务规则、自动编号、初始化模板、恢复默认值、配置风险验收和全量收口，覆盖租户配置 1.1-4.3。
-- 租户运营后台与准商业交付闭环：已完成租户交付状态、初始化完成度、使用健康度、运维检查、生命周期、运营备注、跟进待办、风险验收和全量收口，覆盖租户运营 1.1-4.3。
-- 准商业安全与运维保障闭环：已完成系统健康检查、异常事件聚合、任务失败记录、容量限额摘要、安全运营摘要、平台安全运维页面、风险验收和全量收口，覆盖安全运维 1.1-4.4。
-- 数据导入、迁移与质量治理闭环：已完成导入任务、模板预检、客户/联系人/线索/商机/合同/工单/活动导入、错误报告、重复治理、批次回滚、风险验收和全量收口，覆盖数据导入 1.1-4.4。
-- 准商业试点发布与客户反馈闭环：已完成试点发布门禁、版本记录、客户反馈、问题处理、验收看板、回归清单、风险登记、手工验收脚本和全量收口，覆盖试点发布反馈 1.1-4.3。
-- 正式商用套餐、订阅权益与内部账单闭环：已完成套餐基线、权益控制、用量统计、订阅生命周期、试用转正式、到期暂停、内部账单、超限拦截、商务跟进、商业运营前端、风险登记、手工验收脚本和全量收口；本次连续执行完成：3.3、3.4、4.1、4.2、4.3。
+- 上一轮正式商用套餐、订阅权益与内部账单闭环已完成并验证收口；本文件切换为 Claude Review 整改清单，`review.md` 第 1 条按用户要求忽略。
 
 ---
 
-## 目标一：套餐与权益模型
+## 目标一：公开线索限流与真实来源识别
 
-目标：建立正式商用的套餐、权益和限额底座，让平台能明确每个租户购买或试用的能力边界。
+目标：修复公开线索接口对可伪造代理头的信任，并控制进程内限流状态的长期增长风险。
 
-### 1.1 `[x]` 套餐与权益模型基线
+### 1.1 `[x]` 公开线索真实 IP 获取
 
-已完成套餐基线字段、套餐权益定义表、平台维护权限、租户只读摘要、平台审计和本地开发库结构同步，`DatabaseSchemaTest`、`CommercialPlanServiceTest`、`CommercialEntitlementServiceTest` 通过。
+已完成公开线索入口默认使用 Servlet 远端地址并忽略未受信任 `X-Forwarded-For`，新增伪造代理头回归测试，`PublicLeadCaptureServiceTest` 4 项通过。
 
-### 1.2 `[x]` 功能权益控制
+### 1.2 `[x]` 公开线索限流窗口清理
 
-已完成 CRM 功能权益编码、租户套餐功能摘要、按钮权限叠加商业权益、菜单按钮过滤和结构化升级提示，`CommercialEntitlementServiceTest`、`ButtonPermissionServiceTest`、`commercialEntitlements.test.js` 通过。
-
-### 1.3 `[x]` 数量限额与用量口径
-
-已完成成员、客户、线索、商机、合同、附件容量、自动化规则、导出和导入批次统一用量口径，附件容量仅基于元数据统计，`CommercialUsageMeterServiceTest`、`TenantAttachmentQuotaServiceTest` 通过。
-
-### 1.4 `[x]` 套餐管理前端页面
-
-已完成平台套餐查看、创建、编辑、启停、权益维护、价格周期限额展示和权限入口控制，未展示真实支付或外部财务入口，`commercialPlans.test.js` 和前端构建通过。
+已完成公开线索限流过期窗口主动清理和 10000 个来源窗口上限，超限返回可解释错误，`PublicLeadCaptureServiceTest` 6 项通过。
 
 ---
 
-## 目标二：订阅生命周期与试用转正式
+## 目标二：前端认证错误与本地缓存稳定性
 
-目标：让平台能管理租户从试用到正式使用的订阅状态，并让租户清楚当前套餐、到期时间和权益限制。
+目标：避免认证失败导致页面 Promise 永久挂起，并让本地缓存损坏时前端可恢复。
 
-### 2.1 `[x]` 租户订阅模型
+### 2.1 `[x]` 前端 401 请求必须 settle
 
-已完成租户订阅模型、状态枚举、状态历史、平台权限审计和内部商用边界，本地开发库结构同步，`CommercialSubscriptionServiceTest`、`PlatformTenantLifecycleServiceTest`、`DatabaseSchemaTest` 通过。
+已完成前端 401 分支从永久挂起改为 reject，登录接口 401 保留账号密码错误传播，认证过期错误增加 `isAuthExpired` 标识，`requestLoginRedirect.test.js` 5 项通过。
 
-### 2.2 `[x]` 试用转正式流程
+### 2.2 `[x]` localStorage JSON 安全解析
 
-已完成验收通过、无阻塞问题、验收结论、租户启用状态和套餐周期校验，转正式写入正式订阅、状态历史、平台审计和租户生命周期历史，`CommercialSubscriptionServiceTest`、`PilotTenantAcceptanceServiceTest`、`PlatformTenantLifecycleServiceTest` 通过。
-
-### 2.3 `[x]` 到期提醒与暂停规则
-
-已完成到期提醒待处理列表、到期状态和访问策略计算、暂停原因审计，以及到期/暂停高消耗新增动作拦截，`CommercialSubscriptionServiceTest`、`CommercialLimitGuardServiceTest` 通过。
-
-### 2.4 `[x]` 租户订阅前端入口
-
-已完成平台订阅管理入口、租户设置订阅摘要、状态历史和试用转正式/暂停/恢复/取消动作，并明确不支持在线支付；`commercialSubscriptions.test.js`、前端 build 和相关后端读模型/控制器测试通过。
+已完成 `safeParseLocalStorage`、用户/权限/按钮权限/商业权益最小 shape 校验，Vuex 与路由守卫坏缓存可清理回退，`localStorageSafety`、商业权益、路由完整性和 401 测试通过。
 
 ---
 
-## 目标三：内部账单、用量拦截与商务跟进
+## 目标三：前端 API 默认地址与本地敏感配置保护
 
-目标：形成不接真实支付的内部应收和跟进口径，并在业务操作中执行套餐限额保护。
+目标：消除生产漏配时向访问者本机端口发送认证头的风险，并补齐常见本地敏感配置忽略规则。
 
-### 3.1 `[x]` 内部账单模型
+### 3.1 `[x]` API 默认地址安全回退
 
-已完成内部账单表、实体、Mapper、服务、作废高风险审计和非发票/非税务/非外部财务边界，本地开发库结构同步，`InternalBillServiceTest`、`DatabaseSchemaTest` 通过。
+已完成 axios 默认 `baseURL` 从本机端口改为同源相对请求，保留 `VUE_APP_API_BASE` 显式配置，`requestLoginRedirect.test.js` 6 项通过。
 
-### 3.2 `[x]` 用量超限拦截
+### 3.2 `[x]` 本地敏感配置忽略规则
 
-已完成成员、客户、附件上传、自动化规则、导出和导入入口商业限额拦截、结构化超限响应、平台短期豁免审计和本地开发库结构同步，3.2 后端窄测通过。
-
-### 3.3 `[x]` 商务跟进记录
-
-已完成平台商业跟进记录、到期/超限/待确认内部账单跟进待办、敏感凭据和外部支付信息拦截、本地开发库结构同步，`CommercialFollowupServiceTest`、`CommercialInvoiceServiceTest`、`ConsoleAuditDetailSanitizerTest`、`DatabaseSchemaTest` 通过。
-
-### 3.4 `[x]` 内部账单和用量前端页面
-
-已完成平台商业运营页面、订阅/用量/超限/内部账单/商务跟进展示、账单与跟进动作权限控制、后端商业运营端点接入，`commercialBilling.test.js` 和前端构建通过。
+已完成 `.env`、本地 Spring 配置、凭据目录和常见证书/私钥扩展名忽略规则，`git check-ignore` 样例验证通过，未读取或输出敏感文件内容。
 
 ---
 
-## 目标四：商用风险、验收和收口
+## 目标四：前端测试入口与角色展示行为
 
-目标：把套餐、订阅、限额、内部账单和试用转正式纳入准商业风险门禁，明确与真实支付/财务系统的边界。
+目标：让已有前端测试有统一入口，并把源码字符串断言升级为关键行为断言。
 
-### 4.1 `[x]` 商用风险登记更新
+### 4.1 `[x]` 前端统一 test 脚本
 
-已完成正式商用套餐、用量、超限、试用转正式、内部账单、折扣和非真实发票边界风险登记，`realCrmRiskRegister.test.js` 通过。
+已完成跨平台 `npm run test` 入口并顺序执行 `web-admin/tests/*.test.js`，同步修正历史结构断言，前端 Node 测试全集通过。
 
-### 4.2 `[x]` 商用手工验收脚本更新
+### 4.2 `[x]` 成员角色展示行为测试
 
-已完成套餐配置、权益控制、用量统计、试用转正式、到期提醒、超限拦截、内部账单、商务跟进和非真实财务边界手工验收脚本，`realCrmManualAcceptanceScript.test.js` 通过。
+已完成成员角色展示可执行行为测试，覆盖 `owner`、`admin`、`member`、未知角色和空值 fallback，`tenantMembers.test.js` 3 项通过。
 
-### 4.3 `[x]` 后端全量测试和前端构建收口
+---
 
-已完成商业后端窄测、后端全量测试、套餐/权益/订阅/商业运营/风险登记/手工验收 Node 测试和前端构建收口，后端全量 1284 项通过、前端构建仅保留既有体积 warning。
+## 目标五：附件类型识别与流式传输
+
+目标：提升附件上传下载安全性和并发稳定性，避免只相信扩展名、声明 MIME 和 JSON 中的完整字节数组。
+
+### 5.1 `[ ]` 附件真实类型识别
+
+范围：
+
+- 对应 `review.md` 第 8 条。
+- 调整 `backend/saas-admin-api/src/main/java/com/aicode/saas/service/LocalFileStorageService.java` 和附件上传链路。
+- 服务端读取文件头部字节识别真实类型，保存服务端判定后的安全 MIME。
+- 扩展名、声明 MIME 和真实类型冲突时，以服务端识别为准；无法识别时使用 `application/octet-stream` 并强制附件下载。
+- 文档类附件的异步安全扫描仅做后续规划，不阻塞本步骤。
+
+验收：
+
+- 伪造扩展名或声明 MIME 的上传不能绕过服务端类型校验。
+- 附件元数据中的 `contentType` 来自服务端安全判定。
+- 附件相关后端窄范围测试通过。
+
+### 5.2 `[ ]` 附件上传下载流式改造
+
+范围：
+
+- 对应 `review.md` 第 9 条。
+- 上传从 JSON 中的完整字节数组改为 multipart 或等价的流式写入。
+- 下载从 JSON bytes 改为 `ResponseEntity<Resource>` 或 `StreamingResponseBody`。
+- 保留租户隔离、对象权限、容量限额、附件审计和删除逻辑。
+- 前端附件 API 和对应页面上传下载调用同步调整。
+
+验收：
+
+- 上传和下载不再把二进制内容全量嵌入 JSON。
+- 10MB 单文件限制保留，并补充并发压力下的内存风险说明或测试。
+- 附件后端窄测、相关前端测试和前端构建通过。
+
+---
+
+## 目标六：SQL Patch 幂等性治理
+
+目标：降低补丁重复执行导致重复列、重复索引或重复建表失败的风险，并为后续迁移工具治理铺路。
+
+### 6.1 `[ ]` SQL patch 幂等性清单
+
+范围：
+
+- 对应 `review.md` 第 14 条。
+- 扫描 `backend/saas-admin-api/src/main/resources/db/` 下补丁脚本。
+- 区分已具备幂等保护的脚本和存在重复执行风险的脚本。
+- 输出到项目文档或补丁注释时不得包含任何真实数据库连接信息。
+
+验收：
+
+- 高风险 `ALTER TABLE ADD COLUMN`、`ADD INDEX`、未带存在性检查的 `CREATE TABLE` 均有清单。
+- 明确哪些脚本本轮修复，哪些留到迁移工具规划。
+
+### 6.2 `[ ]` 高风险 patch 幂等化
+
+范围：
+
+- 优先处理重复执行会阻断部署的高风险 patch。
+- 为新增列、索引、建表补齐存在性检查，保持 MySQL 兼容。
+- 同步更新 `schema.sql` 中的最终结构。
+- 如引入 Flyway 或 Liquibase，只做独立规划，不在本步骤混入大规模迁移体系切换。
+
+验收：
+
+- 重复执行已整改 patch 不会因重复列、重复索引或重复建表失败。
+- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=DatabaseSchemaTest" test` 通过。
+- 本地开发库结构与脚本一致。
+
+---
+
+## 目标七：会话安全与依赖升级路线规划
+
+目标：把 JWT 存储和偏旧依赖栈纳入独立路线，避免和本轮缺陷修复互相放大风险。
+
+### 7.1 `[ ]` JWT 存储与会话保护方案
+
+范围：
+
+- 对应 `review.md` 第 6 条。
+- 评估 HttpOnly、Secure、SameSite Cookie 会话方案，以及继续使用 Bearer Token 时的补偿措施。
+- 明确 access token 有效期、刷新、吊销、平台管理员强化保护和 CSP 策略。
+- 输出独立方案或后续执行清单，不在本步骤直接大改认证架构。
+
+验收：
+
+- 形成可评审的会话安全方案，明确短期补丁和中长期改造边界。
+- 不输出任何真实 Token 或密钥。
+
+### 7.2 `[ ]` 依赖栈升级与审计方案
+
+范围：
+
+- 对应 `review.md` 第 15 条。
+- 梳理 Java 8 + Spring Boot 2.7、Vue 2.7、Vue CLI 5、ESLint 7 的升级风险和顺序。
+- 规划 Java LTS + Spring Boot 3.x、Vue 3/Vite 或阶段性安全补丁策略。
+- 增加依赖审计入口的建议，不直接发布或部署。
+
+验收：
+
+- 形成可执行的依赖升级路线和风险拆分。
+- 不阻塞目标一到目标六的缺陷修复。

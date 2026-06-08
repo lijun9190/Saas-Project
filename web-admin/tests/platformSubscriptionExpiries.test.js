@@ -35,8 +35,7 @@ test('平台订阅到期页面注册路由和侧边栏入口', () => {
   const routerSource = readProjectFile('src/router/index.js')
   const appSource = readProjectFile('src/App.vue')
 
-  assert(routerSource.includes("import PlatformSubscriptionExpiries from '../views/PlatformSubscriptionExpiries.vue'"))
-  assert(routerSource.includes("{ path: '/platform/subscription-expiries', component: PlatformSubscriptionExpiries"))
+  assert(routerSource.includes("{ path: '/platform/subscription-expiries', component: view('PlatformSubscriptionExpiries')"))
   assert(appSource.includes("{ path: '/platform/subscription-expiries', label: '订阅到期' }"))
 })
 

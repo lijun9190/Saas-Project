@@ -82,36 +82,42 @@ test('缺少 buttonPermissions 字段时按既有权限编码兼容推导', () =
   assert.strictEqual(canUseButton(undefined, 'crm.contact.export', ['crm.customer.manage']), false)
 })
 
-test('线索页使用按钮权限 helper 控制导出、分配、新增和转客户入口', () => {
+test('线索页和筛选工具栏使用按钮权限 helper 控制导出、分配、新增和转客户入口', () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/views/TenantLeads.vue'), 'utf8')
+  const toolbarSource = fs.readFileSync(path.join(__dirname, '../src/views/tenant-leads/LeadFilterToolbar.vue'), 'utf8')
 
   assert.ok(source.includes("import buttonPermissionHelper from '../utils/buttonPermissions'"))
+  assert.ok(source.includes(':can-use-tenant-button="canUseTenantButton"'))
   assert.ok(source.includes('canUseTenantButton(buttonCode)'))
-  assert.ok(source.includes("canUseTenantButton('crm.customer.export')"))
-  assert.ok(source.includes("canUseTenantButton('crm.lead.assign')"))
-  assert.ok(source.includes("canUseTenantButton('crm.lead.create')"))
+  assert.ok(toolbarSource.includes("canUseTenantButton('crm.customer.export')"))
+  assert.ok(toolbarSource.includes("canUseTenantButton('crm.lead.assign')"))
+  assert.ok(toolbarSource.includes("canUseTenantButton('crm.lead.create')"))
   assert.ok(source.includes("canUseTenantButton('crm.lead.convert')"))
   assert.ok(source.includes('buttonPermissionHelper.canUseButton'))
 })
 
 test('客户页使用按钮权限 helper 控制新增、编辑和导出入口', () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/views/TenantCustomers.vue'), 'utf8')
+  const filterSource = fs.readFileSync(path.join(__dirname, '../src/views/tenant-customers/CustomerFilterBar.vue'), 'utf8')
+  const tableSource = fs.readFileSync(path.join(__dirname, '../src/views/tenant-customers/CustomerTable.vue'), 'utf8')
 
   assert.ok(source.includes("import buttonPermissionHelper from '../utils/buttonPermissions'"))
+  assert.ok(source.includes(':can-use-tenant-button="canUseTenantButton"'))
   assert.ok(source.includes('canUseTenantButton(buttonCode)'))
-  assert.ok(source.includes("canUseTenantButton('crm.customer.create')"))
-  assert.ok(source.includes("canUseTenantButton('crm.customer.update')"))
-  assert.ok(source.includes("canUseTenantButton('crm.customer.export')"))
+  assert.ok(filterSource.includes("canUseTenantButton('crm.customer.create')"))
+  assert.ok(filterSource.includes("canUseTenantButton('crm.customer.export')"))
+  assert.ok(tableSource.includes("canUseTenantButton('crm.customer.update')"))
   assert.ok(source.includes('buttonPermissionHelper.canUseButton'))
 })
 
 test('客户页使用按钮权限 helper 控制联系人维护和客户删除入口', () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/views/TenantCustomers.vue'), 'utf8')
+  const tableSource = fs.readFileSync(path.join(__dirname, '../src/views/tenant-customers/CustomerTable.vue'), 'utf8')
 
   assert.ok(source.includes("canUseTenantButton('crm.contact.manage')"))
   assert.ok(source.includes("canUseTenantButton('crm.contact.import')"))
   assert.ok(source.includes("canUseTenantButton('crm.contact.export')"))
-  assert.ok(source.includes("canUseTenantButton('crm.customer.delete')"))
+  assert.ok(tableSource.includes("canUseTenantButton('crm.customer.delete')"))
   assert.ok(source.includes('deleteTenantCustomer('))
 })
 

@@ -1,0 +1,165 @@
+const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
+
+function test(name, fn) {
+  try {
+    fn()
+    console.log(`PASS ${name}`)
+  } catch (error) {
+    console.error(`FAIL ${name}`)
+    throw error
+  }
+}
+
+// 读取本地缓存工具源码，测试以真实工具函数驱动 store 和 router 初始化。
+function loadLocalStorageUtils() {
+  const sourcePath = path.resolve(__dirname, '../src/utils/localStorage.js')
+  if (!fs.existsSync(sourcePath)) {
+    return {}
+  }
+  const source = fs.readFileSync(sourcePath, 'utf8')
+    .replace(/export function /g, 'function ')
+  const exportedNames = Array.from(source.matchAll(/function\s+([A-Za-z0-9_]+)\s*\(/g)).map(match => match[1])
+  const factory = new Function(`${source}\nreturn { ${exportedNames.join(', ')} }`)
+  return factory()
+}
+
+// 构造可观察的 localStorage，便于断言损坏缓存会被主动移除。
+function createLocalStorage(initialValues) {
+  const data = Object.assign({}, initialValues)
+  const removedKeys = []
+  return {
+    removedKeys,
+    getItem(key) {
+      return Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null
+    },
+    setItem(key, value) {
+      data[key] = String(value)
+    },
+    removeItem(key) {
+      removedKeys.push(key)
+      delete data[key]
+    }
+  }
+}
+
+// 加载 Vuex store 配置，替换框架 import 后保留初始化逻辑本身。
+function loadStore(localStorage) {
+  global.window = { localStorage }
+  const utils = loadLocalStorageUtils()
+  const sourcePath = path.resolve(__dirname, '../src/store/index.js')
+  const source = fs.readFileSync(sourcePath, 'utf8')
+    .replace(/import Vue from 'vue'\r?\n/, '')
+    .replace(/import Vuex from 'vuex'\r?\n/, '')
+    .replace(/import \{[^}]+} from '..\/utils\/localStorage'\r?\n/, '')
+    .replace(/export default new Vuex.Store\(/, 'return new Vuex.Store(')
+  const Vue = { use() {} }
+  const Vuex = {
+    Store: function Store(config) {
+      return config
+    }
+  }
+  const factory = new Function(
+    'Vue',
+    'Vuex',
+    'window',
+    'safeParseLocalStorage',
+    'isValidStoredUser',
+    'isValidStringArray',
+    'isValidButtonPermissions',
+    'isValidCommercialEntitlements',
+    source
+  )
+  return factory(
+    Vue,
+    Vuex,
+    { localStorage },
+    utils.safeParseLocalStorage,
+    utils.isValidStoredUser,
+    utils.isValidStringArray,
+    utils.isValidButtonPermissions,
+    utils.isValidCommercialEntitlements
+  )
+}
+
+// 加载路由配置并暴露 beforeEach 守卫，便于直接验证缓存解析失败场景。
+function loadRouter(localStorage) {
+  global.window = { localStorage }
+  const utils = loadLocalStorageUtils()
+  const sourcePath = path.resolve(__dirname, '../src/router/index.js')
+  const source = fs.readFileSync(sourcePath, 'utf8')
+    .replace(/import Vue from 'vue'\r?\n/, '')
+    .replace(/import Router from 'vue-router'\r?\n/, '')
+    .replace(/import \{[^}]+} from '..\/utils\/localStorage'\r?\n/, '')
+    .replace(/export default router\r?\n?/, 'return router')
+  const Vue = { use() {} }
+  function Router(config) {
+    this.routes = config.routes
+  }
+  Router.prototype.beforeEach = function beforeEach(handler) {
+    this.beforeEachHandler = handler
+  }
+  const factory = new Function(
+    'Vue',
+    'Router',
+    'window',
+    'safeParseLocalStorage',
+    'isValidStoredUser',
+    source
+  )
+  return factory(Vue, Router, { localStorage }, utils.safeParseLocalStorage, utils.isValidStoredUser)
+}
+
+test('Vuex 初始化遇到损坏缓存时清理并回退默认值', () => {
+  const localStorage = createLocalStorage({
+    saas_user: '{broken',
+    saas_tenant_permissions: '{"bad":true}',
+    saas_tenant_button_permissions: '{"crm":"bad"}',
+    saas_tenant_commercial_entitlements: '{"enabledFeatureCodes":"bad"}'
+  })
+
+  const store = loadStore(localStorage)
+
+  assert.strictEqual(store.state.user, null)
+  assert.deepStrictEqual(store.state.tenantPermissions, [])
+  assert.strictEqual(store.state.tenantButtonPermissions, null)
+  assert.strictEqual(store.state.tenantCommercialEntitlements, null)
+  assert.deepStrictEqual(localStorage.removedKeys.sort(), [
+    'saas_tenant_button_permissions',
+    'saas_tenant_commercial_entitlements',
+    'saas_tenant_permissions',
+    'saas_user'
+  ])
+})
+
+test('Vuex 初始化保留合法缓存摘要', () => {
+  const localStorage = createLocalStorage({
+    saas_user: '{"userType":"tenant","email":"tenant@example.com"}',
+    saas_tenant_permissions: '["crm.customer.manage"]',
+    saas_tenant_button_permissions: '{"crm":["crm.customer.export"]}',
+    saas_tenant_commercial_entitlements: '{"enabledFeatureCodes":["report.export"]}'
+  })
+
+  const store = loadStore(localStorage)
+
+  assert.strictEqual(store.state.user.email, 'tenant@example.com')
+  assert.deepStrictEqual(store.state.tenantPermissions, ['crm.customer.manage'])
+  assert.deepStrictEqual(store.state.tenantButtonPermissions, { crm: ['crm.customer.export'] })
+  assert.deepStrictEqual(store.state.tenantCommercialEntitlements, { enabledFeatureCodes: ['report.export'] })
+  assert.deepStrictEqual(localStorage.removedKeys, [])
+})
+
+test('路由守卫遇到损坏用户缓存时清理并继续导航', () => {
+  const localStorage = createLocalStorage({
+    saas_token: 'token-value',
+    saas_user: '{broken'
+  })
+  const router = loadRouter(localStorage)
+  const nextCalls = []
+
+  router.beforeEachHandler({ path: '/login', meta: {} }, {}, target => nextCalls.push(target))
+
+  assert.deepStrictEqual(nextCalls, [undefined])
+  assert.deepStrictEqual(localStorage.removedKeys, ['saas_user'])
+})

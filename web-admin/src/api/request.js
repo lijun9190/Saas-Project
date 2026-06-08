@@ -2,8 +2,11 @@ import axios from 'axios'
 import { Message } from 'element-ui'
 import router from '../router'
 
+// API 模块的路径已包含 /api 前缀，未配置后端地址时保持同源相对请求。
+const apiBaseUrl = process.env.VUE_APP_API_BASE || ''
+
 const request = axios.create({
-  baseURL: process.env.VUE_APP_API_BASE || 'http://localhost:8088',
+  baseURL: apiBaseUrl,
   timeout: 10000
 })
 
@@ -21,11 +24,15 @@ request.interceptors.response.use(
   response => response,
   error => {
     if (error.response && error.response.status === 401) {
+      if (isLoginRequest(error)) {
+        return Promise.reject(error)
+      }
       window.localStorage.removeItem('saas_token')
       window.localStorage.removeItem('saas_user')
       replaceLoginRoute('/login')
-      // 登录过期由拦截器统一处理，返回挂起 Promise 避免业务页面 catch 再弹加载失败。
-      return new Promise(() => {})
+      // 标记认证过期后继续 reject，让页面 finally 恢复 loading，同时可基于标识避免重复 toast。
+      error.isAuthExpired = true
+      return Promise.reject(error)
     }
     if (isInactiveTenantError(error)) {
       window.localStorage.removeItem('saas_token')
@@ -37,12 +44,22 @@ request.interceptors.response.use(
   }
 )
 
+// 登录接口自身的 401 表示账号或密码错误，必须回传登录页展示业务错误。
+function isLoginRequest(error) {
+  const url = error.response && error.response.config && error.response.config.url
+  return typeof url === 'string' && url.indexOf('/api/auth/login') === 0
+}
+
 // 登录态失效时只在目标地址不同才跳转，避免 Vue Router 抛出重复导航错误遮挡登录页。
 function replaceLoginRoute(target) {
   if (isSameRoute(target)) {
     return
   }
-  router.replace(target)
+  // 接口 401 与路由守卫可能同时跳转登录页，吞掉被后续导航取消的 Promise，避免开发环境弹出运行时错误遮罩。
+  const navigation = router.replace(target)
+  if (navigation && typeof navigation.catch === 'function') {
+    navigation.catch(() => {})
+  }
 }
 
 // 对比当前路由和目标登录路由，允许租户停用等场景通过 query 变化刷新登录页提示。
