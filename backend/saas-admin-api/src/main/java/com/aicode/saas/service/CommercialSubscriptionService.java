@@ -8,7 +8,11 @@ import com.aicode.saas.module.billing.mapper.SubscriptionStatusHistoryMapper;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.billing.model.SubscriptionStatusHistory;
+import com.aicode.saas.module.tenant.mapper.PilotIssueMapper;
+import com.aicode.saas.module.tenant.mapper.PilotTenantAcceptanceStateMapper;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
+import com.aicode.saas.module.tenant.model.PilotIssue;
+import com.aicode.saas.module.tenant.model.PilotTenantAcceptanceState;
 import com.aicode.saas.module.tenant.model.Tenant;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
@@ -55,10 +59,25 @@ public class CommercialSubscriptionService {
     private final ObjectProvider<SubscriptionMapper> subscriptionMapperProvider;
     private final ObjectProvider<SubscriptionStatusHistoryMapper> historyMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private final ObjectProvider<PilotTenantAcceptanceStateMapper> acceptanceStateMapperProvider;
+    private final ObjectProvider<PilotIssueMapper> pilotIssueMapperProvider;
     private final RbacPermissionService rbacPermissionService;
 
     /**
      * 注入订阅服务依赖，订阅维护必须同时写当前订阅、状态历史和平台审计。
+     */
+    public CommercialSubscriptionService(ObjectProvider<TenantMapper> tenantMapperProvider,
+                                         ObjectProvider<PlanMapper> planMapperProvider,
+                                         ObjectProvider<SubscriptionMapper> subscriptionMapperProvider,
+                                         ObjectProvider<SubscriptionStatusHistoryMapper> historyMapperProvider,
+                                         ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                         RbacPermissionService rbacPermissionService) {
+        this(tenantMapperProvider, planMapperProvider, subscriptionMapperProvider, historyMapperProvider,
+                auditLogMapperProvider, null, null, rbacPermissionService);
+    }
+
+    /**
+     * 注入正式商用订阅完整依赖，试用转正式需要读取试点验收状态和阻塞问题门禁。
      */
     @Autowired
     public CommercialSubscriptionService(ObjectProvider<TenantMapper> tenantMapperProvider,
@@ -66,12 +85,16 @@ public class CommercialSubscriptionService {
                                          ObjectProvider<SubscriptionMapper> subscriptionMapperProvider,
                                          ObjectProvider<SubscriptionStatusHistoryMapper> historyMapperProvider,
                                          ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                         ObjectProvider<PilotTenantAcceptanceStateMapper> acceptanceStateMapperProvider,
+                                         ObjectProvider<PilotIssueMapper> pilotIssueMapperProvider,
                                          RbacPermissionService rbacPermissionService) {
         this.tenantMapperProvider = tenantMapperProvider;
         this.planMapperProvider = planMapperProvider;
         this.subscriptionMapperProvider = subscriptionMapperProvider;
         this.historyMapperProvider = historyMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
+        this.acceptanceStateMapperProvider = acceptanceStateMapperProvider;
+        this.pilotIssueMapperProvider = pilotIssueMapperProvider;
         this.rbacPermissionService = rbacPermissionService;
     }
 
@@ -113,6 +136,49 @@ public class CommercialSubscriptionService {
         writeStatusHistory(subscription, previousStatus, status, actorUserId, reason);
         writeSubscriptionAudit(actorUserId, tenant.getId(), "commercial_subscription.created",
                 previousStatus, status, reason, subscription);
+        return subscriptionRow(subscription, previousStatus, reason);
+    }
+
+    /**
+     * 将已验收通过的试点租户转为正式订阅，先校验试点门禁和租户启用状态，再写订阅和生命周期历史。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> convertPilotToFormal(Long actorUserId, String actorRoleScope,
+                                                    String actorRoleCode, Long tenantId,
+                                                    Map<String, Object> body) {
+        requirePlatformSubscriptionPermission(actorRoleScope, actorRoleCode);
+        rejectExternalCommercialFields(body);
+        Tenant tenant = requireTenant(tenantId);
+        requireActiveTenantForFormalConversion(tenant);
+        requireAcceptedPilotGate(tenant.getId());
+        requireNoBlockingPilotIssues(tenant.getId());
+        Map<String, Object> input = requiredBody(body);
+        String planCode = requiredText(input.get("planCode"), "套餐编码不能为空", 32);
+        Plan plan = requirePlan(planCode);
+        LocalDateTime startedAt = requiredDateTime(input.get("startedAt"), "订阅开始时间不能为空");
+        LocalDateTime endedAt = requiredDateTime(firstPresent(input, "endedAt", "expiresAt"),
+                "订阅结束时间不能为空");
+        requireValidPeriod(startedAt, endedAt);
+        LocalDateTime renewalReminderAt = optionalDateTime(input.get("renewalReminderAt"));
+        String remark = requiredText(input.get("remark"), "商务备注不能为空", 500);
+        String reason = requiredText(input.get("reason"), "转正式原因不能为空", 500);
+        SubscriptionMapper subscriptionMapper = requireSubscriptionMapper();
+        Subscription subscription = subscriptionMapper.selectOne(new QueryWrapper<Subscription>()
+                .eq("tenant_id", tenant.getId()).last("limit 1"));
+        String previousStatus = subscription == null ? null : subscription.getStatus();
+        if (subscription == null) {
+            subscription = new Subscription(null, tenant.getId(), plan.getCode(), "formal", startedAt, endedAt,
+                    false, renewalReminderAt, remark, "pilot_conversion");
+            subscriptionMapper.insert(subscription);
+        } else {
+            subscription.updateCommercialDefinition(plan.getCode(), "formal", startedAt, endedAt, false,
+                    renewalReminderAt, remark, "pilot_conversion");
+            subscriptionMapper.updateById(subscription);
+        }
+        writeStatusHistory(subscription, previousStatus, "formal", actorUserId, reason);
+        writeSubscriptionAudit(actorUserId, tenant.getId(), "commercial_subscription.converted_formal",
+                previousStatus, "formal", reason, subscription);
+        writeFormalLifecycleHistory(actorUserId, tenant.getId(), reason);
         return subscriptionRow(subscription, previousStatus, reason);
     }
 
@@ -187,6 +253,25 @@ public class CommercialSubscriptionService {
                         + "，noExternalNotification=true");
         audit.markObject("commercial_subscription", tenantId, highRiskStatus(status) ? "high" : "normal");
         requireAuditLogMapper().insert(audit);
+    }
+
+    /**
+     * 写入租户运营生命周期历史，试用转正式只记录内部生命周期状态，不触发外部商业动作。
+     */
+    private void writeFormalLifecycleHistory(Long actorUserId, Long tenantId, String reason) {
+        AuditLogMapper auditLogMapper = requireAuditLogMapper();
+        String previousStatus = latestLifecycleStatus(auditLogMapper, tenantId);
+        String fromStatus = previousStatus == null ? "unassigned" : previousStatus;
+        AuditLog audit = new AuditLog(null, tenantId, actorUserId, "tenant.lifecycle_status_changed",
+                "statusDomain=tenant_lifecycle"
+                        + "，tenantId=" + tenantId
+                        + "，fromStatus=" + fromStatus
+                        + "，toStatus=formal"
+                        + "，reason=" + reason
+                        + "，internalOnly=true"
+                        + "，noExternalCommercialAction=true");
+        audit.markObject("tenant_lifecycle", tenantId, "normal");
+        auditLogMapper.insert(audit);
     }
 
     /**
@@ -267,12 +352,51 @@ public class CommercialSubscriptionService {
     }
 
     /**
+     * 校验租户账号处于启用状态，停用或异常租户不得直接转为正式订阅。
+     */
+    private void requireActiveTenantForFormalConversion(Tenant tenant) {
+        if (!"active".equals(optionalString(tenant.getStatus()))) {
+            throw new IllegalArgumentException("租户状态不是启用，不能转正式");
+        }
+    }
+
+    /**
+     * 校验试点验收门禁，只有验收状态 accepted 的租户允许进入正式订阅。
+     */
+    private void requireAcceptedPilotGate(Long tenantId) {
+        PilotTenantAcceptanceState state = requireAcceptanceStateMapper().selectOne(
+                new QueryWrapper<PilotTenantAcceptanceState>().eq("tenant_id", tenantId).last("limit 1"));
+        if (state == null || !"accepted".equals(state.getAcceptanceStatus())) {
+            throw new IllegalArgumentException("试点未验收通过，不能转正式");
+        }
+        if (optionalString(state.getConclusion()) == null) {
+            throw new IllegalArgumentException("试点验收结论不能为空，不能转正式");
+        }
+    }
+
+    /**
+     * 校验没有未关闭阻塞试点的问题，避免试点风险未解除时误转正式。
+     */
+    private void requireNoBlockingPilotIssues(Long tenantId) {
+        Long count = requirePilotIssueMapper().selectCount(new QueryWrapper<PilotIssue>()
+                .eq("tenant_id", tenantId)
+                .eq("blocking_pilot", true)
+                .notIn("status", "resolved", "closed"));
+        if (count != null && count > 0) {
+            throw new IllegalArgumentException("存在未关闭阻塞问题，不能转正式");
+        }
+    }
+
+    /**
      * 查询并校验套餐存在，订阅不能绑定无效套餐编码。
      */
     private Plan requirePlan(String planCode) {
         Plan plan = requirePlanMapper().selectById(planCode);
         if (plan == null) {
             throw new IllegalArgumentException("套餐不存在");
+        }
+        if (!"active".equals(plan.getStatus())) {
+            throw new IllegalArgumentException("套餐未启用，不能转正式");
         }
         return plan;
     }
@@ -355,6 +479,15 @@ public class CommercialSubscriptionService {
             throw new IllegalArgumentException(message);
         }
         return parsed;
+    }
+
+    /**
+     * 校验正式订阅周期必须结束晚于开始，避免生成无效账期口径。
+     */
+    private void requireValidPeriod(LocalDateTime startedAt, LocalDateTime endedAt) {
+        if (!endedAt.isAfter(startedAt)) {
+            throw new IllegalArgumentException("订阅结束时间必须晚于开始时间");
+        }
     }
 
     /**
@@ -463,6 +596,55 @@ public class CommercialSubscriptionService {
             throw new IllegalStateException("平台审计组件不可用");
         }
         return mapper;
+    }
+
+    private PilotTenantAcceptanceStateMapper requireAcceptanceStateMapper() {
+        PilotTenantAcceptanceStateMapper mapper = acceptanceStateMapperProvider == null
+                ? null : acceptanceStateMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("试点验收状态组件不可用");
+        }
+        return mapper;
+    }
+
+    private PilotIssueMapper requirePilotIssueMapper() {
+        PilotIssueMapper mapper = pilotIssueMapperProvider == null ? null : pilotIssueMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("试点问题组件不可用");
+        }
+        return mapper;
+    }
+
+    /**
+     * 查询最近一次生命周期状态，转正式历史需要保留前序内部运营状态。
+     */
+    private String latestLifecycleStatus(AuditLogMapper auditLogMapper, Long tenantId) {
+        AuditLog latest = auditLogMapper.selectOne(new QueryWrapper<AuditLog>()
+                .eq("tenant_id", tenantId)
+                .eq("action", "tenant.lifecycle_status_changed")
+                .orderByDesc("created_at")
+                .last("limit 1"));
+        return latest == null ? null : detailValue(latest.getDetail(), "toStatus");
+    }
+
+    /**
+     * 从生命周期审计详情中读取状态字段，详情格式由平台生命周期服务统一写入。
+     */
+    private String detailValue(String detail, String key) {
+        if (detail == null || key == null) {
+            return null;
+        }
+        String marker = key + "=";
+        int start = detail.indexOf(marker);
+        if (start < 0) {
+            return null;
+        }
+        int valueStart = start + marker.length();
+        int valueEnd = detail.indexOf('，', valueStart);
+        if (valueEnd < 0) {
+            valueEnd = detail.length();
+        }
+        return detail.substring(valueStart, valueEnd).trim();
     }
 
     /**

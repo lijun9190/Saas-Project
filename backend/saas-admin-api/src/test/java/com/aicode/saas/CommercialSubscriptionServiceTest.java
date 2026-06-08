@@ -8,6 +8,9 @@ import com.aicode.saas.module.billing.mapper.SubscriptionStatusHistoryMapper;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.billing.model.SubscriptionStatusHistory;
+import com.aicode.saas.module.tenant.mapper.PilotIssueMapper;
+import com.aicode.saas.module.tenant.mapper.PilotTenantAcceptanceStateMapper;
+import com.aicode.saas.module.tenant.model.PilotTenantAcceptanceState;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
 import com.aicode.saas.module.tenant.model.Tenant;
 import com.aicode.saas.service.CommercialSubscriptionService;
@@ -31,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -38,6 +42,179 @@ import static org.mockito.Mockito.when;
  * 正式商用订阅服务测试，验证订阅模型、状态历史和内部商用边界。
  */
 class CommercialSubscriptionServiceTest {
+
+    /**
+     * 验证试点验收通过且无阻塞问题的租户可转正式，并写入订阅、状态历史、平台审计和租户运营历史。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldConvertAcceptedPilotTenantToFormalSubscriptionWithLifecycleHistory() {
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        SubscriptionStatusHistoryMapper historyMapper = mock(SubscriptionStatusHistoryMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        PilotTenantAcceptanceStateMapper acceptanceStateMapper = mock(PilotTenantAcceptanceStateMapper.class);
+        PilotIssueMapper issueMapper = mock(PilotIssueMapper.class);
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        Tenant tenant = new Tenant(88L, "星河科技");
+        Subscription subscription = new Subscription(9L, 88L, "trial", "trialing",
+                LocalDateTime.of(2026, 6, 1, 0, 0),
+                LocalDateTime.of(2026, 6, 30, 23, 59),
+                true, LocalDateTime.of(2026, 6, 25, 9, 0), "试点订阅", "pilot_trial");
+        when(tenantMapper.selectById(88L)).thenReturn(tenant);
+        when(planMapper.selectById("growth")).thenReturn(new Plan("growth", "增长版", 19900,
+                50, 3000, true, true));
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class))).thenReturn(subscription);
+        when(acceptanceStateMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new PilotTenantAcceptanceState(1L, 88L, "accepted", 9L,
+                        LocalDateTime.of(2026, 6, 20, 10, 0), "验收通过", "准许转正式", 7L));
+        when(issueMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(auditLogMapper.selectOne(any(QueryWrapper.class))).thenReturn(lifecycleAudit(88L, "trial"));
+        CommercialSubscriptionService service = formalConvertService(tenantMapper, planMapper, subscriptionMapper,
+                historyMapper, auditLogMapper, acceptanceStateMapper, issueMapper, rbacPermissionService);
+
+        Map<String, Object> row = service.convertPilotToFormal(7L, "platform", "platform_operator", 88L, map(
+                "planCode", "growth",
+                "startedAt", "2026-07-01T00:00:00",
+                "endedAt", "2027-06-30T23:59:59",
+                "renewalReminderAt", "2027-06-01T09:00:00",
+                "remark", "验收后转正式，商务已确认",
+                "reason", "试点验收通过转正式"
+        ));
+
+        assertEquals(88L, row.get("tenantId"));
+        assertEquals("growth", row.get("planCode"));
+        assertEquals("formal", row.get("status"));
+        assertEquals(false, row.get("trial"));
+        assertEquals("trialing", row.get("previousStatus"));
+        assertEquals("验收后转正式，商务已确认", row.get("remark"));
+        verify(rbacPermissionService).requirePermission("platform", "platform_operator", "platform.tenant.manage");
+        verify(subscriptionMapper).updateById(subscription);
+
+        ArgumentCaptor<SubscriptionStatusHistory> historyCaptor =
+                ArgumentCaptor.forClass(SubscriptionStatusHistory.class);
+        verify(historyMapper).insert(historyCaptor.capture());
+        assertEquals("trialing", historyCaptor.getValue().getFromStatus());
+        assertEquals("formal", historyCaptor.getValue().getToStatus());
+        assertEquals("试点验收通过转正式", historyCaptor.getValue().getReason());
+
+        ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, times(2)).insert(auditCaptor.capture());
+        List<AuditLog> audits = auditCaptor.getAllValues();
+        assertTrue(audits.stream().anyMatch(audit -> "commercial_subscription.converted_formal"
+                .equals(audit.getAction()) && audit.getDetail().contains("noExternalCharge=true")));
+        assertTrue(audits.stream().anyMatch(audit -> "tenant.lifecycle_status_changed".equals(audit.getAction())
+                && audit.getDetail().contains("toStatus=formal")));
+        assertFalse(String.valueOf(audits).contains("paymentChannel"));
+        assertFalse(String.valueOf(audits).contains("invoiceNo"));
+    }
+
+    /**
+     * 验证存在未关闭阻塞问题时不能试用转正式，避免绕过试点验收门禁。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectFormalConversionWhenBlockingPilotIssuesExist() {
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        SubscriptionStatusHistoryMapper historyMapper = mock(SubscriptionStatusHistoryMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        PilotTenantAcceptanceStateMapper acceptanceStateMapper = mock(PilotTenantAcceptanceStateMapper.class);
+        PilotIssueMapper issueMapper = mock(PilotIssueMapper.class);
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "星河科技"));
+        when(acceptanceStateMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new PilotTenantAcceptanceState(1L, 88L, "accepted", 9L,
+                        LocalDateTime.of(2026, 6, 20, 10, 0), "验收通过", "仍有阻塞", 7L));
+        when(issueMapper.selectCount(any(QueryWrapper.class))).thenReturn(2L);
+        CommercialSubscriptionService service = formalConvertService(tenantMapper, planMapper, subscriptionMapper,
+                historyMapper, auditLogMapper, acceptanceStateMapper, issueMapper, rbacPermissionService);
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.convertPilotToFormal(7L, "platform", "platform_operator", 88L, map(
+                        "planCode", "growth",
+                        "startedAt", "2026-07-01T00:00:00",
+                        "endedAt", "2027-06-30T23:59:59",
+                        "remark", "错误转正式",
+                        "reason", "存在阻塞仍尝试转正式"
+                )));
+
+        assertEquals("存在未关闭阻塞问题，不能转正式", exception.getMessage());
+        verify(subscriptionMapper, never()).insert(any(Subscription.class));
+        verify(subscriptionMapper, never()).updateById(any(Subscription.class));
+        verify(historyMapper, never()).insert(any(SubscriptionStatusHistory.class));
+        verify(auditLogMapper, never()).insert(any(AuditLog.class));
+    }
+
+    /**
+     * 验证验收通过但缺少明确结论时不能转正式，避免只看状态枚举而忽略验收结论。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectFormalConversionWhenAcceptanceConclusionIsMissing() {
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        SubscriptionStatusHistoryMapper historyMapper = mock(SubscriptionStatusHistoryMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        PilotTenantAcceptanceStateMapper acceptanceStateMapper = mock(PilotTenantAcceptanceStateMapper.class);
+        PilotIssueMapper issueMapper = mock(PilotIssueMapper.class);
+        when(tenantMapper.selectById(88L)).thenReturn(new Tenant(88L, "星河科技"));
+        when(acceptanceStateMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new PilotTenantAcceptanceState(1L, 88L, "accepted", 9L,
+                        LocalDateTime.of(2026, 6, 20, 10, 0), "  ", "缺少验收结论", 7L));
+        when(issueMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(planMapper.selectById("growth")).thenReturn(new Plan("growth", "增长版", 19900,
+                50, 3000, true, true));
+        CommercialSubscriptionService service = formalConvertService(tenantMapper, planMapper, subscriptionMapper,
+                historyMapper, auditLogMapper, acceptanceStateMapper, issueMapper, mock(RbacPermissionService.class));
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.convertPilotToFormal(7L, "platform", "platform_operator", 88L, map(
+                        "planCode", "growth",
+                        "startedAt", "2026-07-01T00:00:00",
+                        "endedAt", "2027-06-30T23:59:59",
+                        "remark", "错误转正式",
+                        "reason", "验收结论缺失"
+                )));
+
+        assertEquals("试点验收结论不能为空，不能转正式", exception.getMessage());
+        verify(subscriptionMapper, never()).insert(any(Subscription.class));
+        verify(subscriptionMapper, never()).updateById(any(Subscription.class));
+        verify(historyMapper, never()).insert(any(SubscriptionStatusHistory.class));
+        verify(auditLogMapper, never()).insert(any(AuditLog.class));
+    }
+
+    /**
+     * 验证租户当前账号状态非启用时不能转正式，避免把停用租户误升级为正式订阅。
+     */
+    @Test
+    void shouldRejectFormalConversionWhenTenantIsNotActive() {
+        TenantMapper tenantMapper = mock(TenantMapper.class);
+        PilotTenantAcceptanceStateMapper acceptanceStateMapper = mock(PilotTenantAcceptanceStateMapper.class);
+        PilotIssueMapper issueMapper = mock(PilotIssueMapper.class);
+        Tenant tenant = new Tenant(88L, "星河科技");
+        tenant.changeStatus("disabled", "客户暂停使用");
+        when(tenantMapper.selectById(88L)).thenReturn(tenant);
+        CommercialSubscriptionService service = formalConvertService(tenantMapper, mock(PlanMapper.class),
+                mock(SubscriptionMapper.class), mock(SubscriptionStatusHistoryMapper.class),
+                mock(AuditLogMapper.class), acceptanceStateMapper, issueMapper, mock(RbacPermissionService.class));
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.convertPilotToFormal(7L, "platform", "platform_operator", 88L, map(
+                        "planCode", "growth",
+                        "startedAt", "2026-07-01T00:00:00",
+                        "endedAt", "2027-06-30T23:59:59",
+                        "remark", "错误转正式",
+                        "reason", "停用租户误转正式"
+                )));
+
+        assertEquals("租户状态不是启用，不能转正式", exception.getMessage());
+        verify(acceptanceStateMapper, never()).selectOne(any(QueryWrapper.class));
+        verify(issueMapper, never()).selectCount(any(QueryWrapper.class));
+    }
 
     /**
      * 验证平台可创建正式商用订阅，并记录初始状态历史和平台审计。
@@ -230,6 +407,36 @@ class CommercialSubscriptionServiceTest {
         return new CommercialSubscriptionService(provider(tenantMapper), provider(planMapper),
                 provider(subscriptionMapper), provider(historyMapper), provider(auditLogMapper),
                 rbacPermissionService);
+    }
+
+    /**
+     * 创建试用转正式测试实例，额外注入试点验收状态和阻塞问题依赖。
+     */
+    private CommercialSubscriptionService formalConvertService(TenantMapper tenantMapper,
+                                                               PlanMapper planMapper,
+                                                               SubscriptionMapper subscriptionMapper,
+                                                               SubscriptionStatusHistoryMapper historyMapper,
+                                                               AuditLogMapper auditLogMapper,
+                                                               PilotTenantAcceptanceStateMapper acceptanceStateMapper,
+                                                               PilotIssueMapper issueMapper,
+                                                               RbacPermissionService rbacPermissionService) {
+        return new CommercialSubscriptionService(provider(tenantMapper), provider(planMapper),
+                provider(subscriptionMapper), provider(historyMapper), provider(auditLogMapper),
+                provider(acceptanceStateMapper), provider(issueMapper), rbacPermissionService);
+    }
+
+    /**
+     * 构造最近生命周期审计记录，详情格式与生命周期服务保持一致。
+     */
+    private AuditLog lifecycleAudit(Long tenantId, String toStatus) {
+        AuditLog audit = new AuditLog(null, tenantId, 1L, "tenant.lifecycle_status_changed",
+                "statusDomain=tenant_lifecycle，tenantId=" + tenantId
+                        + "，fromStatus=unassigned"
+                        + "，toStatus=" + toStatus
+                        + "，reason=上一状态"
+                        + "，internalOnly=true");
+        audit.markObject("tenant_lifecycle", tenantId, "normal");
+        return audit;
     }
 
     /**

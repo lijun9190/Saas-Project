@@ -83,18 +83,9 @@
 
 已完成租户订阅模型、状态枚举、状态历史、平台权限审计和内部商用边界，本地开发库结构同步，`CommercialSubscriptionServiceTest`、`PlatformTenantLifecycleServiceTest`、`DatabaseSchemaTest` 通过。
 
-### 2.2 `[ ]` 试用转正式流程
+### 2.2 `[x]` 试用转正式流程
 
-范围：
-
-- 支持从试点验收通过的租户创建正式订阅。
-- 转正式时必须选择套餐、订阅周期、开始/结束时间和商务备注。
-- 转正式前校验试点门禁、阻塞问题、验收结论和当前租户状态。
-- 转正式操作写入平台审计和租户运营历史。
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialSubscriptionServiceTest,PilotTenantAcceptanceServiceTest,PlatformTenantLifecycleServiceTest" test`
+已完成验收通过、无阻塞问题、验收结论、租户启用状态和套餐周期校验，转正式写入正式订阅、状态历史、平台审计和租户生命周期历史，`CommercialSubscriptionServiceTest`、`PilotTenantAcceptanceServiceTest`、`PlatformTenantLifecycleServiceTest` 通过。
 
 ### 2.3 `[ ]` 到期提醒与暂停规则
 
