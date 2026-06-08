@@ -137,16 +137,6 @@
 
 已完成 `docs/jwt-session-security-plan.md`，覆盖 Bearer 短期补偿、HttpOnly/Secure/SameSite Cookie 中长期改造、access token 有效期、刷新、吊销、平台管理员强化和 CSP 策略，文档测试通过且不含敏感信息。
 
-### 7.2 `[ ]` 依赖栈升级与审计方案
+### 7.2 `[x]` 依赖栈升级与审计方案
 
-范围：
-
-- 对应 `review.md` 第 15 条。
-- 梳理 Java 8 + Spring Boot 2.7、Vue 2.7、Vue CLI 5、ESLint 7 的升级风险和顺序。
-- 规划 Java LTS + Spring Boot 3.x、Vue 3/Vite 或阶段性安全补丁策略。
-- 增加依赖审计入口的建议，不直接发布或部署。
-
-验收：
-
-- 形成可执行的依赖升级路线和风险拆分。
-- 不阻塞目标一到目标六的缺陷修复。
+已完成 `docs/dependency-upgrade-audit-plan.md`，覆盖 Java LTS + Spring Boot 3.x、Vue 3/Vite、ESLint 9、依赖审计入口和风险拆分，文档测试通过且不含敏感信息。

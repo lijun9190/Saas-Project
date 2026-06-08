@@ -5,24 +5,18 @@
 - 来源：`review.md`、`procedure.md`
 - 当前阶段：Claude Review 整改闭环。
 - 执行规则：本文件仅保留下一轮待领取任务，已完成记录统一维护在 `procedure.md`。
-- 下一步待领取：7.2 依赖栈升级与审计方案。
-- 当前目标：梳理 Java、Spring Boot、Vue、Vue CLI 和 ESLint 的升级风险、顺序和依赖审计入口。
+- 下一步待领取：暂无。
+- 当前目标：Claude Review 整改清单已按 `procedure.md` 收口。
 - 暂缓范围：直接升级运行时、发布部署、生产环境配置变更。
 
 ## 后续待领取步骤
 
-### 7.2 `[ ]` 依赖栈升级与审计方案
-
 范围：
 
-- 对应 `review.md` 第 15 条。
-- 梳理 Java 8 + Spring Boot 2.7、Vue 2.7、Vue CLI 5、ESLint 7 的升级风险和顺序。
-- 规划 Java LTS + Spring Boot 3.x、Vue 3/Vite 或阶段性安全补丁策略。
-- 增加依赖审计入口的建议，不直接发布或部署。
-- 不读取或输出任何真实凭据、证书、Token 或生产配置。
+- 暂无新的待领取步骤。
+- 后续如新增 review 项或用户指定新任务，再按 `procedure.md` 追加执行清单。
 
 验证：
 
-- 形成可执行的依赖升级路线和风险拆分。
-- 检查方案文档不包含真实敏感信息。
-- `plan.md` 继续只保留下一轮待执行任务。
+- `procedure.md` 不存在未完成步骤。
+- `plan.md` 不记录历史任务或执行过程。
