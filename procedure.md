@@ -79,23 +79,9 @@
 
 目标：让平台能管理租户从试用到正式使用的订阅状态，并让租户清楚当前套餐、到期时间和权益限制。
 
-### 2.1 `[ ]` 租户订阅模型
+### 2.1 `[x]` 租户订阅模型
 
-范围：
-
-- 新增租户订阅模型，记录租户、套餐、订阅状态、开始时间、结束时间、试用标记、续费提醒时间和备注。
-- 状态支持试用中、待转正式、正式、暂停、到期、取消和归档。
-- 状态变更必须记录历史、操作人、原因和时间。
-- 订阅状态不触发真实扣费或外部通知。
-
-建议文件：
-
-- `CommercialSubscriptionService.java`
-- `CommercialSubscriptionServiceTest.java`
-
-验证：
-
-- `mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=CommercialSubscriptionServiceTest,PlatformTenantLifecycleServiceTest" test`
+已完成租户订阅模型、状态枚举、状态历史、平台权限审计和内部商用边界，本地开发库结构同步，`CommercialSubscriptionServiceTest`、`PlatformTenantLifecycleServiceTest`、`DatabaseSchemaTest` 通过。
 
 ### 2.2 `[ ]` 试用转正式流程
 

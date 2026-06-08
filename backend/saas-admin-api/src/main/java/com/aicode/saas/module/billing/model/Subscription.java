@@ -18,6 +18,10 @@ public class Subscription {
     private String source;
     private LocalDateTime startedAt;
     private LocalDateTime expiresAt;
+    private LocalDateTime endedAt;
+    private boolean trial;
+    private LocalDateTime renewalReminderAt;
+    private String remark;
 
     /**
      * 提供 MyBatis-Plus 反射实例化入口，查询 billing_subscription 表时由框架填充字段。
@@ -36,6 +40,27 @@ public class Subscription {
         this.status = "active";
         this.startedAt = LocalDateTime.now();
         this.expiresAt = this.startedAt.plusDays(30);
+        this.endedAt = this.expiresAt;
+        this.trial = false;
+    }
+
+    /**
+     * 创建正式商用订阅，包含订阅状态、周期、试用标记、提醒时间和平台备注。
+     */
+    public Subscription(Long id, Long tenantId, String planCode, String status,
+                        LocalDateTime startedAt, LocalDateTime endedAt, boolean trial,
+                        LocalDateTime renewalReminderAt, String remark, String source) {
+        this.id = id;
+        this.tenantId = tenantId;
+        this.planCode = planCode;
+        this.status = status;
+        this.startedAt = startedAt;
+        this.endedAt = endedAt;
+        this.expiresAt = endedAt;
+        this.trial = trial;
+        this.renewalReminderAt = renewalReminderAt;
+        this.remark = remark;
+        this.source = source;
     }
 
     /**
@@ -47,6 +72,8 @@ public class Subscription {
         this.status = "active";
         this.startedAt = LocalDateTime.now();
         this.expiresAt = this.startedAt.plusDays(30);
+        this.endedAt = this.expiresAt;
+        this.trial = false;
     }
 
     /**
@@ -60,6 +87,8 @@ public class Subscription {
         this.status = "active";
         this.startedAt = now;
         this.expiresAt = baseTime.plusDays(30);
+        this.endedAt = this.expiresAt;
+        this.trial = false;
     }
 
     /**
@@ -71,6 +100,8 @@ public class Subscription {
         this.status = "active";
         this.startedAt = LocalDateTime.now();
         this.expiresAt = null;
+        this.endedAt = null;
+        this.trial = false;
     }
 
     /**
@@ -82,6 +113,32 @@ public class Subscription {
         this.status = "active";
         this.startedAt = LocalDateTime.now();
         this.expiresAt = null;
+        this.endedAt = null;
+        this.trial = false;
+    }
+
+    /**
+     * 更新正式商用订阅定义，平台维护订阅周期和提醒信息时统一调用。
+     */
+    public void updateCommercialDefinition(String planCode, String status, LocalDateTime startedAt,
+                                           LocalDateTime endedAt, boolean trial,
+                                           LocalDateTime renewalReminderAt, String remark, String source) {
+        this.planCode = planCode;
+        this.status = status;
+        this.startedAt = startedAt;
+        this.endedAt = endedAt;
+        this.expiresAt = endedAt;
+        this.trial = trial;
+        this.renewalReminderAt = renewalReminderAt;
+        this.remark = remark;
+        this.source = source;
+    }
+
+    /**
+     * 单独变更订阅状态，状态历史由服务层写入，实体只保存当前状态。
+     */
+    public void changeStatus(String status) {
+        this.status = status;
     }
 
     public Long getId() { return id; }
@@ -90,5 +147,9 @@ public class Subscription {
     public String getStatus() { return status; }
     public String getSource() { return source; }
     public LocalDateTime getStartedAt() { return startedAt; }
-    public LocalDateTime getExpiresAt() { return expiresAt; }
+    public LocalDateTime getExpiresAt() { return expiresAt == null ? endedAt : expiresAt; }
+    public LocalDateTime getEndedAt() { return endedAt == null ? expiresAt : endedAt; }
+    public boolean isTrial() { return trial; }
+    public LocalDateTime getRenewalReminderAt() { return renewalReminderAt; }
+    public String getRemark() { return remark; }
 }

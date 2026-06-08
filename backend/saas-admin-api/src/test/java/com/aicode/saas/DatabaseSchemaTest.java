@@ -189,6 +189,52 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证正式商用订阅表包含周期、试用标记、续费提醒和平台备注字段。
+     */
+    @Test
+    void shouldPersistCommercialSubscriptionFieldsAndHistoryTable() throws IOException {
+        String subscriptionDefinition = tableDefinition("billing_subscription", "企业订阅表");
+        String historyDefinition = tableDefinition("billing_subscription_status_history", "订阅状态历史表");
+
+        assertTrue(Pattern.compile("ended_at\\s+DATETIME\\s+NULL\\s+COMMENT\\s+'订阅结束时间'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(subscriptionDefinition)
+                .find());
+        assertTrue(Pattern.compile("trial\\s+TINYINT\\(1\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'是否试用订阅'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(subscriptionDefinition)
+                .find());
+        assertTrue(Pattern.compile("renewal_reminder_at\\s+DATETIME\\s+NULL\\s+COMMENT\\s+'续费提醒时间'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(subscriptionDefinition)
+                .find());
+        assertTrue(Pattern.compile("remark\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'平台订阅备注'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(subscriptionDefinition)
+                .find());
+        assertTrue(Pattern.compile("subscription_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'订阅ID'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("from_status\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'变更前状态'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("to_status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'变更后状态'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("reason\\s+VARCHAR\\(500\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'变更原因'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_subscription_history_tenant\\s+\\(tenant_id,\\s*changed_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+    }
+
+    /**
      * 验证正式商用套餐权益补丁只补结构，不包含清库、删表或截断等高风险语句。
      */
     @Test
@@ -199,6 +245,22 @@ class DatabaseSchemaTest {
         assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS billing_plan_entitlement"));
         assertTrue(sql.contains("UNIQUE KEY uk_plan_entitlement (plan_code, entitlement_code)"));
         assertTrue(sql.contains("INDEX idx_plan_entitlement_type (plan_code, entitlement_type, display_order)"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
+     * 验证正式商用订阅模型补丁只补结构，不包含清库、删表或截断等高风险语句。
+     */
+    @Test
+    void shouldKeepCommercialSubscriptionSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/commercial_subscription_schema_patch.sql");
+
+        assertTrue(sql.contains("ALTER TABLE billing_subscription"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS billing_subscription_status_history"));
+        assertTrue(sql.contains("INDEX idx_subscription_history_tenant (tenant_id, changed_at)"));
         assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(sql)

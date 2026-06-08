@@ -1596,8 +1596,25 @@ CREATE TABLE billing_subscription (
   status VARCHAR(32) NOT NULL DEFAULT 'active' COMMENT '状态',
   source VARCHAR(32) NOT NULL COMMENT '开通来源',
   started_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '开始时间',
-  expires_at DATETIME NULL COMMENT '正式到期时间，历史数据为空时由服务端按 started_at 加 30 天过渡判断'
+  expires_at DATETIME NULL COMMENT '正式到期时间，历史数据为空时由服务端按 started_at 加 30 天过渡判断',
+  ended_at DATETIME NULL COMMENT '订阅结束时间',
+  trial TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否试用订阅',
+  renewal_reminder_at DATETIME NULL COMMENT '续费提醒时间',
+  remark VARCHAR(500) NULL COMMENT '平台订阅备注'
 ) COMMENT='企业订阅表';
+
+CREATE TABLE billing_subscription_status_history (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '订阅状态历史ID',
+  subscription_id BIGINT NULL COMMENT '订阅ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  from_status VARCHAR(32) NULL COMMENT '变更前状态',
+  to_status VARCHAR(32) NOT NULL COMMENT '变更后状态',
+  actor_user_id BIGINT NULL COMMENT '操作人用户ID',
+  reason VARCHAR(500) NOT NULL COMMENT '变更原因',
+  changed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '变更时间',
+  INDEX idx_subscription_history_tenant (tenant_id, changed_at),
+  INDEX idx_subscription_history_subscription (subscription_id, changed_at)
+) COMMENT='订阅状态历史表';
 
 CREATE TABLE billing_entitlement_usage (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '使用记录ID',
