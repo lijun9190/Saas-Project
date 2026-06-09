@@ -821,6 +821,66 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证商机预测提交和快照表持久化提交范围、金额区间、修正链路和商机预测明细。
+     */
+    @Test
+    void shouldCreateOpportunityForecastCommitAndSnapshotTables() throws IOException {
+        String commitDefinition = tableDefinition("crm_opportunity_forecast_commit", "商机预测提交表");
+        String snapshotDefinition = tableDefinition("crm_opportunity_forecast_snapshot", "商机预测快照表");
+        String normalizedCommit = normalizedSql(commitDefinition);
+        String normalizedSnapshot = normalizedSql(snapshotDefinition);
+
+        assertTrue(normalizedCommit.contains("period_type VARCHAR(16) NOT NULL COMMENT '预测周期类型：month月，quarter季，year年'"));
+        assertTrue(normalizedCommit.contains("period_key VARCHAR(16) NOT NULL COMMENT '预测周期键，如2026-06、2026-Q2或2026'"));
+        assertTrue(normalizedCommit.contains("scope_type VARCHAR(16) NOT NULL COMMENT '提交范围：owner个人，department部门，tenant租户'"));
+        assertTrue(normalizedCommit.contains("commit_amount_cent BIGINT NOT NULL DEFAULT 0 COMMENT '提交承诺金额，单位分'"));
+        assertTrue(normalizedCommit.contains("best_case_amount_cent BIGINT NOT NULL DEFAULT 0 COMMENT '最佳预测金额，单位分'"));
+        assertTrue(normalizedCommit.contains("conservative_amount_cent BIGINT NOT NULL DEFAULT 0 COMMENT '保守预测金额，单位分'"));
+        assertTrue(normalizedCommit.contains("revision_status VARCHAR(16) NOT NULL DEFAULT 'current' COMMENT '修正状态：current当前，revised已修正'"));
+        assertTrue(Pattern.compile("INDEX\\s+idx_forecast_commit_scope\\s+\\(tenant_id,\\s*period_type,\\s*period_key,\\s*scope_type,\\s*owner_user_id,\\s*department_id\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(commitDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_forecast_commit_submitter\\s+\\(tenant_id,\\s*submitted_by,\\s*submitted_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(commitDefinition)
+                .find());
+
+        assertTrue(normalizedSnapshot.contains("forecast_commit_id BIGINT NOT NULL COMMENT '预测提交ID'"));
+        assertTrue(normalizedSnapshot.contains("opportunity_id BIGINT NOT NULL COMMENT '商机ID'"));
+        assertTrue(normalizedSnapshot.contains("win_probability INT NOT NULL DEFAULT 0 COMMENT '提交时阶段赢率百分比'"));
+        assertTrue(normalizedSnapshot.contains("forecast_amount_cent BIGINT NOT NULL DEFAULT 0 COMMENT '提交时预测金额，单位分'"));
+        assertTrue(Pattern.compile("INDEX\\s+idx_forecast_snapshot_commit\\s+\\(forecast_commit_id,\\s*opportunity_id\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(snapshotDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_forecast_snapshot_tenant_period\\s+\\(tenant_id,\\s*period_type,\\s*period_key,\\s*owner_user_id\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(snapshotDefinition)
+                .find());
+    }
+
+    /**
+     * 验证商机预测提交补丁可幂等创建新表，并且不包含清空或删除数据的危险语句。
+     */
+    @Test
+    void shouldPatchOpportunityForecastSchemaForExistingDatabase() throws IOException {
+        String patchSql = resourceSql("db/crm_opportunity_forecast_schema_patch.sql");
+        String normalizedSql = normalizedSql(patchSql);
+
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_opportunity_forecast_commit"));
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_opportunity_forecast_snapshot"));
+        assertTrue(normalizedSql.contains("revision_status VARCHAR(16) NOT NULL DEFAULT 'current' COMMENT '修正状态：current当前，revised已修正'"));
+        assertTrue(normalizedSql.contains("forecast_amount_cent BIGINT NOT NULL DEFAULT 0 COMMENT '提交时预测金额，单位分'"));
+        assertTrue(patchSql.contains("INDEX idx_forecast_commit_scope"));
+        assertTrue(patchSql.contains("INDEX idx_forecast_snapshot_commit"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(patchSql)
+                .find());
+    }
+
+    /**
      * 验证 CRM 联系人表在数据库层限制同一租户同一客户只能有一个主联系人，同时允许多个非主联系人。
      */
     @Test
