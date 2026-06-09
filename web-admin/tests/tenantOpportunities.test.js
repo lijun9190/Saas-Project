@@ -92,6 +92,49 @@ test('租户商机 API 封装支持高级筛选和编辑接口', () => {
   ])
 })
 
+test('租户商机看板 API 封装复用列表筛选参数', () => {
+  const calls = []
+  const api = loadTenantApi({
+    get(url, options) {
+      calls.push({ method: 'get', url, options })
+      return Promise.resolve({ data: { data: {} } })
+    },
+    post() {},
+    patch() {},
+    delete() {}
+  })
+
+  api.fetchTenantOpportunityKanban({
+    pipelineCode: 'renewal',
+    stage: 'proposal',
+    status: 'open',
+    ownerUserId: 10,
+    minAmountCent: 1000000,
+    maxAmountCent: 2000000,
+    expectedCloseStart: '2026-06-01',
+    expectedCloseEnd: '2026-06-30'
+  })
+
+  assert.deepStrictEqual(calls, [
+    {
+      method: 'get',
+      url: '/api/tenant/crm/opportunities/kanban',
+      options: {
+        params: {
+          stage: 'proposal',
+          pipelineCode: 'renewal',
+          status: 'open',
+          ownerUserId: 10,
+          minAmountCent: 1000000,
+          maxAmountCent: 2000000,
+          expectedCloseStart: '2026-06-01',
+          expectedCloseEnd: '2026-06-30'
+        }
+      }
+    }
+  ])
+})
+
 test('租户销售流程 API 封装支持读取和保存', () => {
   const calls = []
   const api = loadTenantApi({
@@ -156,7 +199,15 @@ test('商机管理独立页接入高级筛选栏和编辑弹窗', () => {
   assert(source.includes('openEditOpportunityDialog'))
   assert(source.includes('updateTenantOpportunity'))
   assert(source.includes('fetchTenantSalesProcess'))
+  assert(source.includes('fetchTenantOpportunityKanban'))
   assert(source.includes('loadSalesProcess'))
+  assert(source.includes('viewMode'))
+  assert(source.includes('kanbanPipelines'))
+  assert(source.includes('opportunity-kanban'))
+  assert(source.includes('stalledDays'))
+  assert(source.includes('lastFollowAt'))
+  assert(source.includes('列表'))
+  assert(source.includes('看板'))
   assert(source.includes('defaultOpenStage'))
   assert(source.includes('pipelineCode'))
   assert(source.includes('pipelineStages'))

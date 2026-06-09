@@ -7,15 +7,21 @@
       </div>
       <div class="page-actions">
         <el-button icon="el-icon-back" @click="openSalesWorkbench">返回工作台</el-button>
-        <el-button icon="el-icon-refresh" :loading="loading" @click="loadOpportunities">刷新</el-button>
+        <el-button icon="el-icon-refresh" :loading="loading || kanbanLoading" @click="loadCurrentView">刷新</el-button>
         <el-button type="primary" icon="el-icon-plus" @click="openOpportunityDialog">新增商机</el-button>
       </div>
     </div>
 
     <el-card shadow="never" class="opportunity-card">
       <div slot="header" class="card-head">
-        <strong>商机列表</strong>
-        <span>商机用于承载金额、阶段、预计成交和下次跟进。</span>
+        <div class="card-title">
+          <strong>{{ viewMode === 'kanban' ? '商机看板' : '商机列表' }}</strong>
+          <span>商机用于承载金额、阶段、预计成交和下次跟进。</span>
+        </div>
+        <el-radio-group v-model="viewMode" size="mini" @change="onViewModeChange">
+          <el-radio-button label="list">列表</el-radio-button>
+          <el-radio-button label="kanban">看板</el-radio-button>
+        </el-radio-group>
       </div>
       <el-form :inline="true" :model="opportunityFilters" size="small" class="opportunity-filters">
         <el-form-item label="管道">
@@ -55,12 +61,13 @@
           <el-button @click="resetOpportunityFilters">重置</el-button>
         </el-form-item>
       </el-form>
-      <div class="mobile-opportunity-actions">
+      <div v-if="viewMode === 'list'" class="mobile-opportunity-actions">
         <el-button size="mini" :disabled="!selectedOpportunities.length" @click="openBulkAssignDialog">批量分配</el-button>
         <el-button size="mini" :disabled="!selectedOpportunities.length" @click="openBulkStageDialog">批量改阶段</el-button>
         <el-button size="mini" :disabled="!selectedOpportunities.length" @click="openBulkInvalidDialog">关闭无效</el-button>
       </div>
       <el-table
+        v-if="viewMode === 'list'"
         v-loading="loading"
         :data="opportunities"
         stripe
@@ -95,7 +102,52 @@
           </template>
         </el-table-column>
       </el-table>
-      <div v-if="!loading && !opportunities.length" class="opportunity-empty-state empty-action-panel">
+      <div v-else v-loading="kanbanLoading" class="opportunity-kanban">
+        <div class="kanban-summary">
+          <span>{{ kanbanTotalText }}</span>
+        </div>
+        <div v-for="pipeline in kanbanPipelines" :key="pipeline.pipelineCode" class="kanban-pipeline">
+          <div class="kanban-pipeline-head">
+            <strong>{{ pipeline.pipelineName }}</strong>
+          </div>
+          <div class="kanban-stages">
+            <section v-for="stage in pipeline.stages" :key="`${pipeline.pipelineCode}-${stage.stageCode}`" class="kanban-stage">
+              <div class="kanban-stage-head">
+                <strong>{{ stage.stageName }}</strong>
+                <span>{{ stage.count || 0 }} 单 · {{ formatMoney(stage.amountCent) }}</span>
+              </div>
+              <div class="kanban-cards">
+                <article v-for="card in stage.cards" :key="card.id" class="opportunity-kanban-card">
+                  <div class="kanban-card-title">
+                    <strong>{{ card.name }}</strong>
+                    <el-tag size="mini" :type="card.status === 'open' ? 'success' : 'info'">{{ card.stageName }}</el-tag>
+                  </div>
+                  <div class="kanban-card-main">
+                    <span>{{ formatMoney(card.amountCent) }}</span>
+                    <span>{{ card.ownerName }}</span>
+                  </div>
+                  <div class="kanban-card-grid">
+                    <span>预计成交</span>
+                    <strong>{{ card.expectedCloseDate || '未填写' }}</strong>
+                    <span>停滞天数</span>
+                    <strong>{{ card.stalledDays || 0 }} 天</strong>
+                    <span>下次跟进</span>
+                    <strong>{{ formatDateTime(card.nextFollowAt) }}</strong>
+                    <span>最近跟进</span>
+                    <strong>{{ formatDateTime(card.lastFollowAt) }}</strong>
+                  </div>
+                  <div class="kanban-card-actions">
+                    <el-button type="text" size="mini" @click="openEditOpportunityDialog(card)">编辑</el-button>
+                    <el-button type="text" size="mini" @click="openQuickFollowDialog(card)">跟进</el-button>
+                  </div>
+                </article>
+                <div v-if="!stage.cards || !stage.cards.length" class="kanban-stage-empty">暂无商机</div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+      <div v-if="isCurrentViewEmpty" class="opportunity-empty-state empty-action-panel">
         <strong>先建立第一条销售商机</strong>
         <span>商机会承载金额、产品明细、报价、合同和阶段推进过程。</span>
         <el-button type="primary" size="small" icon="el-icon-plus" @click="openOpportunityDialog">新增商机</el-button>
@@ -238,6 +290,7 @@ import {
   createTenantOpportunity,
   createTenantQuoteFromOpportunity,
   fetchTenantCustomers,
+  fetchTenantOpportunityKanban,
   fetchTenantOpportunityLineItems,
   fetchTenantOpportunities,
   fetchTenantQuotes,
@@ -255,6 +308,8 @@ export default {
   data() {
     return {
       loading: false,
+      kanbanLoading: false,
+      viewMode: 'list',
       opportunityFilters: {
         stage: '',
         status: '',
@@ -264,6 +319,11 @@ export default {
         expectedCloseRange: []
       },
       opportunities: [],
+      opportunityKanban: {
+        pipelines: [],
+        totalCount: 0,
+        totalAmountCent: 0
+      },
       customers: [],
       tenantMembers: [],
       selectedOpportunities: [],
@@ -363,11 +423,25 @@ export default {
       const stage = this.stageDefinition(this.stageAdvanceDialog.row && this.stageAdvanceDialog.row.pipelineCode,
         this.stageAdvanceDialog.stage)
       return stage && Array.isArray(stage.requiredFields) ? stage.requiredFields : []
+    },
+    kanbanPipelines() {
+      return Array.isArray(this.opportunityKanban.pipelines) ? this.opportunityKanban.pipelines : []
+    },
+    kanbanTotalText() {
+      return `${this.opportunityKanban.totalCount || 0} 单 · ${this.formatMoney(this.opportunityKanban.totalAmountCent)}`
+    },
+    isCurrentViewEmpty() {
+      if (this.viewMode === 'kanban') {
+        return !this.kanbanLoading && !this.kanbanPipelines.some(pipeline =>
+          (pipeline.stages || []).some(stage => stage.cards && stage.cards.length)
+        )
+      }
+      return !this.loading && !this.opportunities.length
     }
   },
   async created() {
     await this.loadSalesProcess()
-    await this.loadOpportunities()
+    await this.loadCurrentView()
     await this.openOpportunityDialogFromRoute()
   },
   methods: {
@@ -417,6 +491,27 @@ export default {
         this.loading = false
       }
     },
+    // 加载商机看板，后端按同一筛选参数聚合管道和阶段卡片。
+    async loadOpportunityKanban() {
+      this.kanbanLoading = true
+      try {
+        const response = await fetchTenantOpportunityKanban(this.buildOpportunityParams())
+        this.opportunityKanban = response.data.data || { pipelines: [], totalCount: 0, totalAmountCent: 0 }
+      } catch (error) {
+        const message = error.response && error.response.data && error.response.data.message
+        this.opportunityKanban = { pipelines: [], totalCount: 0, totalAmountCent: 0 }
+        this.$message.error(message || '商机看板加载失败')
+      } finally {
+        this.kanbanLoading = false
+      }
+    },
+    async loadCurrentView() {
+      if (this.viewMode === 'kanban') {
+        await this.loadOpportunityKanban()
+        return
+      }
+      await this.loadOpportunities()
+    },
     // 加载租户可用成员，批量分配只展示后端仍会二次校验的候选负责人。
     async loadTenantMembers() {
       if (this.tenantMembers.length) {
@@ -455,7 +550,7 @@ export default {
       return params
     },
     async applyOpportunityFilters() {
-      await this.loadOpportunities()
+      await this.loadCurrentView()
     },
     async resetOpportunityFilters() {
       this.opportunityFilters = {
@@ -466,7 +561,7 @@ export default {
         maxAmountYuan: null,
         expectedCloseRange: []
       }
-      await this.loadOpportunities()
+      await this.loadCurrentView()
     },
     selectedOpportunityIds() {
       return this.selectedOpportunities.map(row => row.id).filter(Boolean)
@@ -527,7 +622,7 @@ export default {
         }
         this.$message.success('商机批量操作已提交')
         this.bulkOperationDialog.visible = false
-        await this.loadOpportunities()
+        await this.loadCurrentView()
       } catch (error) {
         const message = error.response && error.response.data && error.response.data.message
         this.$message.error(message || '商机批量操作失败')
@@ -668,7 +763,7 @@ export default {
         })
         this.$message.success('商机已创建')
         this.opportunityDialog.visible = false
-        await this.loadOpportunities()
+        await this.loadCurrentView()
       } catch (error) {
         this.showPlanLimitError(error, '商机创建失败')
       } finally {
@@ -691,7 +786,7 @@ export default {
         })
         this.$message.success('商机已更新')
         this.opportunityDialog.visible = false
-        await this.loadOpportunities()
+        await this.loadCurrentView()
       } finally {
         this.opportunityDialog.submitting = false
       }
@@ -717,7 +812,7 @@ export default {
     },
     cancelStageAdvance() {
       this.stageAdvanceDialog.visible = false
-      this.loadOpportunities()
+      this.loadCurrentView()
     },
     async submitStageAdvance() {
       const fields = this.requiredStageFields
@@ -761,10 +856,10 @@ export default {
         })
         this.$message.success('商机阶段已更新')
         this.stageAdvanceDialog.visible = false
-        await this.loadOpportunities()
+        await this.loadCurrentView()
       } catch (error) {
         this.$message.error('商机阶段更新失败')
-        await this.loadOpportunities()
+        await this.loadCurrentView()
       } finally {
         this.stageAdvanceDialog.submitting = false
       }
@@ -818,9 +913,18 @@ export default {
         path: '/tenant/crm/sales-workbench'
       })
     },
+    async onViewModeChange() {
+      await this.loadCurrentView()
+    },
     formatMoney(amountCent) {
       const amount = Number(amountCent || 0) / 100
       return `${amount.toLocaleString('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} 元`
+    },
+    formatDateTime(value) {
+      if (!value) {
+        return '暂无'
+      }
+      return String(value).replace('T', ' ').slice(0, 16)
     },
     // 选择第一个推进中阶段作为新建商机默认阶段，避免租户改名或改编码后仍写入旧硬编码阶段。
     defaultOpenStage(pipelineCode = this.defaultPipelineCode) {
@@ -868,11 +972,18 @@ export default {
 
 .card-head {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.card-title {
+  display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.card-head span {
+.card-title span {
   color: #64748b;
   font-size: 13px;
 }
@@ -898,6 +1009,118 @@ export default {
 
 .full-field {
   width: 100%;
+}
+
+.opportunity-kanban {
+  min-height: 220px;
+}
+
+.kanban-summary {
+  margin-bottom: 10px;
+  color: #475569;
+  font-size: 13px;
+}
+
+.kanban-pipeline + .kanban-pipeline {
+  margin-top: 18px;
+}
+
+.kanban-pipeline-head {
+  margin-bottom: 10px;
+  color: #111827;
+}
+
+.kanban-stages {
+  display: grid;
+  grid-auto-columns: minmax(240px, 1fr);
+  grid-auto-flow: column;
+  gap: 12px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.kanban-stage {
+  min-width: 240px;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.kanban-stage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.kanban-stage-head span {
+  flex-shrink: 0;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.kanban-cards {
+  display: grid;
+  gap: 10px;
+  padding: 10px;
+}
+
+.opportunity-kanban-card {
+  display: grid;
+  gap: 10px;
+  padding: 10px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+}
+
+.kanban-card-title,
+.kanban-card-main,
+.kanban-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kanban-card-title strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kanban-card-main {
+  color: #334155;
+  font-size: 13px;
+}
+
+.kanban-card-grid {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 6px 8px;
+  font-size: 12px;
+}
+
+.kanban-card-grid span {
+  color: #64748b;
+}
+
+.kanban-card-grid strong {
+  min-width: 0;
+  color: #1f2937;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.kanban-stage-empty {
+  padding: 16px 8px;
+  color: #94a3b8;
+  text-align: center;
+  font-size: 13px;
 }
 
 .empty-action-panel {
@@ -931,6 +1154,14 @@ export default {
 
   .opportunity-card {
     overflow-x: auto;
+  }
+
+  .card-head,
+  .kanban-card-title,
+  .kanban-card-main,
+  .kanban-card-actions {
+    align-items: stretch;
+    flex-direction: column;
   }
 }
 </style>

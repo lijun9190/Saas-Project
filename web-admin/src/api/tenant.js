@@ -565,6 +565,11 @@ export function fetchTenantOpportunities(params = {}) {
   return request.get('/api/tenant/crm/opportunities', { params })
 }
 
+// 查询当前租户销售商机看板，管道、阶段和负责人范围由后端按登录态收敛。
+export function fetchTenantOpportunityKanban(params = {}) {
+  return request.get('/api/tenant/crm/opportunities/kanban', { params })
+}
+
 // 创建当前租户销售商机，客户、负责人和租户边界由后端校验。
 export function createTenantOpportunity(data) {
   return request.post('/api/tenant/crm/opportunities', data)

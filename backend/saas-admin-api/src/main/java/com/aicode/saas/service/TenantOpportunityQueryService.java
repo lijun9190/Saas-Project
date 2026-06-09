@@ -4,8 +4,14 @@ import com.aicode.saas.module.billing.mapper.PlanMapper;
 import com.aicode.saas.module.billing.mapper.SubscriptionMapper;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.Subscription;
+import com.aicode.saas.module.crm.mapper.CrmActivityMapper;
+import com.aicode.saas.module.crm.mapper.CrmActivityRelationMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
+import com.aicode.saas.module.crm.mapper.OpportunityStageHistoryMapper;
+import com.aicode.saas.module.crm.model.CrmActivity;
+import com.aicode.saas.module.crm.model.CrmActivityRelation;
 import com.aicode.saas.module.crm.model.Opportunity;
+import com.aicode.saas.module.crm.model.OpportunityStageHistory;
 import com.aicode.saas.module.tenant.mapper.TenantDepartmentMapper;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.service.TenantSalesProcessService.SalesStageDefinition;
@@ -16,11 +22,15 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 租户商机查询服务，负责商机列表的套餐校验、数据权限筛选、租户隔离和展示字段组装。
@@ -37,6 +47,9 @@ public class TenantOpportunityQueryService {
     private ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
     private ObjectProvider<TenantDepartmentMapper> tenantDepartmentMapperProvider;
     private ObjectProvider<TenantDataScopeService> tenantDataScopeServiceProvider;
+    private ObjectProvider<OpportunityStageHistoryMapper> opportunityStageHistoryMapperProvider;
+    private ObjectProvider<CrmActivityMapper> crmActivityMapperProvider;
+    private ObjectProvider<CrmActivityRelationMapper> crmActivityRelationMapperProvider;
 
     /**
      * 注入商机查询所需 Mapper 和展示名称解析组件，商机读取必须先通过套餐和租户边界校验。
@@ -97,6 +110,18 @@ public class TenantOpportunityQueryService {
     }
 
     /**
+     * 注入商机看板依赖，阶段历史用于计算停滞天数，统一活动用于展示最近跟进时间。
+     */
+    @Autowired(required = false)
+    public void setOpportunityKanbanDependencies(ObjectProvider<OpportunityStageHistoryMapper> opportunityStageHistoryMapperProvider,
+                                                 ObjectProvider<CrmActivityMapper> crmActivityMapperProvider,
+                                                 ObjectProvider<CrmActivityRelationMapper> crmActivityRelationMapperProvider) {
+        this.opportunityStageHistoryMapperProvider = opportunityStageHistoryMapperProvider;
+        this.crmActivityMapperProvider = crmActivityMapperProvider;
+        this.crmActivityRelationMapperProvider = crmActivityRelationMapperProvider;
+    }
+
+    /**
      * 查询当前租户销售商机列表，普通成员只能看到本人负责商机，owner/admin 可看当前租户全部商机。
      */
     public List<Map<String, Object>> tenantOpportunities(Long tenantId, String stage, String status,
@@ -116,6 +141,53 @@ public class TenantOpportunityQueryService {
                                                          Integer maxAmountCent, String expectedCloseStart,
                                                          String expectedCloseEnd, Long currentUserId,
                                                          String roleCode) {
+        OpportunityQueryContext context = opportunityQueryContext(tenantId, pipelineCode, stage, status,
+                requestedOwnerUserId, minAmountCent, maxAmountCent, expectedCloseStart, expectedCloseEnd,
+                currentUserId, roleCode);
+        List<Opportunity> opportunities = filteredTenantOpportunities(context);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Opportunity opportunity : opportunities) {
+            rows.add(opportunityRow(opportunity));
+        }
+        return rows;
+    }
+
+    /**
+     * 查询当前租户商机看板，列表和看板共用同一套服务端租户、角色和负责人范围。
+     */
+    public Map<String, Object> tenantOpportunityKanban(Long tenantId, String pipelineCode, String stage, String status,
+                                                       Long requestedOwnerUserId, Integer minAmountCent,
+                                                       Integer maxAmountCent, String expectedCloseStart,
+                                                       String expectedCloseEnd, Long currentUserId,
+                                                       String roleCode) {
+        OpportunityQueryContext context = opportunityQueryContext(tenantId, pipelineCode, stage, status,
+                requestedOwnerUserId, minAmountCent, maxAmountCent, expectedCloseStart, expectedCloseEnd,
+                currentUserId, roleCode);
+        List<Opportunity> opportunities = filteredTenantOpportunities(context);
+        Map<Long, OpportunityStageHistory> stageHistories = latestCurrentStageHistories(tenantId, opportunities);
+        Map<Long, LocalDateTime> latestActivityAt = latestOpportunityActivityAt(tenantId, opportunities);
+        List<Map<String, Object>> pipelines = kanbanPipelineRows(context, opportunities, stageHistories, latestActivityAt);
+        int totalCount = 0;
+        long totalAmountCent = 0L;
+        for (Map<String, Object> pipeline : pipelines) {
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> stages = (List<Map<String, Object>>) pipeline.get("stages");
+            for (Map<String, Object> stageRow : stages) {
+                totalCount += intValue(stageRow.get("count"), 0);
+                totalAmountCent += longValue(stageRow.get("amountCent"), 0L);
+            }
+        }
+        return row("pipelines", pipelines, "totalCount", totalCount, "totalAmountCent", totalAmountCent);
+    }
+
+    /**
+     * 构造商机查询上下文，所有参数在这里统一规范化，避免列表和看板使用不同权限口径。
+     */
+    private OpportunityQueryContext opportunityQueryContext(Long tenantId, String pipelineCode, String stage, String status,
+                                                            Long requestedOwnerUserId, Integer minAmountCent,
+                                                            Integer maxAmountCent, String expectedCloseStart,
+                                                            String expectedCloseEnd, Long currentUserId,
+                                                            String roleCode) {
         ensurePaidCrmFeatureEnabled(tenantId);
         String normalizedPipelineCode = normalizeOptionalPipelineCode(pipelineCode);
         String stagePipelineCode = normalizedPipelineCode == null ? defaultPipelineCode() : normalizedPipelineCode;
@@ -134,22 +206,31 @@ public class TenantOpportunityQueryService {
                 && parsedExpectedCloseStart.isAfter(parsedExpectedCloseEnd)) {
             throw new IllegalArgumentException("预计成交开始日期不能晚于结束日期");
         }
-        QueryWrapper<Opportunity> query = tenantOpportunityQuery(tenantId, normalizedPipelineCode, normalizedStage, normalizedStatus,
+        return new OpportunityQueryContext(tenantId, normalizedPipelineCode, normalizedStage, normalizedStatus,
                 ownerScope, sharedObjectIds, normalizedMinAmount, normalizedMaxAmount, parsedExpectedCloseStart,
-                parsedExpectedCloseEnd).orderByDesc("updated_at");
+                parsedExpectedCloseEnd);
+    }
+
+    /**
+     * 执行商机实体查询并再次按租户、管道、阶段、状态和负责人范围过滤，防御异常 Mapper 返回越界数据。
+     */
+    private List<Opportunity> filteredTenantOpportunities(OpportunityQueryContext context) {
+        QueryWrapper<Opportunity> query = tenantOpportunityQuery(context.tenantId, context.pipelineCode, context.stage,
+                context.status, context.ownerScope, context.sharedObjectIds, context.minAmountCent, context.maxAmountCent,
+                context.expectedCloseStart, context.expectedCloseEnd).orderByDesc("updated_at");
         List<Opportunity> opportunities = requireOpportunityMapper().selectList(query);
-        List<Map<String, Object>> rows = new ArrayList<>();
+        List<Opportunity> result = new ArrayList<>();
         if (opportunities == null) {
-            return rows;
+            return result;
         }
         for (Opportunity opportunity : opportunities) {
-            if (isCurrentFilteredOpportunity(opportunity, tenantId, normalizedPipelineCode, normalizedStage, normalizedStatus,
-                    ownerScope, sharedObjectIds,
-                    normalizedMinAmount, normalizedMaxAmount, parsedExpectedCloseStart, parsedExpectedCloseEnd)) {
-                rows.add(opportunityRow(opportunity));
+            if (isCurrentFilteredOpportunity(opportunity, context.tenantId, context.pipelineCode, context.stage,
+                    context.status, context.ownerScope, context.sharedObjectIds, context.minAmountCent,
+                    context.maxAmountCent, context.expectedCloseStart, context.expectedCloseEnd)) {
+                result.add(opportunity);
             }
         }
-        return rows;
+        return result;
     }
 
     /**
@@ -328,6 +409,337 @@ public class TenantOpportunityQueryService {
                 "createdAt", opportunity.getCreatedAt(),
                 "updatedAt", opportunity.getUpdatedAt()
         );
+    }
+
+    /**
+     * 组装看板管道和阶段列，先放入销售流程配置，再把异常旧数据阶段补入对应管道避免卡片丢失。
+     */
+    private List<Map<String, Object>> kanbanPipelineRows(OpportunityQueryContext context,
+                                                         List<Opportunity> opportunities,
+                                                         Map<Long, OpportunityStageHistory> stageHistories,
+                                                         Map<Long, LocalDateTime> latestActivityAt) {
+        List<Map<String, Object>> pipelines = configuredKanbanPipelines(context);
+        Map<String, Map<String, Object>> pipelineIndex = new LinkedHashMap<>();
+        Map<String, Map<String, Object>> stageIndex = new LinkedHashMap<>();
+        for (Map<String, Object> pipeline : pipelines) {
+            pipelineIndex.put(String.valueOf(pipeline.get("pipelineCode")), pipeline);
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> stages = (List<Map<String, Object>>) pipeline.get("stages");
+            for (Map<String, Object> stageRow : stages) {
+                stageIndex.put(stageKey(pipeline.get("pipelineCode"), stageRow.get("stageCode")), stageRow);
+            }
+        }
+        for (Opportunity opportunity : opportunities) {
+            String pipelineCode = opportunity.getPipelineCode();
+            Map<String, Object> pipeline = pipelineIndex.get(pipelineCode);
+            if (pipeline == null) {
+                pipeline = emptyKanbanPipeline(pipelineCode, pipelineName(context.tenantId, pipelineCode));
+                pipelines.add(pipeline);
+                pipelineIndex.put(pipelineCode, pipeline);
+            }
+            String stageKey = stageKey(pipelineCode, opportunity.getStage());
+            Map<String, Object> stageRow = stageIndex.get(stageKey);
+            if (stageRow == null) {
+                stageRow = emptyKanbanStage(opportunity.getStage(),
+                        opportunityStageName(context.tenantId, pipelineCode, opportunity.getStage()),
+                        "open", stageStayLimitDays(context.tenantId, pipelineCode, opportunity.getStage()));
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> stages = (List<Map<String, Object>>) pipeline.get("stages");
+                stages.add(stageRow);
+                stageIndex.put(stageKey, stageRow);
+            }
+            addOpportunityCard(stageRow, opportunity,
+                    stageHistories.get(opportunity.getId()), latestActivityAt.get(opportunity.getId()));
+        }
+        return pipelines;
+    }
+
+    /**
+     * 读取销售流程中的管道阶段作为看板列，前端筛选阶段时只返回目标阶段列。
+     */
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> configuredKanbanPipelines(OpportunityQueryContext context) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        Map<String, Object> process = currentSalesProcessService() == null
+                ? defaultSalesProcess() : currentSalesProcessService().tenantSalesProcess(context.tenantId);
+        List<Map<String, Object>> pipelines = listValue(process.get("pipelines"));
+        for (Map<String, Object> pipeline : pipelines) {
+            String pipelineCode = String.valueOf(pipeline.get("pipelineCode"));
+            if (context.pipelineCode != null && !context.pipelineCode.equals(pipelineCode)) {
+                continue;
+            }
+            Map<String, Object> pipelineRow = emptyKanbanPipeline(pipelineCode, String.valueOf(pipeline.get("pipelineName")));
+            List<Map<String, Object>> stages = listValue(pipeline.get("stages"));
+            for (Map<String, Object> stage : stages) {
+                String stageCode = String.valueOf(stage.get("stageCode"));
+                if (context.stage != null && !context.stage.equals(stageCode)) {
+                    continue;
+                }
+                ((List<Map<String, Object>>) pipelineRow.get("stages")).add(emptyKanbanStage(
+                        stageCode,
+                        String.valueOf(stage.get("stageName")),
+                        String.valueOf(stage.get("stageType")),
+                        intValue(stage.get("stayLimitDays"), 0)
+                ));
+            }
+            result.add(pipelineRow);
+        }
+        if (result.isEmpty()) {
+            Map<String, Object> fallback = emptyKanbanPipeline(
+                    context.pipelineCode == null ? defaultPipelineCode() : context.pipelineCode,
+                    pipelineName(context.tenantId, context.pipelineCode == null ? defaultPipelineCode() : context.pipelineCode));
+            if (context.stage != null) {
+                ((List<Map<String, Object>>) fallback.get("stages")).add(emptyKanbanStage(context.stage,
+                        opportunityStageName(context.tenantId, context.pipelineCode, context.stage),
+                        "open", stageStayLimitDays(context.tenantId, context.pipelineCode, context.stage)));
+            }
+            result.add(fallback);
+        }
+        return result;
+    }
+
+    /**
+     * 将商机加入阶段列，同时维护阶段卡片数量和金额汇总。
+     */
+    @SuppressWarnings("unchecked")
+    private void addOpportunityCard(Map<String, Object> stageRow, Opportunity opportunity,
+                                    OpportunityStageHistory history, LocalDateTime lastFollowAt) {
+        List<Map<String, Object>> cards = (List<Map<String, Object>>) stageRow.get("cards");
+        cards.add(opportunityKanbanCard(opportunity, history, lastFollowAt,
+                intValue(stageRow.get("stayLimitDays"), 0)));
+        stageRow.put("count", intValue(stageRow.get("count"), 0) + 1);
+        stageRow.put("amountCent", longValue(stageRow.get("amountCent"), 0L) + safeAmountCent(opportunity));
+    }
+
+    /**
+     * 组装商机看板卡片，停滞天数按进入当前阶段时间计算，缺失阶段历史时回落到更新时间。
+     */
+    private Map<String, Object> opportunityKanbanCard(Opportunity opportunity, OpportunityStageHistory history,
+                                                      LocalDateTime lastFollowAt, int stayLimitDays) {
+        LocalDateTime stageEnteredAt = stageEnteredAt(opportunity, history);
+        long stalledDays = stageEnteredAt == null ? 0L
+                : Math.max(0L, ChronoUnit.DAYS.between(stageEnteredAt.toLocalDate(), LocalDate.now()));
+        return row(
+                "id", opportunity.getId(),
+                "tenantId", opportunity.getTenantId(),
+                "customerId", opportunity.getCustomerId(),
+                "name", opportunity.getName(),
+                "ownerUserId", opportunity.getOwnerUserId(),
+                "ownerName", actorName(opportunity.getOwnerUserId()),
+                "amountCent", opportunity.getAmountCent(),
+                "pipelineCode", opportunity.getPipelineCode(),
+                "stage", opportunity.getStage(),
+                "stageName", opportunityStageName(opportunity.getTenantId(), opportunity.getPipelineCode(), opportunity.getStage()),
+                "status", opportunity.getStatus(),
+                "expectedCloseDate", opportunity.getExpectedCloseDate(),
+                "nextFollowAt", opportunity.getNextFollowAt(),
+                "lastFollowAt", lastFollowAt,
+                "stageEnteredAt", stageEnteredAt,
+                "stalledDays", stalledDays,
+                "stayLimitDays", stayLimitDays,
+                "updatedAt", opportunity.getUpdatedAt()
+        );
+    }
+
+    /**
+     * 按商机当前阶段挑选最新进入记录，避免反复进出同一阶段时误用旧时间计算停滞天数。
+     */
+    private Map<Long, OpportunityStageHistory> latestCurrentStageHistories(Long tenantId, List<Opportunity> opportunities) {
+        Map<Long, OpportunityStageHistory> histories = new LinkedHashMap<>();
+        OpportunityStageHistoryMapper mapper = opportunityStageHistoryMapper();
+        if (mapper == null || opportunities == null || opportunities.isEmpty()) {
+            return histories;
+        }
+        List<Long> opportunityIds = opportunityIds(opportunities);
+        if (opportunityIds.isEmpty()) {
+            return histories;
+        }
+        List<OpportunityStageHistory> rows = mapper.selectList(new QueryWrapper<OpportunityStageHistory>()
+                .eq("tenant_id", tenantId)
+                .in("opportunity_id", opportunityIds));
+        if (rows == null) {
+            return histories;
+        }
+        for (Opportunity opportunity : opportunities) {
+            for (OpportunityStageHistory history : rows) {
+                if (!isCurrentStageHistory(tenantId, opportunity, history)) {
+                    continue;
+                }
+                OpportunityStageHistory previous = histories.get(opportunity.getId());
+                if (previous == null || isAfter(history.getChangedAt(), previous.getChangedAt())) {
+                    histories.put(opportunity.getId(), history);
+                }
+            }
+        }
+        return histories;
+    }
+
+    /**
+     * 基于统一活动关联表读取商机最近活动时间，避免看板把活动时间交给前端自行拼接。
+     */
+    private Map<Long, LocalDateTime> latestOpportunityActivityAt(Long tenantId, List<Opportunity> opportunities) {
+        Map<Long, LocalDateTime> result = new LinkedHashMap<>();
+        CrmActivityRelationMapper relationMapper = crmActivityRelationMapper();
+        CrmActivityMapper activityMapper = crmActivityMapper();
+        List<Long> opportunityIds = opportunityIds(opportunities);
+        if (relationMapper == null || activityMapper == null || opportunityIds.isEmpty()) {
+            return result;
+        }
+        List<CrmActivityRelation> relations = relationMapper.selectList(new QueryWrapper<CrmActivityRelation>()
+                .eq("tenant_id", tenantId)
+                .eq("object_type", "opportunity")
+                .in("object_id", opportunityIds));
+        if (relations == null || relations.isEmpty()) {
+            return result;
+        }
+        Set<Long> activityIds = new HashSet<>();
+        Map<Long, List<Long>> activityOpportunityIds = new LinkedHashMap<>();
+        for (CrmActivityRelation relation : relations) {
+            if (relation == null || !tenantId.equals(relation.getTenantId())
+                    || !"opportunity".equals(relation.getObjectType())
+                    || relation.getActivityId() == null || relation.getObjectId() == null
+                    || !opportunityIds.contains(relation.getObjectId())) {
+                continue;
+            }
+            activityIds.add(relation.getActivityId());
+            if (!activityOpportunityIds.containsKey(relation.getActivityId())) {
+                activityOpportunityIds.put(relation.getActivityId(), new ArrayList<Long>());
+            }
+            activityOpportunityIds.get(relation.getActivityId()).add(relation.getObjectId());
+        }
+        if (activityIds.isEmpty()) {
+            return result;
+        }
+        List<CrmActivity> activities = activityMapper.selectList(new QueryWrapper<CrmActivity>()
+                .eq("tenant_id", tenantId)
+                .in("id", activityIds));
+        if (activities == null) {
+            return result;
+        }
+        for (CrmActivity activity : activities) {
+            LocalDateTime activityAt = activityAt(activity);
+            List<Long> relatedOpportunityIds = activityOpportunityIds.get(activity == null ? null : activity.getId());
+            if (activityAt == null || relatedOpportunityIds == null) {
+                continue;
+            }
+            for (Long opportunityId : relatedOpportunityIds) {
+                LocalDateTime previous = result.get(opportunityId);
+                if (previous == null || activityAt.isAfter(previous)) {
+                    result.put(opportunityId, activityAt);
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 判断阶段历史是否对应商机当前阶段，租户和商机编号都必须匹配。
+     */
+    private boolean isCurrentStageHistory(Long tenantId, Opportunity opportunity, OpportunityStageHistory history) {
+        return history != null
+                && tenantId.equals(history.getTenantId())
+                && opportunity.getId() != null
+                && opportunity.getId().equals(history.getOpportunityId())
+                && opportunity.getStage() != null
+                && opportunity.getStage().equals(history.getToStage());
+    }
+
+    /**
+     * 读取进入当前阶段时间，缺少阶段历史时兼容旧数据回落到商机更新时间和创建时间。
+     */
+    private LocalDateTime stageEnteredAt(Opportunity opportunity, OpportunityStageHistory history) {
+        if (history != null && history.getChangedAt() != null) {
+            return history.getChangedAt();
+        }
+        if (opportunity.getUpdatedAt() != null) {
+            return opportunity.getUpdatedAt();
+        }
+        return opportunity.getCreatedAt();
+    }
+
+    /**
+     * 读取活动发生时间，历史同步数据缺失发生时间时回落到更新时间或创建时间。
+     */
+    private LocalDateTime activityAt(CrmActivity activity) {
+        if (activity == null) {
+            return null;
+        }
+        if (activity.getOccurredAt() != null) {
+            return activity.getOccurredAt();
+        }
+        if (activity.getUpdatedAt() != null) {
+            return activity.getUpdatedAt();
+        }
+        return activity.getCreatedAt();
+    }
+
+    /**
+     * 从商机集合提取非空编号，用于阶段历史和统一活动的批量读取。
+     */
+    private List<Long> opportunityIds(List<Opportunity> opportunities) {
+        List<Long> ids = new ArrayList<>();
+        if (opportunities == null) {
+            return ids;
+        }
+        for (Opportunity opportunity : opportunities) {
+            if (opportunity != null && opportunity.getId() != null && !ids.contains(opportunity.getId())) {
+                ids.add(opportunity.getId());
+            }
+        }
+        return ids;
+    }
+
+    /**
+     * 构造空管道列，后续由商机卡片填充汇总。
+     */
+    private Map<String, Object> emptyKanbanPipeline(String pipelineCode, String pipelineName) {
+        return row("pipelineCode", pipelineCode, "pipelineName", pipelineName, "stages", new ArrayList<Map<String, Object>>());
+    }
+
+    /**
+     * 构造空阶段列，统计字段由卡片写入时累加。
+     */
+    private Map<String, Object> emptyKanbanStage(String stageCode, String stageName, String stageType, int stayLimitDays) {
+        return row("stageCode", stageCode, "stage", stageCode, "stageName", stageName,
+                "stageType", stageType, "stayLimitDays", stayLimitDays,
+                "count", 0, "amountCent", 0L, "cards", new ArrayList<Map<String, Object>>());
+    }
+
+    /**
+     * 构造默认销售流程响应，销售流程服务缺失时看板仍可按旧五阶段展示。
+     */
+    private Map<String, Object> defaultSalesProcess() {
+        List<Map<String, Object>> stages = new ArrayList<>();
+        stages.add(row("stageCode", "qualified", "stageName", "需求确认", "stageType", "open", "stayLimitDays", 14));
+        stages.add(row("stageCode", "proposal", "stageName", "报价方案", "stageType", "open", "stayLimitDays", 14));
+        stages.add(row("stageCode", "negotiation", "stageName", "谈判推进", "stageType", "open", "stayLimitDays", 14));
+        stages.add(row("stageCode", "won", "stageName", "赢单", "stageType", "won", "stayLimitDays", 0));
+        stages.add(row("stageCode", "lost", "stageName", "输单", "stageType", "lost", "stayLimitDays", 0));
+        List<Map<String, Object>> pipelines = new ArrayList<>();
+        pipelines.add(row("pipelineCode", "default", "pipelineName", "默认销售流程", "stages", stages));
+        return row("pipelines", pipelines);
+    }
+
+    /**
+     * 查询管道展示名称，配置缺失时保留默认销售流程名称。
+     */
+    private String pipelineName(Long tenantId, String pipelineCode) {
+        Map<String, Object> process = currentSalesProcessService() == null
+                ? defaultSalesProcess() : currentSalesProcessService().tenantSalesProcess(tenantId);
+        for (Map<String, Object> pipeline : listValue(process.get("pipelines"))) {
+            if (pipelineCode != null && pipelineCode.equals(String.valueOf(pipeline.get("pipelineCode")))) {
+                return String.valueOf(pipeline.get("pipelineName"));
+            }
+        }
+        return "默认销售流程";
+    }
+
+    /**
+     * 返回阶段建议停留天数，0 表示该阶段不参与停滞风险提醒。
+     */
+    private int stageStayLimitDays(Long tenantId, String pipelineCode, String stageCode) {
+        TenantSalesProcessService salesProcessService = currentSalesProcessService();
+        return salesProcessService == null ? 0 : salesProcessService.stageStayLimitDays(tenantId, pipelineCode, stageCode);
     }
 
     /**
@@ -527,6 +939,90 @@ public class TenantOpportunityQueryService {
     }
 
     /**
+     * 读取销售流程中的列表字段，类型异常时按空列表处理，避免配置脏数据影响看板主查询。
+     */
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> listValue(Object value) {
+        if (!(value instanceof List)) {
+            return new ArrayList<>();
+        }
+        return (List<Map<String, Object>>) value;
+    }
+
+    /**
+     * 读取整数展示字段，空值或格式异常时使用默认值。
+     */
+    private int intValue(Object value, int defaultValue) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return defaultValue;
+        }
+        try {
+            return Integer.parseInt(String.valueOf(value));
+        } catch (NumberFormatException ex) {
+            return defaultValue;
+        }
+    }
+
+    /**
+     * 读取长整型汇总字段，空值或格式异常时使用默认值。
+     */
+    private long longValue(Object value, long defaultValue) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return defaultValue;
+        }
+        try {
+            return Long.parseLong(String.valueOf(value));
+        } catch (NumberFormatException ex) {
+            return defaultValue;
+        }
+    }
+
+    /**
+     * 返回商机金额，空金额按 0 参与阶段汇总。
+     */
+    private long safeAmountCent(Opportunity opportunity) {
+        return opportunity.getAmountCent() == null ? 0L : opportunity.getAmountCent().longValue();
+    }
+
+    /**
+     * 构造看板阶段索引键，避免不同管道下同名阶段互相覆盖。
+     */
+    private String stageKey(Object pipelineCode, Object stageCode) {
+        return String.valueOf(pipelineCode) + "#" + String.valueOf(stageCode);
+    }
+
+    /**
+     * 比较两个可为空时间，空时间视为更早，避免脏历史阻断最新记录选择。
+     */
+    private boolean isAfter(LocalDateTime candidate, LocalDateTime base) {
+        if (candidate == null) {
+            return false;
+        }
+        return base == null || candidate.isAfter(base);
+    }
+
+    /**
+     * 获取商机阶段历史 Mapper，可选依赖缺失时看板停滞时间回退到商机更新时间。
+     */
+    private OpportunityStageHistoryMapper opportunityStageHistoryMapper() {
+        return opportunityStageHistoryMapperProvider == null ? null : opportunityStageHistoryMapperProvider.getIfAvailable();
+    }
+
+    /**
+     * 获取统一活动 Mapper，可选依赖缺失时看板最近跟进时间为空。
+     */
+    private CrmActivityMapper crmActivityMapper() {
+        return crmActivityMapperProvider == null ? null : crmActivityMapperProvider.getIfAvailable();
+    }
+
+    /**
+     * 获取统一活动关联 Mapper，可选依赖缺失时看板最近跟进时间为空。
+     */
+    private CrmActivityRelationMapper crmActivityRelationMapper() {
+        return crmActivityRelationMapperProvider == null ? null : crmActivityRelationMapperProvider.getIfAvailable();
+    }
+
+    /**
      * 创建当前租户的查询工厂，商机和订阅读取入口必须通过该工厂追加租户边界。
      */
     private TenantScopedQueryFactory tenantScope(Long tenantId) {
@@ -542,5 +1038,40 @@ public class TenantOpportunityQueryService {
             data.put(String.valueOf(values[i]), values[i + 1]);
         }
         return data;
+    }
+
+    /**
+     * 商机查询上下文值对象，集中保存已规范化的筛选条件和服务端可信数据范围。
+     */
+    private static class OpportunityQueryContext {
+        private final Long tenantId;
+        private final String pipelineCode;
+        private final String stage;
+        private final String status;
+        private final List<Long> ownerScope;
+        private final List<Long> sharedObjectIds;
+        private final Integer minAmountCent;
+        private final Integer maxAmountCent;
+        private final LocalDate expectedCloseStart;
+        private final LocalDate expectedCloseEnd;
+
+        /**
+         * 创建商机查询上下文，调用方必须传入已经过服务端规范化的条件。
+         */
+        private OpportunityQueryContext(Long tenantId, String pipelineCode, String stage, String status,
+                                        List<Long> ownerScope, List<Long> sharedObjectIds,
+                                        Integer minAmountCent, Integer maxAmountCent,
+                                        LocalDate expectedCloseStart, LocalDate expectedCloseEnd) {
+            this.tenantId = tenantId;
+            this.pipelineCode = pipelineCode;
+            this.stage = stage;
+            this.status = status;
+            this.ownerScope = ownerScope;
+            this.sharedObjectIds = sharedObjectIds;
+            this.minAmountCent = minAmountCent;
+            this.maxAmountCent = maxAmountCent;
+            this.expectedCloseStart = expectedCloseStart;
+            this.expectedCloseEnd = expectedCloseEnd;
+        }
     }
 }

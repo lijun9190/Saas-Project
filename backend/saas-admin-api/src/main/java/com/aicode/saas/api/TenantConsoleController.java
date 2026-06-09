@@ -2492,6 +2492,18 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询租户商机看板，生产路径复用商机查询服务的数据范围和阶段配置口径。
+     */
+    private Map<String, Object> tenantOpportunityKanban(Long tenantId, String pipelineCode, String stage, String status,
+                                                        Long ownerUserId, Integer minAmountCent,
+                                                        Integer maxAmountCent, String expectedCloseStart,
+                                                        String expectedCloseEnd, Long currentUserId,
+                                                        String roleCode) {
+        return tenantOpportunityQueryService.tenantOpportunityKanban(tenantId, pipelineCode, stage, status, ownerUserId,
+                minAmountCent, maxAmountCent, expectedCloseStart, expectedCloseEnd, currentUserId, roleCode);
+    }
+
+    /**
      * 创建租户商机，生产路径走商机命令服务统一校验客户归属、负责人和金额。
      */
     private Map<String, Object> createTenantOpportunity(Long tenantId, Long actorUserId,
@@ -4006,6 +4018,25 @@ public class TenantConsoleController {
         requireTenantPermission(context, "crm.customer.manage");
         return ApiResponse.success(createTenantCustomerBusinessRecord(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), customerId, body));
+    }
+
+    /**
+     * 查询当前租户商机看板，阶段卡片由后端按登录态数据范围聚合。
+     */
+    @GetMapping("/crm/opportunities/kanban")
+    public ApiResponse<Map<String, Object>> opportunityKanban(Authentication authentication,
+                                                              @RequestParam(required = false) String pipelineCode,
+                                                              @RequestParam(required = false) String stage,
+                                                              @RequestParam(required = false) String status,
+                                                              @RequestParam(required = false) Long ownerUserId,
+                                                              @RequestParam(required = false) Integer minAmountCent,
+                                                              @RequestParam(required = false) Integer maxAmountCent,
+                                                              @RequestParam(required = false) String expectedCloseStart,
+                                                              @RequestParam(required = false) String expectedCloseEnd) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantOpportunityKanban(context.getTenantId(), pipelineCode, stage, status,
+                ownerUserId, minAmountCent, maxAmountCent, expectedCloseStart, expectedCloseEnd,
+                context.getUserId(), context.getRoleCode()));
     }
 
     /**

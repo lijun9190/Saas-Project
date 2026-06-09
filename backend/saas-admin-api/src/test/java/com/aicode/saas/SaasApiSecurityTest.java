@@ -5388,6 +5388,45 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证商机看板接口和列表接口使用同一服务端数据范围，普通成员伪造负责人不能扩大全量看板。
+     */
+    @Test
+    void shouldReturnOpportunityKanbanWithinMemberScopeAndIgnoreForgedOwner() throws Exception {
+        String token = tenantToken("member");
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 1L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        Opportunity ownOpportunity = new Opportunity(901L, 1L, 701L, "年度采购", 10L,
+                1200000, "proposal", LocalDate.parse("2026-06-20"), LocalDateTime.parse("2026-05-23T10:00:00"));
+        Opportunity otherOwnerOpportunity = new Opportunity(902L, 1L, 702L, "其他负责人商机", 20L,
+                1600000, "proposal", LocalDate.parse("2026-06-21"), LocalDateTime.parse("2026-05-24T10:00:00"));
+        when(opportunityMapper.selectList(any())).thenReturn(Arrays.asList(ownOpportunity, otherOwnerOpportunity));
+
+        mockMvc.perform(get("/api/tenant/crm/opportunities/kanban")
+                        .header("Authorization", "Bearer " + token)
+                        .param("stage", "proposal")
+                        .param("status", "open")
+                        .param("ownerUserId", "20")
+                        .param("minAmountCent", "1000000")
+                        .param("maxAmountCent", "2000000")
+                        .param("expectedCloseStart", "2026-06-01")
+                        .param("expectedCloseEnd", "2026-06-30"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.totalCount").value(1))
+                .andExpect(jsonPath("$.data.pipelines[0].stages[0].cards[0].id").value("901"))
+                .andExpect(jsonPath("$.data.pipelines[0].stages[0].cards[0].ownerUserId").value("10"))
+                .andExpect(jsonPath("$.data.pipelines[0].stages[0].cards[0].stalledDays").value("0"));
+
+        org.mockito.ArgumentCaptor<QueryWrapper> queryCaptor = org.mockito.ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(opportunityMapper).selectList(queryCaptor.capture());
+        String sqlSegment = queryCaptor.getValue().getSqlSegment();
+        Assertions.assertTrue(sqlSegment.contains("tenant_id"));
+        Assertions.assertTrue(sqlSegment.contains("owner_user_id"));
+        Assertions.assertTrue(sqlSegment.contains("amount_cent"));
+        Assertions.assertTrue(sqlSegment.contains("expected_close_date"));
+    }
+
+    /**
      * 验证编辑商机只能修改当前租户权限范围内的基础销售字段，并写入租户审计。
      */
     @Test
