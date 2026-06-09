@@ -1323,6 +1323,55 @@ CREATE TABLE crm_follow_task (
   INDEX idx_tenant_source (tenant_id, source_type, source_id)
 ) COMMENT='CRM跟进任务表';
 
+CREATE TABLE crm_activity (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '活动ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  activity_type VARCHAR(64) NOT NULL COMMENT '活动类型',
+  channel VARCHAR(32) NULL COMMENT '沟通渠道',
+  title VARCHAR(128) NOT NULL COMMENT '活动标题',
+  content VARCHAR(1000) NULL COMMENT '活动内容',
+  next_action VARCHAR(1000) NULL COMMENT '下一步动作',
+  primary_object_type VARCHAR(32) NOT NULL COMMENT '主对象类型',
+  primary_object_id BIGINT NOT NULL COMMENT '主对象ID',
+  customer_id BIGINT NULL COMMENT '关联客户ID',
+  lead_id BIGINT NULL COMMENT '关联线索ID',
+  opportunity_id BIGINT NULL COMMENT '关联商机ID',
+  owner_user_id BIGINT NOT NULL COMMENT '活动负责人用户ID',
+  actor_user_id BIGINT NULL COMMENT '实际操作者用户ID',
+  occurred_at DATETIME NULL COMMENT '实际发生时间',
+  due_at DATETIME NULL COMMENT '计划或截止时间',
+  activity_status VARCHAR(32) NOT NULL DEFAULT 'pending' COMMENT '活动状态：pending待处理，completed已完成，closed已关闭，cancelled已取消',
+  priority VARCHAR(32) NOT NULL DEFAULT 'normal' COMMENT '优先级：normal普通，medium中，high高，urgent紧急',
+  source_object_type VARCHAR(64) NOT NULL COMMENT '来源对象类型',
+  source_object_id BIGINT NULL COMMENT '来源对象ID',
+  source_event_key VARCHAR(128) NOT NULL COMMENT '来源事件幂等键',
+  created_by_user_id BIGINT NOT NULL COMMENT '创建人用户ID',
+  updated_by_user_id BIGINT NULL COMMENT '更新人用户ID',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_tenant_activity_source_event (tenant_id, source_event_key),
+  INDEX idx_tenant_owner_status_due (tenant_id, owner_user_id, activity_status, due_at),
+  INDEX idx_tenant_owner_occurred (tenant_id, owner_user_id, occurred_at),
+  INDEX idx_tenant_primary_object (tenant_id, primary_object_type, primary_object_id),
+  INDEX idx_tenant_customer_time (tenant_id, customer_id, occurred_at, due_at),
+  INDEX idx_tenant_lead_time (tenant_id, lead_id, occurred_at, due_at),
+  INDEX idx_tenant_opportunity_time (tenant_id, opportunity_id, occurred_at, due_at),
+  INDEX idx_tenant_activity_status_due (tenant_id, activity_status, due_at)
+) COMMENT='CRM统一活动表';
+
+CREATE TABLE crm_activity_relation (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '活动关联ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  activity_id BIGINT NOT NULL COMMENT '活动ID',
+  object_type VARCHAR(32) NOT NULL COMMENT '关联对象类型',
+  object_id BIGINT NOT NULL COMMENT '关联对象ID',
+  relation_role VARCHAR(32) NOT NULL COMMENT '关系角色：primary主对象，customer客户，source来源，context上下文',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_tenant_activity_relation (tenant_id, activity_id),
+  INDEX idx_tenant_object_activity (tenant_id, object_type, object_id, activity_id),
+  UNIQUE KEY uk_tenant_activity_object_role (tenant_id, activity_id, object_type, object_id, relation_role)
+) COMMENT='CRM活动关联对象表';
+
 CREATE TABLE tenant_notification (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '通知ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',

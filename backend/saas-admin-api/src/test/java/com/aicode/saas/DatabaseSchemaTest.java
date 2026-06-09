@@ -970,6 +970,51 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证 CRM 统一活动表和关联对象表存在，后续今日行动、逾期和对象时间线都基于同一活动读模型。
+     */
+    @Test
+    void shouldPersistCrmActivityTablesWithOwnerStatusSourceAndRelations() throws IOException {
+        String activityDefinition = tableDefinition("crm_activity", "CRM统一活动表");
+        String relationDefinition = tableDefinition("crm_activity_relation", "CRM活动关联对象表");
+
+        assertTrue(activityDefinition.contains("activity_type VARCHAR(64) NOT NULL COMMENT '活动类型'"));
+        assertTrue(activityDefinition.contains("primary_object_type VARCHAR(32) NOT NULL COMMENT '主对象类型'"));
+        assertTrue(activityDefinition.contains("owner_user_id BIGINT NOT NULL COMMENT '活动负责人用户ID'"));
+        assertTrue(activityDefinition.contains("occurred_at DATETIME NULL COMMENT '实际发生时间'"));
+        assertTrue(activityDefinition.contains("due_at DATETIME NULL COMMENT '计划或截止时间'"));
+        assertTrue(activityDefinition.contains("activity_status VARCHAR(32) NOT NULL DEFAULT 'pending' COMMENT '活动状态：pending待处理，completed已完成，closed已关闭，cancelled已取消'"));
+        assertTrue(activityDefinition.contains("source_event_key VARCHAR(128) NOT NULL COMMENT '来源事件幂等键'"));
+        assertTrue(activityDefinition.contains("UNIQUE KEY uk_tenant_activity_source_event (tenant_id, source_event_key)"));
+        assertTrue(activityDefinition.contains("INDEX idx_tenant_owner_status_due (tenant_id, owner_user_id, activity_status, due_at)"));
+        assertTrue(activityDefinition.contains("INDEX idx_tenant_customer_time (tenant_id, customer_id, occurred_at, due_at)"));
+
+        assertTrue(relationDefinition.contains("activity_id BIGINT NOT NULL COMMENT '活动ID'"));
+        assertTrue(relationDefinition.contains("object_type VARCHAR(32) NOT NULL COMMENT '关联对象类型'"));
+        assertTrue(relationDefinition.contains("relation_role VARCHAR(32) NOT NULL COMMENT '关系角色：primary主对象，customer客户，source来源，context上下文'"));
+        assertTrue(relationDefinition.contains("INDEX idx_tenant_activity_relation (tenant_id, activity_id)"));
+        assertTrue(relationDefinition.contains("INDEX idx_tenant_object_activity (tenant_id, object_type, object_id, activity_id)"));
+        assertTrue(relationDefinition.contains("UNIQUE KEY uk_tenant_activity_object_role (tenant_id, activity_id, object_type, object_id, relation_role)"));
+    }
+
+    /**
+     * 验证 CRM 活动表补丁只创建活动结构，不包含清空或删除业务数据的高风险语句。
+     */
+    @Test
+    void shouldKeepCrmActivitySchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/crm_activity_schema_patch.sql");
+
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_activity"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_activity_relation"));
+        assertTrue(sql.contains("UNIQUE KEY uk_tenant_activity_source_event (tenant_id, source_event_key)"));
+        assertTrue(sql.contains("INDEX idx_tenant_owner_status_due (tenant_id, owner_user_id, activity_status, due_at)"));
+        assertTrue(sql.contains("INDEX idx_tenant_object_activity (tenant_id, object_type, object_id, activity_id)"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
      * 验证租户站内通知表包含接收人、已读状态和来源对象字段，通知中心只能按租户和用户读取。
      */
     @Test

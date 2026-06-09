@@ -60,13 +60,14 @@ class PlatformTenantOpsNoteServiceTest {
         }).when(todoMapper).insert(any(PlatformTenantOpsTodo.class));
         PlatformTenantOpsNoteService service = opsNoteService(tenantMapper, noteMapper, todoMapper,
                 auditLogMapper, rbacPermissionService);
+        LocalDateTime nextFollowAt = LocalDateTime.now().plusDays(1).withNano(0);
 
         Map<String, Object> result = service.createOpsNote(2L, "platform", "platform_operator", 88L,
                 map("noteType", "delivery_issue",
                         "content", "管理员培训排期需要协调",
                         "issue", "管理员未确认培训时间",
                         "result", "已约定周二电话沟通",
-                        "nextFollowAt", "2026-06-09T10:00:00"));
+                        "nextFollowAt", String.valueOf(nextFollowAt)));
 
         assertEquals(501L, result.get("noteId"));
         assertEquals(88L, result.get("tenantId"));
@@ -92,7 +93,7 @@ class PlatformTenantOpsNoteServiceTest {
         assertEquals(88L, todo.getTenantId());
         assertEquals(501L, todo.getNoteId());
         assertEquals(2L, todo.getOwnerUserId());
-        assertEquals(LocalDateTime.parse("2026-06-09T10:00:00"), todo.getDueAt());
+        assertEquals(nextFollowAt, todo.getDueAt());
 
         ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
         verify(auditLogMapper, org.mockito.Mockito.atLeastOnce()).insert(auditCaptor.capture());
