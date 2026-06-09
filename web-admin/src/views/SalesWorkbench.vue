@@ -149,6 +149,39 @@
             <el-empty v-else description="暂无站内日历" :image-size="80" />
           </div>
         </div>
+        <div class="activity-template-panel">
+          <div class="activity-template-head">
+            <div>
+              <strong>活动模板</strong>
+              <span>模板快速创建和重复任务都会生成站内活动</span>
+            </div>
+          </div>
+          <div v-if="activityTemplates.length" class="activity-template-grid">
+            <article
+              v-for="template in activityTemplates"
+              :key="template.code"
+              class="activity-template-item"
+            >
+              <div>
+                <strong>{{ template.name }}</strong>
+                <span>{{ template.description || template.defaultContent }}</span>
+              </div>
+              <div class="activity-template-actions">
+                <el-button
+                  size="mini"
+                  type="primary"
+                  plain
+                  @click="openTemplateQuickCreate(template)"
+                >模板快速创建</el-button>
+                <el-button
+                  size="mini"
+                  @click="openRepeatTaskDialog(template)"
+                >重复任务</el-button>
+              </div>
+            </article>
+          </div>
+          <el-empty v-else description="暂无活动模板" :image-size="80" />
+        </div>
       </el-card>
 
       <el-alert
@@ -471,6 +504,150 @@
     </el-dialog>
 
     <el-dialog
+      :title="templateQuickCreate.template ? `模板快速创建：${templateQuickCreate.template.name}` : '模板快速创建'"
+      :visible.sync="templateQuickCreate.visible"
+      width="520px"
+    >
+      <el-form
+        ref="templateQuickCreateForm"
+        :model="templateQuickCreate.form"
+        :rules="templateQuickRules"
+        label-width="100px"
+      >
+        <el-form-item label="负责人" prop="ownerUserId">
+          <tenant-member-select v-model="templateQuickCreate.form.ownerUserId" scope="assignable" />
+        </el-form-item>
+        <el-form-item label="对象类型" prop="objectType">
+          <el-select
+            v-model="templateQuickCreate.form.objectType"
+            class="full-field"
+            @change="templateQuickCreate.form.objectId = null"
+          >
+            <el-option
+              v-for="option in templateObjectTypeOptions(templateQuickCreate.template)"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="关联对象" prop="objectId">
+          <tenant-crm-object-select
+            v-model="templateQuickCreate.form.objectId"
+            :object-type="templateQuickCreate.form.objectType"
+            :owner-user-id="templateQuickCreate.form.ownerUserId"
+            placeholder="请选择关联对象"
+          />
+        </el-form-item>
+        <el-form-item label="截止时间" prop="dueAt">
+          <el-date-picker
+            v-model="templateQuickCreate.form.dueAt"
+            type="datetime"
+            value-format="yyyy-MM-ddTHH:mm:ss"
+            class="full-field"
+            placeholder="选择活动时间"
+          />
+        </el-form-item>
+      </el-form>
+      <span slot="footer">
+        <el-button @click="templateQuickCreate.visible = false">取消</el-button>
+        <el-button type="primary" :loading="templateQuickCreate.submitting" @click="saveTemplateQuickCreate">创建活动</el-button>
+      </span>
+    </el-dialog>
+
+    <el-dialog
+      :title="repeatTaskDialog.template ? `重复任务：${repeatTaskDialog.template.name}` : '重复任务'"
+      :visible.sync="repeatTaskDialog.visible"
+      width="620px"
+    >
+      <el-form
+        ref="repeatTaskForm"
+        :model="repeatTaskDialog.form"
+        :rules="repeatTaskRules"
+        label-width="100px"
+      >
+        <el-form-item label="负责人" prop="ownerUserId">
+          <tenant-member-select v-model="repeatTaskDialog.form.ownerUserId" scope="assignable" />
+        </el-form-item>
+        <el-form-item label="对象类型" prop="objectType">
+          <el-select
+            v-model="repeatTaskDialog.form.objectType"
+            class="full-field"
+            @change="repeatTaskDialog.form.objectId = null"
+          >
+            <el-option
+              v-for="option in templateObjectTypeOptions(repeatTaskDialog.template)"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="关联对象" prop="objectId">
+          <tenant-crm-object-select
+            v-model="repeatTaskDialog.form.objectId"
+            :object-type="repeatTaskDialog.form.objectType"
+            :owner-user-id="repeatTaskDialog.form.ownerUserId"
+            placeholder="请选择关联对象"
+          />
+        </el-form-item>
+        <div class="repeat-task-fields">
+          <el-form-item label="重复类型" prop="repeatType">
+            <el-select v-model="repeatTaskDialog.form.repeatType" class="full-field">
+              <el-option label="每日" value="daily" />
+              <el-option label="每周" value="weekly" />
+              <el-option label="每月" value="monthly" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="开始日期" prop="startDate">
+            <el-date-picker
+              v-model="repeatTaskDialog.form.startDate"
+              type="date"
+              value-format="yyyy-MM-dd"
+              class="full-field"
+              placeholder="选择开始日期"
+            />
+          </el-form-item>
+          <el-form-item label="重复次数" prop="occurrences">
+            <el-input-number
+              v-model="repeatTaskDialog.form.occurrences"
+              :min="1"
+              :max="31"
+              controls-position="right"
+              class="full-field"
+            />
+          </el-form-item>
+          <el-form-item label="提醒时间" prop="dueTime">
+            <el-time-picker
+              v-model="repeatTaskDialog.form.dueTime"
+              value-format="HH:mm"
+              format="HH:mm"
+              class="full-field"
+              placeholder="选择时间"
+            />
+          </el-form-item>
+        </div>
+      </el-form>
+      <div v-if="repeatTaskDialog.previewItems.length" class="repeat-preview-list">
+        <div
+          v-for="item in repeatTaskDialog.previewItems.slice(0, 5)"
+          :key="item.sourceEventKey"
+          class="repeat-preview-item"
+        >
+          <span>{{ item.dueAt || item.repeatDate }}</span>
+          <el-tag :type="item.duplicated ? 'info' : 'success'" size="mini">
+            {{ item.duplicated ? '已存在' : '可生成' }}
+          </el-tag>
+        </div>
+      </div>
+      <span slot="footer">
+        <el-button @click="repeatTaskDialog.visible = false">取消</el-button>
+        <el-button :loading="repeatTaskDialog.previewing" @click="previewTemplateRepeatTasks">预览</el-button>
+        <el-button type="primary" :loading="repeatTaskDialog.submitting" @click="generateTemplateRepeatTasks">生成重复任务</el-button>
+      </span>
+    </el-dialog>
+
+    <el-dialog
       :title="postponeDialog.task ? `延期任务：${postponeDialog.task.title}` : '延期任务'"
       :visible.sync="postponeDialog.visible"
       width="420px"
@@ -498,6 +675,7 @@
 import {
   closeTenantFollowTask,
   completeTenantFollowTask,
+  createTenantActivityFromTemplate,
   createTenantContractRenewalTasks,
   createStaleCustomerFollowTasks,
   createTenantFollowTask,
@@ -505,6 +683,7 @@ import {
   createTenantRenewalOpportunity,
   fetchTenantActivityActionQueue,
   fetchTenantActivityCalendar,
+  fetchTenantActivityTemplates,
   fetchTenantFollowTasks,
   fetchTenantMemberSalesTargets,
   fetchTenantMembers,
@@ -512,18 +691,24 @@ import {
   fetchTenantCrmSettings,
   fetchTenantSalesWorkbench,
   fetchTenantTodayVisitPlans,
+  generateTenantActivityRepeat,
   postponeTenantFollowTask,
+  previewTenantActivityRepeat,
   reopenTenantFollowTask,
   updateTenantCrmSettings,
   updateTenantMemberSalesTargets
 } from '../api/tenant'
 import buttonPermissionHelper from '../utils/buttonPermissions'
 import { buildPlanLimitMessageFromError } from '../utils/planLimitMessages'
+import TenantCrmObjectSelect from '../components/crm/TenantCrmObjectSelect.vue'
+import TenantMemberSelect from '../components/crm/TenantMemberSelect.vue'
 import WorkbenchMetricStrip from './sales-workbench/WorkbenchMetricStrip.vue'
 
 export default {
   name: 'SalesWorkbench',
   components: {
+    TenantCrmObjectSelect,
+    TenantMemberSelect,
     WorkbenchMetricStrip
   },
   data() {
@@ -557,6 +742,7 @@ export default {
         startDate: '',
         endDate: ''
       },
+      activityTemplates: [],
       mobileDrafts: {
         visitResult: '',
         followRecord: '',
@@ -608,6 +794,33 @@ export default {
           content: ''
         }
       },
+      templateQuickCreate: {
+        visible: false,
+        submitting: false,
+        template: null,
+        form: {
+          ownerUserId: null,
+          objectType: 'customer',
+          objectId: null,
+          dueAt: ''
+        }
+      },
+      repeatTaskDialog: {
+        visible: false,
+        submitting: false,
+        previewing: false,
+        template: null,
+        previewItems: [],
+        form: {
+          ownerUserId: null,
+          objectType: 'customer',
+          objectId: null,
+          repeatType: 'weekly',
+          startDate: '',
+          occurrences: 3,
+          dueTime: '09:00'
+        }
+      },
       postponeDialog: {
         visible: false,
         submitting: false,
@@ -620,6 +833,21 @@ export default {
         ownerUserId: [{ required: true, message: '请选择负责人', trigger: 'change' }],
         title: [{ required: true, message: '请输入任务标题', trigger: 'blur' }],
         dueAt: [{ required: true, message: '请选择截止时间', trigger: 'change' }]
+      },
+      templateQuickRules: {
+        ownerUserId: [{ required: true, message: '请选择负责人', trigger: 'change' }],
+        objectType: [{ required: true, message: '请选择对象类型', trigger: 'change' }],
+        objectId: [{ required: true, message: '请选择关联对象', trigger: 'change' }],
+        dueAt: [{ required: true, message: '请选择截止时间', trigger: 'change' }]
+      },
+      repeatTaskRules: {
+        ownerUserId: [{ required: true, message: '请选择负责人', trigger: 'change' }],
+        objectType: [{ required: true, message: '请选择对象类型', trigger: 'change' }],
+        objectId: [{ required: true, message: '请选择关联对象', trigger: 'change' }],
+        repeatType: [{ required: true, message: '请选择重复类型', trigger: 'change' }],
+        startDate: [{ required: true, message: '请选择开始日期', trigger: 'change' }],
+        occurrences: [{ required: true, message: '请输入重复次数', trigger: 'change' }],
+        dueTime: [{ required: true, message: '请选择提醒时间', trigger: 'change' }]
       },
       postponeRules: {
         dueAt: [{ required: true, message: '请选择延期时间', trigger: 'change' }]
@@ -687,6 +915,7 @@ export default {
         await this.loadTodayVisitPlans()
         await this.loadActivityQueue()
         await this.loadActivityCalendar()
+        await this.loadActivityTemplates()
       } catch (error) {
         const message = error.response && error.response.data && error.response.data.message
         if (message === '当前套餐未开通销售工作台') {
@@ -848,6 +1077,153 @@ export default {
     async refreshActivityWorkspace() {
       await this.loadActivityQueue()
       await this.loadActivityCalendar()
+    },
+    // 加载站内活动模板，模板只作为快捷创建入口，具体权限仍由服务端校验。
+    async loadActivityTemplates() {
+      try {
+        const response = await fetchTenantActivityTemplates()
+        this.activityTemplates = response.data.data || []
+      } catch (error) {
+        this.activityTemplates = []
+      }
+    },
+    templateObjectTypeOptions(template) {
+      const labels = {
+        customer: '客户',
+        lead: '线索',
+        opportunity: '商机'
+      }
+      const types = (template && template.allowedObjectTypes && template.allowedObjectTypes.length)
+        ? template.allowedObjectTypes
+        : ['customer']
+      return types.map(type => ({
+        value: type,
+        label: labels[type] || type
+      }))
+    },
+    defaultTemplateObjectType(template) {
+      const options = this.templateObjectTypeOptions(template)
+      return options.length ? options[0].value : 'customer'
+    },
+    defaultTemplateOwnerUserId() {
+      if (this.followTaskOwnerFilter) {
+        return this.followTaskOwnerFilter
+      }
+      return this.followTaskOwners.length ? this.followTaskOwners[0].userId : null
+    },
+    // 打开模板快速创建弹窗，使用选择器选择负责人和对象，避免手填内部编号。
+    async openTemplateQuickCreate(template) {
+      await this.loadFollowTaskOwners()
+      this.templateQuickCreate.template = template
+      this.templateQuickCreate.form = {
+        ownerUserId: this.defaultTemplateOwnerUserId(),
+        objectType: this.defaultTemplateObjectType(template),
+        objectId: null,
+        dueAt: this.defaultFollowTaskDueAt()
+      }
+      this.templateQuickCreate.visible = true
+      this.$nextTick(() => {
+        if (this.$refs.templateQuickCreateForm) {
+          this.$refs.templateQuickCreateForm.clearValidate()
+        }
+      })
+    },
+    templateActivityPayload(form) {
+      return {
+        ownerUserId: form.ownerUserId,
+        objectType: form.objectType,
+        objectId: form.objectId,
+        dueAt: form.dueAt,
+        repeatType: form.repeatType,
+        startDate: form.startDate,
+        occurrences: form.occurrences,
+        dueTime: form.dueTime
+      }
+    },
+    // 保存模板活动，后端会按当前租户、负责人范围和对象读取权限再次校验。
+    async saveTemplateQuickCreate() {
+      await this.$refs.templateQuickCreateForm.validate()
+      if (!this.templateQuickCreate.template) {
+        return
+      }
+      this.templateQuickCreate.submitting = true
+      try {
+        await createTenantActivityFromTemplate(
+          this.templateQuickCreate.template.code,
+          this.templateActivityPayload(this.templateQuickCreate.form)
+        )
+        this.$message.success('活动已创建')
+        this.templateQuickCreate.visible = false
+        await this.refreshActivityWorkspace()
+      } catch (error) {
+        this.showPlanLimitError(error, '模板活动创建失败')
+      } finally {
+        this.templateQuickCreate.submitting = false
+      }
+    },
+    // 打开重复任务弹窗，重复周期参数会在后端生成幂等键防止重复创建。
+    async openRepeatTaskDialog(template) {
+      await this.loadFollowTaskOwners()
+      this.repeatTaskDialog.template = template
+      this.repeatTaskDialog.previewItems = []
+      this.repeatTaskDialog.form = {
+        ownerUserId: this.defaultTemplateOwnerUserId(),
+        objectType: this.defaultTemplateObjectType(template),
+        objectId: null,
+        repeatType: 'weekly',
+        startDate: this.formatDateValue(new Date()),
+        occurrences: 3,
+        dueTime: '09:00'
+      }
+      this.repeatTaskDialog.visible = true
+      this.$nextTick(() => {
+        if (this.$refs.repeatTaskForm) {
+          this.$refs.repeatTaskForm.clearValidate()
+        }
+      })
+    },
+    // 预览重复任务，帮助销售在生成前看到哪些周期会被重复保护跳过。
+    async previewTemplateRepeatTasks() {
+      await this.$refs.repeatTaskForm.validate()
+      if (!this.repeatTaskDialog.template) {
+        return
+      }
+      this.repeatTaskDialog.previewing = true
+      try {
+        const response = await previewTenantActivityRepeat(
+          this.repeatTaskDialog.template.code,
+          this.templateActivityPayload(this.repeatTaskDialog.form)
+        )
+        const result = response.data.data || {}
+        this.repeatTaskDialog.previewItems = result.items || []
+      } catch (error) {
+        this.showPlanLimitError(error, '重复任务预览失败')
+      } finally {
+        this.repeatTaskDialog.previewing = false
+      }
+    },
+    // 生成重复任务，服务端会跳过同租户、模板、对象、负责人和周期已存在的活动。
+    async generateTemplateRepeatTasks() {
+      await this.$refs.repeatTaskForm.validate()
+      if (!this.repeatTaskDialog.template) {
+        return
+      }
+      this.repeatTaskDialog.submitting = true
+      try {
+        const response = await generateTenantActivityRepeat(
+          this.repeatTaskDialog.template.code,
+          this.templateActivityPayload(this.repeatTaskDialog.form)
+        )
+        const result = response.data.data || {}
+        this.repeatTaskDialog.previewItems = result.items || []
+        this.$message.success(`已生成 ${result.createdCount || 0} 条重复任务，跳过 ${result.skippedCount || 0} 条`)
+        this.repeatTaskDialog.visible = false
+        await this.refreshActivityWorkspace()
+      } catch (error) {
+        this.showPlanLimitError(error, '重复任务生成失败')
+      } finally {
+        this.repeatTaskDialog.submitting = false
+      }
     },
     // 在工作台快速签到，位置先使用文本占位，完整信息可在客户详情补充。
     async submitVisitCheckin(plan) {
@@ -1603,6 +1979,120 @@ export default {
   white-space: nowrap;
 }
 
+.activity-template-panel {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #edf2f7;
+}
+
+.activity-template-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.activity-template-head strong,
+.activity-template-head span {
+  display: block;
+}
+
+.activity-template-head strong {
+  color: #111827;
+}
+
+.activity-template-head span {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.activity-template-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.activity-template-item {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  min-height: 150px;
+  padding: 12px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.activity-template-item strong,
+.activity-template-item span {
+  display: block;
+}
+
+.activity-template-item strong {
+  overflow: hidden;
+  color: #111827;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-template-item span {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 6px;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.5;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.activity-template-actions {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.activity-template-actions .el-button {
+  width: 100%;
+  margin-left: 0;
+}
+
+.repeat-task-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 12px;
+}
+
+.repeat-preview-list {
+  overflow: hidden;
+  margin-top: 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.repeat-preview-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 38px;
+  padding: 8px 10px;
+}
+
+.repeat-preview-item + .repeat-preview-item {
+  border-top: 1px solid #e5e7eb;
+}
+
+.repeat-preview-item span {
+  overflow: hidden;
+  color: #475569;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .card-head {
   display: flex;
   flex-direction: column;
@@ -2100,7 +2590,8 @@ export default {
   .goal-grid,
   .action-panel,
   .activity-workspace,
-  .action-queue-panel {
+  .action-queue-panel,
+  .activity-template-grid {
     grid-template-columns: 1fr 1fr;
   }
 
@@ -2141,6 +2632,8 @@ export default {
   .activity-head,
   .activity-workspace,
   .action-queue-panel,
+  .activity-template-grid,
+  .repeat-task-fields,
   .calendar-list-item {
     grid-template-columns: 1fr;
   }

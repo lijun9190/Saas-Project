@@ -64,6 +64,7 @@ import com.aicode.saas.service.TenantQuoteService;
 import com.aicode.saas.service.TenantContractService;
 import com.aicode.saas.service.TenantApprovalService;
 import com.aicode.saas.service.TenantActivityService;
+import com.aicode.saas.service.TenantActivityTemplateService;
 import com.aicode.saas.service.TenantTicketService;
 import com.aicode.saas.service.TenantCustomerHealthService;
 import com.aicode.saas.service.TenantCustomerSuccessService;
@@ -155,6 +156,7 @@ public class TenantConsoleController {
     private TenantBossDashboardQueryService tenantBossDashboardQueryService;
     private TenantSalesWorkbenchQueryService tenantSalesWorkbenchQueryService;
     private TenantActivityService tenantActivityService;
+    private TenantActivityTemplateService tenantActivityTemplateService;
     private TenantSalesProcessService tenantSalesProcessService;
     private TenantCustomerCommunicationService tenantCustomerCommunicationService;
     private TenantCustomerBusinessRecordService tenantCustomerBusinessRecordService;
@@ -557,6 +559,14 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantActivityService(TenantActivityService tenantActivityService) {
         this.tenantActivityService = tenantActivityService;
+    }
+
+    /**
+     * 注入活动模板服务，避免扩展控制器主构造器影响历史 MockMvc 测试切片。
+     */
+    @Autowired(required = false)
+    public void setTenantActivityTemplateService(TenantActivityTemplateService tenantActivityTemplateService) {
+        this.tenantActivityTemplateService = tenantActivityTemplateService;
     }
 
     /**
@@ -2989,6 +2999,55 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询站内活动模板，生产路径走模板服务返回受控白名单。
+     */
+    private List<Map<String, Object>> tenantActivityTemplates() {
+        if (tenantActivityTemplateService == null) {
+            throw new IllegalStateException("活动模板组件不可用");
+        }
+        return tenantActivityTemplateService.activityTemplates();
+    }
+
+    /**
+     * 按模板创建站内活动，生产路径走模板服务校验对象和负责人范围。
+     */
+    private Map<String, Object> createTenantActivityFromTemplate(Long tenantId, Long actorUserId,
+                                                                 String roleCode, String templateCode,
+                                                                 Map<String, Object> body) {
+        if (tenantActivityTemplateService == null) {
+            throw new IllegalStateException("活动模板组件不可用");
+        }
+        return tenantActivityTemplateService.createActivityFromTemplate(tenantId, actorUserId,
+                roleCode, templateCode, body);
+    }
+
+    /**
+     * 预览模板重复任务，生产路径只读重复保护状态，不写入活动。
+     */
+    private Map<String, Object> previewTenantActivityTemplateRepeat(Long tenantId, Long actorUserId,
+                                                                    String roleCode, String templateCode,
+                                                                    Map<String, Object> body) {
+        if (tenantActivityTemplateService == null) {
+            throw new IllegalStateException("活动模板组件不可用");
+        }
+        return tenantActivityTemplateService.previewRecurringActivities(tenantId, actorUserId,
+                roleCode, templateCode, body);
+    }
+
+    /**
+     * 生成模板重复任务，生产路径使用活动来源幂等键防止同周期重复写入。
+     */
+    private Map<String, Object> generateTenantActivityTemplateRepeat(Long tenantId, Long actorUserId,
+                                                                     String roleCode, String templateCode,
+                                                                     Map<String, Object> body) {
+        if (tenantActivityTemplateService == null) {
+            throw new IllegalStateException("活动模板组件不可用");
+        }
+        return tenantActivityTemplateService.generateRecurringActivities(tenantId, actorUserId,
+                roleCode, templateCode, body);
+    }
+
+    /**
      * 查询成员销售目标，生产路径走销售目标服务按角色收敛目标成员范围。
      */
     private List<Map<String, Object>> tenantMemberSalesTargets(Long tenantId, Long currentUserId,
@@ -4607,6 +4666,54 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(tenantActivityCalendar(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), startDate, endDate, ownerUserId));
+    }
+
+    /**
+     * 查询站内活动模板，模板为系统预置白名单，不承诺外部日历或真实消息触达。
+     */
+    @GetMapping("/crm/activities/templates")
+    public ApiResponse<List<Map<String, Object>>> activityTemplates(Authentication authentication) {
+        tenantContext(authentication);
+        return ApiResponse.success(tenantActivityTemplates());
+    }
+
+    /**
+     * 按模板创建站内活动，租户、负责人和关联对象均由服务端登录态校验。
+     */
+    @PostMapping("/crm/activities/templates/{templateCode}/create")
+    public ApiResponse<Map<String, Object>> createActivityFromTemplate(Authentication authentication,
+                                                                       @PathVariable String templateCode,
+                                                                       @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        return ApiResponse.success(createTenantActivityFromTemplate(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), templateCode, body));
+    }
+
+    /**
+     * 预览模板重复任务，不写入活动，只返回周期和重复保护命中状态。
+     */
+    @PostMapping("/crm/activities/templates/{templateCode}/repeat-preview")
+    public ApiResponse<Map<String, Object>> previewActivityTemplateRepeat(Authentication authentication,
+                                                                          @PathVariable String templateCode,
+                                                                          @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        return ApiResponse.success(previewTenantActivityTemplateRepeat(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), templateCode, body));
+    }
+
+    /**
+     * 生成模板重复任务，同一租户、模板、对象、负责人和周期已有活动时跳过。
+     */
+    @PostMapping("/crm/activities/templates/{templateCode}/repeat-generate")
+    public ApiResponse<Map<String, Object>> generateActivityTemplateRepeat(Authentication authentication,
+                                                                           @PathVariable String templateCode,
+                                                                           @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.follow.manage");
+        return ApiResponse.success(generateTenantActivityTemplateRepeat(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), templateCode, body));
     }
 
     /**

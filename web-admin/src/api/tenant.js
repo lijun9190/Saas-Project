@@ -1061,6 +1061,26 @@ export function fetchTenantActivityCalendar(params = {}) {
   })
 }
 
+// 查询站内活动模板，模板由后端白名单返回，不包含外部触达能力。
+export function fetchTenantActivityTemplates() {
+  return request.get('/api/tenant/crm/activities/templates')
+}
+
+// 按模板创建站内活动，租户、负责人和对象权限由后端校验。
+export function createTenantActivityFromTemplate(templateCode, data) {
+  return request.post(`/api/tenant/crm/activities/templates/${pathSegment(templateCode)}/create`, data)
+}
+
+// 预览模板重复任务，查看同周期重复保护命中情况。
+export function previewTenantActivityRepeat(templateCode, data) {
+  return request.post(`/api/tenant/crm/activities/templates/${pathSegment(templateCode)}/repeat-preview`, data)
+}
+
+// 生成模板重复任务，同一对象负责人周期已存在时由后端跳过。
+export function generateTenantActivityRepeat(templateCode, data) {
+  return request.post(`/api/tenant/crm/activities/templates/${pathSegment(templateCode)}/repeat-generate`, data)
+}
+
 // 查询当前用户今日拜访计划。
 export function fetchTenantTodayVisitPlans() {
   return request.get('/api/tenant/crm/visit-plans/today')

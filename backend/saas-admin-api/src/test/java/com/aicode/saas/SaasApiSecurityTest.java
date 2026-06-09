@@ -5176,6 +5176,77 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证活动模板列表只要求登录态，并返回站内预置模板。
+     */
+    @Test
+    void shouldListBuiltInActivityTemplatesForTenantUser() throws Exception {
+        String token = tenantToken("member");
+
+        mockMvc.perform(get("/api/tenant/crm/activities/templates")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[0].code").value("common_follow_up"))
+                .andExpect(jsonPath("$.data[4].code").value("renewal_reminder"));
+    }
+
+    /**
+     * 验证按活动模板创建待办时，租户来自登录态且关联对象必须在当前租户内可读。
+     */
+    @Test
+    void shouldCreateActivityFromTemplateWithinCurrentTenant() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(501L, 1L,
+                "未来科技", 20L, null, "陈总"));
+
+        mockMvc.perform(post("/api/tenant/crm/activities/templates/meeting/create")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"ownerUserId\":20,\"objectType\":\"customer\",\"objectId\":501,\"dueAt\":\"2026-06-10T09:30:00\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.id").value(99001))
+                .andExpect(jsonPath("$.data.tenantId").value(1))
+                .andExpect(jsonPath("$.data.ownerUserId").value(20))
+                .andExpect(jsonPath("$.data.templateCode").value("meeting"))
+                .andExpect(jsonPath("$.data.primaryObjectType").value("customer"));
+
+        org.mockito.ArgumentCaptor<CrmActivity> activityCaptor = org.mockito.ArgumentCaptor.forClass(CrmActivity.class);
+        verify(crmActivityMapper).insert(activityCaptor.capture());
+        Assertions.assertEquals(1L, activityCaptor.getValue().getTenantId());
+        Assertions.assertEquals("meeting", activityCaptor.getValue().getActivityType());
+        Assertions.assertEquals(501L, activityCaptor.getValue().getCustomerId());
+    }
+
+    /**
+     * 验证模板重复任务生成时使用服务端幂等键，同一周期已有活动则跳过。
+     */
+    @Test
+    void shouldGenerateActivityTemplateRepeatTasksAndSkipDuplicates() throws Exception {
+        String token = login("tenant-admin@example.com");
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(501L, 1L,
+                "未来科技", 20L, null, "陈总"));
+        CrmActivity existing = new CrmActivity(800L, 1L, "quote_confirmation", null,
+                "确认报价", "确认报价有效期", null, "customer", 501L,
+                501L, null, null, 20L, 1L, null,
+                LocalDateTime.of(2026, 6, 9, 9, 30), "pending", "normal",
+                "activity_template_repeat", null,
+                "activity_template_repeat:quote_confirmation:customer:501:20:weekly:2026-W24", 1L, 1L);
+        when(crmActivityMapper.selectOne(any())).thenReturn(existing, null);
+
+        mockMvc.perform(post("/api/tenant/crm/activities/templates/quote_confirmation/repeat-generate")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"ownerUserId\":20,\"objectType\":\"customer\",\"objectId\":501,\"repeatType\":\"weekly\",\"startDate\":\"2026-06-09\",\"occurrences\":2,\"dueTime\":\"09:30\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.createdCount").value(1))
+                .andExpect(jsonPath("$.data.skippedCount").value(1));
+
+        verify(crmActivityMapper).insert(any(CrmActivity.class));
+    }
+
+    /**
      * 验证完成跟进任务只能在当前租户和当前数据权限范围内更新，并写入审计日志。
      */
     @Test

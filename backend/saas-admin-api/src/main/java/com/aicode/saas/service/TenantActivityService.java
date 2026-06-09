@@ -390,6 +390,18 @@ public class TenantActivityService {
         if ("follow_task".equals(activityType)) {
             return "跟进任务";
         }
+        if ("meeting".equals(activityType)) {
+            return "会议";
+        }
+        if ("revisit".equals(activityType)) {
+            return "回访";
+        }
+        if ("quote_confirmation".equals(activityType)) {
+            return "报价确认";
+        }
+        if ("renewal_reminder".equals(activityType)) {
+            return "续约提醒";
+        }
         if ("opportunity_action".equals(activityType)) {
             return "商机动作";
         }
