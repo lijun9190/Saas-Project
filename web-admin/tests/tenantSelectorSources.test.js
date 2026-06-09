@@ -67,3 +67,36 @@ test('租户成员和部门选择器 API 不提交前端租户编号', () => {
     }
   ])
 })
+
+test('CRM 对象选择器 API 编码对象类型并只提交白名单筛选参数', () => {
+  const calls = []
+  const api = loadTenantApi({
+    get(url, options) {
+      calls.push({ method: 'get', url, params: options && options.params })
+      return Promise.resolve({ data: { data: [] } })
+    }
+  })
+
+  api.fetchTenantCrmSelectorOptions('import/job', {
+    keyword: '客户',
+    customerId: 501,
+    ownerUserId: 20,
+    status: 'previewed',
+    limit: 15,
+    tenantId: 99
+  })
+
+  assert.deepStrictEqual(calls, [
+    {
+      method: 'get',
+      url: '/api/tenant/crm/selectors/import%2Fjob',
+      params: {
+        keyword: '客户',
+        customerId: 501,
+        ownerUserId: 20,
+        status: 'previewed',
+        limit: 15
+      }
+    }
+  ])
+})

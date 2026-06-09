@@ -53,6 +53,19 @@ export function fetchTenantSelectableDepartments(params = {}) {
   })
 }
 
+// 查询当前租户可选 CRM 对象，租户和对象数据范围由后端登录态决定。
+export function fetchTenantCrmSelectorOptions(objectType, params = {}) {
+  return request.get(`/api/tenant/crm/selectors/${pathSegment(objectType)}`, {
+    params: {
+      keyword: params.keyword || undefined,
+      customerId: params.customerId || undefined,
+      ownerUserId: params.ownerUserId || undefined,
+      status: params.status || undefined,
+      limit: params.limit || undefined
+    }
+  })
+}
+
 // 新增当前租户部门，父部门和租户边界由后端校验。
 export function createTenantDepartment(data) {
   return request.post('/api/tenant/departments', {

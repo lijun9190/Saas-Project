@@ -25,6 +25,7 @@ import com.aicode.saas.service.TenantCustomerRelationshipImportService;
 import com.aicode.saas.service.TenantContactRelationshipService;
 import com.aicode.saas.service.TenantCrmImportPreviewService;
 import com.aicode.saas.service.TenantContractRenewalService;
+import com.aicode.saas.service.TenantCrmSelectorService;
 import com.aicode.saas.service.TenantRenewalRiskService;
 import com.aicode.saas.service.TenantCustomerNoteCommandService;
 import com.aicode.saas.service.TenantCustomerPoolService;
@@ -220,6 +221,7 @@ public class TenantConsoleController {
     private TenantObjectSharingService tenantObjectSharingService;
     private TenantHandoverService tenantHandoverService;
     private TenantLeadFormService tenantLeadFormService;
+    private TenantCrmSelectorService tenantCrmSelectorService;
     private PilotFeedbackService pilotFeedbackService;
     private ButtonPermissionService buttonPermissionService;
     private final RbacPermissionService rbacPermissionService;
@@ -1068,6 +1070,14 @@ public class TenantConsoleController {
     }
 
     /**
+     * 注入 CRM 对象选择器服务，客户、线索、商机等选择器统一走服务端数据范围。
+     */
+    @Autowired(required = false)
+    public void setTenantCrmSelectorService(TenantCrmSelectorService tenantCrmSelectorService) {
+        this.tenantCrmSelectorService = tenantCrmSelectorService;
+    }
+
+    /**
      * 注入通用附件服务，客户、合同、工单和拜访资料都复用统一附件入口。
      */
     @Autowired(required = false)
@@ -1911,6 +1921,18 @@ public class TenantConsoleController {
     private List<Map<String, Object>> selectableTenantDepartments(TenantContext context, Map<String, Object> params) {
         return tenantOrgService.selectableDepartments(context.getTenantId(), context.getUserId(),
                 context.getRoleCode(), params);
+    }
+
+    /**
+     * 查询 CRM 对象选择器数据，租户、用户和角色均来自服务端登录态上下文。
+     */
+    private List<Map<String, Object>> selectableCrmOptions(TenantContext context, String objectType,
+                                                           Map<String, Object> params) {
+        if (tenantCrmSelectorService == null) {
+            throw new IllegalStateException("CRM 对象选择组件不可用");
+        }
+        return tenantCrmSelectorService.selectableOptions(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), objectType, params);
     }
 
     /**
@@ -3088,6 +3110,27 @@ public class TenantConsoleController {
                 "scope", scope,
                 "departmentId", departmentId,
                 "keyword", keyword,
+                "limit", limit
+        )));
+    }
+
+    /**
+     * 查询当前租户可选 CRM 对象，选择范围由登录态租户、角色和数据范围共同决定。
+     */
+    @GetMapping("/crm/selectors/{objectType}")
+    public ApiResponse<List<Map<String, Object>>> crmSelectorOptions(Authentication authentication,
+                                                                     @PathVariable String objectType,
+                                                                     @RequestParam(required = false) String keyword,
+                                                                     @RequestParam(required = false) Long customerId,
+                                                                     @RequestParam(required = false) Long ownerUserId,
+                                                                     @RequestParam(required = false) String status,
+                                                                     @RequestParam(required = false) Integer limit) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(selectableCrmOptions(context, objectType, row(
+                "keyword", keyword,
+                "customerId", customerId,
+                "ownerUserId", ownerUserId,
+                "status", status,
                 "limit", limit
         )));
     }

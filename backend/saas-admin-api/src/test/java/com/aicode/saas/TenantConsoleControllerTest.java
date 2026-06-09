@@ -10,6 +10,7 @@ import com.aicode.saas.service.RbacPermissionService;
 import com.aicode.saas.service.TenantBillingService;
 import com.aicode.saas.service.TenantBossDashboardQueryService;
 import com.aicode.saas.service.TenantCrmSettingsService;
+import com.aicode.saas.service.TenantCrmSelectorService;
 import com.aicode.saas.service.TenantCustomerContactCommandService;
 import com.aicode.saas.service.TenantCustomerContactQueryService;
 import com.aicode.saas.service.TenantCustomerCommandService;
@@ -482,6 +483,45 @@ class TenantConsoleControllerTest {
         verify(tenantOrgService).selectableDepartments(88L, 10L, "tenant_admin", map(
                 "keyword", "华东",
                 "limit", 20
+        ));
+    }
+
+    /**
+     * 验证 CRM 对象选择器入口只传登录态租户、当前用户和白名单筛选参数。
+     */
+    @Test
+    void shouldExposeCrmSelectorOptionsFromLoginTenant() {
+        TenantProfileService tenantProfileService = mock(TenantProfileService.class);
+        TenantCrmSelectorService selectorService = mock(TenantCrmSelectorService.class);
+        List<Map<String, Object>> options = Collections.singletonList(map(
+                "id", 501L,
+                "label", "未来科技",
+                "subtitle", "负责人：20",
+                "objectType", "customer",
+                "status", "active"
+        ));
+        when(selectorService.selectableOptions(88L, 10L, "tenant_admin", "customer", map(
+                "keyword", "未来",
+                "customerId", 501L,
+                "ownerUserId", 20L,
+                "status", "active",
+                "limit", 30
+        ))).thenReturn(options);
+        TenantConsoleController controller = new TenantConsoleController(mock(RbacPermissionService.class),
+                mock(SecurityUsers.class), tenantProfileService);
+        controller.setTenantCrmSelectorService(selectorService);
+
+        ApiResponse<List<Map<String, Object>>> response = controller.crmSelectorOptions(
+                tenantAuthentication(), "customer", "未来", 501L, 20L, "active", 30);
+
+        assertEquals(options, response.getData());
+        verify(tenantProfileService).ensureTenantActive(88L);
+        verify(selectorService).selectableOptions(88L, 10L, "tenant_admin", "customer", map(
+                "keyword", "未来",
+                "customerId", 501L,
+                "ownerUserId", 20L,
+                "status", "active",
+                "limit", 30
         ));
     }
 
