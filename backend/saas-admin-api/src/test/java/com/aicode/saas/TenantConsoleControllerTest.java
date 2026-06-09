@@ -30,6 +30,8 @@ import com.aicode.saas.service.TenantLeadOwnerLoadService;
 import com.aicode.saas.service.TenantLeadService;
 import com.aicode.saas.service.TenantImportExecutionService;
 import com.aicode.saas.service.TenantImportTemplateService;
+import com.aicode.saas.service.TenantImportJobDetailService;
+import com.aicode.saas.service.TenantImportRollbackService;
 import com.aicode.saas.service.TenantMemberService;
 import com.aicode.saas.service.TenantMemberSalesTargetService;
 import com.aicode.saas.service.TenantOrgService;
@@ -580,6 +582,36 @@ class TenantConsoleControllerTest {
         verify(tenantProfileService).ensureTenantActive(88L);
         verify(rbacPermissionService).requirePermission("tenant", "tenant_admin", "crm.import.manage");
         verify(executionService).executeImport(88L, 10L, "tenant_admin", 77L, body);
+    }
+
+    /**
+     * 验证导入任务详情和回滚预览入口只从登录态读取租户与操作者，并保留导入管理权限校验。
+     */
+    @Test
+    void shouldExposeImportJobDetailAndRollbackPreviewFromDedicatedServices() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        TenantProfileService tenantProfileService = mock(TenantProfileService.class);
+        TenantImportJobDetailService detailService = mock(TenantImportJobDetailService.class);
+        TenantImportRollbackService rollbackService = mock(TenantImportRollbackService.class);
+        Map<String, Object> detail = map("jobId", 77L, "summary", map("createdCount", 1));
+        Map<String, Object> rollbackPreview = map("jobId", 77L, "status", "rollback_preview",
+                "rollbackableCount", 1, "blockedCount", 0);
+        when(detailService.jobDetail(88L, 77L)).thenReturn(detail);
+        when(rollbackService.previewRollback(88L, 10L, "tenant_admin", 77L)).thenReturn(rollbackPreview);
+        TenantConsoleController controller = new TenantConsoleController(rbacPermissionService,
+                mock(SecurityUsers.class), tenantProfileService);
+        controller.setTenantImportJobDetailService(detailService);
+        controller.setTenantImportRollbackService(rollbackService);
+
+        ApiResponse<Map<String, Object>> detailResponse = controller.importJobDetail(tenantAuthentication(), 77L);
+        ApiResponse<Map<String, Object>> rollbackResponse = controller.previewImportRollback(tenantAuthentication(), 77L);
+
+        assertEquals(detail, detailResponse.getData());
+        assertEquals(rollbackPreview, rollbackResponse.getData());
+        verify(tenantProfileService, times(2)).ensureTenantActive(88L);
+        verify(rbacPermissionService, times(2)).requirePermission("tenant", "tenant_admin", "crm.import.manage");
+        verify(detailService).jobDetail(88L, 77L);
+        verify(rollbackService).previewRollback(88L, 10L, "tenant_admin", 77L);
     }
 
     /**

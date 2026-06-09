@@ -103,6 +103,19 @@
         <el-tag v-if="previewStatusLabel" size="small" type="info">{{ previewStatusLabel }}</el-tag>
         <el-button
           size="small"
+          icon="el-icon-tickets"
+          :loading="jobDetailLoading"
+          @click="loadImportJobDetail(previewResult.jobId)"
+        >查看批次详情</el-button>
+        <el-button
+          size="small"
+          icon="el-icon-view"
+          :loading="rollbackPreviewLoading"
+          :disabled="!canPreviewRollback"
+          @click="previewRollback(previewResult.jobId)"
+        >回滚预览</el-button>
+        <el-button
+          size="small"
           icon="el-icon-download"
           :loading="reportLoading"
           @click="downloadErrorReport(previewResult.jobId)"
@@ -121,6 +134,99 @@
           :disabled="!canExecuteImport"
           @click="executeImportJob(previewResult.jobId)"
         >正式导入</el-button>
+      </div>
+      <div v-if="hasBatchContext" class="import-center__detail">
+        <div class="import-center__section-head">
+          <div>
+            <h3>批次详情</h3>
+            <p>任务上下文和写入审计</p>
+          </div>
+          <el-tag v-if="jobDetailLoading" size="mini" type="info">加载中</el-tag>
+        </div>
+        <dl class="import-center__meta">
+          <div>
+            <dt>任务编号</dt>
+            <dd>{{ currentJobId || '-' }}</dd>
+          </div>
+          <div>
+            <dt>文件名</dt>
+            <dd>{{ batchFileName }}</dd>
+          </div>
+          <div>
+            <dt>操作者</dt>
+            <dd>{{ batchOperatorText }}</dd>
+          </div>
+          <div>
+            <dt>状态</dt>
+            <dd>{{ batchStatusText }}</dd>
+          </div>
+        </dl>
+      </div>
+      <div v-if="hasBatchContext" class="import-center__impact">
+        <div class="import-center__section-head">
+          <div>
+            <h3>影响范围</h3>
+            <p>本批次创建、更新、跳过和失败记录</p>
+          </div>
+        </div>
+        <div class="import-center__impact-grid">
+          <div v-for="item in impactStats" :key="item.label">
+            <span>{{ item.label }}</span>
+            <strong>{{ item.value }}</strong>
+          </div>
+        </div>
+        <div v-if="referencedObjectItems.length" class="import-center__inline-list">
+          <span>引用对象</span>
+          <el-tag
+            v-for="(item, index) in referencedObjectItems"
+            :key="`reference-${index}`"
+            size="mini"
+            type="info"
+          >{{ objectItemText(item) }}</el-tag>
+        </div>
+        <div v-if="errorSummaryItems.length" class="import-center__reason-list">
+          <span>错误摘要</span>
+          <ul>
+            <li v-for="(item, index) in errorSummaryItems" :key="`error-summary-${index}`">
+              {{ sanitizeErrorMessage(errorItemText(item)) }}
+            </li>
+          </ul>
+        </div>
+      </div>
+      <div v-if="rollbackPreviewResult" class="import-center__rollback">
+        <div class="import-center__section-head">
+          <div>
+            <h3>回滚预览</h3>
+            <p>仅展示可回滚影响范围</p>
+          </div>
+        </div>
+        <div class="import-center__impact-grid import-center__impact-grid--compact">
+          <div>
+            <span>可回滚</span>
+            <strong>{{ rollbackPreviewDetail.rollbackableCount || 0 }}</strong>
+          </div>
+          <div>
+            <span>阻塞</span>
+            <strong>{{ rollbackPreviewDetail.blockedCount || 0 }}</strong>
+          </div>
+        </div>
+        <div v-if="rollbackObjectCountItems.length" class="import-center__inline-list">
+          <span>对象数量</span>
+          <el-tag
+            v-for="(item, index) in rollbackObjectCountItems"
+            :key="`rollback-object-${index}`"
+            size="mini"
+            type="warning"
+          >{{ objectCountText(item) }}</el-tag>
+        </div>
+        <div v-if="nonRollbackReasonItems.length" class="import-center__reason-list">
+          <span>不可回滚原因</span>
+          <ul>
+            <li v-for="(item, index) in nonRollbackReasonItems" :key="`rollback-reason-${index}`">
+              {{ sanitizeErrorMessage(errorItemText(item)) }}
+            </li>
+          </ul>
+        </div>
       </div>
       <el-tabs v-model="resultTab">
         <el-tab-pane :label="`行级错误 ${rowErrors.length}`" name="rows">
@@ -151,8 +257,10 @@
 import {
   downloadTenantImportErrorReport,
   executeTenantImportJob,
+  fetchTenantImportJobDetail,
   fetchTenantImportTemplates,
   previewTenantImportCsv,
+  previewTenantImportRollback,
   retryTenantImportJob
 } from '../api/tenant'
 import buttonPermissionHelper from '../utils/buttonPermissions'
@@ -167,10 +275,14 @@ export default {
       reportLoading: false,
       retryLoading: false,
       executeLoading: false,
+      jobDetailLoading: false,
+      rollbackPreviewLoading: false,
       selectedObjectType: 'customer',
       selectedFileName: '',
       csvContent: '',
       previewResult: null,
+      batchDetail: null,
+      rollbackPreviewResult: null,
       previewError: '',
       resultTab: 'rows',
       templates: []
@@ -202,6 +314,144 @@ export default {
     // 正式导入只允许基于当前预检通过的任务执行，不提供手动输入 jobId 的入口。
     canExecuteImport() {
       return Boolean(this.previewResult && this.previewResult.jobId && this.previewResult.status === 'preview_passed')
+    },
+    // 当前任务编号始终来自后端返回的预检或执行结果，不提供手工输入入口。
+    currentJobId() {
+      return this.previewResult && this.previewResult.jobId
+    },
+    // 回滚预览只在服务端已写入或已评估的受控状态开放，不提供真实回滚入口。
+    canPreviewRollback() {
+      const status = this.previewResult && this.previewResult.status
+      return Boolean(this.currentJobId && ['import_success', 'partial_success', 'rollback_preview', 'non_rollbackable'].indexOf(status) !== -1)
+    },
+    // 批次详情兼容详情接口 batchDetail/detail 字段，也兼容执行结果直接返回详情字段。
+    importJobDetail() {
+      const previewDetail = (this.previewResult && (this.previewResult.batchDetail || this.previewResult.detail)) || {}
+      return Object.assign({}, previewDetail, this.batchDetail || {})
+    },
+    // 有任务上下文时展示批次详情和影响范围，详情可由按钮按需补齐。
+    hasBatchContext() {
+      return Boolean(this.currentJobId || Object.keys(this.importJobDetail).length)
+    },
+    // 批次摘要兼容根级 summary 与详情内 summary 两种结构。
+    batchDetailSummary() {
+      return this.importJobDetail.summary || this.resultSummary || {}
+    },
+    // 文件名展示统一复用脱敏逻辑，避免路径和存储键外显。
+    batchFileName() {
+      return this.sanitizeFileName(this.importJobDetail.fileName || this.importJobDetail.originalFileName || this.selectedFileName)
+    },
+    // 操作者兼容 operatorName 和 createdByUserId 等审计字段。
+    batchOperatorText() {
+      return this.safeDisplayText(
+        this.importJobDetail.operatorName ||
+          this.importJobDetail.createdByUserName ||
+          this.importJobDetail.createdByName ||
+          this.importJobDetail.createdByUserId ||
+          this.importJobDetail.operatorUserId ||
+          (this.previewResult && this.previewResult.createdByUserId),
+        '-'
+      )
+    },
+    // 状态优先使用详情状态文案，未返回时回退当前执行结果状态。
+    batchStatusText() {
+      return this.safeDisplayText(
+        this.importJobDetail.statusLabel ||
+          this.importJobDetail.status ||
+          this.previewStatusLabel ||
+          (this.previewResult && this.previewResult.status),
+        '-'
+      )
+    },
+    // 创建记录可来自详情、summary 或导入执行结果。
+    createdRecords() {
+      return this.normalizedRecordList(this.firstDefinedValue([this.importJobDetail.createdRecords, this.batchDetailSummary.createdRecords]))
+    },
+    // 更新记录可来自详情、summary 或导入执行结果。
+    updatedRecords() {
+      return this.normalizedRecordList(this.firstDefinedValue([this.importJobDetail.updatedRecords, this.batchDetailSummary.updatedRecords]))
+    },
+    // 跳过记录兼容 skippedRecords 与 skippedRows 命名。
+    skippedRecords() {
+      return this.normalizedRecordList(
+        this.firstDefinedValue([
+          this.importJobDetail.skippedRecords,
+          this.importJobDetail.skippedRows,
+          this.batchDetailSummary.skippedRecords,
+          this.batchDetailSummary.skippedRows
+        ])
+      )
+    },
+    // 失败记录兼容 failedRecords 与 rowErrors 命名。
+    failedRecords() {
+      return this.normalizedRecordList(
+        this.firstDefinedValue([
+          this.importJobDetail.failedRecords,
+          this.importJobDetail.rowErrors,
+          this.batchDetailSummary.failedRecords,
+          this.batchDetailSummary.rowErrors
+        ])
+      )
+    },
+    // 影响范围统一归一化为四个稳定指标，便于移动端固定排布。
+    impactStats() {
+      const detail = this.importJobDetail
+      const summary = this.batchDetailSummary
+      return [
+        {
+          label: '创建',
+          value: this.recordCount(this.firstDefinedValue([detail.createdRecords, summary.createdRecords]), summary, ['createdCount', 'createdRecords', 'createdRows', 'successRows', 'successCount'])
+        },
+        {
+          label: '更新',
+          value: this.recordCount(this.firstDefinedValue([detail.updatedRecords, summary.updatedRecords]), summary, ['updatedCount', 'updatedRecords', 'updatedRows'])
+        },
+        {
+          label: '跳过',
+          value: this.recordCount(this.firstDefinedValue([detail.skippedRecords, detail.skippedRows, summary.skippedRecords, summary.skippedRows]), summary, ['skippedCount', 'skippedRecords', 'skippedRows', 'skipCount'])
+        },
+        {
+          label: '失败',
+          value: this.recordCount(this.firstDefinedValue([detail.failedRecords, detail.rowErrors, summary.failedRecords, summary.rowErrors]), summary, ['failedCount', 'failedRecords', 'failedRows', 'failCount', 'errorRows'])
+        }
+      ]
+    },
+    // 引用对象兼容 referencedObjects/referenceObjects 两种返回名。
+    referencedObjectItems() {
+      const detail = this.importJobDetail
+      const summary = this.batchDetailSummary
+      return this.normalizedRecordList(this.firstDefinedValue([detail.referencedObjects, detail.referenceObjects, summary.referencedObjects, summary.referenceObjects]))
+    },
+    // 错误摘要优先使用服务端摘要，缺失时从失败记录或行级错误中提取。
+    errorSummaryItems() {
+      const detail = this.importJobDetail
+      const summary = this.batchDetailSummary
+      return this.normalizedRecordList(
+        this.firstDefinedValue([
+          detail.errorSummary,
+          detail.errorSummaries,
+          summary.errorSummary,
+          summary.errorSummaries,
+          detail.failedRecords,
+          detail.rowErrors,
+          summary.failedRecords,
+          summary.rowErrors
+        ])
+      ).slice(0, 6)
+    },
+    // 回滚预览兼容根级返回和 rollbackPreview/detail 包裹结构。
+    rollbackPreviewDetail() {
+      const result = this.rollbackPreviewResult || {}
+      return result.rollbackPreview || result.preview || result.detail || result
+    },
+    // 回滚对象数量兼容 objectCounts 映射和数组结构。
+    rollbackObjectCountItems() {
+      return this.objectCountEntries(this.rollbackPreviewDetail.objectCounts)
+    },
+    // 不可回滚原因兼容 nonRollbackReasons 和通用阻塞原因字段。
+    nonRollbackReasonItems() {
+      const detail = this.rollbackPreviewDetail
+      return this.normalizedRecordList(detail.nonRollbackReasons || detail.blockedReasons || detail.reasons)
     },
     // 导入结果摘要兼容直接 summary 和任务行 JSON 字符串两种返回结构。
     resultSummary() {
@@ -298,6 +548,8 @@ export default {
     // 对象类型切换后清理上一次预检结果，避免不同对象的错误摘要混在一起。
     resetPreview() {
       this.previewResult = null
+      this.batchDetail = null
+      this.rollbackPreviewResult = null
       this.previewError = ''
       this.resultTab = 'rows'
     },
@@ -332,6 +584,8 @@ export default {
       }
       this.previewLoading = true
       this.previewError = ''
+      this.batchDetail = null
+      this.rollbackPreviewResult = null
       try {
         const response = await previewTenantImportCsv({
           objectType: this.selectedObjectType,
@@ -393,6 +647,7 @@ export default {
       }
       this.executeLoading = true
       this.previewError = ''
+      this.rollbackPreviewResult = null
       try {
         const response = await executeTenantImportJob(jobId, {
           objectType: this.selectedObjectType,
@@ -403,11 +658,52 @@ export default {
         this.previewResult = response.data.data || {}
         this.resultTab = this.rowErrors.length ? 'rows' : 'headers'
         this.notifyImportExecuteResult()
+        if (this.shouldAutoLoadImportJobDetail(this.previewResult.status) && this.currentJobId) {
+          await this.loadImportJobDetail(this.currentJobId, { silent: true })
+        }
       } catch (error) {
         const data = error && error.response && error.response.data
         this.previewError = this.sanitizeErrorMessage((data && (data.message || data.error)) || (error && error.message))
       } finally {
         this.executeLoading = false
+      }
+    },
+    // 拉取导入批次详情，兼容后端返回 batchDetail/detail 包裹或根级详情字段。
+    async loadImportJobDetail(jobId, options = {}) {
+      if (!jobId) {
+        return
+      }
+      this.jobDetailLoading = true
+      if (!options.silent) {
+        this.previewError = ''
+      }
+      try {
+        const response = await fetchTenantImportJobDetail(jobId)
+        this.batchDetail = this.mergeBatchDetailData(this.extractResponseData(response))
+      } catch (error) {
+        if (!options.silent) {
+          const data = error && error.response && error.response.data
+          this.previewError = this.sanitizeErrorMessage((data && (data.message || data.error)) || (error && error.message))
+        }
+      } finally {
+        this.jobDetailLoading = false
+      }
+    },
+    // 只请求回滚预览影响范围，前端不提供任何真实回滚或删除入口。
+    async previewRollback(jobId) {
+      if (!this.canPreviewRollback || !jobId) {
+        return
+      }
+      this.rollbackPreviewLoading = true
+      this.previewError = ''
+      try {
+        const response = await previewTenantImportRollback(jobId)
+        this.rollbackPreviewResult = this.extractResponseData(response)
+      } catch (error) {
+        const data = error && error.response && error.response.data
+        this.previewError = this.sanitizeErrorMessage((data && (data.message || data.error)) || (error && error.message))
+      } finally {
+        this.rollbackPreviewLoading = false
       }
     },
     // 根据后端执行状态选择 Element 消息类型，展示文案仍使用 statusLabel 和摘要计数。
@@ -423,6 +719,132 @@ export default {
       } else {
         this.$message.success(this.importExecuteSummary)
       }
+    },
+    // 判断正式导入完成后是否需要自动补齐批次详情。
+    shouldAutoLoadImportJobDetail(status) {
+      return ['import_success', 'partial_success'].indexOf(status) !== -1
+    },
+    // 从 Axios 响应中提取业务数据，兼容 data.data 和直接 data 两种结构。
+    extractResponseData(response) {
+      return (response && response.data && (response.data.data || response.data)) || {}
+    },
+    // 合并批次详情包裹字段，保留根级状态、文件名和 summary 等上下文。
+    mergeBatchDetailData(data) {
+      if (!data || typeof data !== 'object') {
+        return {}
+      }
+      const detail = data.batchDetail || data.detail || {}
+      return Object.assign({}, data, detail)
+    },
+    // 普通展示文本只做空值兜底，不用于错误原因和文件名脱敏。
+    safeDisplayText(value, fallback = '-') {
+      const text = String(value == null ? '' : value).trim()
+      return text || fallback
+    },
+    // 从候选字段中取第一个已返回的值，保留 0 这类有效计数。
+    firstDefinedValue(values) {
+      for (const value of values || []) {
+        if (value !== undefined && value !== null && value !== '') {
+          return value
+        }
+      }
+      return null
+    },
+    // 将数组、对象映射或单值统一转成列表，便于详情和预览区域渲染。
+    normalizedRecordList(value) {
+      if (!value) {
+        return []
+      }
+      if (Array.isArray(value)) {
+        return value
+      }
+      if (typeof value === 'object') {
+        return Object.keys(value).map(key => {
+          const item = value[key]
+          if (item && typeof item === 'object') {
+            return Object.assign({ objectType: key }, item)
+          }
+          return { objectType: key, count: item }
+        })
+      }
+      return [value]
+    },
+    // 从明细值或 summary 候选字段中提取记录数量。
+    recordCount(value, summary, keys) {
+      const count = this.valueCount(value)
+      if (count !== null) {
+        return count
+      }
+      const summaryCount = this.firstSummaryCount(summary, keys)
+      return summaryCount === null ? 0 : summaryCount
+    },
+    // 计算数组、数字、数字字符串或对象映射的数量。
+    valueCount(value) {
+      if (value === undefined || value === null || value === '') {
+        return null
+      }
+      if (Array.isArray(value)) {
+        return value.length
+      }
+      if (typeof value === 'number') {
+        return value
+      }
+      if (typeof value === 'string') {
+        const numberValue = Number(value)
+        return Number.isNaN(numberValue) ? 1 : numberValue
+      }
+      if (typeof value === 'object') {
+        const directCount = this.firstSummaryCount(value, ['count', 'total', 'totalCount', 'recordCount', 'rows', 'size'])
+        if (directCount !== null) {
+          return directCount
+        }
+        const numericValues = Object.keys(value)
+          .map(key => this.valueCount(value[key]))
+          .filter(count => count !== null)
+        if (numericValues.length) {
+          return numericValues.reduce((total, count) => total + count, 0)
+        }
+        return Object.keys(value).length
+      }
+      return null
+    },
+    // 将 objectCounts 映射转换为对象数量标签列表。
+    objectCountEntries(objectCounts) {
+      return this.normalizedRecordList(objectCounts)
+    },
+    // 格式化引用对象展示文本，优先使用后端对象名并补充数量。
+    objectItemText(item) {
+      if (!item || typeof item !== 'object') {
+        return this.safeDisplayText(item)
+      }
+      const objectType = item.objectType || item.objectCode || item.type || item.name || item.label
+      const label = item.objectName || item.label || this.objectName(objectType)
+      const count = this.firstSummaryCount(item, ['count', 'total', 'totalCount', 'recordCount'])
+      return count === null ? this.safeDisplayText(label) : `${this.safeDisplayText(label)} ${count}`
+    },
+    // 格式化回滚预览对象数量文本。
+    objectCountText(item) {
+      return this.objectItemText(item)
+    },
+    // 提取错误摘要和不可回滚原因的核心文案，最终展示前仍会统一脱敏。
+    errorItemText(item) {
+      if (!item || typeof item !== 'object') {
+        return item
+      }
+      const reason = item.reason || item.message || item.error || item.errorMessage || item.description || item.summary
+      if (reason) {
+        return reason
+      }
+      const line = item.lineNumber || item.rowNumber
+      const field = item.fieldCode || item.fieldName || item.header
+      const parts = []
+      if (line) {
+        parts.push(`第 ${line} 行`)
+      }
+      if (field) {
+        parts.push(this.fieldLabel(field))
+      }
+      return parts.join(' ') || '导入记录存在异常'
     },
     // 下载当前对象的 CSV 模板，表头和示例值均来自后端模板字段。
     downloadCurrentTemplate() {
@@ -444,6 +866,8 @@ export default {
       text = text.replace(/[A-Za-z]:\\[^\s，。；]+/g, '[已脱敏]')
       text = text.replace(/storageKey\s*[:=]\s*[^\s，。；]+/ig, '[已脱敏]')
       text = text.replace(/tenant\/\d+\/[^\s，。；]+/ig, '[已脱敏]')
+      text = text.replace(/\b(password|passwd|secret|token|api[-_]?key|access[-_]?key)\s*[:=]\s*[^\s，。；]+/ig, '[已脱敏]')
+      text = text.replace(/\s+at\s+[^\n]+/ig, '')
       text = text.replace(/\b(Exception|StackTrace)\b/ig, '')
       return text.trim() || '导入预检失败'
     },
@@ -657,6 +1081,115 @@ export default {
   margin: 0 0 14px;
 }
 
+.import-center__detail,
+.import-center__impact,
+.import-center__rollback {
+  min-width: 0;
+  margin: 14px 0;
+  padding-top: 14px;
+  border-top: 1px solid #e5e7eb;
+}
+
+.import-center__section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  margin-bottom: 12px;
+}
+
+.import-center__section-head h3 {
+  margin: 0;
+  color: #111827;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.import-center__section-head p {
+  margin: 2px 0 0;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.import-center__meta {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.import-center__meta div,
+.import-center__impact-grid div {
+  min-width: 0;
+  padding: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+}
+
+.import-center__meta dt,
+.import-center__impact-grid span,
+.import-center__inline-list > span,
+.import-center__reason-list > span {
+  color: #64748b;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.import-center__meta dd {
+  margin: 4px 0 0;
+  color: #111827;
+  font-size: 14px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.import-center__impact-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.import-center__impact-grid--compact {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-width: 420px;
+}
+
+.import-center__impact-grid strong {
+  display: block;
+  margin-top: 4px;
+  color: #111827;
+  font-size: 22px;
+  line-height: 28px;
+}
+
+.import-center__inline-list,
+.import-center__reason-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 12px;
+}
+
+.import-center__reason-list ul {
+  flex: 1 1 240px;
+  min-width: 0;
+  margin: 0;
+  padding-left: 18px;
+  color: #334155;
+  line-height: 22px;
+}
+
+.import-center__reason-list li {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 @media (max-width: 960px) {
   .import-center__workspace {
     grid-template-columns: 1fr;
@@ -676,6 +1209,11 @@ export default {
   }
 
   .import-center__summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .import-center__meta,
+  .import-center__impact-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 

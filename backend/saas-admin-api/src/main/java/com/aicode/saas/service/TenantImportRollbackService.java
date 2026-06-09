@@ -56,6 +56,7 @@ public class TenantImportRollbackService {
     private final ObjectProvider<VisitPlanMapper> visitPlanMapperProvider;
     private final ObjectProvider<FollowTaskMapper> followTaskMapperProvider;
     private final ObjectProvider<TenantImportAuditService> importAuditServiceProvider;
+    private final ObjectProvider<TenantActionPermissionService> actionPermissionServiceProvider;
 
     /**
      * 注入任务、批次、CRM 对象 Mapper 和导入审计服务，回滚必须保持租户边界和审计链路。
@@ -71,7 +72,8 @@ public class TenantImportRollbackService {
                                        ObjectProvider<TicketMapper> ticketMapperProvider,
                                        ObjectProvider<VisitPlanMapper> visitPlanMapperProvider,
                                        ObjectProvider<FollowTaskMapper> followTaskMapperProvider,
-                                       ObjectProvider<TenantImportAuditService> importAuditServiceProvider) {
+                                       ObjectProvider<TenantImportAuditService> importAuditServiceProvider,
+                                       ObjectProvider<TenantActionPermissionService> actionPermissionServiceProvider) {
         this.jobMapperProvider = jobMapperProvider;
         this.batchMapperProvider = batchMapperProvider;
         this.customerMapperProvider = customerMapperProvider;
@@ -83,6 +85,7 @@ public class TenantImportRollbackService {
         this.visitPlanMapperProvider = visitPlanMapperProvider;
         this.followTaskMapperProvider = followTaskMapperProvider;
         this.importAuditServiceProvider = importAuditServiceProvider;
+        this.actionPermissionServiceProvider = actionPermissionServiceProvider;
     }
 
     /**
@@ -93,6 +96,7 @@ public class TenantImportRollbackService {
         requirePositive(tenantId, "租户ID不能为空");
         requirePositive(actorUserId, "操作人不能为空");
         requirePositive(jobId, "导入任务不能为空");
+        requireAction(tenantId, actorUserId, roleCode, "import.rollback.preview", jobId);
         TenantImportJob job = loadJob(tenantId, jobId);
         RollbackPlan plan = rollbackPlan(job);
         String status = TenantImportStatus.rollbackPreviewStatus(plan.blockedRecords.size());
@@ -582,6 +586,18 @@ public class TenantImportRollbackService {
             throw new IllegalStateException("导入审计组件不可用");
         }
         return service;
+    }
+
+    /**
+     * 调用导入动作权限服务，回滚预览也必须由后端校验导入管理权限。
+     */
+    private void requireAction(Long tenantId, Long actorUserId, String roleCode, String actionCode, Long jobId) {
+        TenantActionPermissionService service = actionPermissionServiceProvider == null
+                ? null : actionPermissionServiceProvider.getIfAvailable();
+        if (service == null) {
+            throw new IllegalStateException("导入权限组件不可用");
+        }
+        service.requireAction(tenantId, actorUserId, roleCode, actionCode, "import_job", jobId);
     }
 
     /**

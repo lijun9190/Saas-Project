@@ -47,7 +47,9 @@ import com.aicode.saas.service.TenantLeadOwnerLoadService;
 import com.aicode.saas.service.TenantImportMappingTemplateService;
 import com.aicode.saas.service.TenantImportErrorReportService;
 import com.aicode.saas.service.TenantImportExecutionService;
+import com.aicode.saas.service.TenantImportJobDetailService;
 import com.aicode.saas.service.TenantImportPreviewService;
+import com.aicode.saas.service.TenantImportRollbackService;
 import com.aicode.saas.service.TenantImportTemplateService;
 import com.aicode.saas.service.TenantLeadService;
 import com.aicode.saas.service.TenantMemberService;
@@ -216,6 +218,8 @@ public class TenantConsoleController {
     private TenantImportMappingTemplateService tenantImportMappingTemplateService;
     private TenantImportErrorReportService tenantImportErrorReportService;
     private TenantImportExecutionService tenantImportExecutionService;
+    private TenantImportJobDetailService tenantImportJobDetailService;
+    private TenantImportRollbackService tenantImportRollbackService;
     private TenantImportTemplateService tenantImportTemplateService;
     private TenantImportPreviewService tenantImportPreviewService;
     private TenantVisitPlanService tenantVisitPlanService;
@@ -1083,6 +1087,22 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantImportExecutionService(TenantImportExecutionService tenantImportExecutionService) {
         this.tenantImportExecutionService = tenantImportExecutionService;
+    }
+
+    /**
+     * 注入导入任务详情服务，用于导入中心展示批次和影响范围。
+     */
+    @Autowired(required = false)
+    public void setTenantImportJobDetailService(TenantImportJobDetailService tenantImportJobDetailService) {
+        this.tenantImportJobDetailService = tenantImportJobDetailService;
+    }
+
+    /**
+     * 注入导入回滚服务，本轮控制器只使用回滚预览，不暴露真实回滚执行。
+     */
+    @Autowired(required = false)
+    public void setTenantImportRollbackService(TenantImportRollbackService tenantImportRollbackService) {
+        this.tenantImportRollbackService = tenantImportRollbackService;
     }
 
     /**
@@ -2154,6 +2174,26 @@ public class TenantConsoleController {
     }
 
     /**
+     * 获取导入任务详情服务，详情读取必须复用后端租户边界。
+     */
+    private TenantImportJobDetailService requireTenantImportJobDetailService() {
+        if (tenantImportJobDetailService == null) {
+            throw new IllegalStateException("导入详情组件不可用");
+        }
+        return tenantImportJobDetailService;
+    }
+
+    /**
+     * 获取导入回滚服务，本轮只暴露回滚预览能力。
+     */
+    private TenantImportRollbackService requireTenantImportRollbackService() {
+        if (tenantImportRollbackService == null) {
+            throw new IllegalStateException("导入回滚组件不可用");
+        }
+        return tenantImportRollbackService;
+    }
+
+    /**
      * 新增租户线索，生产路径走线索命令服务统一处理容量、字段校验和审计。
      */
     private Map<String, Object> createTenantLead(Long tenantId, Long actorUserId, Map<String, Object> body) {
@@ -2890,6 +2930,21 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询导入任务详情和影响范围，服务层负责解析批次摘要并脱敏。
+     */
+    private Map<String, Object> tenantImportJobDetail(Long tenantId, Long jobId) {
+        return requireTenantImportJobDetailService().jobDetail(tenantId, jobId);
+    }
+
+    /**
+     * 预览导入任务回滚影响，只返回可回滚数量和不可回滚原因，不执行删除。
+     */
+    private Map<String, Object> previewTenantImportRollback(Long tenantId, Long actorUserId, String roleCode,
+                                                            Long jobId) {
+        return requireTenantImportRollbackService().previewRollback(tenantId, actorUserId, roleCode, jobId);
+    }
+
+    /**
      * 导出导入预览错误行，便于运营修正原始文件。
      */
     private Map<String, Object> tenantImportErrorsCsv(Long tenantId, Map<String, Object> body) {
@@ -3620,6 +3675,29 @@ public class TenantConsoleController {
         requireTenantPermission(context, "crm.import.manage");
         return ApiResponse.success(executeTenantImportJob(context.getTenantId(), context.getUserId(),
                 context.getRoleCode(), jobId, requiredBody(body)));
+    }
+
+    /**
+     * 查询指定导入任务的批次详情和影响范围，任务编号必须属于当前登录租户。
+     */
+    @GetMapping("/crm/import/jobs/{jobId}")
+    public ApiResponse<Map<String, Object>> importJobDetail(Authentication authentication,
+                                                            @PathVariable Long jobId) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.import.manage");
+        return ApiResponse.success(tenantImportJobDetail(context.getTenantId(), jobId));
+    }
+
+    /**
+     * 预览导入任务回滚影响，本入口不提供真实回滚删除能力。
+     */
+    @PostMapping("/crm/import/jobs/{jobId}/rollback-preview")
+    public ApiResponse<Map<String, Object>> previewImportRollback(Authentication authentication,
+                                                                  @PathVariable Long jobId) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.import.manage");
+        return ApiResponse.success(previewTenantImportRollback(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), jobId));
     }
 
     /**

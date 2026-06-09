@@ -1031,6 +1031,16 @@ export function executeTenantImportJob(jobId, data = {}) {
   return request.post(`/api/tenant/crm/import/jobs/${jobId}/execute`, data)
 }
 
+// 查询当前租户导入批次详情，用于展示写入影响和操作者审计信息。
+export function fetchTenantImportJobDetail(jobId) {
+  return request.get(`/api/tenant/crm/import/jobs/${jobId}`)
+}
+
+// 预览当前导入批次的可回滚范围，只返回影响评估，不执行真实回滚动作。
+export function previewTenantImportRollback(jobId) {
+  return request.post(`/api/tenant/crm/import/jobs/${jobId}/rollback-preview`, {})
+}
+
 // 查询当前租户指定对象类型的导入字段映射模板。
 export function fetchTenantImportMappingTemplates(params = {}) {
   return request.get('/api/tenant/crm/import-mapping-templates', { params })

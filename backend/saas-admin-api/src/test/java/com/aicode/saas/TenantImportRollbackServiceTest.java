@@ -16,6 +16,7 @@ import com.aicode.saas.module.crm.model.TenantImportJob;
 import com.aicode.saas.service.TenantImportAuditService;
 import com.aicode.saas.service.TenantImportJobService;
 import com.aicode.saas.service.TenantImportRollbackService;
+import com.aicode.saas.service.TenantActionPermissionService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -49,8 +50,9 @@ class TenantImportRollbackServiceTest {
         CustomerMapper customerMapper = mock(CustomerMapper.class);
         ContactMapper contactMapper = mock(ContactMapper.class);
         LeadMapper leadMapper = mock(LeadMapper.class);
+        TenantActionPermissionService actionPermissionService = mock(TenantActionPermissionService.class);
         TenantImportRollbackService service = service(jobMapper, batchMapper, customerMapper,
-                contactMapper, leadMapper, mock(TenantImportAuditService.class));
+                contactMapper, leadMapper, mock(TenantImportAuditService.class), actionPermissionService);
         when(jobMapper.selectOne(any(QueryWrapper.class))).thenReturn(job(77L,
                 "{\"createdRecords\":[{\"objectType\":\"customer\",\"objectId\":501},{\"objectType\":\"lead\",\"objectId\":801}]}"));
         when(batchMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(
@@ -76,6 +78,8 @@ class TenantImportRollbackServiceTest {
         verify(batchMapper).updateById(batchCaptor.capture());
         assertEquals("non_rollbackable", jobCaptor.getValue().getStatus());
         assertEquals("non_rollbackable", batchCaptor.getValue().getStatus());
+        verify(actionPermissionService).requireAction(88L, 10L, "admin",
+                "import.rollback.preview", "import_job", 77L);
         verify(customerMapper, never()).delete(any(QueryWrapper.class));
         verify(leadMapper, never()).delete(any(QueryWrapper.class));
     }
@@ -89,8 +93,9 @@ class TenantImportRollbackServiceTest {
         TenantImportJobMapper jobMapper = mock(TenantImportJobMapper.class);
         TenantImportBatchMapper batchMapper = mock(TenantImportBatchMapper.class);
         LeadMapper leadMapper = mock(LeadMapper.class);
+        TenantActionPermissionService actionPermissionService = mock(TenantActionPermissionService.class);
         TenantImportRollbackService service = service(jobMapper, batchMapper, mock(CustomerMapper.class),
-                mock(ContactMapper.class), leadMapper, mock(TenantImportAuditService.class));
+                mock(ContactMapper.class), leadMapper, mock(TenantImportAuditService.class), actionPermissionService);
         when(jobMapper.selectOne(any(QueryWrapper.class))).thenReturn(job(79L,
                 "{\"createdRecords\":[{\"objectType\":\"lead\",\"objectId\":801}]}"));
         when(batchMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(
@@ -109,6 +114,8 @@ class TenantImportRollbackServiceTest {
         verify(batchMapper).updateById(batchCaptor.capture());
         assertEquals("rollback_preview", jobCaptor.getValue().getStatus());
         assertEquals("rollback_preview", batchCaptor.getValue().getStatus());
+        verify(actionPermissionService).requireAction(88L, 10L, "admin",
+                "import.rollback.preview", "import_job", 79L);
         verify(leadMapper, never()).delete(any(QueryWrapper.class));
     }
 
@@ -121,8 +128,9 @@ class TenantImportRollbackServiceTest {
         TenantImportJobMapper jobMapper = mock(TenantImportJobMapper.class);
         TenantImportBatchMapper batchMapper = mock(TenantImportBatchMapper.class);
         LeadMapper leadMapper = mock(LeadMapper.class);
+        TenantActionPermissionService actionPermissionService = mock(TenantActionPermissionService.class);
         TenantImportRollbackService service = service(jobMapper, batchMapper, mock(CustomerMapper.class),
-                mock(ContactMapper.class), leadMapper, mock(TenantImportAuditService.class));
+                mock(ContactMapper.class), leadMapper, mock(TenantImportAuditService.class), actionPermissionService);
         TenantImportJob job = job(80L, "{\"createdRecords\":[{\"objectType\":\"lead\",\"objectId\":802}]}");
         job.markStatus(TenantImportJobService.STATUS_NON_ROLLBACKABLE);
         when(jobMapper.selectOne(any(QueryWrapper.class))).thenReturn(job);
@@ -138,6 +146,8 @@ class TenantImportRollbackServiceTest {
         ArgumentCaptor<TenantImportJob> jobCaptor = ArgumentCaptor.forClass(TenantImportJob.class);
         verify(jobMapper).updateById(jobCaptor.capture());
         assertEquals("rollback_preview", jobCaptor.getValue().getStatus());
+        verify(actionPermissionService).requireAction(88L, 10L, "admin",
+                "import.rollback.preview", "import_job", 80L);
         verify(leadMapper, never()).delete(any(QueryWrapper.class));
     }
 
@@ -151,7 +161,7 @@ class TenantImportRollbackServiceTest {
         LeadMapper leadMapper = mock(LeadMapper.class);
         TenantImportAuditService auditService = mock(TenantImportAuditService.class);
         TenantImportRollbackService service = service(jobMapper, batchMapper, mock(CustomerMapper.class),
-                mock(ContactMapper.class), leadMapper, auditService);
+                mock(ContactMapper.class), leadMapper, auditService, mock(TenantActionPermissionService.class));
         when(jobMapper.selectOne(any(QueryWrapper.class))).thenReturn(job(78L,
                 "{\"createdRecords\":[{\"objectType\":\"lead\",\"objectId\":801}]}"));
         when(batchMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(
@@ -189,12 +199,13 @@ class TenantImportRollbackServiceTest {
                                                 CustomerMapper customerMapper,
                                                 ContactMapper contactMapper,
                                                 LeadMapper leadMapper,
-                                                TenantImportAuditService auditService) {
+                                                TenantImportAuditService auditService,
+                                                TenantActionPermissionService actionPermissionService) {
         return new TenantImportRollbackService(provider(jobMapper), provider(batchMapper),
                 provider(customerMapper), provider(contactMapper), provider(leadMapper),
                 provider(mock(OpportunityMapper.class)), provider(mock(ContractMapper.class)),
                 provider(mock(TicketMapper.class)), provider(mock(VisitPlanMapper.class)),
-                provider(mock(FollowTaskMapper.class)), provider(auditService));
+                provider(mock(FollowTaskMapper.class)), provider(auditService), provider(actionPermissionService));
     }
 
     /**

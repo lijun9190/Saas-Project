@@ -67,8 +67,9 @@ class TenantActionPermissionServiceTest {
         service.requireAction(88L, 20L, "tenant_manager", "import.execute", "import_job", 1001L);
         service.requireAction(88L, 20L, "tenant_manager", "import.error_report.download", "import_job", 1001L);
         service.requireAction(88L, 20L, "tenant_manager", "import.retry", "import_job", 1001L);
+        service.requireAction(88L, 20L, "tenant_manager", "import.rollback.preview", "import_job", 1001L);
 
-        verify(rbacPermissionService, times(5)).requirePermission("tenant", "tenant_manager", "crm.import.manage");
+        verify(rbacPermissionService, times(6)).requirePermission("tenant", "tenant_manager", "crm.import.manage");
     }
 
     /**
