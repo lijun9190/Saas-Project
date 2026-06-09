@@ -4097,8 +4097,7 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.opportunity.manage");
         return ApiResponse.success(tenantOpportunityBulkOperationService.bulkChangeStage(context.getTenantId(),
-                context.getUserId(), context.getRoleCode(), longList(body.get("opportunityIds")),
-                String.valueOf(body.get("stage"))));
+                context.getUserId(), context.getRoleCode(), longList(body.get("opportunityIds")), body));
     }
 
     /**
@@ -4110,8 +4109,7 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.opportunity.manage");
         return ApiResponse.success(tenantOpportunityBulkOperationService.bulkCloseInvalid(context.getTenantId(),
-                context.getUserId(), context.getRoleCode(), longList(body.get("opportunityIds")),
-                body.get("lossReason") == null ? "无效商机" : String.valueOf(body.get("lossReason"))));
+                context.getUserId(), context.getRoleCode(), longList(body.get("opportunityIds")), body));
     }
 
     /**

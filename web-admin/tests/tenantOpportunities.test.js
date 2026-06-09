@@ -135,6 +135,65 @@ test('租户商机看板 API 封装复用列表筛选参数', () => {
   ])
 })
 
+test('租户商机批量阶段 API 透传阶段准入字段', () => {
+  const calls = []
+  const api = loadTenantApi({
+    get() {},
+    post() {},
+    patch(url, data) {
+      calls.push({ method: 'patch', url, data })
+      return Promise.resolve({ data: { data } })
+    },
+    delete() {}
+  })
+
+  api.bulkChangeTenantOpportunityStage({
+    opportunityIds: [901, 902],
+    stage: 'lost',
+    lossReason: '价格过高',
+    lostCompetitor: '竞品A',
+    lostReview: '客户预算不足且竞品价格更低',
+    lostNextStep: '下季度预算释放后重新跟进',
+    expectedCloseDate: '2026-06-30',
+    nextFollowAt: '2026-06-10T09:00:00'
+  })
+  api.bulkCloseInvalidTenantOpportunities({
+    opportunityIds: [903],
+    lossReason: '无效商机',
+    lostCompetitor: '无明确竞品',
+    lostReview: '客户需求不匹配，关闭前已完成复盘',
+    lostNextStep: '保留历史记录，不再继续推进'
+  })
+
+  assert.deepStrictEqual(calls, [
+    {
+      method: 'patch',
+      url: '/api/tenant/crm/opportunities/bulk/stage',
+      data: {
+        opportunityIds: [901, 902],
+        stage: 'lost',
+        lossReason: '价格过高',
+        lostCompetitor: '竞品A',
+        lostReview: '客户预算不足且竞品价格更低',
+        lostNextStep: '下季度预算释放后重新跟进',
+        expectedCloseDate: '2026-06-30',
+        nextFollowAt: '2026-06-10T09:00:00'
+      }
+    },
+    {
+      method: 'patch',
+      url: '/api/tenant/crm/opportunities/bulk/invalid',
+      data: {
+        opportunityIds: [903],
+        lossReason: '无效商机',
+        lostCompetitor: '无明确竞品',
+        lostReview: '客户需求不匹配，关闭前已完成复盘',
+        lostNextStep: '保留历史记录，不再继续推进'
+      }
+    }
+  ])
+})
+
 test('租户销售流程 API 封装支持读取和保存', () => {
   const calls = []
   const api = loadTenantApi({
@@ -218,6 +277,9 @@ test('商机管理独立页接入高级筛选栏和编辑弹窗', () => {
   assert(source.includes('lostCompetitor'))
   assert(source.includes('lostReview'))
   assert(source.includes('lostNextStep'))
+  assert(source.includes('bulkRequiredStageFields'))
+  assert(source.includes('bulkTargetStageDefinition'))
+  assert(source.includes('请填写批量输单复盘说明和下一步建议'))
   assert(source.includes('isLostStage'))
   assert(source.includes('请填写输单复盘说明和下一步建议'))
   assert(source.includes('编辑商机'))

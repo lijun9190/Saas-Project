@@ -15,6 +15,9 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,21 +33,36 @@ public class TenantOpportunityBulkOperationService {
     private final ObjectProvider<UserAccountMapper> userAccountMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final ObjectProvider<OpportunityStageHistoryMapper> historyMapperProvider;
+    private final ObjectProvider<TenantSalesProcessService> salesProcessServiceProvider;
 
     /**
      * 注入批量操作依赖，批量写入必须逐条按租户和数据范围校验。
+     */
+    public TenantOpportunityBulkOperationService(ObjectProvider<OpportunityMapper> opportunityMapperProvider,
+                                                 ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                                                 ObjectProvider<UserAccountMapper> userAccountMapperProvider,
+                                                 ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                                 ObjectProvider<OpportunityStageHistoryMapper> historyMapperProvider) {
+        this(opportunityMapperProvider, tenantMemberMapperProvider, userAccountMapperProvider, auditLogMapperProvider,
+                historyMapperProvider, null);
+    }
+
+    /**
+     * 注入批量操作和销售流程依赖，批量阶段推进必须复用单条推进的阶段准入规则。
      */
     @Autowired
     public TenantOpportunityBulkOperationService(ObjectProvider<OpportunityMapper> opportunityMapperProvider,
                                                  ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
                                                  ObjectProvider<UserAccountMapper> userAccountMapperProvider,
                                                  ObjectProvider<AuditLogMapper> auditLogMapperProvider,
-                                                 ObjectProvider<OpportunityStageHistoryMapper> historyMapperProvider) {
+                                                 ObjectProvider<OpportunityStageHistoryMapper> historyMapperProvider,
+                                                 ObjectProvider<TenantSalesProcessService> salesProcessServiceProvider) {
         this.opportunityMapperProvider = opportunityMapperProvider;
         this.tenantMemberMapperProvider = tenantMemberMapperProvider;
         this.userAccountMapperProvider = userAccountMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
         this.historyMapperProvider = historyMapperProvider;
+        this.salesProcessServiceProvider = salesProcessServiceProvider;
     }
 
     /**
@@ -74,6 +92,15 @@ public class TenantOpportunityBulkOperationService {
      */
     public Map<String, Object> bulkChangeStage(Long tenantId, Long actorUserId, String roleCode,
                                                List<Long> opportunityIds, String stage) {
+        return bulkChangeStage(tenantId, actorUserId, roleCode, opportunityIds, row("stage", stage));
+    }
+
+    /**
+     * 批量调整商机阶段，按每条商机自己的销售管道解析目标阶段并校验阶段准入字段。
+     */
+    public Map<String, Object> bulkChangeStage(Long tenantId, Long actorUserId, String roleCode,
+                                               List<Long> opportunityIds, Map<String, Object> body) {
+        Map<String, Object> normalizedBody = body == null ? new LinkedHashMap<String, Object>() : body;
         List<Map<String, Object>> failures = new ArrayList<>();
         int success = 0;
         for (Opportunity opportunity : loadOpportunities(tenantId, opportunityIds)) {
@@ -81,14 +108,38 @@ public class TenantOpportunityBulkOperationService {
                 failures.add(failure(opportunity.getId(), "无权操作该商机"));
                 continue;
             }
-            String previousStage = opportunity.getStage();
-            opportunity.changeStage(stage, stageStatus(stage));
-            updateOpportunity(tenantId, opportunity);
-            recordHistory(tenantId, actorUserId, opportunity, previousStage, stage);
-            success++;
+            try {
+                TenantSalesProcessService.SalesStageDefinition stageDefinition = normalizeOpportunityStage(
+                        tenantId, opportunity.getPipelineCode(), normalizedBody.get("stage"));
+                String nextStage = stageDefinition.getStageCode();
+                String status = stageStatus(stageDefinition);
+                String lossReason = normalizeOpportunityLossReason(firstPresent(normalizedBody, "lossReason", "reason"));
+                String lostCompetitor = normalizeLostReviewField(normalizedBody.get("lostCompetitor"),
+                        "竞争对手不能超过 128 个字符", 128);
+                String lostReview = normalizeLostReviewField(normalizedBody.get("lostReview"),
+                        "输单复盘说明不能超过 500 个字符", 500);
+                String lostNextStep = normalizeLostReviewField(normalizedBody.get("lostNextStep"),
+                        "下一步建议不能超过 500 个字符", 500);
+                LocalDate expectedCloseDate = normalizedBody.containsKey("expectedCloseDate")
+                        ? optionalLocalDate(normalizedBody.get("expectedCloseDate"), "预计成交日期格式必须是 yyyy-MM-dd")
+                        : opportunity.getExpectedCloseDate();
+                LocalDateTime nextFollowAt = normalizedBody.containsKey("nextFollowAt")
+                        ? optionalLocalDateTime(normalizedBody.get("nextFollowAt"), "下次跟进时间格式无效")
+                        : opportunity.getNextFollowAt();
+                validateStageRequiredFields(stageDefinition, lossReason, expectedCloseDate, nextFollowAt);
+                validateLostReviewFields(status, lostCompetitor, lostReview, lostNextStep);
+                String previousStage = opportunity.getStage();
+                opportunity.changeStage(nextStage, status, lossReason, lostCompetitor, lostReview, lostNextStep);
+                opportunity.changeStageWithFields(nextStage, status, lossReason, expectedCloseDate, nextFollowAt);
+                updateOpportunity(tenantId, opportunity);
+                recordHistory(tenantId, actorUserId, opportunity, previousStage, nextStage);
+                success++;
+            } catch (IllegalArgumentException ex) {
+                failures.add(failure(opportunity.getId(), ex.getMessage()));
+            }
         }
         writeAudit(tenantId, actorUserId, "opportunity.bulk_stage_changed",
-                "批量更新商机阶段，数量=" + success + "，阶段=" + stage);
+                "批量更新商机阶段，数量=" + success + "，阶段=" + optionalString(normalizedBody.get("stage")));
         return result(success, failures);
     }
 
@@ -97,7 +148,23 @@ public class TenantOpportunityBulkOperationService {
      */
     public Map<String, Object> bulkCloseInvalid(Long tenantId, Long actorUserId, String roleCode,
                                                 List<Long> opportunityIds, String lossReason) {
-        return bulkChangeStage(tenantId, actorUserId, roleCode, opportunityIds, "lost");
+        return bulkCloseInvalid(tenantId, actorUserId, roleCode, opportunityIds, row("lossReason", lossReason));
+    }
+
+    /**
+     * 批量关闭无效商机，关闭口径固定落到输单状态并继续执行输单复盘字段校验。
+     */
+    public Map<String, Object> bulkCloseInvalid(Long tenantId, Long actorUserId, String roleCode,
+                                                List<Long> opportunityIds, Map<String, Object> body) {
+        Map<String, Object> normalizedBody = new LinkedHashMap<>();
+        if (body != null) {
+            normalizedBody.putAll(body);
+        }
+        normalizedBody.put("stage", "lost");
+        if (optionalString(normalizedBody.get("lossReason")) == null) {
+            normalizedBody.put("lossReason", "无效商机");
+        }
+        return bulkChangeStage(tenantId, actorUserId, roleCode, opportunityIds, normalizedBody);
     }
 
     /**
@@ -117,11 +184,11 @@ public class TenantOpportunityBulkOperationService {
     private boolean canOperate(Long tenantId, Opportunity opportunity, Long actorUserId, String roleCode) {
         return opportunity != null && opportunity.getTenantId() != null
                 && tenantId.equals(opportunity.getTenantId())
-                && (canReadAllCrm(roleCode) || opportunity.getOwnerUserId().equals(actorUserId));
+                && (canReadAllCrm(roleCode) || (actorUserId != null && actorUserId.equals(opportunity.getOwnerUserId())));
     }
 
     private boolean canReadAllCrm(String roleCode) {
-        return roleCode == null || "owner".equals(roleCode) || "admin".equals(roleCode);
+        return roleCode == null || "owner".equals(roleCode) || "admin".equals(roleCode) || "tenant_admin".equals(roleCode);
     }
 
     private void ensureAssignableTenantMember(Long tenantId, Long ownerUserId) {
@@ -149,6 +216,193 @@ public class TenantOpportunityBulkOperationService {
             return "lost";
         }
         return "open";
+    }
+
+    private String stageStatus(TenantSalesProcessService.SalesStageDefinition definition) {
+        TenantSalesProcessService salesProcessService = currentSalesProcessService();
+        if (salesProcessService != null) {
+            return salesProcessService.stageStatus(definition);
+        }
+        return stageStatus(definition.getStageCode());
+    }
+
+    /**
+     * 规范化目标阶段，优先使用租户销售流程，避免批量接口绕过阶段配置。
+     */
+    private TenantSalesProcessService.SalesStageDefinition normalizeOpportunityStage(Long tenantId, String pipelineCode,
+                                                                                     Object value) {
+        TenantSalesProcessService salesProcessService = currentSalesProcessService();
+        if (salesProcessService != null) {
+            try {
+                return salesProcessService.normalizeStage(tenantId, pipelineCode, value);
+            } catch (IllegalArgumentException ex) {
+                TenantSalesProcessService.SalesStageDefinition semanticDefinition = semanticStageDefinition(
+                        salesProcessService, tenantId, pipelineCode, optionalString(value));
+                if (semanticDefinition != null) {
+                    return semanticDefinition;
+                }
+                throw ex;
+            }
+        }
+        String stage = normalizeBuiltInStage(value);
+        return new TenantSalesProcessService.SalesStageDefinition(stage, stage, stageStatus(stage));
+    }
+
+    /**
+     * 将内置 won/lost 语义映射到当前管道的自定义阶段编码，支持关闭无效等旧入口兼容租户阶段配置。
+     */
+    private TenantSalesProcessService.SalesStageDefinition semanticStageDefinition(
+            TenantSalesProcessService salesProcessService, Long tenantId, String pipelineCode, String semanticStageType) {
+        if (!"won".equals(semanticStageType) && !"lost".equals(semanticStageType)) {
+            return null;
+        }
+        String effectivePipelineCode = salesProcessService.normalizePipelineCode(pipelineCode);
+        Map<String, Object> process = salesProcessService.tenantSalesProcess(tenantId);
+        for (Map<String, Object> pipeline : mapListValue(process.get("pipelines"))) {
+            if (!effectivePipelineCode.equals(optionalString(pipeline.get("pipelineCode")))) {
+                continue;
+            }
+            for (Map<String, Object> stage : mapListValue(pipeline.get("stages"))) {
+                if (semanticStageType.equals(optionalString(stage.get("stageType")))) {
+                    return new TenantSalesProcessService.SalesStageDefinition(
+                            optionalString(stage.get("stageCode")),
+                            optionalString(stage.get("stageName")),
+                            semanticStageType,
+                            stringListValue(stage.get("requiredFields")));
+                }
+            }
+        }
+        return null;
+    }
+
+    private String normalizeBuiltInStage(Object value) {
+        String stage = optionalString(value);
+        if (stage == null) {
+            return "qualified";
+        }
+        if ("qualified".equals(stage) || "proposal".equals(stage) || "negotiation".equals(stage)
+                || "won".equals(stage) || "lost".equals(stage)) {
+            return stage;
+        }
+        throw new IllegalArgumentException("商机阶段只能是 qualified、proposal、negotiation、won 或 lost");
+    }
+
+    /**
+     * 校验阶段配置必填字段，批量入口与单条阶段推进保持同一准入口径。
+     */
+    private void validateStageRequiredFields(TenantSalesProcessService.SalesStageDefinition definition,
+                                             String lossReason, LocalDate expectedCloseDate,
+                                             LocalDateTime nextFollowAt) {
+        for (String field : definition.getRequiredFields()) {
+            if ("lossReason".equals(field) && optionalString(lossReason) == null) {
+                throw new IllegalArgumentException("推进到该阶段必须填写输单原因");
+            }
+            if ("expectedCloseDate".equals(field) && expectedCloseDate == null) {
+                throw new IllegalArgumentException("推进到该阶段必须填写预计成交日");
+            }
+            if ("nextFollowAt".equals(field) && nextFollowAt == null) {
+                throw new IllegalArgumentException("推进到该阶段必须填写下次跟进时间");
+            }
+        }
+    }
+
+    /**
+     * 校验输单复盘字段，批量输单和关闭无效都必须保留可复盘信息。
+     */
+    private void validateLostReviewFields(String status, String lostCompetitor, String lostReview, String lostNextStep) {
+        if (!"lost".equals(status)) {
+            return;
+        }
+        if (optionalString(lostCompetitor) == null) {
+            throw new IllegalArgumentException("竞争对手不能为空");
+        }
+        if (optionalString(lostReview) == null || optionalString(lostNextStep) == null) {
+            throw new IllegalArgumentException("输单复盘说明和下一步建议不能为空");
+        }
+    }
+
+    private String normalizeOpportunityLossReason(Object value) {
+        String reason = optionalString(value);
+        if (reason == null) {
+            return null;
+        }
+        if (reason.length() > 255) {
+            throw new IllegalArgumentException("输单原因不能超过 255 个字符");
+        }
+        return reason;
+    }
+
+    private String normalizeLostReviewField(Object value, String message, int maxLength) {
+        String text = optionalString(value);
+        if (text == null) {
+            return null;
+        }
+        if (text.length() > maxLength) {
+            throw new IllegalArgumentException(message);
+        }
+        return text;
+    }
+
+    private LocalDate optionalLocalDate(Object value, String message) {
+        String text = optionalString(value);
+        if (text == null) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(text);
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+
+    private LocalDateTime optionalLocalDateTime(Object value, String message) {
+        String text = optionalString(value);
+        if (text == null) {
+            return null;
+        }
+        try {
+            return LocalDateTime.parse(text);
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+
+    private Object firstPresent(Map<String, Object> body, String firstKey, String secondKey) {
+        return body.containsKey(firstKey) ? body.get(firstKey) : body.get(secondKey);
+    }
+
+    private String optionalString(Object value) {
+        if (value == null) {
+            return null;
+        }
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() ? null : text;
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> mapListValue(Object value) {
+        if (value instanceof List) {
+            return (List<Map<String, Object>>) value;
+        }
+        return new ArrayList<>();
+    }
+
+    private List<String> stringListValue(Object value) {
+        List<String> result = new ArrayList<>();
+        if (!(value instanceof List)) {
+            return result;
+        }
+        for (Object item : (List<?>) value) {
+            String text = optionalString(item);
+            if (text != null && !result.contains(text)) {
+                result.add(text);
+            }
+        }
+        return result;
+    }
+
+    private TenantSalesProcessService currentSalesProcessService() {
+        return salesProcessServiceProvider == null ? null : salesProcessServiceProvider.getIfAvailable();
     }
 
     private void updateOpportunity(Long tenantId, Opportunity opportunity) {

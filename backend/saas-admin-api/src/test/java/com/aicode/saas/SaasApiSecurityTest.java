@@ -33,6 +33,7 @@ import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.ObjectSharingMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityStageHistoryMapper;
+import com.aicode.saas.module.crm.mapper.SalesStageMapper;
 import com.aicode.saas.module.crm.mapper.TicketMapper;
 import com.aicode.saas.module.crm.mapper.TicketRecordMapper;
 import com.aicode.saas.module.crm.mapper.TicketSlaRuleMapper;
@@ -46,6 +47,7 @@ import com.aicode.saas.module.crm.model.LeadAssignmentHistory;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.OpportunityStageHistory;
+import com.aicode.saas.module.crm.model.SalesStage;
 import com.aicode.saas.module.rbac.mapper.PermissionMapper;
 import com.aicode.saas.module.rbac.mapper.RoleMapper;
 import com.aicode.saas.module.rbac.mapper.RolePermissionMapper;
@@ -211,6 +213,9 @@ class SaasApiSecurityTest {
 
     @MockBean
     private OpportunityStageHistoryMapper opportunityStageHistoryMapper;
+
+    @MockBean
+    private SalesStageMapper salesStageMapper;
 
     @MockBean
     private TenantMapper tenantMapper;
@@ -5424,6 +5429,35 @@ class SaasApiSecurityTest {
         Assertions.assertTrue(sqlSegment.contains("owner_user_id"));
         Assertions.assertTrue(sqlSegment.contains("amount_cent"));
         Assertions.assertTrue(sqlSegment.contains("expected_close_date"));
+    }
+
+    /**
+     * 验证批量阶段推进接口同样执行销售流程准入，伪造负责人或管道不能绕过目标阶段必填字段。
+     */
+    @Test
+    void shouldRejectBulkOpportunityStageWhenRequiredFieldsMissingAndIgnoreForgedScope() throws Exception {
+        String token = tenantToken("member");
+        when(subscriptionMapper.selectOne(any())).thenReturn(new Subscription(601L, 1L, "basic", "payment"));
+        when(planMapper.selectById("basic")).thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        Opportunity opportunity = new Opportunity(901L, 1L, 701L, "年度采购", 10L,
+                1200000, "proposal", null, LocalDateTime.parse("2026-06-10T09:00:00"));
+        when(opportunityMapper.selectList(any())).thenReturn(Arrays.asList(opportunity));
+        when(salesStageMapper.selectList(any())).thenReturn(Arrays.asList(
+                new SalesStage(null, 1L, "default", "proposal", "报价方案", "open", 40, 14, "", 20, "active"),
+                new SalesStage(null, 1L, "default", "contract", "合同确认", "open", 80, 21, "expectedCloseDate", 30, "active")
+        ));
+
+        mockMvc.perform(patch("/api/tenant/crm/opportunities/bulk/stage")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"tenantId\":999,\"ownerUserId\":20,\"pipelineCode\":\"forged\",\"opportunityIds\":[901],\"stage\":\"contract\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.successCount").value(0))
+                .andExpect(jsonPath("$.data.failureCount").value(1))
+                .andExpect(jsonPath("$.data.failures[0].reason").value("推进到该阶段必须填写预计成交日"));
+
+        verify(opportunityMapper, never()).update(any(Opportunity.class), any(QueryWrapper.class));
     }
 
     /**

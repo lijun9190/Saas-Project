@@ -4,13 +4,16 @@ import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityStageHistoryMapper;
+import com.aicode.saas.module.crm.mapper.SalesStageMapper;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.OpportunityStageHistory;
+import com.aicode.saas.module.crm.model.SalesStage;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.service.TenantOpportunityBulkOperationService;
+import com.aicode.saas.service.TenantSalesProcessService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -95,6 +98,114 @@ class TenantOpportunityBulkOperationServiceTest {
         assertEquals("proposal", historyCaptor.getValue().getFromStage());
         assertEquals("negotiation", historyCaptor.getValue().getToStage());
         verify(opportunityMapper, never()).updateById(any(Opportunity.class));
+    }
+
+    /**
+     * 验证批量改阶段同样按租户销售流程校验预计成交日，不能绕过单条阶段推进准入规则。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectBulkStageWhenRequiredExpectedCloseDateMissing() {
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        SalesStageMapper salesStageMapper = mock(SalesStageMapper.class);
+        Opportunity opportunity = new Opportunity(901L, 88L, 501L, "缺预计成交日商机", 20L,
+                100000, "proposal", null, null);
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(opportunity));
+        when(salesStageMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new SalesStage(null, 88L, "default", "proposal", "报价方案", "open", 40, 14, "", 20, "active"),
+                new SalesStage(null, 88L, "default", "contract", "合同确认", "open", 80, 21, "expectedCloseDate", 30, "active")
+        ));
+        TenantSalesProcessService salesProcessService = new TenantSalesProcessService(missingProvider(),
+                provider(salesStageMapper), missingProvider(), missingProvider());
+        TenantOpportunityBulkOperationService service = new TenantOpportunityBulkOperationService(
+                provider(opportunityMapper), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), provider(salesProcessService));
+
+        Map<String, Object> result = service.bulkChangeStage(88L, 20L, "member",
+                Arrays.asList(901L), map("stage", "contract"));
+
+        assertEquals(0, result.get("successCount"));
+        assertEquals(1, result.get("failureCount"));
+        assertTrue(String.valueOf(result.get("failures")).contains("推进到该阶段必须填写预计成交日"));
+        verify(opportunityMapper, never()).update(any(Opportunity.class), any(QueryWrapper.class));
+    }
+
+    /**
+     * 验证批量进入输单阶段必须提交完整输单原因、竞品、复盘和下一步建议。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectBulkLostStageWhenReviewFieldsMissing() {
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        SalesStageMapper salesStageMapper = mock(SalesStageMapper.class);
+        Opportunity opportunity = new Opportunity(901L, 88L, 501L, "输单缺复盘商机", 20L,
+                100000, "proposal", LocalDate.now().plusDays(5), null);
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(opportunity));
+        when(salesStageMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new SalesStage(null, 88L, "default", "proposal", "报价方案", "open", 40, 14, "", 20, "active"),
+                new SalesStage(null, 88L, "default", "lost", "输单", "lost", 0, 0, "lossReason", 30, "active")
+        ));
+        TenantSalesProcessService salesProcessService = new TenantSalesProcessService(missingProvider(),
+                provider(salesStageMapper), missingProvider(), missingProvider());
+        TenantOpportunityBulkOperationService service = new TenantOpportunityBulkOperationService(
+                provider(opportunityMapper), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), provider(salesProcessService));
+
+        Map<String, Object> result = service.bulkChangeStage(88L, 20L, "member",
+                Arrays.asList(901L), map(
+                        "stage", "lost",
+                        "lossReason", "价格过高",
+                        "lostCompetitor", "竞品A"
+                ));
+
+        assertEquals(0, result.get("successCount"));
+        assertEquals(1, result.get("failureCount"));
+        assertTrue(String.valueOf(result.get("failures")).contains("输单复盘说明和下一步建议不能为空"));
+        verify(opportunityMapper, never()).update(any(Opportunity.class), any(QueryWrapper.class));
+    }
+
+    /**
+     * 验证关闭无效商机会落到当前管道的输单语义阶段，而不是固定依赖 lost 阶段编码。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCloseInvalidOpportunityWithConfiguredLostStageCode() {
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        SalesStageMapper salesStageMapper = mock(SalesStageMapper.class);
+        Opportunity opportunity = new Opportunity(901L, 88L, 501L, "自定义输单阶段商机", 20L,
+                100000, "proposal", LocalDate.now().plusDays(5), null);
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(opportunity));
+        when(salesStageMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new SalesStage(null, 88L, "default", "proposal", "报价方案", "open", 40, 14, "", 20, "active"),
+                new SalesStage(null, 88L, "default", "closed_lost", "关闭输单", "lost", 0, 0, "lossReason", 30, "active")
+        ));
+        TenantSalesProcessService salesProcessService = new TenantSalesProcessService(missingProvider(),
+                provider(salesStageMapper), missingProvider(), missingProvider());
+        TenantOpportunityBulkOperationService service = new TenantOpportunityBulkOperationService(
+                provider(opportunityMapper), missingProvider(), missingProvider(), missingProvider(),
+                missingProvider(), provider(salesProcessService));
+
+        Map<String, Object> result = service.bulkCloseInvalid(88L, 20L, "member",
+                Arrays.asList(901L), map(
+                        "lossReason", "无效商机",
+                        "lostCompetitor", "无明确竞品",
+                        "lostReview", "客户需求与产品能力不匹配",
+                        "lostNextStep", "归档历史记录"
+                ));
+
+        assertEquals(1, result.get("successCount"));
+        ArgumentCaptor<Opportunity> opportunityCaptor = ArgumentCaptor.forClass(Opportunity.class);
+        verify(opportunityMapper).update(opportunityCaptor.capture(), any(QueryWrapper.class));
+        assertEquals("closed_lost", opportunityCaptor.getValue().getStage());
+        assertEquals("lost", opportunityCaptor.getValue().getStatus());
+    }
+
+    private Map<String, Object> map(Object... values) {
+        java.util.Map<String, Object> data = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < values.length; i += 2) {
+            data.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return data;
     }
 
     @SuppressWarnings("unchecked")

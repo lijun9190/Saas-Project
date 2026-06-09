@@ -247,11 +247,33 @@
         </el-form-item>
         <el-form-item v-if="bulkOperationDialog.mode === 'stage'" label="阶段">
           <el-select v-model="bulkOperationDialog.form.stage" class="full-field" placeholder="请选择阶段">
-            <el-option v-for="stage in openStages" :key="stage.value" :label="stage.label" :value="stage.value" />
+            <el-option v-for="stage in bulkStageOptions" :key="stage.value" :label="stage.label" :value="stage.value" />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="bulkOperationDialog.mode === 'invalid'" label="原因">
-          <el-input v-model.trim="bulkOperationDialog.form.lossReason" maxlength="120" placeholder="例如：无效商机" />
+        <el-form-item v-if="bulkOperationDialog.mode !== 'assign' && bulkRequiredStageFields.includes('lossReason')" label="输单原因">
+          <el-input v-model.trim="bulkOperationDialog.form.lossReason" maxlength="255" placeholder="例如：价格过高" />
+        </el-form-item>
+        <template v-if="bulkOperationDialog.mode !== 'assign' && isBulkLostStage">
+          <el-form-item label="竞争对手">
+            <el-input v-model.trim="bulkOperationDialog.form.lostCompetitor" maxlength="128" />
+          </el-form-item>
+          <el-form-item label="复盘说明">
+            <el-input v-model.trim="bulkOperationDialog.form.lostReview" type="textarea" maxlength="500" />
+          </el-form-item>
+          <el-form-item label="下一步建议">
+            <el-input v-model.trim="bulkOperationDialog.form.lostNextStep" type="textarea" maxlength="500" />
+          </el-form-item>
+        </template>
+        <el-form-item v-if="bulkOperationDialog.mode === 'stage' && bulkRequiredStageFields.includes('expectedCloseDate')" label="预计成交日">
+          <el-date-picker v-model="bulkOperationDialog.form.expectedCloseDate" value-format="yyyy-MM-dd" class="full-field" />
+        </el-form-item>
+        <el-form-item v-if="bulkOperationDialog.mode === 'stage' && bulkRequiredStageFields.includes('nextFollowAt')" label="下次跟进">
+          <el-date-picker
+            v-model="bulkOperationDialog.form.nextFollowAt"
+            type="datetime"
+            value-format="yyyy-MM-ddTHH:mm:ss"
+            class="full-field"
+          />
         </el-form-item>
       </el-form>
       <span slot="footer">
@@ -385,7 +407,12 @@ export default {
         form: {
           ownerUserId: null,
           stage: '',
-          lossReason: '无效商机'
+          lossReason: '无效商机',
+          lostCompetitor: '',
+          lostReview: '',
+          lostNextStep: '',
+          expectedCloseDate: '',
+          nextFollowAt: ''
         }
       },
       quickFollowDialog: {
@@ -409,6 +436,27 @@ export default {
   computed: {
     openStages() {
       return this.stages.filter(stage => stage.stageType === 'open')
+    },
+    bulkPipelineCode() {
+      const row = this.selectedOpportunities[0]
+      return row && row.pipelineCode ? row.pipelineCode : this.defaultPipelineCode
+    },
+    bulkStageOptions() {
+      return this.pipelineStages(this.bulkPipelineCode)
+    },
+    bulkTargetStageDefinition() {
+      if (this.bulkOperationDialog.mode === 'invalid') {
+        return this.stageDefinition(this.bulkPipelineCode, 'lost') || { value: 'lost', stageType: 'lost', requiredFields: ['lossReason'] }
+      }
+      return this.stageDefinition(this.bulkPipelineCode, this.bulkOperationDialog.form.stage)
+    },
+    bulkRequiredStageFields() {
+      const stage = this.bulkTargetStageDefinition
+      return stage && Array.isArray(stage.requiredFields) ? stage.requiredFields : []
+    },
+    isBulkLostStage() {
+      const stage = this.bulkTargetStageDefinition
+      return stage && stage.stageType === 'lost'
     },
     filterStages() {
       return this.opportunityFilters.pipelineCode
@@ -575,19 +623,31 @@ export default {
         form: {
           ownerUserId: this.tenantMembers.length ? this.tenantMembers[0].userId : null,
           stage: '',
-          lossReason: '无效商机'
+          lossReason: '无效商机',
+          lostCompetitor: '',
+          lostReview: '',
+          lostNextStep: '',
+          expectedCloseDate: '',
+          nextFollowAt: ''
         }
       }
     },
     openBulkStageDialog() {
+      const stages = this.bulkStageOptions
+      const defaultStage = stages.length ? stages[0].value : this.defaultOpenStage(this.bulkPipelineCode)
       this.bulkOperationDialog = {
         visible: true,
         submitting: false,
         mode: 'stage',
         form: {
           ownerUserId: null,
-          stage: this.openStages.length ? this.openStages[0].value : '',
-          lossReason: '无效商机'
+          stage: defaultStage,
+          lossReason: '',
+          lostCompetitor: '',
+          lostReview: '',
+          lostNextStep: '',
+          expectedCloseDate: '',
+          nextFollowAt: ''
         }
       }
     },
@@ -599,7 +659,12 @@ export default {
         form: {
           ownerUserId: null,
           stage: '',
-          lossReason: '无效商机'
+          lossReason: '无效商机',
+          lostCompetitor: '',
+          lostReview: '',
+          lostNextStep: '',
+          expectedCloseDate: '',
+          nextFollowAt: ''
         }
       }
     },
@@ -611,14 +676,32 @@ export default {
         return
       }
       const form = this.bulkOperationDialog.form
+      if (!this.validateBulkStageAdmission(form)) {
+        return
+      }
       this.bulkOperationDialog.submitting = true
       try {
         if (this.bulkOperationDialog.mode === 'assign') {
           await bulkAssignTenantOpportunities({ opportunityIds, ownerUserId: form.ownerUserId })
         } else if (this.bulkOperationDialog.mode === 'stage') {
-          await bulkChangeTenantOpportunityStage({ opportunityIds, stage: form.stage })
+          await bulkChangeTenantOpportunityStage({
+            opportunityIds,
+            stage: form.stage,
+            lossReason: form.lossReason || null,
+            lostCompetitor: form.lostCompetitor || null,
+            lostReview: form.lostReview || null,
+            lostNextStep: form.lostNextStep || null,
+            expectedCloseDate: form.expectedCloseDate || null,
+            nextFollowAt: form.nextFollowAt || null
+          })
         } else {
-          await bulkCloseInvalidTenantOpportunities({ opportunityIds, lossReason: form.lossReason })
+          await bulkCloseInvalidTenantOpportunities({
+            opportunityIds,
+            lossReason: form.lossReason || '无效商机',
+            lostCompetitor: form.lostCompetitor || null,
+            lostReview: form.lostReview || null,
+            lostNextStep: form.lostNextStep || null
+          })
         }
         this.$message.success('商机批量操作已提交')
         this.bulkOperationDialog.visible = false
@@ -629,6 +712,39 @@ export default {
       } finally {
         this.bulkOperationDialog.submitting = false
       }
+    },
+    // 批量阶段动作提交前按销售流程配置提示必填项，后端仍会逐条做最终准入校验。
+    validateBulkStageAdmission(form) {
+      if (this.bulkOperationDialog.mode === 'assign') {
+        return true
+      }
+      if (this.bulkOperationDialog.mode === 'stage' && !form.stage) {
+        this.$message.error('请选择阶段')
+        return false
+      }
+      if (this.bulkRequiredStageFields.includes('lossReason') && !form.lossReason) {
+        this.$message.error('请填写输单原因')
+        return false
+      }
+      if (this.isBulkLostStage) {
+        if (!form.lostCompetitor) {
+          this.$message.error('请填写竞争对手')
+          return false
+        }
+        if (!form.lostReview || !form.lostNextStep) {
+          this.$message.error('请填写批量输单复盘说明和下一步建议')
+          return false
+        }
+      }
+      if (this.bulkRequiredStageFields.includes('expectedCloseDate') && !form.expectedCloseDate) {
+        this.$message.error('请选择预计成交日')
+        return false
+      }
+      if (this.bulkRequiredStageFields.includes('nextFollowAt') && !form.nextFollowAt) {
+        this.$message.error('请选择下次跟进时间')
+        return false
+      }
+      return true
     },
     // 切换管道筛选时清空阶段筛选，避免保留另一个管道下的阶段编码。
     onFilterPipelineChange() {

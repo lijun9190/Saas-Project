@@ -597,15 +597,24 @@ export function bulkAssignTenantOpportunities(data) {
 export function bulkChangeTenantOpportunityStage(data) {
   return request.patch('/api/tenant/crm/opportunities/bulk/stage', {
     opportunityIds: data.opportunityIds || [],
-    stage: data.stage
+    stage: data.stage,
+    lossReason: data.lossReason || null,
+    lostCompetitor: data.lostCompetitor || null,
+    lostReview: data.lostReview || null,
+    lostNextStep: data.lostNextStep || null,
+    expectedCloseDate: data.expectedCloseDate || null,
+    nextFollowAt: data.nextFollowAt || null
   })
 }
 
-// 批量关闭当前租户无效商机，关闭原因只作为内部复盘备注。
+// 批量关闭当前租户无效商机，无效关闭仍按输单复盘口径提交。
 export function bulkCloseInvalidTenantOpportunities(data) {
   return request.patch('/api/tenant/crm/opportunities/bulk/invalid', {
     opportunityIds: data.opportunityIds || [],
-    lossReason: data.lossReason || '无效商机'
+    lossReason: data.lossReason || '无效商机',
+    lostCompetitor: data.lostCompetitor || null,
+    lostReview: data.lostReview || null,
+    lostNextStep: data.lostNextStep || null
   })
 }
 
