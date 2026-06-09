@@ -1,4 +1,5 @@
 import request from './request'
+import { pathSegment } from './path'
 
 // 查询租户工作台摘要。
 export function fetchTenantCurrent() {
@@ -326,36 +327,36 @@ export function fetchTenantCustomerDetail(customerId) {
 
 // 查询业务对象附件，客户、合同、工单和拜访资料统一使用该入口。
 export function fetchTenantAttachments(objectType, objectId) {
-  return request.get(`/api/tenant/crm/${objectType}/${objectId}/attachments`)
+  return request.get(`/api/tenant/crm/${pathSegment(objectType)}/${pathSegment(objectId)}/attachments`)
 }
 
 // 上传业务对象附件，前端使用 multipart 文件流，不把文件字节数组放入 JSON。
 export function uploadTenantAttachment(objectType, objectId, data) {
   const formData = new FormData()
   formData.append('file', data.file)
-  return request.post(`/api/tenant/crm/${objectType}/${objectId}/attachments`, formData)
+  return request.post(`/api/tenant/crm/${pathSegment(objectType)}/${pathSegment(objectId)}/attachments`, formData)
 }
 
 // 下载业务对象附件，后端直接返回二进制流，前端按 blob 处理。
 export function downloadTenantAttachment(objectType, objectId, attachmentId) {
-  return request.get(`/api/tenant/crm/${objectType}/${objectId}/attachments/${attachmentId}/download`, {
+  return request.get(`/api/tenant/crm/${pathSegment(objectType)}/${pathSegment(objectId)}/attachments/${pathSegment(attachmentId)}/download`, {
     responseType: 'blob'
   })
 }
 
 // 软删除业务对象附件，物理文件由后端后续清理流程统一处理。
 export function deleteTenantAttachment(objectType, objectId, attachmentId) {
-  return request.delete(`/api/tenant/crm/${objectType}/${objectId}/attachments/${attachmentId}`)
+  return request.delete(`/api/tenant/crm/${pathSegment(objectType)}/${pathSegment(objectId)}/attachments/${pathSegment(attachmentId)}`)
 }
 
 // 查询业务对象协作人，租户和可见边界由后端登录态控制。
 export function listTenantObjectSharings(objectType, objectId) {
-  return request.get(`/api/tenant/crm/${objectType}/${objectId}/sharings`)
+  return request.get(`/api/tenant/crm/${pathSegment(objectType)}/${pathSegment(objectId)}/sharings`)
 }
 
 // 新增业务对象协作人，前端只提交协作成员和权限枚举。
 export function addTenantObjectSharing(objectType, objectId, data) {
-  return request.post(`/api/tenant/crm/${objectType}/${objectId}/sharings`, {
+  return request.post(`/api/tenant/crm/${pathSegment(objectType)}/${pathSegment(objectId)}/sharings`, {
     sharedUserId: data.sharedUserId,
     permission: data.permission || 'read'
   })
@@ -363,7 +364,7 @@ export function addTenantObjectSharing(objectType, objectId, data) {
 
 // 移除业务对象协作人，后端采用停用方式保留审计历史。
 export function removeTenantObjectSharing(objectType, objectId, sharingId) {
-  return request.delete(`/api/tenant/crm/${objectType}/${objectId}/sharings/${sharingId}`)
+  return request.delete(`/api/tenant/crm/${pathSegment(objectType)}/${pathSegment(objectId)}/sharings/${pathSegment(sharingId)}`)
 }
 
 // 查询当前客户集团层级，返回上级、下级和同集团客户。
@@ -876,7 +877,7 @@ export function saveTenantDictionaryConfig(data) {
 
 // 启用或停用当前租户字典项，保留历史业务含义。
 export function updateTenantDictionaryConfigStatus(itemCode, data) {
-  return request.patch(`/api/tenant/crm/dictionary-configs/${itemCode}/status`, {
+  return request.patch(`/api/tenant/crm/dictionary-configs/${pathSegment(itemCode)}/status`, {
     dictionaryType: data.dictionaryType,
     enabled: data.enabled !== false
   })
@@ -902,7 +903,7 @@ export function saveTenantStageConfig(data) {
 
 // 启用或停用阶段，默认阶段仍被依赖时后端会拒绝。
 export function updateTenantStageConfigStatus(stageCode, data) {
-  return request.patch(`/api/tenant/crm/stage-configs/${stageCode}/status`, {
+  return request.patch(`/api/tenant/crm/stage-configs/${pathSegment(stageCode)}/status`, {
     stageGroup: data.stageGroup,
     enabled: data.enabled !== false,
     activeDependencyCount: data.activeDependencyCount || 0
@@ -1222,7 +1223,7 @@ export function fetchTenantReportFilters(params = {}) {
 
 // 查询报表中心统一数据，报表类型和筛选字段由后端白名单校验。
 export function fetchTenantReportCenter(reportType, params = {}) {
-  return request.get(`/api/tenant/crm/reports/center/${reportType}`, {
+  return request.get(`/api/tenant/crm/reports/center/${pathSegment(reportType)}`, {
     params: {
       rangeType: params.rangeType,
       startDate: params.startDate,
@@ -1347,7 +1348,7 @@ export function disableTenantBusinessGoal(goalId) {
 
 // 钻取销售漏斗阶段商机明细，阶段和筛选范围都由服务端统一处理。
 export function fetchTenantFunnelStageDrillDown(stage, params = {}) {
-  return request.get(`/api/tenant/crm/reports/funnel/stages/${stage}/opportunities`, { params })
+  return request.get(`/api/tenant/crm/reports/funnel/stages/${pathSegment(stage)}/opportunities`, { params })
 }
 
 // 查询销售趋势图表，支持 day/week/month 粒度。
@@ -1362,7 +1363,7 @@ export function fetchTenantMemberPerformanceDetail(ownerUserId, params = {}) {
 
 // 导出当前租户报表 CSV，前端只提交筛选和字段偏好，明细由后端按权限重新查询。
 export function exportTenantReport(reportType, data = {}) {
-  return request.post(`/api/tenant/crm/reports/${reportType}/export`, {
+  return request.post(`/api/tenant/crm/reports/${pathSegment(reportType)}/export`, {
     filters: data.filters || {},
     fields: data.fields || [],
     metricDefinitions: data.metricDefinitions || []
@@ -1435,17 +1436,17 @@ export function createTenantRenewalOrder(data) {
 
 // 查询当前租户内的账单订单详情，订单号必须归属于登录态租户。
 export function fetchTenantBillingOrder(orderNo) {
-  return request.get(`/api/tenant/billing/orders/${orderNo}`)
+  return request.get(`/api/tenant/billing/orders/${pathSegment(orderNo)}`)
 }
 
 // 确认 mock 支付成功，真实走后端订单 paid、订阅续期和回调留痕链路。
 export function markTenantOrderPaid(orderNo, data) {
-  return request.post(`/api/tenant/billing/orders/${orderNo}/pay-success`, data)
+  return request.post(`/api/tenant/billing/orders/${pathSegment(orderNo)}/pay-success`, data)
 }
 
 // 模拟当前租户套餐订单支付失败。
 export function markTenantOrderFailed(orderNo, data) {
-  return request.post(`/api/tenant/billing/orders/${orderNo}/pay-failed`, data)
+  return request.post(`/api/tenant/billing/orders/${pathSegment(orderNo)}/pay-failed`, data)
 }
 
 // 邀请已存在账号加入当前租户，租户边界、成员容量和审计由后端统一处理。

@@ -31,6 +31,7 @@ test('JWT 会话安全方案覆盖短期补偿和中长期改造边界', () => {
     '吊销',
     '平台管理员',
     'CSP',
+    '迁移触发条件',
     '不在本步骤直接大改认证架构'
   ].forEach(keyword => {
     assert(source.includes(keyword), `missing ${keyword}`)

@@ -69,7 +69,9 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
                 .authorizeRequests()
                 .antMatchers("/api/auth/login", "/api/auth/register",
                         "/api/auth/password/forgot", "/api/auth/password/reset",
-                        "/api/public/leads/**").permitAll()
+                        "/api/public/leads/**",
+                        // 开放 CRM API 使用 X-API-Key 在业务层鉴权，这里只放行该命名前缀避免 JWT 提前截断。
+                        "/open-api/crm/**").permitAll()
                 .antMatchers("/api/auth/logout", "/api/auth/me").authenticated()
                 .antMatchers("/api/platform/**").hasRole("PLATFORM")
                 .antMatchers("/api/tenant/**").hasRole("TENANT")

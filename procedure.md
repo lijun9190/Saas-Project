@@ -1,18 +1,17 @@
-# Claude Review 意见整改闭环执行步骤
+# Claude Review 整改执行清单
 
-> 本文件根据 `review.md` 覆写，用于推进 Claude Review 采纳项、部分采纳项的安全、稳定性和工程化整改。`application.yml` 中默认激活 `dev` 的配置按用户要求忽略，本轮不得删除或修改 `spring.profiles.active: dev`。
+> 本文件根据 `review.md` 覆写，用于推进当前 Claude Review 采纳项和部分采纳项的整改。`application.yml` 中默认激活 `dev` 的配置按用户要求忽略，本轮不得删除或修改 `spring.profiles.active: dev`。
 
 ## 执行原则
 
 - 每个步骤都必须产出可运行、可测试、可回退的增量能力。
-- 后端能力必须优先补测试，先看到失败测试，再实现生产代码。
+- 后端安全、认证、密钥、SQL 和迁移相关改动必须优先补测试，先看到失败测试，再实现生产代码。
 - 新增或修改的类、方法和关键业务逻辑必须添加简洁中文注释，说明业务意图或实现原因。
-- 公开接口、认证、限流、附件、数据库迁移和本地缓存解析属于本轮重点，必须优先保证安全边界和失败可恢复。
-- 前端不能作为安全边界；鉴权、权限、限流、文件类型判定和数据一致性必须由后端兜底。
+- 前端不能作为安全边界；鉴权、权限、API Key 校验、限流、审计和数据一致性必须由后端兜底。
 - 本轮不接入真实支付、发票、税务、外部财务、外部合同、邮件、短信、企微、钉钉、飞书或生产部署。
 - 本轮不主动读取 `.env`、凭据、密钥、Token 或证书文件；如发现硬编码凭据，只做脱敏提示并建议迁移到安全配置。
-- 数据库结构改动必须同步更新 `backend/saas-admin-api/src/main/resources/db/schema.sql`，必要时新增受控补丁脚本；只要 MySQL 脚本有变动，任务完成前必须将对应变更同步应用到本地 `application-dev.yml` 指向的开发数据库，并验证本地库表、字段和关键索引与脚本一致。
-- SQL patch 整改不得直接清空、删除或截断数据库对象；涉及高风险数据库操作必须先说明风险并取得明确确认。
+- SQL 整改不得直接清空、删除或截断数据库对象；涉及高风险数据库操作必须先说明风险并取得明确确认。
+- 数据库结构改动必须同步更新 `backend/saas-admin-api/src/main/resources/db/schema.sql`，必要时新增受控补丁脚本；只要 MySQL 脚本有变动，任务完成前必须验证本地开发库表、字段和关键索引与脚本一致。
 - 已完成任务必须整体精简为一行高信号结果，可简要保留关键验收状态；不继续保留范围、建议文件、详细验证命令等执行展开内容。
 - `plan.md` 只记录下一轮待执行任务，不记录已完成任务，不写本轮执行过程、验证结果或完成总结。
 - 连续执行多轮任务时，必须在本次连续执行范围全部完成并验证后统一提交一次代码；不允许每完成一轮就提交一次。
@@ -21,19 +20,19 @@
 ## 本轮边界
 
 - 忽略项：`review.md` 第 1 条默认激活 `dev` profile，不进入本轮修复排序。
-- 采纳项：`review.md` 第 2、3、4、5、6、7、8、9、10、13、15 条。
-- 部分采纳项：`review.md` 第 11、12、14 条，按真实影响降级后处理。
-- 公开线索短期限流优先做进程内安全收敛；多实例 Redis、网关或 WAF 限流作为后续架构升级议题，不阻塞本轮缺陷修复。
-- JWT 存储方案和依赖栈升级属于路线规划任务，不与本轮高优先级缺陷混在一个提交中大改。
+- 采纳项：`review.md` 第 2、3、4、5、8、9、10、11 条。
+- 部分采纳项：`review.md` 第 6、12 条，按安全架构和技术债路线处理，不与本轮 P0/P1 缺陷混在一个大改中。
+- 不采纳原描述项：`review.md` 第 7 条公开线索 `X-Forwarded-For` 绕过限流，当前代码已不读取该头；后续只保留集中限流增强议题。
+- 优先级：先处理会导致开放 API 不可用或凭证材料泄露的问题，再处理前端会话一致性、URL 编码、SQL 和 CI 治理。
 
 ## 通用验证命令
 
-- 公开线索后端窄范围测试：`mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=PublicLeadCaptureServiceTest" test`
-- 前端认证与请求处理测试：`node web-admin/tests/requestLoginRedirect.test.js`
-- 租户成员前端行为测试：`node web-admin/tests/tenantMembers.test.js`
-- 附件后端窄范围测试：`mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantAttachmentServiceTest,TenantFileStorageServiceTest,TenantCustomerAttachmentServiceTest,TenantContractAttachmentServiceTest,TenantTicketAttachmentServiceTest,TenantVisitAttachmentServiceTest,TenantApprovalAttachmentControllerTest" test`
-- 数据库结构测试：`mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=DatabaseSchemaTest" test`
-- 前端统一测试入口：`cd web-admin && npm run test`
+- Open API 安全链窄范围测试：`mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=OpenCrmApiSecurityTest,OpenCrmApiControllerTest" test`
+- API Key 服务窄范围测试：`mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=TenantApiKeyServiceTest,TenantApiUsageServiceTest" test`
+- 前端认证与缓存测试：`node web-admin/tests/localStorageSafety.test.js && node web-admin/tests/requestLoginRedirect.test.js`
+- 前端 API 编码测试：`node web-admin/tests/tenantBillingApi.test.js && node web-admin/tests/pilotAcceptanceDashboard.test.js`
+- SQL 结构测试：`mvn -f pom.xml -pl backend/saas-admin-api "-Dtest=DatabaseSchemaTest" test`
+- 前端分层测试入口验证：`cd web-admin && npm run test`
 - 前端构建：`cd web-admin && npm run build`
 - 后端全量测试：`mvn -f pom.xml -pl backend/saas-admin-api test`
 
@@ -41,102 +40,25 @@
 
 ## 已完成任务
 
-- 本文件已按 `review.md` 切换为 Claude Review 整改清单，`review.md` 第 1 条按用户要求忽略，已完成项保留当前仓库验证后的闭环状态。
+- [x] 1.1 增加 Open CRM API 安全链回归测试：已新增 `OpenCrmApiSecurityTest` 覆盖 API Key-only 开放接口、无效 Key 业务错误和平台/租户接口仍需认证。
+- [x] 1.2 修复 `/open-api/crm/**` 安全链配置：已仅放行开放 CRM API 路径，JWT 链路不再提前拦截 API Key 调用。
+- [x] 1.3 接入开放 API 调用限流与审计：已在开放 CRM 查询/创建入口记录成功失败日志、脱敏错误并按 API Key 做短期调用限制。
+- [x] 1.4 移除 API Key 列表响应中的 `keyHash`：创建响应只保留一次性明文 Key，列表和创建元数据均不返回哈希材料。
+- [x] 2.1 修复 token/user 不一致时的路由守卫：受保护路由在用户缓存缺失或无效时先调用 `/api/auth/me` 恢复身份，失败则清理会话并回登录页。
+- [x] 2.2 引入前端 API path segment 编码 helper：已新增 `pathSegment` 并覆盖订单号、版本号、对象类型、报表类型、阶段和字典编码等字符串 path 参数。
+- [x] 3.1 改造 `data.sql` 为幂等种子脚本：已用 `ON DUPLICATE KEY UPDATE` 保护套餐、角色、权限和角色权限关系重复执行，并新增静态回归测试。
+- [x] 3.2 明确 SQL patch 执行器并治理 `DELIMITER` 兼容性：已在清单中明确当前支持 MySQL CLI，Spring JDBC/Flyway/Liquibase 接入前需重写或拆分 CLI 风格脚本。
+- [x] 4.1 拆分产品行为测试与文档合规测试：已将默认 `npm run test` 收敛为产品测试，新增 `test:docs` 和 `test:all` 分层入口。
+- [x] 4.2 明确 npm registry 策略：已新增 `web-admin/.npmrc` 固定 `registry.npmmirror.com`，并补充 lockfile 来源、CI 安装和审计说明。
+- [x] 5.1 更新 JWT 会话安全路线：已补充 HttpOnly/Secure/SameSite Cookie、刷新、吊销、平台管理员强化、CSP 收敛和迁移触发条件。
+- [x] 5.2 更新依赖升级与审计路线：已校正本轮引用并保留 Java LTS、Spring Boot 3.x、Vue 3/Vite、ESLint 9 与 Maven/npm 审计路线。
+- [x] 6.1 为公开线索保留真实来源回归测试：现有测试已验证伪造 `X-Forwarded-For` 时仍使用 `getRemoteAddr()`。
+- [x] 6.2 规划集中限流方案：已新增公开线索集中限流方案，覆盖多实例、重启、网关、Redis、WAF 和受控代理验收口径。
+
+本次连续执行六轮已完成：1.1、1.2、1.3、1.4、2.1、2.2、3.1、3.2、4.1、4.2、5.1、5.2、6.1、6.2。
 
 ---
 
-## 目标一：公开线索限流与真实来源识别
+## 后续建议
 
-目标：修复公开线索接口对可伪造代理头的信任，并控制进程内限流状态的长期增长风险。
-
-### 1.1 `[x]` 公开线索真实 IP 获取
-
-已完成公开线索入口默认使用 Servlet 远端地址并忽略未受信任 `X-Forwarded-For`，新增伪造代理头回归测试，`PublicLeadCaptureServiceTest` 4 项通过。
-
-### 1.2 `[x]` 公开线索限流窗口清理
-
-已完成公开线索限流过期窗口主动清理和 10000 个来源窗口上限，超限返回可解释错误，`PublicLeadCaptureServiceTest` 6 项通过。
-
----
-
-## 目标二：前端认证错误与本地缓存稳定性
-
-目标：避免认证失败导致页面 Promise 永久挂起，并让本地缓存损坏时前端可恢复。
-
-### 2.1 `[x]` 前端 401 请求必须 settle
-
-已完成前端 401 分支从永久挂起改为 reject，登录接口 401 保留账号密码错误传播，认证过期错误增加 `isAuthExpired` 标识，`requestLoginRedirect.test.js` 5 项通过。
-
-### 2.2 `[x]` localStorage JSON 安全解析
-
-已完成 `safeParseLocalStorage`、用户/权限/按钮权限/商业权益最小 shape 校验，Vuex 与路由守卫坏缓存可清理回退，`localStorageSafety`、商业权益、路由完整性和 401 测试通过。
-
----
-
-## 目标三：前端 API 默认地址与本地敏感配置保护
-
-目标：消除生产漏配时向访问者本机端口发送认证头的风险，并补齐常见本地敏感配置忽略规则。
-
-### 3.1 `[x]` API 默认地址安全回退
-
-已完成 axios 默认 `baseURL` 从本机端口改为同源相对请求，保留 `VUE_APP_API_BASE` 显式配置，`requestLoginRedirect.test.js` 6 项通过。
-
-### 3.2 `[x]` 本地敏感配置忽略规则
-
-已完成 `.env`、本地 Spring 配置、凭据目录和常见证书/私钥扩展名忽略规则，`git check-ignore` 样例验证通过，未读取或输出敏感文件内容。
-
----
-
-## 目标四：前端测试入口与角色展示行为
-
-目标：让已有前端测试有统一入口，并把源码字符串断言升级为关键行为断言。
-
-### 4.1 `[x]` 前端统一 test 脚本
-
-已完成跨平台 `npm run test` 入口并顺序执行 `web-admin/tests/*.test.js`，同步修正历史结构断言，前端 Node 测试全集通过。
-
-### 4.2 `[x]` 成员角色展示行为测试
-
-已完成成员角色展示可执行行为测试，覆盖 `owner`、`admin`、`member`、未知角色和空值 fallback，`tenantMembers.test.js` 3 项通过。
-
----
-
-## 目标五：附件类型识别与流式传输
-
-目标：提升附件上传下载安全性和并发稳定性，避免只相信扩展名、声明 MIME 和 JSON 中的完整字节数组。
-
-### 5.1 `[x]` 附件真实类型识别
-
-已完成附件服务端真实 MIME 识别，声明 MIME 或扩展名冲突时保存服务端判定类型，未知内容降级为 `application/octet-stream`，附件后端窄测 20 项通过。
-
-### 5.2 `[x]` 附件上传下载流式改造
-
-已完成附件 multipart 上传、`StreamingResponseBody` 下载、本地存储临时文件流式写入和前端 FormData/blob 调用改造，附件后端窄测 20 项、前端 `npm run test` 与 `npm run build` 通过。
-
----
-
-## 目标六：SQL Patch 幂等性治理
-
-目标：降低补丁重复执行导致重复列、重复索引或重复建表失败的风险，并为后续迁移工具治理铺路。
-
-### 6.1 `[x]` SQL patch 幂等性清单
-
-已完成 SQL patch 幂等性静态扫描和 `docs/sql-patch-idempotency-checklist.md` 清单输出，覆盖高风险直接 DDL、已保护脚本、6.2 优先幂等化范围和迁移工具规划，文档校验测试通过且不含连接信息或凭据。
-
-### 6.2 `[x]` 高风险 patch 幂等化
-
-已完成 24 个高风险 SQL patch 的列、索引、建表幂等化，补充静态回归测试并更新结构测试，本地开发库两轮重复执行通过，缺失字段、索引、表只读校验均为 0。
-
----
-
-## 目标七：会话安全与依赖升级路线规划
-
-目标：把 JWT 存储和偏旧依赖栈纳入独立路线，避免和本轮缺陷修复互相放大风险。
-
-### 7.1 `[x]` JWT 存储与会话保护方案
-
-已完成 `docs/jwt-session-security-plan.md`，覆盖 Bearer 短期补偿、HttpOnly/Secure/SameSite Cookie 中长期改造、access token 有效期、刷新、吊销、平台管理员强化和 CSP 策略，文档测试通过且不含敏感信息。
-
-### 7.2 `[x]` 依赖栈升级与审计方案
-
-已完成 `docs/dependency-upgrade-audit-plan.md`，覆盖 Java LTS + Spring Boot 3.x、Vue 3/Vite、ESLint 9、依赖审计入口和风险拆分，文档测试通过且不含敏感信息。
+- 后续如继续执行，应从真实 MySQL 重复执行演练、集中限流落地、Cookie 会话迁移和依赖升级路线中单独领取新任务。

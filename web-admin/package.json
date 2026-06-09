@@ -6,7 +6,9 @@
     "serve": "vue-cli-service serve",
     "build": "vue-cli-service build",
     "lint": "vue-cli-service lint",
-    "test": "node scripts/run-tests.js"
+    "test": "node scripts/run-tests.js --category product",
+    "test:docs": "node scripts/run-tests.js --category docs",
+    "test:all": "node scripts/run-tests.js --category all"
   },
   "dependencies": {
     "axios": "^1.6.8",

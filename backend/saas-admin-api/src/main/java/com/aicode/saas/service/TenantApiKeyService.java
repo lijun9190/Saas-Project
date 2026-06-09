@@ -79,9 +79,9 @@ public class TenantApiKeyService {
     }
 
     private Map<String, Object> keyRow(ApiKey key) {
+        // API Key 哈希属于凭证验证材料，只返回管理页需要展示的非敏感元数据。
         return row("id", key.getId(), "tenantId", key.getTenantId(), "keyName", key.getKeyName(),
-                "keyHash", key.getKeyHash(), "scopeConfig", key.getScopeConfig(),
-                "keyStatus", key.getKeyStatus(), "lastUsedAt", key.getLastUsedAt());
+                "scopeConfig", key.getScopeConfig(), "keyStatus", key.getKeyStatus(), "lastUsedAt", key.getLastUsedAt());
     }
 
     private ApiKeyMapper requireApiKeyMapper() {

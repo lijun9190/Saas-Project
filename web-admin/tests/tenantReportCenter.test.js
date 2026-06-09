@@ -20,7 +20,7 @@ test('报表中心 API 使用后端统一查询入口且不提交租户编号', 
   const api = readProjectFile('src/api/tenant.js')
 
   assert(api.includes('fetchTenantReportCenter'))
-  assert(api.includes("`/api/tenant/crm/reports/center/${reportType}`"))
+  assert(api.includes("`/api/tenant/crm/reports/center/${pathSegment(reportType)}`"))
   assert(api.includes('params: {'))
   assert(!api.includes('tenantId: params.tenantId'))
 })

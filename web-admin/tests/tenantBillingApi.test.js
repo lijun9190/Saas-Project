@@ -15,23 +15,29 @@ function test(name, fn) {
 function loadTenantApi(request) {
   const sourcePath = path.resolve(__dirname, '../src/api/tenant.js')
   const source = fs.readFileSync(sourcePath, 'utf8')
-    .replace(/import request from '.\/request'\r?\n\r?\n/, '')
+    .replace(/import request from '.\/request'\r?\n/, '')
+    .replace(/import \{ pathSegment } from '.\/path'\r?\n/, '')
     .replace(/export function /g, 'function ')
 
   const exportedNames = Array.from(source.matchAll(/function\s+([A-Za-z0-9_]+)\s*\(/g)).map(match => match[1])
-  const factory = new Function('request', `${source}\nreturn { ${exportedNames.join(', ')} }`)
-  return factory(request)
+  const factory = new Function('request', 'pathSegment', `${source}\nreturn { ${exportedNames.join(', ')} }`)
+  return factory(request, pathSegment)
 }
 
 function loadPlatformApi(request) {
   const sourcePath = path.resolve(__dirname, '../src/api/platform.js')
   const source = fs.readFileSync(sourcePath, 'utf8')
-    .replace(/import request from '.\/request'\r?\n\r?\n/, '')
+    .replace(/import request from '.\/request'\r?\n/, '')
+    .replace(/import \{ pathSegment } from '.\/path'\r?\n/, '')
     .replace(/export function /g, 'function ')
 
   const exportedNames = Array.from(source.matchAll(/function\s+([A-Za-z0-9_]+)\s*\(/g)).map(match => match[1])
-  const factory = new Function('request', `${source}\nreturn { ${exportedNames.join(', ')} }`)
-  return factory(request)
+  const factory = new Function('request', 'pathSegment', `${source}\nreturn { ${exportedNames.join(', ')} }`)
+  return factory(request, pathSegment)
+}
+
+function pathSegment(value) {
+  return encodeURIComponent(String(value))
 }
 
 test('创建续费订单调用租户续费订单接口且只提交支付渠道', () => {
@@ -66,19 +72,44 @@ test('租户订单支付页调用当前租户订单详情和 mock 支付成功�
     }
   })
 
-  api.fetchTenantBillingOrder('SO-RENEW-001')
-  api.markTenantOrderPaid('SO-RENEW-001', { providerTradeNo: 'mock-pay-SO-RENEW-001' })
+  api.fetchTenantBillingOrder('SO/RENEW 001')
+  api.markTenantOrderPaid('SO/RENEW 001', { providerTradeNo: 'mock-pay-SO-RENEW-001' })
+  api.markTenantOrderFailed('SO/RENEW 001', { failReason: '用户取消' })
 
   assert.deepStrictEqual(calls, [
     {
       method: 'get',
-      url: '/api/tenant/billing/orders/SO-RENEW-001',
+      url: '/api/tenant/billing/orders/SO%2FRENEW%20001',
       options: undefined
     },
     {
       method: 'post',
-      url: '/api/tenant/billing/orders/SO-RENEW-001/pay-success',
+      url: '/api/tenant/billing/orders/SO%2FRENEW%20001/pay-success',
       data: { providerTradeNo: 'mock-pay-SO-RENEW-001' }
+    },
+    {
+      method: 'post',
+      url: '/api/tenant/billing/orders/SO%2FRENEW%20001/pay-failed',
+      data: { failReason: '用户取消' }
+    }
+  ])
+})
+
+test('平台异常订单处理接口编码订单号 path segment', () => {
+  const calls = []
+  const api = loadPlatformApi({
+    patch(url, data) {
+      calls.push({ url, data })
+      return Promise.resolve({ data: { data: { handlingStatus: 'resolved' } } })
+    }
+  })
+
+  api.updatePlatformOrderHandling('SO/ERR 001', { handlingStatus: 'resolved' })
+
+  assert.deepStrictEqual(calls, [
+    {
+      url: '/api/platform/orders/SO%2FERR%20001/handling',
+      data: { handlingStatus: 'resolved' }
     }
   ])
 })

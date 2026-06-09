@@ -43,7 +43,7 @@ test('报表导出 API 只提交筛选字段和字段偏好', () => {
 
   assert(api.includes('fetchTenantReportExportTasks'))
   assert(api.includes("'/api/tenant/crm/reports/exports'"))
-  assert(api.includes("`/api/tenant/crm/reports/${reportType}/export`"))
+  assert(api.includes("`/api/tenant/crm/reports/${pathSegment(reportType)}/export`"))
   assert(exportBody.includes('filters: data.filters || {}'))
   assert(exportBody.includes('fields: data.fields || []'))
   assert(exportBody.includes('metricDefinitions: data.metricDefinitions || []'))

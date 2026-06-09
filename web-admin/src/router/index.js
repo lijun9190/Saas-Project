@@ -1,6 +1,8 @@
 import Vue from 'vue'
 import Router from 'vue-router'
 import { safeParseLocalStorage, isValidStoredUser } from '../utils/localStorage'
+import { fetchCurrentUser } from '../api/auth'
+import store from '../store'
 
 Vue.use(Router)
 
@@ -58,12 +60,20 @@ const router = new Router({
 })
 
 // 路由守卫负责登录态校验和双后台空间隔离。
-router.beforeEach((to, from, next) => {
+router.beforeEach(async (to, from, next) => {
   const token = window.localStorage.getItem('saas_token')
-  const user = safeParseLocalStorage('saas_user', null, isValidStoredUser)
+  let user = safeParseLocalStorage('saas_user', null, isValidStoredUser)
   if (to.meta.requiresAuth && !token) {
     next('/login')
     return
+  }
+  if (to.meta.requiresAuth && token && !user) {
+    user = await restoreCurrentUser()
+    if (!user) {
+      clearAuthSession()
+      next('/login')
+      return
+    }
   }
   if (to.meta.space === 'platform' && user && user.userType !== 'platform') {
     next('/tenant/dashboard')
@@ -75,5 +85,36 @@ router.beforeEach((to, from, next) => {
   }
   next()
 })
+
+// 受保护路由在 token 存在但用户缓存缺失时，先从服务端恢复身份，避免空间隔离判断被跳过。
+async function restoreCurrentUser() {
+  try {
+    const response = await fetchCurrentUser()
+    const user = response && response.data && response.data.data
+    if (!isValidStoredUser(user)) {
+      return null
+    }
+    store.commit('setUser', user)
+    return user
+  } catch (error) {
+    return null
+  }
+}
+
+// 身份恢复失败时清理所有本地认证摘要，避免残留 token 继续放行受保护页面。
+function clearAuthSession() {
+  removeStoredItem('saas_user')
+  removeStoredItem('saas_token')
+  removeStoredItem('saas_tenant_permissions')
+  removeStoredItem('saas_tenant_button_permissions')
+  removeStoredItem('saas_tenant_commercial_entitlements')
+}
+
+// 只删除仍存在的缓存项，避免坏缓存已被解析工具清理后重复触发删除副作用。
+function removeStoredItem(key) {
+  if (window.localStorage.getItem(key) !== null) {
+    window.localStorage.removeItem(key)
+  }
+}
 
 export default router

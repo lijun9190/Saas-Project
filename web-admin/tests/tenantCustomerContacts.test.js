@@ -29,12 +29,13 @@ function readProjectFile(relativePath) {
 function loadTenantApi(request) {
   const sourcePath = path.resolve(__dirname, '../src/api/tenant.js')
   const source = fs.readFileSync(sourcePath, 'utf8')
-    .replace(/import request from '.\/request'\r?\n\r?\n/, '')
+    .replace(/import request from '.\/request'\r?\n/, '')
+    .replace(/import \{ pathSegment } from '.\/path'\r?\n/, '')
     .replace(/export function /g, 'function ')
 
   const exportedNames = Array.from(source.matchAll(/function\s+([A-Za-z0-9_]+)\s*\(/g)).map(match => match[1])
-  const factory = new Function('request', `${source}\nreturn { ${exportedNames.join(', ')} }`)
-  return factory(request)
+  const factory = new Function('request', 'pathSegment', `${source}\nreturn { ${exportedNames.join(', ')} }`)
+  return factory(request, value => encodeURIComponent(String(value)))
 }
 
 test('租户客户联系人 API 调用后端客户联系人接口', () => {

@@ -2,13 +2,21 @@ const assert = require('assert')
 const fs = require('fs')
 const path = require('path')
 
+const tests = []
+
 function test(name, fn) {
-  try {
-    fn()
-    console.log(`PASS ${name}`)
-  } catch (error) {
-    console.error(`FAIL ${name}`)
-    throw error
+  tests.push({ name, fn })
+}
+
+async function runTests() {
+  for (const item of tests) {
+    try {
+      await item.fn()
+      console.log(`PASS ${item.name}`)
+    } catch (error) {
+      console.error(`FAIL ${item.name}`)
+      throw error
+    }
   }
 }
 
@@ -84,7 +92,7 @@ function loadStore(localStorage) {
 }
 
 // 加载路由配置并暴露 beforeEach 守卫，便于直接验证缓存解析失败场景。
-function loadRouter(localStorage) {
+function loadRouter(localStorage, options = {}) {
   global.window = { localStorage }
   const utils = loadLocalStorageUtils()
   const sourcePath = path.resolve(__dirname, '../src/router/index.js')
@@ -92,6 +100,8 @@ function loadRouter(localStorage) {
     .replace(/import Vue from 'vue'\r?\n/, '')
     .replace(/import Router from 'vue-router'\r?\n/, '')
     .replace(/import \{[^}]+} from '..\/utils\/localStorage'\r?\n/, '')
+    .replace(/import \{ fetchCurrentUser } from '..\/api\/auth'\r?\n/, '')
+    .replace(/import store from '..\/store'\r?\n/, '')
     .replace(/export default router\r?\n?/, 'return router')
   const Vue = { use() {} }
   function Router(config) {
@@ -106,9 +116,19 @@ function loadRouter(localStorage) {
     'window',
     'safeParseLocalStorage',
     'isValidStoredUser',
+    'fetchCurrentUser',
+    'store',
     source
   )
-  return factory(Vue, Router, { localStorage }, utils.safeParseLocalStorage, utils.isValidStoredUser)
+  return factory(
+    Vue,
+    Router,
+    { localStorage },
+    utils.safeParseLocalStorage,
+    utils.isValidStoredUser,
+    options.fetchCurrentUser || (() => Promise.reject(new Error('未配置身份恢复'))),
+    options.store || { commit() {} }
+  )
 }
 
 test('Vuex 初始化遇到损坏缓存时清理并回退默认值', () => {
@@ -150,16 +170,50 @@ test('Vuex 初始化保留合法缓存摘要', () => {
   assert.deepStrictEqual(localStorage.removedKeys, [])
 })
 
-test('路由守卫遇到损坏用户缓存时清理并继续导航', () => {
+test('路由守卫在受保护页面恢复缺失用户缓存', async () => {
+  const localStorage = createLocalStorage({
+    saas_token: 'token-value'
+  })
+  const commits = []
+  const router = loadRouter(localStorage, {
+    fetchCurrentUser() {
+      return Promise.resolve({ data: { data: { userType: 'platform', email: 'platform@example.com' } } })
+    },
+    store: {
+      commit(type, payload) {
+        commits.push({ type, payload })
+        localStorage.setItem('saas_user', JSON.stringify(payload))
+      }
+    }
+  })
+  const nextCalls = []
+
+  await router.beforeEachHandler({ path: '/platform/dashboard', meta: { requiresAuth: true, space: 'platform' } }, {}, target => nextCalls.push(target))
+
+  assert.deepStrictEqual(nextCalls, [undefined])
+  assert.strictEqual(commits[0].type, 'setUser')
+  assert.strictEqual(JSON.parse(localStorage.getItem('saas_user')).email, 'platform@example.com')
+})
+
+test('路由守卫遇到损坏用户缓存时清理会话并跳转登录', async () => {
   const localStorage = createLocalStorage({
     saas_token: 'token-value',
     saas_user: '{broken'
   })
-  const router = loadRouter(localStorage)
+  const router = loadRouter(localStorage, {
+    fetchCurrentUser() {
+      return Promise.reject(new Error('认证失败'))
+    }
+  })
   const nextCalls = []
 
-  router.beforeEachHandler({ path: '/login', meta: {} }, {}, target => nextCalls.push(target))
+  await router.beforeEachHandler({ path: '/tenant/dashboard', meta: { requiresAuth: true, space: 'tenant' } }, {}, target => nextCalls.push(target))
 
-  assert.deepStrictEqual(nextCalls, [undefined])
-  assert.deepStrictEqual(localStorage.removedKeys, ['saas_user'])
+  assert.deepStrictEqual(nextCalls, ['/login'])
+  assert.deepStrictEqual(localStorage.removedKeys, ['saas_user', 'saas_token'])
+})
+
+runTests().catch(error => {
+  process.exitCode = 1
+  throw error
 })

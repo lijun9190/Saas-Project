@@ -11,8 +11,8 @@ function testTenantObjectSharingApi() {
   assert(source.includes('listTenantObjectSharings'))
   assert(source.includes('addTenantObjectSharing'))
   assert(source.includes('removeTenantObjectSharing'))
-  assert(source.includes('`/api/tenant/crm/${objectType}/${objectId}/sharings`'))
-  assert(source.includes('`/api/tenant/crm/${objectType}/${objectId}/sharings/${sharingId}`'))
+  assert(source.includes('`/api/tenant/crm/${pathSegment(objectType)}/${pathSegment(objectId)}/sharings`'))
+  assert(source.includes('`/api/tenant/crm/${pathSegment(objectType)}/${pathSegment(objectId)}/sharings/${pathSegment(sharingId)}`'))
 }
 
 function testTenantCustomerSharingPanel() {

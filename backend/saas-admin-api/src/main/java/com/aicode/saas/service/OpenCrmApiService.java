@@ -7,6 +7,7 @@ import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.integration.mapper.ApiKeyMapper;
 import com.aicode.saas.module.integration.mapper.ApiUsageLogMapper;
 import com.aicode.saas.module.integration.model.ApiKey;
+import com.aicode.saas.module.integration.model.ApiUsageLog;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,6 +24,8 @@ import java.util.Map;
  */
 @Service
 public class OpenCrmApiService {
+    private static final int API_KEY_CALL_LIMIT = 60;
+
     private final ObjectProvider<ApiKeyMapper> apiKeyMapperProvider;
     private final ObjectProvider<CustomerMapper> customerMapperProvider;
     private final ObjectProvider<LeadMapper> leadMapperProvider;
@@ -46,37 +49,59 @@ public class OpenCrmApiService {
      * 开放查询接口，按对象和 read scope 返回脱敏字段。
      */
     public List<Map<String, Object>> query(String plainKey, String objectType, Map<String, Object> params) {
-        ApiKey key = authenticate(plainKey);
-        requireScope(key, objectType + ":read");
-        if ("customer".equals(objectType)) {
-            List<Map<String, Object>> rows = new ArrayList<>();
-            for (Customer customer : requireCustomerMapper().selectList(new QueryWrapper<Customer>().eq("tenant_id", key.getTenantId()))) {
-                if (customer != null && key.getTenantId().equals(customer.getTenantId())) {
-                    rows.add(row("id", customer.getId(), "tenantId", customer.getTenantId(), "name", customer.getName(),
-                            "contactName", customer.getContactName(), "ownerUserId", customer.getOwnerUserId()));
+        long startedAt = System.currentTimeMillis();
+        ApiKey key = null;
+        String path = "/open-api/crm/" + objectType;
+        try {
+            key = authenticate(plainKey);
+            ensureWithinLimit(key);
+            requireScope(key, objectType + ":read");
+            if ("customer".equals(objectType)) {
+                List<Map<String, Object>> rows = new ArrayList<>();
+                for (Customer customer : requireCustomerMapper().selectList(new QueryWrapper<Customer>().eq("tenant_id", key.getTenantId()))) {
+                    if (customer != null && key.getTenantId().equals(customer.getTenantId())) {
+                        rows.add(row("id", customer.getId(), "tenantId", customer.getTenantId(), "name", customer.getName(),
+                                "contactName", customer.getContactName(), "ownerUserId", customer.getOwnerUserId()));
+                    }
                 }
+                recordUsage(key, path, 200, startedAt, null);
+                return rows;
             }
-            return rows;
+            recordUsage(key, path, 200, startedAt, null);
+            return Collections.emptyList();
+        } catch (RuntimeException exception) {
+            recordUsage(key, path, statusCode(exception), startedAt, exception.getMessage());
+            throw exception;
         }
-        return Collections.emptyList();
     }
 
     /**
      * 开放写入接口，写入租户来自 API Key，不能由请求体覆盖。
      */
     public Map<String, Object> create(String plainKey, String objectType, Map<String, Object> body) {
-        ApiKey key = authenticate(plainKey);
-        requireScope(key, objectType + ":write");
-        if ("lead".equals(objectType)) {
-            Lead lead = new Lead(null, key.getTenantId(), required(body.get("name"), "线索名称不能为空"),
-                    required(body.get("source"), "线索来源不能为空"), key.getCreatedByUserId());
-            LeadMapper mapper = leadMapperProvider == null ? null : leadMapperProvider.getIfAvailable();
-            if (mapper != null) {
-                mapper.insert(lead);
+        long startedAt = System.currentTimeMillis();
+        ApiKey key = null;
+        String path = "/open-api/crm/" + objectType;
+        try {
+            key = authenticate(plainKey);
+            ensureWithinLimit(key);
+            requireScope(key, objectType + ":write");
+            if ("lead".equals(objectType)) {
+                Lead lead = new Lead(null, key.getTenantId(), required(body.get("name"), "线索名称不能为空"),
+                        required(body.get("source"), "线索来源不能为空"), key.getCreatedByUserId());
+                LeadMapper mapper = leadMapperProvider == null ? null : leadMapperProvider.getIfAvailable();
+                if (mapper != null) {
+                    mapper.insert(lead);
+                }
+                Map<String, Object> result = row("id", lead.getId(), "tenantId", lead.getTenantId(), "name", lead.getName(), "source", lead.getSource());
+                recordUsage(key, path, 200, startedAt, null);
+                return result;
             }
-            return row("id", lead.getId(), "tenantId", lead.getTenantId(), "name", lead.getName(), "source", lead.getSource());
+            throw new IllegalArgumentException("开放写入对象不支持");
+        } catch (RuntimeException exception) {
+            recordUsage(key, path, statusCode(exception), startedAt, exception.getMessage());
+            throw exception;
         }
-        throw new IllegalArgumentException("开放写入对象不支持");
     }
 
     /**
@@ -104,6 +129,47 @@ public class OpenCrmApiService {
         }
     }
 
+    /**
+     * 在进入对象读写前按 API Key 最近调用数量做轻量限流，避免开放接口被单一密钥持续刷爆。
+     */
+    private void ensureWithinLimit(ApiKey key) {
+        ApiUsageLogMapper mapper = optionalApiUsageLogMapper();
+        if (mapper == null) {
+            return;
+        }
+        List<ApiUsageLog> logs = mapper.selectList(new QueryWrapper<ApiUsageLog>()
+                .eq("tenant_id", key.getTenantId()).eq("api_key_id", key.getId()));
+        if (logs != null && logs.size() >= API_KEY_CALL_LIMIT) {
+            throw new IllegalStateException("开放 API 调用过于频繁");
+        }
+    }
+
+    /**
+     * 记录开放 API 调用摘要，错误信息只保留脱敏后的排查线索，不记录明文密钥或请求体。
+     */
+    private void recordUsage(ApiKey key, String path, Integer statusCode, long startedAt, String errorMessage) {
+        ApiUsageLogMapper mapper = optionalApiUsageLogMapper();
+        if (mapper == null || key == null) {
+            return;
+        }
+        long durationMs = Math.max(0L, System.currentTimeMillis() - startedAt);
+        mapper.insert(new ApiUsageLog(null, key.getTenantId(), key.getId(), path, statusCode, durationMs, sanitize(errorMessage)));
+    }
+
+    /**
+     * 把常见凭证形态替换为占位符，避免调用失败原因把 token、key 或 secret 写入审计表。
+     */
+    private String sanitize(String errorMessage) {
+        if (errorMessage == null) {
+            return null;
+        }
+        return errorMessage.replaceAll("(?i)(token|key|secret)=\\S+", "$1=[REDACTED]");
+    }
+
+    private int statusCode(RuntimeException exception) {
+        return exception != null && "开放 API 调用过于频繁".equals(exception.getMessage()) ? 429 : 400;
+    }
+
     private ApiKeyMapper requireApiKeyMapper() {
         ApiKeyMapper mapper = apiKeyMapperProvider == null ? null : apiKeyMapperProvider.getIfAvailable();
         if (mapper == null) {
@@ -118,6 +184,10 @@ public class OpenCrmApiService {
             throw new IllegalStateException("客户组件不可用");
         }
         return mapper;
+    }
+
+    private ApiUsageLogMapper optionalApiUsageLogMapper() {
+        return apiUsageLogMapperProvider == null ? null : apiUsageLogMapperProvider.getIfAvailable();
     }
 
     private String required(Object value, String message) {

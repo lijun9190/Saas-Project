@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -43,7 +44,7 @@ class TenantApiKeyServiceTest {
 
         assertEquals(1001L, row.get("id"));
         assertTrue(String.valueOf(row.get("plainKey")).startsWith("ak_"));
-        assertFalse(String.valueOf(row.get("keyHash")).startsWith("ak_"));
+        assertFalse(row.containsKey("keyHash"));
         verify(auditLogMapper).insert(any());
     }
 
@@ -62,6 +63,8 @@ class TenantApiKeyServiceTest {
         Map<String, Object> page = service.keys(88L);
 
         assertFalse(String.valueOf(page).contains("ak_"));
+        List<Map<String, Object>> records = (List<Map<String, Object>>) page.get("records");
+        assertFalse(records.get(0).containsKey("keyHash"));
     }
 
     private void setId(Object target, Long value) throws Exception {

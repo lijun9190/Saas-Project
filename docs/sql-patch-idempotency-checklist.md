@@ -9,6 +9,13 @@
 - 需复核：重复执行通常不会直接报重复对象，但缺少表、列、过程存在性保护，或存在过程清理细节。
 - `schema.sql`、`data.sql` 是基线和种子脚本，不纳入 patch 幂等性分类。
 
+## 当前 patch 执行器策略
+
+- 当前历史 patch 脚本以 MySQL CLI 为受支持执行器，允许使用 `DELIMITER`、临时存储过程、`PREPARE`、`EXECUTE` 和动态 SQL。
+- `DELIMITER` 是 MySQL CLI 客户端指令，不是服务端 SQL 语句；Spring JDBC、Flyway 和 Liquibase 不能按当前文本直接稳定执行这些脚本。
+- 若后续切换到 Spring JDBC、Flyway 或 Liquibase，含 `DELIMITER`、存储过程和动态 SQL 的 patch 必须先重写或拆分，再纳入版本化迁移。
+- 自动化 runner 接入前不得假定本清单中的 CLI 风格脚本可被任意 SQL runner 原样消费；CI 如需演练，应显式使用 MySQL CLI 或等价兼容执行器。
+
 ## 6.2 已覆盖的整改前高风险清单
 
 这些脚本在 6.1 扫描时存在直接 `ALTER TABLE ADD COLUMN`、`ADD INDEX`、`DROP INDEX`、未带 `IF NOT EXISTS` 的 `CREATE TABLE`。6.2 已将其改为过程化存在性检查或 `CREATE TABLE IF NOT EXISTS`。

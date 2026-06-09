@@ -1,4 +1,5 @@
 import request from './request'
+import { pathSegment } from './path'
 
 // 查询平台运营概览统计。
 export function fetchPlatformOverview() {
@@ -137,12 +138,12 @@ export function updatePlatformPilotAcceptanceStatus(tenantId, data) {
 
 // 初始化指定试点版本的发布回归清单。
 export function initializePlatformPilotRegressionChecklist(tenantId, versionNo) {
-  return request.post(`/api/platform/pilot-acceptance/tenants/${tenantId}/versions/${versionNo}/regression-checklist`)
+  return request.post(`/api/platform/pilot-acceptance/tenants/${tenantId}/versions/${pathSegment(versionNo)}/regression-checklist`)
 }
 
 // 查询指定试点版本的发布回归清单。
 export function fetchPlatformPilotRegressionChecklist(tenantId, versionNo) {
-  return request.get(`/api/platform/pilot-acceptance/tenants/${tenantId}/versions/${versionNo}/regression-checklist`)
+  return request.get(`/api/platform/pilot-acceptance/tenants/${tenantId}/versions/${pathSegment(versionNo)}/regression-checklist`)
 }
 
 // 更新发布回归清单项状态，失败项需要关联问题记录。
@@ -432,7 +433,7 @@ export function fetchPlatformOrders(params = {}) {
 
 // 查询平台订单详情，包含支付回调轨迹和人工处理信息。
 export function fetchPlatformOrderDetail(orderNo) {
-  return request.get(`/api/platform/orders/${encodeURIComponent(orderNo)}`)
+  return request.get(`/api/platform/orders/${pathSegment(orderNo)}`)
 }
 
 // 查询支付回调对账摘要，用于平台运营快速定位待核对、重复和冲突回调。
@@ -452,7 +453,7 @@ export function reviewPlatformRefund(refundId, data) {
 
 // 标记平台异常订单的人工处理状态。
 export function updatePlatformOrderHandling(orderNo, data) {
-  return request.patch(`/api/platform/orders/${orderNo}/handling`, data)
+  return request.patch(`/api/platform/orders/${pathSegment(orderNo)}/handling`, data)
 }
 
 // 查询平台套餐列表。

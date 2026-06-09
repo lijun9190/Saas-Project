@@ -3,7 +3,18 @@ INSERT INTO billing_plan (code, name, price_cent, member_limit, customer_limit, 
 VALUES
   ('free', '免费版', 0, 3, 20, 50, 0, 0, 0, 0, 'none'),
   ('basic', '基础版', 9900, 20, 500, 2000, 1, 0, 20, 3, 'basic'),
-  ('professional', '专业版', 29900, 100, 5000, 20000, 1, 1, 200, 20, 'advanced');
+  ('professional', '专业版', 29900, 100, 5000, 20000, 1, 1, 200, 20, 'advanced')
+ON DUPLICATE KEY UPDATE
+  name = VALUES(name),
+  price_cent = VALUES(price_cent),
+  member_limit = VALUES(member_limit),
+  customer_limit = VALUES(customer_limit),
+  lead_limit = VALUES(lead_limit),
+  export_enabled = VALUES(export_enabled),
+  analytics_enabled = VALUES(analytics_enabled),
+  monthly_export_limit = VALUES(monthly_export_limit),
+  automation_rule_limit = VALUES(automation_rule_limit),
+  report_level = VALUES(report_level);
 
 INSERT INTO sys_role (role_code, role_name, role_scope, built_in, data_scope, status)
 VALUES
@@ -12,7 +23,12 @@ VALUES
   ('department_manager', '部门主管', 'tenant', 1, 'department_and_children', 'active'),
   ('member', '企业成员', 'tenant', 1, 'self', 'active'),
   ('platform_admin', '平台管理员', 'platform', 1, 'all', 'active'),
-  ('platform_operator', '平台运营', 'platform', 1, 'all', 'active');
+  ('platform_operator', '平台运营', 'platform', 1, 'all', 'active')
+ON DUPLICATE KEY UPDATE
+  role_name = VALUES(role_name),
+  built_in = VALUES(built_in),
+  data_scope = VALUES(data_scope),
+  status = VALUES(status);
 
 INSERT INTO sys_permission (permission_code, permission_name, permission_group, status)
 VALUES
@@ -42,7 +58,11 @@ VALUES
   ('platform.user.manage', '平台用户管理', 'platform', 'active'),
   ('platform.order.manage', '平台订单管理', 'platform', 'active'),
   ('platform.plan.manage', '平台套餐管理', 'platform', 'active'),
-  ('platform.audit.view', '平台审计查看', 'platform', 'active');
+  ('platform.audit.view', '平台审计查看', 'platform', 'active')
+ON DUPLICATE KEY UPDATE
+  permission_name = VALUES(permission_name),
+  permission_group = VALUES(permission_group),
+  status = VALUES(status);
 
 INSERT INTO sys_role_permission (role_scope, role_code, permission_code)
 VALUES
@@ -101,4 +121,6 @@ VALUES
   ('platform', 'platform_admin', 'platform.audit.view'),
   ('platform', 'platform_operator', 'platform.tenant.manage'),
   ('platform', 'platform_operator', 'platform.order.manage'),
-  ('platform', 'platform_operator', 'platform.audit.view');
+  ('platform', 'platform_operator', 'platform.audit.view')
+ON DUPLICATE KEY UPDATE
+  permission_code = VALUES(permission_code);

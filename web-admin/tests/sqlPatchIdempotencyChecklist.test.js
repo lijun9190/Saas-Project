@@ -56,6 +56,20 @@ test('SQL patch 幂等性清单覆盖高风险脚本和后续处置边界', () =
   assert(source.includes('CREATE TABLE'))
 })
 
+test('SQL patch 执行器策略明确 DELIMITER 脚本兼容边界', () => {
+  const source = readProjectFile('docs/sql-patch-idempotency-checklist.md')
+  ;[
+    'MySQL CLI',
+    'DELIMITER',
+    'Spring JDBC',
+    'Flyway',
+    'Liquibase',
+    '重写或拆分'
+  ].forEach(keyword => {
+    assert(source.includes(keyword), `missing ${keyword}`)
+  })
+})
+
 test('SQL patch 幂等性清单不记录连接信息或凭据', () => {
   const source = readProjectFile('docs/sql-patch-idempotency-checklist.md').toLowerCase()
   ;['jdbc:', 'mysql://', 'password', 'passwd', 'secret', 'token=', 'apikey', 'api_key'].forEach(keyword => {

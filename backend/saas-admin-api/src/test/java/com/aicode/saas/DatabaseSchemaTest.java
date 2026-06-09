@@ -2299,6 +2299,33 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证内置种子数据使用幂等写法，避免开发库或 CI 重复执行 data.sql 时触发重复键失败。
+     */
+    @Test
+    void shouldUseIdempotentSeedWritesForBuiltInData() throws IOException {
+        String dataSql = dataSql();
+        Pattern seedInsertPattern = Pattern.compile("\\bINSERT\\s+(IGNORE\\s+)?INTO\\s+(billing_plan|sys_role|sys_permission|sys_role_permission)\\b",
+                Pattern.CASE_INSENSITIVE);
+        int seedStatementCount = 0;
+
+        for (String statement : dataSql.split(";")) {
+            Matcher matcher = seedInsertPattern.matcher(statement);
+            if (matcher.find()) {
+                seedStatementCount++;
+                boolean usesInsertIgnore = matcher.group(1) != null;
+                boolean usesDuplicateUpdate = Pattern.compile("\\bON\\s+DUPLICATE\\s+KEY\\s+UPDATE\\b",
+                                Pattern.CASE_INSENSITIVE)
+                        .matcher(statement)
+                        .find();
+                assertTrue(usesInsertIgnore || usesDuplicateUpdate,
+                        "seed statement must be idempotent: " + matcher.group(2));
+            }
+        }
+
+        assertTrue(seedStatementCount >= 4);
+    }
+
+    /**
      * 验证 M1 真实库验收脚本只包含只读查询，避免试用前验收误改测试库数据。
      */
     @Test
