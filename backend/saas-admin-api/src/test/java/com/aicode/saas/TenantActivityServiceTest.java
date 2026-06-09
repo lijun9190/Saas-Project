@@ -216,6 +216,83 @@ class TenantActivityServiceTest {
     }
 
     /**
+     * 验证今日行动队列按逾期、今日和未来三段输出，并过滤其他负责人和其他租户活动。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildActionQueueFromPendingActivitiesWithinOwnerScope() {
+        CrmActivityMapper activityMapper = mock(CrmActivityMapper.class);
+        CrmDataScopeResolver dataScopeResolver = mock(CrmDataScopeResolver.class);
+        when(dataScopeResolver.readableOwnerUserIds(88L, 10L, "member", null))
+                .thenReturn(Collections.singletonList(10L));
+        LocalDateTime now = LocalDateTime.of(2026, 6, 9, 10, 0);
+        when(activityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                activity(901L, 88L, 10L, "pending", now.minusDays(1), null),
+                activity(902L, 88L, 10L, "pending", now.plusHours(3), null),
+                activity(903L, 88L, 10L, "pending", now.plusDays(2), null),
+                activity(904L, 88L, 20L, "pending", now.plusHours(1), null),
+                activity(905L, 99L, 10L, "pending", now.plusHours(1), null),
+                activity(906L, 88L, 10L, "completed", now.plusHours(1), null)
+        ));
+        TenantActivityService service = service(activityMapper, mock(CrmActivityRelationMapper.class),
+                dataScopeResolver, mock(CustomerMapper.class), mock(LeadMapper.class), mock(OpportunityMapper.class));
+
+        Map<String, Object> queue = service.tenantActionQueue(88L, 10L, "member", now);
+
+        assertEquals(1, ((List<?>) queue.get("overdueActions")).size());
+        assertEquals(1, ((List<?>) queue.get("todayActions")).size());
+        assertEquals(1, ((List<?>) queue.get("futureActions")).size());
+        assertEquals(901L, ((Map<?, ?>) ((List<?>) queue.get("overdueActions")).get(0)).get("id"));
+        assertEquals(902L, ((Map<?, ?>) ((List<?>) queue.get("todayActions")).get(0)).get("id"));
+        assertEquals(903L, ((Map<?, ?>) ((List<?>) queue.get("futureActions")).get(0)).get("id"));
+        assertEquals(3, queue.get("totalPendingCount"));
+        ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(activityMapper).selectList(queryCaptor.capture());
+        String sql = queryCaptor.getValue().getSqlSegment();
+        assertTrue(sql.contains("tenant_id"));
+        assertTrue(sql.contains("owner_user_id"));
+        assertTrue(sql.contains("activity_status"));
+    }
+
+    /**
+     * 验证站内日历按服务端日期区间和负责人范围读取活动，并输出日历所需字段。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldReturnCalendarEventsWithinDateWindowAndOwnerScope() {
+        CrmActivityMapper activityMapper = mock(CrmActivityMapper.class);
+        CrmDataScopeResolver dataScopeResolver = mock(CrmDataScopeResolver.class);
+        when(dataScopeResolver.readableOwnerUserIds(88L, 10L, "member", null))
+                .thenReturn(Collections.singletonList(10L));
+        LocalDateTime start = LocalDateTime.of(2026, 6, 9, 0, 0);
+        LocalDateTime end = LocalDateTime.of(2026, 6, 16, 0, 0);
+        when(activityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                activity(901L, 88L, 10L, "pending", LocalDateTime.of(2026, 6, 10, 9, 0), null),
+                activity(902L, 88L, 10L, "completed", null, LocalDateTime.of(2026, 6, 11, 15, 0)),
+                activity(903L, 88L, 10L, "pending", LocalDateTime.of(2026, 6, 20, 9, 0), null),
+                activity(904L, 88L, 20L, "pending", LocalDateTime.of(2026, 6, 10, 9, 0), null)
+        ));
+        TenantActivityService service = service(activityMapper, mock(CrmActivityRelationMapper.class),
+                dataScopeResolver, mock(CustomerMapper.class), mock(LeadMapper.class), mock(OpportunityMapper.class));
+
+        List<Map<String, Object>> events = service.tenantActivityCalendar(88L, 10L, "member",
+                map("startDate", "2026-06-09", "endDate", "2026-06-16"));
+
+        assertEquals(2, events.size());
+        assertEquals(901L, events.get(0).get("id"));
+        assertEquals(LocalDateTime.of(2026, 6, 10, 9, 0), events.get(0).get("startAt"));
+        assertEquals("customer", events.get(0).get("primaryObjectType"));
+        assertEquals(902L, events.get(1).get("id"));
+        ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(activityMapper).selectList(queryCaptor.capture());
+        String sql = queryCaptor.getValue().getSqlSegment();
+        assertTrue(sql.contains("tenant_id"));
+        assertTrue(sql.contains("owner_user_id"));
+        assertTrue(sql.contains("due_at"));
+        assertTrue(sql.contains("occurred_at"));
+    }
+
+    /**
      * 构造活动服务测试实例。
      */
     private TenantActivityService service(CrmActivityMapper activityMapper,

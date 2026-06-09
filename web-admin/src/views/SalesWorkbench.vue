@@ -90,6 +90,67 @@
         <el-button size="mini" icon="el-icon-bell" @click="openNotificationsPage">通知中心</el-button>
       </div>
 
+      <el-card shadow="never" class="workbench-card activity-workspace-card">
+        <div slot="header" class="activity-head">
+          <div>
+            <strong>统一行动队列</strong>
+            <span>今日、逾期和未来 7 天站内活动</span>
+          </div>
+          <div>
+            <strong>站内日历</strong>
+            <span>{{ activityCalendarRange.startDate || '-' }} 至 {{ activityCalendarRange.endDate || '-' }}</span>
+          </div>
+          <el-button size="mini" icon="el-icon-refresh" @click="refreshActivityWorkspace">刷新</el-button>
+        </div>
+        <div class="activity-workspace">
+          <div class="action-queue-panel">
+            <section
+              v-for="group in actionQueueGroups"
+              :key="group.key"
+              class="action-queue-group"
+              :class="group.tone"
+            >
+              <div class="action-queue-group-head">
+                <strong>{{ group.label }}</strong>
+                <span>{{ group.items.length }}</span>
+              </div>
+              <div v-if="group.items.length" class="activity-list">
+                <button
+                  v-for="action in group.items"
+                  :key="group.key + '-' + action.id"
+                  type="button"
+                  class="activity-list-item"
+                  @click="openActivityObject(action)"
+                >
+                  <span>{{ action.title || '未命名活动' }}</span>
+                  <em>{{ activityActionTime(action) }} · {{ activityMeta(action) }}</em>
+                </button>
+              </div>
+              <el-empty v-else :description="'暂无' + group.label" :image-size="64" />
+            </section>
+          </div>
+          <div class="activity-calendar-panel">
+            <div v-if="visibleActivityCalendarEvents.length" class="calendar-list">
+              <button
+                v-for="event in visibleActivityCalendarEvents"
+                :key="event.id"
+                type="button"
+                class="calendar-list-item"
+                @click="openActivityObject(event)"
+              >
+                <time>{{ activityCalendarDate(event) }}</time>
+                <div>
+                  <span>{{ event.title || '未命名活动' }}</span>
+                  <em>{{ activityActionTime(event) }} · {{ activityMeta(event) }}</em>
+                </div>
+                <el-tag :type="activityStatusTagType(event)" size="mini">{{ activityStatusText(event) }}</el-tag>
+              </button>
+            </div>
+            <el-empty v-else description="暂无站内日历" :image-size="80" />
+          </div>
+        </div>
+      </el-card>
+
       <el-alert
         v-if="summary.professionalAnalytics === false"
         class="workbench-alert"
@@ -442,6 +503,8 @@ import {
   createTenantFollowTask,
   createTenantVisitCheckin,
   createTenantRenewalOpportunity,
+  fetchTenantActivityActionQueue,
+  fetchTenantActivityCalendar,
   fetchTenantFollowTasks,
   fetchTenantMemberSalesTargets,
   fetchTenantMembers,
@@ -483,6 +546,17 @@ export default {
       },
       notificationDigest: {},
       todayVisitPlans: [],
+      activityQueue: {
+        todayActions: [],
+        overdueActions: [],
+        futureActions: [],
+        totalPendingCount: 0
+      },
+      activityCalendarEvents: [],
+      activityCalendarRange: {
+        startDate: '',
+        endDate: ''
+      },
       mobileDrafts: {
         visitResult: '',
         followRecord: '',
@@ -560,6 +634,17 @@ export default {
     visibleFollowTasks() {
       return (this.followTasks || []).slice(0, 5)
     },
+    actionQueueGroups() {
+      const queue = this.activityQueue || {}
+      return [
+        { key: 'overdue', label: '逾期活动', tone: 'danger', items: queue.overdueActions || [] },
+        { key: 'today', label: '今日行动', tone: 'primary', items: queue.todayActions || [] },
+        { key: 'future', label: '未来日程', tone: 'success', items: queue.futureActions || [] }
+      ]
+    },
+    visibleActivityCalendarEvents() {
+      return (this.activityCalendarEvents || []).slice(0, 8)
+    },
     visibleStaleCustomers() {
       return (this.summary.staleCustomers || []).slice(0, 3)
     },
@@ -600,6 +685,8 @@ export default {
         await this.loadFollowTasks()
         await this.loadNotificationDigest()
         await this.loadTodayVisitPlans()
+        await this.loadActivityQueue()
+        await this.loadActivityCalendar()
       } catch (error) {
         const message = error.response && error.response.data && error.response.data.message
         if (message === '当前套餐未开通销售工作台') {
@@ -724,6 +811,43 @@ export default {
       } catch (error) {
         this.todayVisitPlans = []
       }
+    },
+    // 加载统一行动队列，后端按当前用户租户和负责人范围过滤逾期、今日和未来活动。
+    async loadActivityQueue() {
+      try {
+        const response = await fetchTenantActivityActionQueue()
+        const queue = response.data.data || {}
+        this.activityQueue = {
+          todayActions: queue.todayActions || [],
+          overdueActions: queue.overdueActions || [],
+          futureActions: queue.futureActions || [],
+          totalPendingCount: queue.totalPendingCount || 0
+        }
+      } catch (error) {
+        this.activityQueue = {
+          todayActions: [],
+          overdueActions: [],
+          futureActions: [],
+          totalPendingCount: 0
+        }
+      }
+    },
+    // 加载站内活动日历，日期窗口仅用于筛选，不能替代服务端租户和负责人权限收敛。
+    async loadActivityCalendar() {
+      if (!this.activityCalendarRange.startDate || !this.activityCalendarRange.endDate) {
+        this.activityCalendarRange = this.defaultActivityCalendarRange()
+      }
+      try {
+        const response = await fetchTenantActivityCalendar(this.activityCalendarRange)
+        this.activityCalendarEvents = response.data.data || []
+      } catch (error) {
+        this.activityCalendarEvents = []
+      }
+    },
+    // 刷新活动工作区，完成任务或切换日期后保持队列和日历同步。
+    async refreshActivityWorkspace() {
+      await this.loadActivityQueue()
+      await this.loadActivityCalendar()
     },
     // 在工作台快速签到，位置先使用文本占位，完整信息可在客户详情补充。
     async submitVisitCheckin(plan) {
@@ -954,6 +1078,29 @@ export default {
         path: '/tenant/notifications'
       })
     },
+    // 从活动行进入对应 CRM 对象，未知对象保持当前页不跳转。
+    openActivityObject(row) {
+      const objectType = row.primaryObjectType
+      const objectId = row.primaryObjectId
+      if (!objectType || !objectId) {
+        return
+      }
+      const routeMap = {
+        customer: { path: '/tenant/crm/customers', queryKey: 'customerId' },
+        lead: { path: '/tenant/crm/leads', queryKey: 'leadId' },
+        opportunity: { path: '/tenant/crm/opportunities', queryKey: 'opportunityId' }
+      }
+      const target = routeMap[objectType]
+      if (!target) {
+        return
+      }
+      this.$router.push({
+        path: target.path,
+        query: {
+          [target.queryKey]: objectId
+        }
+      })
+    },
     // 从旧工作台商机入口进入时转交给商机管理页，保持转客户后的连续动作不失效。
     async openOpportunityDialogFromRoute() {
       if (this.$route.query.createOpportunity !== '1' || this.featureLocked) {
@@ -1104,6 +1251,51 @@ export default {
       const reasons = task.priorityReasons || []
       return reasons.length ? reasons.join('、') : '按截止时间'
     },
+    activityActionTime(row) {
+      return row.actionAt || row.startAt || row.dueAt || row.occurredAt || '-'
+    },
+    activityMeta(row) {
+      const typeName = row.activityTypeName || '站内活动'
+      const objectName = row.primaryObjectTypeName || '活动'
+      const objectId = row.primaryObjectId || '-'
+      return `${typeName} · ${objectName} #${objectId}`
+    },
+    activityCalendarDate(row) {
+      const value = this.activityActionTime(row)
+      return value && value !== '-' ? String(value).slice(0, 10) : '-'
+    },
+    activityStatusText(row) {
+      const status = row.activityStatus || row.status
+      if (status === 'completed') {
+        return '已完成'
+      }
+      if (status === 'closed') {
+        return '已关闭'
+      }
+      if (status === 'cancelled') {
+        return '已取消'
+      }
+      return '待处理'
+    },
+    activityStatusTagType(row) {
+      const status = row.activityStatus || row.status
+      if (status === 'completed') {
+        return 'success'
+      }
+      if (status === 'closed' || status === 'cancelled') {
+        return 'info'
+      }
+      return 'warning'
+    },
+    defaultActivityCalendarRange() {
+      const start = new Date()
+      const end = new Date(start)
+      end.setDate(start.getDate() + 7)
+      return {
+        startDate: this.formatDateValue(start),
+        endDate: this.formatDateValue(end)
+      }
+    },
     nextDayFollowTime(value) {
       const base = value ? new Date(value) : new Date()
       const safeBase = Number.isNaN(base.getTime()) ? new Date() : base
@@ -1121,6 +1313,10 @@ export default {
     formatDateTimeValue(date) {
       const pad = value => String(value).padStart(2, '0')
       return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+    },
+    formatDateValue(date) {
+      const pad = value => String(value).padStart(2, '0')
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
     },
     currentTargetMonth() {
       const value = new Date()
@@ -1256,6 +1452,155 @@ export default {
 
 .wide-card {
   grid-column: 1 / -1;
+}
+
+.activity-workspace-card {
+  width: 100%;
+}
+
+.activity-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+}
+
+.activity-head div {
+  min-width: 0;
+}
+
+.activity-head strong,
+.activity-head span {
+  display: block;
+}
+
+.activity-head strong {
+  color: #111827;
+}
+
+.activity-head span {
+  overflow: hidden;
+  color: #64748b;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(320px, 0.85fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.action-queue-panel {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.action-queue-group {
+  min-width: 0;
+}
+
+.action-queue-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 28px;
+  margin-bottom: 8px;
+}
+
+.action-queue-group-head strong {
+  color: #111827;
+  font-size: 14px;
+}
+
+.action-queue-group-head span {
+  min-width: 26px;
+  padding: 2px 7px;
+  color: #475569;
+  font-size: 12px;
+  text-align: center;
+  background: #f1f5f9;
+  border-radius: 999px;
+}
+
+.action-queue-group.danger .action-queue-group-head span {
+  color: #b91c1c;
+  background: #fee2e2;
+}
+
+.action-queue-group.primary .action-queue-group-head span {
+  color: #1d4ed8;
+  background: #dbeafe;
+}
+
+.action-queue-group.success .action-queue-group-head span {
+  color: #047857;
+  background: #d1fae5;
+}
+
+.activity-list,
+.calendar-list {
+  overflow: hidden;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.activity-list-item,
+.calendar-list-item {
+  width: 100%;
+  min-width: 0;
+  padding: 9px 10px;
+  text-align: left;
+  background: #ffffff;
+  border: none;
+  cursor: pointer;
+}
+
+.activity-list-item + .activity-list-item,
+.calendar-list-item + .calendar-list-item {
+  border-top: 1px solid #e5e7eb;
+}
+
+.activity-list-item span,
+.activity-list-item em,
+.calendar-list-item span,
+.calendar-list-item em {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-list-item span,
+.calendar-list-item span {
+  color: #111827;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.activity-list-item em,
+.calendar-list-item em {
+  margin-top: 4px;
+  color: #64748b;
+  font-size: 12px;
+  font-style: normal;
+}
+
+.calendar-list-item {
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.calendar-list-item time {
+  color: #475569;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .card-head {
@@ -1753,7 +2098,9 @@ export default {
   .conversion-strip,
   .expected-revenue-grid,
   .goal-grid,
-  .action-panel {
+  .action-panel,
+  .activity-workspace,
+  .action-queue-panel {
     grid-template-columns: 1fr 1fr;
   }
 
@@ -1790,8 +2137,16 @@ export default {
   .conversion-strip,
   .expected-revenue-grid,
   .goal-grid,
-  .action-panel {
+  .action-panel,
+  .activity-head,
+  .activity-workspace,
+  .action-queue-panel,
+  .calendar-list-item {
     grid-template-columns: 1fr;
+  }
+
+  .activity-head .el-button {
+    width: 100%;
   }
 }
 </style>

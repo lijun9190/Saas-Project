@@ -63,6 +63,7 @@ import com.aicode.saas.service.TenantOpportunityLineItemService;
 import com.aicode.saas.service.TenantQuoteService;
 import com.aicode.saas.service.TenantContractService;
 import com.aicode.saas.service.TenantApprovalService;
+import com.aicode.saas.service.TenantActivityService;
 import com.aicode.saas.service.TenantTicketService;
 import com.aicode.saas.service.TenantCustomerHealthService;
 import com.aicode.saas.service.TenantCustomerSuccessService;
@@ -153,6 +154,7 @@ public class TenantConsoleController {
     private TenantCustomerQueryService tenantCustomerQueryService;
     private TenantBossDashboardQueryService tenantBossDashboardQueryService;
     private TenantSalesWorkbenchQueryService tenantSalesWorkbenchQueryService;
+    private TenantActivityService tenantActivityService;
     private TenantSalesProcessService tenantSalesProcessService;
     private TenantCustomerCommunicationService tenantCustomerCommunicationService;
     private TenantCustomerBusinessRecordService tenantCustomerBusinessRecordService;
@@ -547,6 +549,14 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantCustomerCommunicationService(TenantCustomerCommunicationService tenantCustomerCommunicationService) {
         this.tenantCustomerCommunicationService = tenantCustomerCommunicationService;
+    }
+
+    /**
+     * 注入统一活动服务，避免扩展控制器主构造器影响历史 MockMvc 测试切片。
+     */
+    @Autowired(required = false)
+    public void setTenantActivityService(TenantActivityService tenantActivityService) {
+        this.tenantActivityService = tenantActivityService;
     }
 
     /**
@@ -2957,6 +2967,28 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询统一行动队列，生产路径复用活动服务按租户和负责人范围输出今日、逾期和未来活动。
+     */
+    private Map<String, Object> tenantActivityActionQueue(Long tenantId, Long currentUserId, String roleCode) {
+        if (tenantActivityService == null) {
+            throw new IllegalStateException("统一活动组件不可用");
+        }
+        return tenantActivityService.tenantActionQueue(tenantId, currentUserId, roleCode, LocalDateTime.now());
+    }
+
+    /**
+     * 查询站内日历事件，日期和负责人仅作为筛选条件，实际可见范围由活动服务按登录态收敛。
+     */
+    private List<Map<String, Object>> tenantActivityCalendar(Long tenantId, Long currentUserId, String roleCode,
+                                                             String startDate, String endDate, Long ownerUserId) {
+        if (tenantActivityService == null) {
+            throw new IllegalStateException("统一活动组件不可用");
+        }
+        return tenantActivityService.tenantActivityCalendar(tenantId, currentUserId, roleCode,
+                mapOf("startDate", startDate, "endDate", endDate, "ownerUserId", ownerUserId));
+    }
+
+    /**
      * 查询成员销售目标，生产路径走销售目标服务按角色收敛目标成员范围。
      */
     private List<Map<String, Object>> tenantMemberSalesTargets(Long tenantId, Long currentUserId,
@@ -4552,6 +4584,29 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(tenantFollowTasks(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), scope, ownerUserId));
+    }
+
+    /**
+     * 查询当前用户统一行动队列，包含今日、逾期和未来站内活动，租户和负责人范围只取登录态。
+     */
+    @GetMapping("/crm/activities/action-queue")
+    public ApiResponse<Map<String, Object>> activityActionQueue(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantActivityActionQueue(context.getTenantId(),
+                context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
+     * 查询站内活动日历事件，日期窗口来自请求参数但不会扩大登录用户的数据范围。
+     */
+    @GetMapping("/crm/activities/calendar")
+    public ApiResponse<List<Map<String, Object>>> activityCalendar(Authentication authentication,
+                                                                   @RequestParam(required = false) String startDate,
+                                                                   @RequestParam(required = false) String endDate,
+                                                                   @RequestParam(required = false) Long ownerUserId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantActivityCalendar(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), startDate, endDate, ownerUserId));
     }
 
     /**

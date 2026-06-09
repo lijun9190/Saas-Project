@@ -1,0 +1,87 @@
+const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
+
+function test(name, fn) {
+  try {
+    fn()
+    console.log(`PASS ${name}`)
+  } catch (error) {
+    console.error(`FAIL ${name}`)
+    throw error
+  }
+}
+
+function readProjectFile(relativePath) {
+  return fs.readFileSync(path.join(__dirname, '..', relativePath), 'utf8')
+}
+
+function loadTenantApi(request) {
+  const sourcePath = path.resolve(__dirname, '../src/api/tenant.js')
+  const source = fs.readFileSync(sourcePath, 'utf8')
+    .replace(/import request from '.\/request'\r?\n/, '')
+    .replace(/import \{ pathSegment } from '.\/path'\r?\n/, '')
+    .replace(/export function /g, 'function ')
+
+  const exportedNames = Array.from(source.matchAll(/function\s+([A-Za-z0-9_]+)\s*\(/g)).map(match => match[1])
+  const factory = new Function('request', 'pathSegment', `${source}\nreturn { ${exportedNames.join(', ')} }`)
+  return factory(request, value => encodeURIComponent(String(value)))
+}
+
+test('租户活动工作台 API 封装行动队列和站内日历接口', () => {
+  const calls = []
+  const api = loadTenantApi({
+    get(url, options) {
+      calls.push({ method: 'get', url, options })
+      return Promise.resolve({ data: { data: [] } })
+    },
+    post() {},
+    patch() {},
+    delete() {}
+  })
+
+  api.fetchTenantActivityActionQueue()
+  api.fetchTenantActivityCalendar({
+    startDate: '2026-06-09',
+    endDate: '2026-06-16',
+    ownerUserId: 10
+  })
+
+  assert.deepStrictEqual(calls, [
+    {
+      method: 'get',
+      url: '/api/tenant/crm/activities/action-queue',
+      options: undefined
+    },
+    {
+      method: 'get',
+      url: '/api/tenant/crm/activities/calendar',
+      options: {
+        params: {
+          startDate: '2026-06-09',
+          endDate: '2026-06-16',
+          ownerUserId: 10
+        }
+      }
+    }
+  ])
+})
+
+test('销售工作台渲染统一行动队列和站内日历', () => {
+  const source = readProjectFile('src/views/SalesWorkbench.vue')
+
+  assert(source.includes('fetchTenantActivityActionQueue'))
+  assert(source.includes('fetchTenantActivityCalendar'))
+  assert(source.includes('activityQueue'))
+  assert(source.includes('activityCalendarEvents'))
+  assert(source.includes('loadActivityQueue'))
+  assert(source.includes('loadActivityCalendar'))
+  assert(source.includes('visibleActivityCalendarEvents'))
+  assert(source.includes('统一行动队列'))
+  assert(source.includes('站内日历'))
+  assert(source.includes('逾期活动'))
+  assert(source.includes('未来日程'))
+  assert(source.includes('actionQueueGroup'))
+  assert(source.includes('activityCalendarDate'))
+  assert(source.includes('el-empty v-else description="暂无站内日历"'))
+})

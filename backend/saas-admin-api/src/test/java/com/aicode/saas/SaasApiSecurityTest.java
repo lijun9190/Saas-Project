@@ -5110,6 +5110,72 @@ class SaasApiSecurityTest {
     }
 
     /**
+     * 验证普通销售读取统一行动队列时只能看到本人当前租户的站内待处理活动。
+     */
+    @Test
+    void shouldRestrictMemberActivityActionQueueToCurrentTenantAndOwner() throws Exception {
+        String token = tenantToken("member");
+        when(crmActivityMapper.selectList(any())).thenReturn(Arrays.asList(
+                activity(901L, 1L, 10L, "pending", LocalDateTime.now().minusDays(1), null),
+                activity(902L, 1L, 10L, "pending", LocalDateTime.now().plusHours(2), null),
+                activity(903L, 1L, 20L, "pending", LocalDateTime.now().plusHours(2), null),
+                activity(904L, 2L, 10L, "pending", LocalDateTime.now().plusHours(2), null)
+        ));
+
+        mockMvc.perform(get("/api/tenant/crm/activities/action-queue")
+                        .header("Authorization", "Bearer " + token)
+                        .param("tenantId", "999")
+                        .param("ownerUserId", "20"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.overdueActions[0].id").value(901))
+                .andExpect(jsonPath("$.data.todayActions[0].id").value(902))
+                .andExpect(jsonPath("$.data.totalPendingCount").value(2));
+
+        org.mockito.ArgumentCaptor<QueryWrapper> queryCaptor = org.mockito.ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(crmActivityMapper).selectList(queryCaptor.capture());
+        QueryWrapper<CrmActivity> queryWrapper = queryCaptor.getValue();
+        Assertions.assertTrue(queryWrapper.getSqlSegment().contains("tenant_id"));
+        Assertions.assertTrue(queryWrapper.getSqlSegment().contains("owner_user_id"));
+        Assertions.assertTrue(queryWrapper.getSqlSegment().contains("activity_status"));
+    }
+
+    /**
+     * 验证站内日历接口忽略前端伪造租户，并按当前角色负责人范围和日期窗口返回活动。
+     */
+    @Test
+    void shouldRestrictMemberActivityCalendarToDateWindowAndOwnerScope() throws Exception {
+        String token = tenantToken("member");
+        when(crmActivityMapper.selectList(any())).thenReturn(Arrays.asList(
+                activity(901L, 1L, 10L, "pending", LocalDateTime.of(2026, 6, 10, 9, 0), null),
+                activity(902L, 1L, 10L, "completed", null, LocalDateTime.of(2026, 6, 11, 15, 0)),
+                activity(903L, 1L, 10L, "pending", LocalDateTime.of(2026, 6, 20, 9, 0), null),
+                activity(904L, 1L, 20L, "pending", LocalDateTime.of(2026, 6, 10, 9, 0), null),
+                activity(905L, 2L, 10L, "pending", LocalDateTime.of(2026, 6, 10, 9, 0), null)
+        ));
+
+        mockMvc.perform(get("/api/tenant/crm/activities/calendar")
+                        .header("Authorization", "Bearer " + token)
+                        .param("tenantId", "999")
+                        .param("ownerUserId", "20")
+                        .param("startDate", "2026-06-09")
+                        .param("endDate", "2026-06-16"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[0].id").value(901))
+                .andExpect(jsonPath("$.data[0].primaryObjectType").value("customer"))
+                .andExpect(jsonPath("$.data[1].id").value(902));
+
+        org.mockito.ArgumentCaptor<QueryWrapper> queryCaptor = org.mockito.ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(crmActivityMapper).selectList(queryCaptor.capture());
+        QueryWrapper<CrmActivity> queryWrapper = queryCaptor.getValue();
+        Assertions.assertTrue(queryWrapper.getSqlSegment().contains("tenant_id"));
+        Assertions.assertTrue(queryWrapper.getSqlSegment().contains("owner_user_id"));
+        Assertions.assertTrue(queryWrapper.getSqlSegment().contains("due_at"));
+        Assertions.assertTrue(queryWrapper.getSqlSegment().contains("occurred_at"));
+    }
+
+    /**
      * 验证完成跟进任务只能在当前租户和当前数据权限范围内更新，并写入审计日志。
      */
     @Test
@@ -5735,6 +5801,35 @@ class SaasApiSecurityTest {
      */
     private String tenantToken(String roleCode) {
         return jwtTokenService.createToken(new LoginUser(10L, 1L, "tenant-member@example.com", "tenant", roleCode));
+    }
+
+    /**
+     * 构造统一活动安全测试实体，用于验证接口层不会信任前端提交的租户和负责人范围。
+     */
+    private CrmActivity activity(Long id, Long tenantId, Long ownerUserId, String status,
+                                 LocalDateTime dueAt, LocalDateTime occurredAt) {
+        CrmActivity activity = new CrmActivity();
+        ReflectionTestUtils.setField(activity, "id", id);
+        ReflectionTestUtils.setField(activity, "tenantId", tenantId);
+        ReflectionTestUtils.setField(activity, "activityType", "follow_task");
+        ReflectionTestUtils.setField(activity, "title", "跟进客户");
+        ReflectionTestUtils.setField(activity, "content", "确认需求");
+        ReflectionTestUtils.setField(activity, "primaryObjectType", "customer");
+        ReflectionTestUtils.setField(activity, "primaryObjectId", 501L);
+        ReflectionTestUtils.setField(activity, "customerId", 501L);
+        ReflectionTestUtils.setField(activity, "ownerUserId", ownerUserId);
+        ReflectionTestUtils.setField(activity, "actorUserId", ownerUserId);
+        ReflectionTestUtils.setField(activity, "dueAt", dueAt);
+        ReflectionTestUtils.setField(activity, "occurredAt", occurredAt);
+        ReflectionTestUtils.setField(activity, "activityStatus", status);
+        ReflectionTestUtils.setField(activity, "priority", "normal");
+        ReflectionTestUtils.setField(activity, "sourceObjectType", "follow_task");
+        ReflectionTestUtils.setField(activity, "sourceObjectId", id);
+        ReflectionTestUtils.setField(activity, "sourceEventKey", "follow_task:" + id);
+        ReflectionTestUtils.setField(activity, "createdByUserId", ownerUserId);
+        ReflectionTestUtils.setField(activity, "createdAt", LocalDateTime.now().minusDays(1));
+        ReflectionTestUtils.setField(activity, "updatedAt", LocalDateTime.now().minusDays(1));
+        return activity;
     }
 
     /**

@@ -1045,6 +1045,22 @@ export function fetchTenantSalesWorkbench() {
   return request.get('/api/tenant/crm/sales-workbench')
 }
 
+// 查询当前用户统一行动队列，后端按登录态租户和负责人范围收敛。
+export function fetchTenantActivityActionQueue() {
+  return request.get('/api/tenant/crm/activities/action-queue')
+}
+
+// 查询当前用户站内活动日历，日期和负责人筛选不会扩大服务端可见范围。
+export function fetchTenantActivityCalendar(params = {}) {
+  return request.get('/api/tenant/crm/activities/calendar', {
+    params: {
+      startDate: params.startDate || undefined,
+      endDate: params.endDate || undefined,
+      ownerUserId: params.ownerUserId || undefined
+    }
+  })
+}
+
 // 查询当前用户今日拜访计划。
 export function fetchTenantTodayVisitPlans() {
   return request.get('/api/tenant/crm/visit-plans/today')

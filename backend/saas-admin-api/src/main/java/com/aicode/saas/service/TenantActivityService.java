@@ -79,6 +79,73 @@ public class TenantActivityService {
     }
 
     /**
+     * 查询销售工作台今日行动队列，将待处理活动按逾期、今日和未来七天分组。
+     */
+    public Map<String, Object> tenantActionQueue(Long tenantId, Long currentUserId, String roleCode,
+                                                 LocalDateTime now) {
+        LocalDateTime current = now == null ? LocalDateTime.now() : now;
+        LocalDateTime todayStart = current.toLocalDate().atStartOfDay();
+        LocalDateTime tomorrowStart = todayStart.plusDays(1);
+        LocalDateTime futureEnd = todayStart.plusDays(8);
+        List<Map<String, Object>> pendingActivities = tenantActivities(tenantId, currentUserId, roleCode,
+                row("scope", "pending"));
+        List<Map<String, Object>> overdueActions = new ArrayList<>();
+        List<Map<String, Object>> todayActions = new ArrayList<>();
+        List<Map<String, Object>> futureActions = new ArrayList<>();
+        for (Map<String, Object> activity : pendingActivities) {
+            LocalDateTime dueAt = asDateTime(activity.get("dueAt"));
+            if (dueAt == null) {
+                continue;
+            }
+            if (dueAt.isBefore(todayStart)) {
+                overdueActions.add(actionRow(activity, dueAt, true));
+            } else if (dueAt.isBefore(tomorrowStart)) {
+                todayActions.add(actionRow(activity, dueAt, false));
+            } else if (dueAt.isBefore(futureEnd)) {
+                futureActions.add(actionRow(activity, dueAt, false));
+            }
+        }
+        return row(
+                "todayActions", limitRows(todayActions, 8),
+                "overdueActions", limitRows(overdueActions, 8),
+                "futureActions", limitRows(futureActions, 8),
+                "totalPendingCount", overdueActions.size() + todayActions.size() + futureActions.size()
+        );
+    }
+
+    /**
+     * 查询站内活动日历事件，日期区间来自前端但租户和负责人范围始终由登录态收敛。
+     */
+    public List<Map<String, Object>> tenantActivityCalendar(Long tenantId, Long currentUserId, String roleCode,
+                                                            Map<String, Object> filters) {
+        Long requestedOwnerUserId = optionalLong(param(filters, "ownerUserId"));
+        List<Long> ownerUserIds = readableOwnerUserIds(tenantId, currentUserId, roleCode, requestedOwnerUserId);
+        LocalDate startDate = optionalDate(param(filters, "startDate"), LocalDate.now());
+        LocalDate endDate = optionalDate(param(filters, "endDate"), startDate.plusDays(7));
+        if (endDate.isBefore(startDate)) {
+            throw new IllegalArgumentException("日历结束日期不能早于开始日期");
+        }
+        LocalDateTime startAt = startDate.atStartOfDay();
+        LocalDateTime endExclusive = endDate.plusDays(1).atStartOfDay();
+        QueryWrapper<CrmActivity> query = ownerScopedQuery(new QueryWrapper<CrmActivity>()
+                .eq("tenant_id", tenantId), ownerUserIds)
+                .and(wrapper -> wrapper.ge("due_at", startAt).lt("due_at", endExclusive)
+                        .or()
+                        .ge("occurred_at", startAt).lt("occurred_at", endExclusive))
+                .orderByAsc("due_at")
+                .orderByAsc("occurred_at")
+                .orderByDesc("created_at");
+        List<Map<String, Object>> events = new ArrayList<>();
+        for (CrmActivity activity : safeList(requireActivityMapper().selectList(query))) {
+            if (!matchesCalendarWindow(activity, tenantId, ownerUserIds, startAt, endExclusive)) {
+                continue;
+            }
+            events.add(calendarEventRow(activity, activityTime(activity)));
+        }
+        return events;
+    }
+
+    /**
      * 创建手动站内活动，忽略前端提交的租户编号并按角色范围确定可信负责人。
      */
     public Map<String, Object> createManualActivity(Long tenantId, Long actorUserId, String roleCode,
@@ -230,6 +297,131 @@ public class TenantActivityService {
                     && activity.getDueAt().isBefore(today.plusDays(7).atStartOfDay());
         }
         return scope.equals(activity.getActivityStatus());
+    }
+
+    /**
+     * 二次校验日历活动的租户、负责人和时间窗口，防御异常 Mapper 返回越界行。
+     */
+    private boolean matchesCalendarWindow(CrmActivity activity, Long tenantId, List<Long> ownerUserIds,
+                                          LocalDateTime startAt, LocalDateTime endExclusive) {
+        if (activity == null || !tenantId.equals(activity.getTenantId())
+                || !canReadOwner(ownerUserIds, activity.getOwnerUserId())) {
+            return false;
+        }
+        LocalDateTime time = activityTime(activity);
+        return time != null && !time.isBefore(startAt) && time.isBefore(endExclusive);
+    }
+
+    /**
+     * 构造工作台行动项行，保留原活动字段并补充前端分组展示所需短标签。
+     */
+    private Map<String, Object> actionRow(Map<String, Object> activity, LocalDateTime actionAt, boolean overdue) {
+        Map<String, Object> row = new LinkedHashMap<>(activity);
+        row.put("actionAt", actionAt);
+        row.put("overdue", overdue);
+        row.put("activityTypeName", activityTypeName(optionalString(activity.get("activityType"))));
+        row.put("objectTypeName", objectTypeName(optionalString(activity.get("primaryObjectType"))));
+        return row;
+    }
+
+    /**
+     * 构造日历事件行，日历只展示站内活动，不对接外部日历或真实消息触达。
+     */
+    private Map<String, Object> calendarEventRow(CrmActivity activity, LocalDateTime startAt) {
+        return row(
+                "id", activity.getId(),
+                "title", activity.getTitle(),
+                "activityType", activity.getActivityType(),
+                "activityTypeName", activityTypeName(activity.getActivityType()),
+                "activityStatus", activity.getActivityStatus(),
+                "status", activity.getActivityStatus(),
+                "startAt", startAt,
+                "dueAt", activity.getDueAt(),
+                "occurredAt", activity.getOccurredAt(),
+                "primaryObjectType", activity.getPrimaryObjectType(),
+                "primaryObjectTypeName", objectTypeName(activity.getPrimaryObjectType()),
+                "primaryObjectId", activity.getPrimaryObjectId(),
+                "ownerUserId", activity.getOwnerUserId(),
+                "sourceObjectType", activity.getSourceObjectType(),
+                "sourceObjectId", activity.getSourceObjectId()
+        );
+    }
+
+    /**
+     * 计算活动在日历上的展示时间，待办优先使用截止时间，已发生事实回落发生时间。
+     */
+    private LocalDateTime activityTime(CrmActivity activity) {
+        if (activity == null) {
+            return null;
+        }
+        if (activity.getDueAt() != null) {
+            return activity.getDueAt();
+        }
+        return activity.getOccurredAt();
+    }
+
+    /**
+     * 限制工作台每组行动项数量，避免首屏被长列表挤占。
+     */
+    private List<Map<String, Object>> limitRows(List<Map<String, Object>> rows, int limit) {
+        List<Map<String, Object>> limited = new ArrayList<>();
+        if (rows == null || limit <= 0) {
+            return limited;
+        }
+        for (Map<String, Object> row : rows) {
+            if (limited.size() >= limit) {
+                break;
+            }
+            limited.add(row);
+        }
+        return limited;
+    }
+
+    /**
+     * 将活动类型映射为工作台短文案，便于前端保持紧凑列表。
+     */
+    private String activityTypeName(String activityType) {
+        if ("communication".equals(activityType)) {
+            return "客户沟通";
+        }
+        if ("lead_follow".equals(activityType)) {
+            return "线索跟进";
+        }
+        if ("follow_task".equals(activityType)) {
+            return "跟进任务";
+        }
+        if ("opportunity_action".equals(activityType)) {
+            return "商机动作";
+        }
+        if ("visit_plan".equals(activityType)) {
+            return "拜访计划";
+        }
+        if ("visit_checkin".equals(activityType)) {
+            return "拜访签到";
+        }
+        if ("visit_result".equals(activityType)) {
+            return "拜访结果";
+        }
+        return "站内活动";
+    }
+
+    /**
+     * 将主对象类型映射为前端可读文案。
+     */
+    private String objectTypeName(String objectType) {
+        if ("customer".equals(objectType)) {
+            return "客户";
+        }
+        if ("lead".equals(objectType)) {
+            return "线索";
+        }
+        if ("opportunity".equals(objectType)) {
+            return "商机";
+        }
+        if ("visit_plan".equals(objectType)) {
+            return "拜访";
+        }
+        return "活动";
     }
 
     /**
@@ -584,6 +776,34 @@ public class TenantActivityService {
         } catch (DateTimeParseException ex) {
             throw new IllegalArgumentException(message);
         }
+    }
+
+    /**
+     * 读取可选日期，日历筛选只接受 yyyy-MM-dd。
+     */
+    private LocalDate optionalDate(Object value, LocalDate defaultValue) {
+        String text = optionalString(value);
+        if (text == null) {
+            return defaultValue;
+        }
+        try {
+            return LocalDate.parse(text);
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException("日历日期格式必须是 yyyy-MM-dd");
+        }
+    }
+
+    /**
+     * 将活动行中的时间字段还原为 LocalDateTime，兼容测试和 JSON 风格字符串。
+     */
+    private LocalDateTime asDateTime(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof LocalDateTime) {
+            return (LocalDateTime) value;
+        }
+        return LocalDateTime.parse(String.valueOf(value));
     }
 
     /**
