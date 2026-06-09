@@ -34,6 +34,7 @@ public class TenantOpportunityBulkOperationService {
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final ObjectProvider<OpportunityStageHistoryMapper> historyMapperProvider;
     private final ObjectProvider<TenantSalesProcessService> salesProcessServiceProvider;
+    private CrmDataScopeResolver crmDataScopeResolver;
 
     /**
      * 注入批量操作依赖，批量写入必须逐条按租户和数据范围校验。
@@ -63,6 +64,14 @@ public class TenantOpportunityBulkOperationService {
         this.auditLogMapperProvider = auditLogMapperProvider;
         this.historyMapperProvider = historyMapperProvider;
         this.salesProcessServiceProvider = salesProcessServiceProvider;
+    }
+
+    /**
+     * 注入 CRM 数据范围解析器，批量写入必须与看板和预测使用同一服务端负责人范围。
+     */
+    @Autowired(required = false)
+    public void setCrmDataScopeResolver(CrmDataScopeResolver crmDataScopeResolver) {
+        this.crmDataScopeResolver = crmDataScopeResolver;
     }
 
     /**
@@ -205,13 +214,90 @@ public class TenantOpportunityBulkOperationService {
      * 校验单条商机仍属于当前租户且在当前角色数据范围内，防止异常查询结果被批量写入。
      */
     private boolean canOperate(Long tenantId, Opportunity opportunity, Long actorUserId, String roleCode) {
-        return opportunity != null && opportunity.getTenantId() != null
-                && tenantId.equals(opportunity.getTenantId())
-                && (canReadAllCrm(roleCode) || (actorUserId != null && actorUserId.equals(opportunity.getOwnerUserId())));
+        if (opportunity == null || opportunity.getTenantId() == null || !tenantId.equals(opportunity.getTenantId())) {
+            return false;
+        }
+        List<Long> ownerUserIds = effectiveCrmOwnerScopes(tenantId, actorUserId, roleCode, null);
+        return ownerUserIds == null || ownerUserIds.contains(opportunity.getOwnerUserId());
+    }
+
+    /**
+     * 计算批量操作可写负责人范围，统一解析器缺失时按安全兜底保持部门主管不越权。
+     */
+    private List<Long> effectiveCrmOwnerScopes(Long tenantId, Long actorUserId, String roleCode,
+                                               Long requestedOwnerUserId) {
+        if (crmDataScopeResolver != null) {
+            return crmDataScopeResolver.readableOwnerUserIds(tenantId, actorUserId, roleCode, requestedOwnerUserId);
+        }
+        if (canReadAllCrm(roleCode)) {
+            return requestedOwnerUserId == null ? null : singletonOwner(requestedOwnerUserId);
+        }
+        if ("department_manager".equals(roleCode)) {
+            return requestedOrAllowedOwner(actorUserId, requestedOwnerUserId,
+                    departmentOwnerUserIds(tenantId, actorUserId));
+        }
+        return singletonOwner(actorUserId);
     }
 
     private boolean canReadAllCrm(String roleCode) {
         return roleCode == null || "owner".equals(roleCode) || "admin".equals(roleCode) || "tenant_admin".equals(roleCode);
+    }
+
+    /**
+     * 缺少统一解析器时按主管所在部门成员收敛，避免批量入口把主管当成全租户角色。
+     */
+    private List<Long> departmentOwnerUserIds(Long tenantId, Long actorUserId) {
+        TenantMemberMapper mapper = tenantMemberMapperProvider == null ? null : tenantMemberMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            return singletonOwner(actorUserId);
+        }
+        TenantMember currentMember = mapper.selectOne(tenantScope(tenantId).tenantMemberQuery()
+                .eq("user_id", actorUserId)
+                .eq("status", "active"));
+        if (currentMember == null || currentMember.getDepartmentId() == null) {
+            return singletonOwner(actorUserId);
+        }
+        List<TenantMember> members = mapper.selectList(tenantScope(tenantId).tenantMemberQuery()
+                .eq("status", "active")
+                .eq("department_id", currentMember.getDepartmentId()));
+        List<Long> ownerUserIds = new ArrayList<>();
+        if (members != null) {
+            for (TenantMember member : members) {
+                if (member != null && member.getUserId() != null
+                        && currentMember.getDepartmentId().equals(member.getDepartmentId())) {
+                    ownerUserIds.add(member.getUserId());
+                }
+            }
+        }
+        if (!ownerUserIds.contains(actorUserId)) {
+            ownerUserIds.add(actorUserId);
+        }
+        return ownerUserIds;
+    }
+
+    /**
+     * 将请求负责人限制在允许集合内，防止批量接口参数扩大写入范围。
+     */
+    private List<Long> requestedOrAllowedOwner(Long actorUserId, Long requestedOwnerUserId,
+                                               List<Long> allowedOwnerUserIds) {
+        List<Long> safeOwnerIds = allowedOwnerUserIds == null || allowedOwnerUserIds.isEmpty()
+                ? singletonOwner(actorUserId) : allowedOwnerUserIds;
+        if (requestedOwnerUserId == null) {
+            return safeOwnerIds;
+        }
+        return safeOwnerIds.contains(requestedOwnerUserId)
+                ? singletonOwner(requestedOwnerUserId) : new ArrayList<Long>();
+    }
+
+    /**
+     * 构造单负责人集合，操作者为空时返回空集合以拒绝写入。
+     */
+    private List<Long> singletonOwner(Long ownerUserId) {
+        List<Long> values = new ArrayList<>();
+        if (ownerUserId != null) {
+            values.add(ownerUserId);
+        }
+        return values;
     }
 
     private void ensureAssignableTenantMember(Long tenantId, Long ownerUserId) {

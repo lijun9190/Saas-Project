@@ -36,6 +36,7 @@ import java.time.LocalDateTime;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -477,6 +478,90 @@ class TenantOpportunityCommandServiceTest {
     }
 
     /**
+     * 验证租户管理员按服务端全租户范围推进他人商机，不能被误收敛为本人商机。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldAllowTenantAdminToChangeOtherOwnerOpportunityStage() {
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        OpportunityStageHistoryMapper historyMapper = mock(OpportunityStageHistoryMapper.class);
+        Opportunity opportunity = new Opportunity(901L, 88L, 501L, "团队商机", 21L,
+                128000, "proposal", LocalDate.now().plusDays(10), null);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic"))
+                .thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(opportunityMapper.selectOne(any(QueryWrapper.class))).thenReturn(opportunity);
+        when(followTaskMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        TenantOpportunityCommandService service = new TenantOpportunityCommandService(provider(planMapper),
+                provider(subscriptionMapper), missingProvider(), provider(opportunityMapper),
+                missingProvider(), missingProvider(), missingProvider());
+        service.setFollowTaskMapper(followTaskMapper);
+        service.setOpportunityStageHistoryMapper(historyMapper);
+
+        Map<String, Object> result = service.updateTenantOpportunityStage(88L, 10L, "tenant_admin",
+                901L, map("stage", "negotiation"));
+
+        assertEquals("negotiation", result.get("stage"));
+        assertEquals(21L, result.get("ownerUserId"));
+        ArgumentCaptor<QueryWrapper> readCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(opportunityMapper).selectOne(readCaptor.capture());
+        assertTenantScoped(readCaptor.getValue(), 88L);
+        assertFalse(readCaptor.getValue().getParamNameValuePairs().containsValue(10L));
+        verify(opportunityMapper).update(any(Opportunity.class), any(QueryWrapper.class));
+        verify(historyMapper).insert(any(OpportunityStageHistory.class));
+    }
+
+    /**
+     * 验证部门主管可推进部门成员商机，但服务端查询仍必须带负责人范围。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldAllowDepartmentManagerToChangeDepartmentOpportunityStage() {
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        OpportunityStageHistoryMapper historyMapper = mock(OpportunityStageHistoryMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        Opportunity opportunity = new Opportunity(901L, 88L, 501L, "部门成员商机", 21L,
+                128000, "proposal", LocalDate.now().plusDays(10), null);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic"))
+                .thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(opportunityMapper.selectOne(any(QueryWrapper.class))).thenReturn(opportunity);
+        when(followTaskMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(member(701L, 88L, 20L, "department_manager", 30L));
+        when(tenantMemberMapper.selectList(any(QueryWrapper.class))).thenReturn(java.util.Arrays.asList(
+                member(701L, 88L, 20L, "department_manager", 30L),
+                member(702L, 88L, 21L, "member", 30L)
+        ));
+        TenantOpportunityCommandService service = new TenantOpportunityCommandService(provider(planMapper),
+                provider(subscriptionMapper), missingProvider(), provider(opportunityMapper),
+                provider(tenantMemberMapper), missingProvider(), missingProvider());
+        service.setFollowTaskMapper(followTaskMapper);
+        service.setOpportunityStageHistoryMapper(historyMapper);
+
+        Map<String, Object> result = service.updateTenantOpportunityStage(88L, 20L, "department_manager",
+                901L, map("stage", "negotiation"));
+
+        assertEquals("negotiation", result.get("stage"));
+        assertEquals(21L, result.get("ownerUserId"));
+        ArgumentCaptor<QueryWrapper> readCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(opportunityMapper).selectOne(readCaptor.capture());
+        assertTenantScoped(readCaptor.getValue(), 88L);
+        assertTrue(readCaptor.getValue().getSqlSegment().contains("owner_user_id"));
+        assertTrue(readCaptor.getValue().getParamNameValuePairs().containsValue(21L));
+        verify(opportunityMapper).update(any(Opportunity.class), any(QueryWrapper.class));
+        verify(historyMapper).insert(any(OpportunityStageHistory.class));
+    }
+
+    /**
      * 验证阶段配置要求输单原因时，商机推进到输单阶段必须提交原因。
      */
     @Test
@@ -718,5 +803,11 @@ class TenantOpportunityCommandServiceTest {
             data.put(String.valueOf(values[i]), values[i + 1]);
         }
         return data;
+    }
+
+    private TenantMember member(Long id, Long tenantId, Long userId, String roleCode, Long departmentId) {
+        TenantMember member = new TenantMember(id, tenantId, userId, roleCode);
+        member.assignDepartment(departmentId);
+        return member;
     }
 }

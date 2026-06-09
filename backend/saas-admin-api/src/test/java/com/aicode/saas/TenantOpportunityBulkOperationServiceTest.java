@@ -102,6 +102,43 @@ class TenantOpportunityBulkOperationServiceTest {
     }
 
     /**
+     * 验证部门主管批量推进商机时只能处理服务端部门范围内的负责人商机。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldAllowDepartmentManagerBulkChangeStageWithinDepartmentScope() {
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        OpportunityStageHistoryMapper historyMapper = mock(OpportunityStageHistoryMapper.class);
+        TenantMemberMapper memberMapper = mock(TenantMemberMapper.class);
+        Opportunity departmentOpportunity = new Opportunity(901L, 88L, 501L, "部门内商机", 21L,
+                100000, "proposal", LocalDate.now(), null);
+        Opportunity outsiderOpportunity = new Opportunity(902L, 88L, 502L, "部门外商机", 31L,
+                100000, "proposal", LocalDate.now(), null);
+        when(opportunityMapper.selectList(any(QueryWrapper.class)))
+                .thenReturn(Arrays.asList(departmentOpportunity, outsiderOpportunity));
+        when(memberMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(member(701L, 88L, 20L, "department_manager", 30L));
+        when(memberMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                member(701L, 88L, 20L, "department_manager", 30L),
+                member(702L, 88L, 21L, "member", 30L)
+        ));
+        TenantOpportunityBulkOperationService service = new TenantOpportunityBulkOperationService(
+                provider(opportunityMapper), provider(memberMapper), missingProvider(), missingProvider(),
+                provider(historyMapper));
+
+        Map<String, Object> result = service.bulkChangeStage(88L, 20L, "department_manager",
+                Arrays.asList(901L, 902L), "negotiation");
+
+        assertEquals(1, result.get("successCount"));
+        assertEquals(1, result.get("failureCount"));
+        ArgumentCaptor<Opportunity> opportunityCaptor = ArgumentCaptor.forClass(Opportunity.class);
+        verify(opportunityMapper).update(opportunityCaptor.capture(), any(QueryWrapper.class));
+        assertEquals(21L, opportunityCaptor.getValue().getOwnerUserId());
+        assertEquals("negotiation", opportunityCaptor.getValue().getStage());
+        verify(historyMapper).insert(any(OpportunityStageHistory.class));
+    }
+
+    /**
      * 验证批量改阶段同样按租户销售流程校验预计成交日，不能绕过单条阶段推进准入规则。
      */
     @Test
@@ -255,5 +292,11 @@ class TenantOpportunityBulkOperationServiceTest {
         ObjectProvider<T> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(null);
         return provider;
+    }
+
+    private TenantMember member(Long id, Long tenantId, Long userId, String roleCode, Long departmentId) {
+        TenantMember member = new TenantMember(id, tenantId, userId, roleCode);
+        member.assignDepartment(departmentId);
+        return member;
     }
 }

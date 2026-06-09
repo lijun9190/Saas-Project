@@ -27,7 +27,9 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -52,6 +54,7 @@ public class TenantOpportunityCommandService {
     private TenantNotificationService tenantNotificationService;
     private TenantFieldRuleService tenantFieldRuleService;
     private TenantActivitySyncService tenantActivitySyncService;
+    private CrmDataScopeResolver crmDataScopeResolver;
 
     /**
      * 注入商机命令所需 Mapper，所有商机写操作都基于服务端可信租户和当前登录用户完成。
@@ -151,6 +154,14 @@ public class TenantOpportunityCommandService {
     @Autowired(required = false)
     public void setTenantActivitySyncService(TenantActivitySyncService tenantActivitySyncService) {
         this.tenantActivitySyncService = tenantActivitySyncService;
+    }
+
+    /**
+     * 注入 CRM 数据范围解析器，阶段推进和编辑必须复用服务端统一负责人范围。
+     */
+    @Autowired(required = false)
+    public void setCrmDataScopeResolver(CrmDataScopeResolver crmDataScopeResolver) {
+        this.crmDataScopeResolver = crmDataScopeResolver;
     }
 
     /**
@@ -461,38 +472,32 @@ public class TenantOpportunityCommandService {
     }
 
     /**
-     * 按最小 CRM 数据权限读取客户，普通成员必须同时命中本人负责范围。
+     * 按 CRM 数据权限读取客户，负责人范围来自服务端角色数据范围而非前端参数。
      */
     private Customer loadTenantCustomerForRead(CustomerMapper customerMapper, Long tenantId, Long customerId,
                                                Long currentUserId, String roleCode) {
-        Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, null);
         QueryWrapper<Customer> query = tenantScope(tenantId).customerQuery().eq("id", customerId);
-        if (ownerScope != null) {
-            query.eq("owner_user_id", ownerScope);
-        }
+        applyOwnerScope(query, effectiveCrmOwnerScopes(tenantId, currentUserId, roleCode, null));
         Customer customer = customerMapper.selectOne(query);
         if (customer == null) {
             throw new IllegalArgumentException("客户不存在或不属于当前企业");
         }
-        ensureCrmOwnerReadable(customer.getOwnerUserId(), currentUserId, roleCode);
+        ensureCrmOwnerReadable(tenantId, customer.getOwnerUserId(), currentUserId, roleCode);
         return customer;
     }
 
     /**
-     * 按最小 CRM 数据权限读取商机，普通成员必须同时命中本人负责范围。
+     * 按 CRM 数据权限读取商机，部门主管和管理员都必须按服务端范围收敛。
      */
     private Opportunity loadTenantOpportunityForRead(OpportunityMapper mapper, Long tenantId, Long opportunityId,
                                                      Long currentUserId, String roleCode) {
-        Long ownerScope = effectiveCrmOwnerScope(currentUserId, roleCode, null);
         QueryWrapper<Opportunity> query = tenantScope(tenantId).opportunityQuery().eq("id", opportunityId);
-        if (ownerScope != null) {
-            query.eq("owner_user_id", ownerScope);
-        }
+        applyOwnerScope(query, effectiveCrmOwnerScopes(tenantId, currentUserId, roleCode, null));
         Opportunity opportunity = mapper.selectOne(query);
         if (opportunity == null) {
             throw new IllegalArgumentException("商机不存在或不属于当前企业");
         }
-        ensureCrmOwnerReadable(opportunity.getOwnerUserId(), currentUserId, roleCode);
+        ensureCrmOwnerReadable(tenantId, opportunity.getOwnerUserId(), currentUserId, roleCode);
         return opportunity;
     }
 
@@ -585,32 +590,117 @@ public class TenantOpportunityCommandService {
     }
 
     /**
-     * 计算 CRM 读取负责人范围：owner/admin 可使用请求筛选，其他租户角色只能使用当前登录用户编号。
+     * 计算 CRM 读取负责人范围，统一解析器可用时优先复用组织树和角色数据范围配置。
      */
-    private Long effectiveCrmOwnerScope(Long currentUserId, String roleCode, Long requestedOwnerUserId) {
-        if (canReadAllCrm(roleCode)) {
-            return requestedOwnerUserId;
+    private List<Long> effectiveCrmOwnerScopes(Long tenantId, Long currentUserId, String roleCode,
+                                               Long requestedOwnerUserId) {
+        if (crmDataScopeResolver != null) {
+            return crmDataScopeResolver.readableOwnerUserIds(tenantId, currentUserId, roleCode, requestedOwnerUserId);
         }
-        return currentUserId;
+        if (canReadAllCrm(roleCode)) {
+            return requestedOwnerUserId == null ? null : singletonOwner(requestedOwnerUserId);
+        }
+        if ("department_manager".equals(roleCode)) {
+            return requestedOrAllowedOwner(currentUserId, requestedOwnerUserId,
+                    departmentOwnerUserIds(tenantId, currentUserId));
+        }
+        return singletonOwner(currentUserId);
     }
 
     /**
-     * 判断当前租户角色是否拥有 CRM 全量读取范围，现阶段仅开放给 owner 和 admin。
+     * 将负责人集合追加到查询条件；空集合强制命中不存在的负责人，避免权限缺失时扩大读取。
+     */
+    private <T> void applyOwnerScope(QueryWrapper<T> query, List<Long> ownerUserIds) {
+        if (ownerUserIds == null) {
+            return;
+        }
+        if (ownerUserIds.isEmpty()) {
+            query.eq("owner_user_id", -1L);
+            return;
+        }
+        if (ownerUserIds.size() == 1) {
+            query.eq("owner_user_id", ownerUserIds.get(0));
+            return;
+        }
+        query.in("owner_user_id", ownerUserIds);
+    }
+
+    /**
+     * 判断当前租户角色是否拥有 CRM 全量读取范围，owner/admin/tenant_admin 可看全租户。
      */
     private boolean canReadAllCrm(String roleCode) {
-        return roleCode == null || "owner".equals(roleCode) || "admin".equals(roleCode);
+        return roleCode == null || "owner".equals(roleCode) || "admin".equals(roleCode)
+                || "tenant_admin".equals(roleCode);
     }
 
     /**
      * 对已加载实体再做负责人校验，避免异常 Mapper 或测试桩返回了不符合查询条件的数据。
      */
-    private void ensureCrmOwnerReadable(Long ownerUserId, Long currentUserId, String roleCode) {
-        if (canReadAllCrm(roleCode)) {
+    private void ensureCrmOwnerReadable(Long tenantId, Long ownerUserId, Long currentUserId, String roleCode) {
+        List<Long> ownerUserIds = effectiveCrmOwnerScopes(tenantId, currentUserId, roleCode, null);
+        if (ownerUserIds == null) {
             return;
         }
-        if (currentUserId == null || ownerUserId == null || !currentUserId.equals(ownerUserId)) {
+        if (ownerUserId == null || !ownerUserIds.contains(ownerUserId)) {
             throw new IllegalStateException("无权读取该 CRM 数据");
         }
+    }
+
+    /**
+     * 缺少统一解析器时按当前成员所属部门收敛，保证老构造路径不会把主管扩大为全租户。
+     */
+    private List<Long> departmentOwnerUserIds(Long tenantId, Long currentUserId) {
+        TenantMemberMapper mapper = tenantMemberMapperProvider == null ? null : tenantMemberMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            return singletonOwner(currentUserId);
+        }
+        TenantMember currentMember = mapper.selectOne(tenantScope(tenantId).tenantMemberQuery()
+                .eq("user_id", currentUserId)
+                .eq("status", "active"));
+        if (currentMember == null || currentMember.getDepartmentId() == null) {
+            return singletonOwner(currentUserId);
+        }
+        List<TenantMember> members = mapper.selectList(tenantScope(tenantId).tenantMemberQuery()
+                .eq("status", "active")
+                .eq("department_id", currentMember.getDepartmentId()));
+        List<Long> ownerUserIds = new ArrayList<>();
+        if (members != null) {
+            for (TenantMember member : members) {
+                if (member != null && member.getUserId() != null
+                        && currentMember.getDepartmentId().equals(member.getDepartmentId())) {
+                    ownerUserIds.add(member.getUserId());
+                }
+            }
+        }
+        if (!ownerUserIds.contains(currentUserId)) {
+            ownerUserIds.add(currentUserId);
+        }
+        return ownerUserIds;
+    }
+
+    /**
+     * 将请求负责人收敛到服务端允许集合内，避免前端 ownerUserId 扩大查询或写入范围。
+     */
+    private List<Long> requestedOrAllowedOwner(Long currentUserId, Long requestedOwnerUserId,
+                                               List<Long> allowedOwnerUserIds) {
+        List<Long> safeOwnerIds = allowedOwnerUserIds == null || allowedOwnerUserIds.isEmpty()
+                ? singletonOwner(currentUserId) : allowedOwnerUserIds;
+        if (requestedOwnerUserId == null) {
+            return safeOwnerIds;
+        }
+        return safeOwnerIds.contains(requestedOwnerUserId)
+                ? singletonOwner(requestedOwnerUserId) : new ArrayList<Long>();
+    }
+
+    /**
+     * 构造单负责人集合，当前用户为空时返回空集合以保持拒绝读取。
+     */
+    private List<Long> singletonOwner(Long ownerUserId) {
+        List<Long> values = new ArrayList<>();
+        if (ownerUserId != null) {
+            values.add(ownerUserId);
+        }
+        return values;
     }
 
     /**
