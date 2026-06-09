@@ -61,6 +61,7 @@ class TenantImportJobServiceTest {
         assertEquals("customers.csv", result.get("fileName"));
         assertEquals(2048L, result.get("fileSize"));
         assertEquals("pending_preview", result.get("status"));
+        assertEquals("待预检", result.get("statusLabel"));
         assertNotNull(result.get("batchNo"));
         assertFalse(result.containsKey("storageKey"));
         assertFalse(result.containsKey("localPath"));
@@ -151,6 +152,7 @@ class TenantImportJobServiceTest {
         assertEquals(1, jobs.size());
         assertEquals(1L, jobs.get(0).get("id"));
         assertEquals(88L, jobs.get(0).get("tenantId"));
+        assertEquals("预检通过", jobs.get(0).get("statusLabel"));
         assertFalse(jobs.get(0).containsKey("storageKey"));
     }
 
@@ -198,6 +200,57 @@ class TenantImportJobServiceTest {
 
         assertEquals("导入状态不受支持", error.getMessage());
         verify(jobMapper, never()).updateById(any(TenantImportJob.class));
+    }
+
+    /**
+     * 验证正式导入状态不能绕过预检通过状态，状态机由后端任务当前状态判断。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectImportTransitionBeforePreviewPassed() {
+        TenantImportJobMapper jobMapper = mock(TenantImportJobMapper.class);
+        when(jobMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new TenantImportJob(1L, 88L, "customer", "customers.csv", 2048L,
+                        "sha256:abc", "pending_preview", null, null, 10L));
+        TenantImportJobService service = new TenantImportJobService(provider(jobMapper),
+                provider(mock(TenantImportBatchMapper.class)), provider(mock(TenantActionPermissionService.class)));
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.markImportResult(88L, 10L, "admin", 1L, "importing", "{}"));
+
+        assertEquals("当前导入任务状态不能流转为 importing", error.getMessage());
+        verify(jobMapper, never()).updateById(any(TenantImportJob.class));
+    }
+
+    /**
+     * 验证正式导入结果会把统计摘要同步到批次计数，支撑部分成功和失败状态展示。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSyncImportResultCountsToBatchStatusMachine() {
+        TenantImportJobMapper jobMapper = mock(TenantImportJobMapper.class);
+        TenantImportBatchMapper batchMapper = mock(TenantImportBatchMapper.class);
+        when(jobMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new TenantImportJob(1L, 88L, "customer", "customers.csv", 2048L,
+                        "sha256:abc", "preview_passed", "{\"summary\":{\"totalRows\":3}}", null, 10L));
+        when(batchMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new TenantImportBatch(301L, 88L, 1L, "IMP-88-001", "customer",
+                        "customers.csv", 2048L, "sha256:abc", "preview_passed", 10L)
+        ));
+        TenantImportJobService service = new TenantImportJobService(provider(jobMapper), provider(batchMapper),
+                provider(mock(TenantActionPermissionService.class)));
+
+        Map<String, Object> result = service.markImportResult(88L, 10L, "admin", 1L,
+                "partial_success", "{\"summary\":{\"totalRows\":3,\"successRows\":1,\"errorRows\":1,\"skippedRows\":1}}");
+
+        assertEquals("partial_success", result.get("status"));
+        ArgumentCaptor<TenantImportBatch> batchCaptor = ArgumentCaptor.forClass(TenantImportBatch.class);
+        verify(batchMapper).updateById(batchCaptor.capture());
+        assertEquals("partial_success", batchCaptor.getValue().getStatus());
+        assertEquals(3, batchCaptor.getValue().getTotalCount());
+        assertEquals(1, batchCaptor.getValue().getSuccessCount());
+        assertEquals(1, batchCaptor.getValue().getFailedCount());
+        assertEquals(1, batchCaptor.getValue().getSkippedCount());
     }
 
     /**

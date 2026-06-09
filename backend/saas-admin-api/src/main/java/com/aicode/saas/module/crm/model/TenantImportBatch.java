@@ -78,6 +78,33 @@ public class TenantImportBatch {
         this.updatedAt = LocalDateTime.now();
     }
 
+    /**
+     * 仅更新批次状态，不覆盖导入结果摘要，适用于重试创建和回滚预览状态同步。
+     */
+    public void markStatus(String status) {
+        this.status = status;
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    /**
+     * 同步批次统计计数，空值表示保持原计数，负数按 0 兜底避免异常摘要污染统计。
+     */
+    public void markCounts(Integer totalCount, Integer successCount, Integer failedCount, Integer skippedCount) {
+        if (totalCount != null) {
+            this.totalCount = Math.max(0, totalCount);
+        }
+        if (successCount != null) {
+            this.successCount = Math.max(0, successCount);
+        }
+        if (failedCount != null) {
+            this.failedCount = Math.max(0, failedCount);
+        }
+        if (skippedCount != null) {
+            this.skippedCount = Math.max(0, skippedCount);
+        }
+        this.updatedAt = LocalDateTime.now();
+    }
+
     public Long getId() { return id; }
     public Long getTenantId() { return tenantId; }
     public Long getJobId() { return jobId; }

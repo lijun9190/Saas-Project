@@ -13,6 +13,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.lang.reflect.Field;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -77,6 +78,10 @@ class TenantImportErrorReportServiceTest {
         TenantImportJob sourceJob = new TenantImportJob(77L, 88L, "lead", "leads.csv", 1024L,
                 "sha256:abc", "import_failed", null, "{\"summary\":{\"rowErrors\":[{\"lineNumber\":2}]}}", 10L);
         when(jobMapper.selectOne(any(QueryWrapper.class))).thenReturn(sourceJob);
+        when(batchMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(
+                new TenantImportBatch(301L, 88L, 77L, "IMP-88-001", "lead",
+                        "leads.csv", 1024L, "sha256:abc", "import_failed", 10L)
+        ));
         doAnswer(invocation -> {
             TenantImportJob retryJob = invocation.getArgument(0);
             setId(retryJob, 78L);
@@ -98,16 +103,22 @@ class TenantImportErrorReportServiceTest {
         assertTrue(String.valueOf(result.get("batchNo")).startsWith("RETRY-77-"));
         verify(actionPermissionService).requireAction(88L, 10L, "tenant_admin",
                 "import.retry", "import_job", 77L);
-        ArgumentCaptor<TenantImportJob> jobCaptor = ArgumentCaptor.forClass(TenantImportJob.class);
-        ArgumentCaptor<TenantImportBatch> batchCaptor = ArgumentCaptor.forClass(TenantImportBatch.class);
-        verify(jobMapper).insert(jobCaptor.capture());
-        verify(batchMapper).insert(batchCaptor.capture());
-        assertEquals(88L, jobCaptor.getValue().getTenantId());
-        assertEquals("lead", jobCaptor.getValue().getObjectType());
-        assertEquals("leads-fixed.csv", jobCaptor.getValue().getFileName());
-        assertEquals("pending_preview", jobCaptor.getValue().getStatus());
-        assertEquals(78L, batchCaptor.getValue().getJobId());
-        assertEquals("lead", batchCaptor.getValue().getObjectType());
+        ArgumentCaptor<TenantImportJob> retryJobCaptor = ArgumentCaptor.forClass(TenantImportJob.class);
+        ArgumentCaptor<TenantImportBatch> retryBatchCaptor = ArgumentCaptor.forClass(TenantImportBatch.class);
+        verify(jobMapper).insert(retryJobCaptor.capture());
+        verify(batchMapper).insert(retryBatchCaptor.capture());
+        assertEquals(88L, retryJobCaptor.getValue().getTenantId());
+        assertEquals("lead", retryJobCaptor.getValue().getObjectType());
+        assertEquals("leads-fixed.csv", retryJobCaptor.getValue().getFileName());
+        assertEquals("pending_preview", retryJobCaptor.getValue().getStatus());
+        assertEquals(78L, retryBatchCaptor.getValue().getJobId());
+        assertEquals("lead", retryBatchCaptor.getValue().getObjectType());
+        ArgumentCaptor<TenantImportJob> sourceJobCaptor = ArgumentCaptor.forClass(TenantImportJob.class);
+        ArgumentCaptor<TenantImportBatch> sourceBatchCaptor = ArgumentCaptor.forClass(TenantImportBatch.class);
+        verify(jobMapper).updateById(sourceJobCaptor.capture());
+        verify(batchMapper).updateById(sourceBatchCaptor.capture());
+        assertEquals("retry_created", sourceJobCaptor.getValue().getStatus());
+        assertEquals("retry_created", sourceBatchCaptor.getValue().getStatus());
         verify(auditService).recordImportRetry(88L, 10L, 77L, 78L, "lead");
     }
 

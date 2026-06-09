@@ -5,6 +5,8 @@ import com.aicode.saas.module.crm.mapper.TenantImportJobMapper;
 import com.aicode.saas.module.crm.model.TenantImportBatch;
 import com.aicode.saas.module.crm.model.TenantImportJob;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -26,21 +28,27 @@ import java.util.Set;
  */
 @Service
 public class TenantImportJobService {
-    public static final String STATUS_PENDING_PREVIEW = "pending_preview";
-    public static final String STATUS_PREVIEW_FAILED = "preview_failed";
-    public static final String STATUS_PREVIEW_PASSED = "preview_passed";
-    public static final String STATUS_IMPORTING = "importing";
-    public static final String STATUS_IMPORT_SUCCESS = "import_success";
-    public static final String STATUS_PARTIAL_SUCCESS = "partial_success";
-    public static final String STATUS_IMPORT_FAILED = "import_failed";
-    public static final String STATUS_ROLLED_BACK = "rolled_back";
+    public static final String STATUS_PENDING_PREVIEW = TenantImportStatus.PENDING_PREVIEW.code();
+    public static final String STATUS_PREVIEW_FAILED = TenantImportStatus.PREVIEW_FAILED.code();
+    public static final String STATUS_PREVIEW_PASSED = TenantImportStatus.PREVIEW_PASSED.code();
+    public static final String STATUS_IMPORTING = TenantImportStatus.IMPORTING.code();
+    public static final String STATUS_IMPORT_SUCCESS = TenantImportStatus.IMPORT_SUCCESS.code();
+    public static final String STATUS_PARTIAL_SUCCESS = TenantImportStatus.PARTIAL_SUCCESS.code();
+    public static final String STATUS_IMPORT_FAILED = TenantImportStatus.IMPORT_FAILED.code();
+    public static final String STATUS_RETRY_CREATED = TenantImportStatus.RETRY_CREATED.code();
+    public static final String STATUS_ROLLBACK_PREVIEW = TenantImportStatus.ROLLBACK_PREVIEW.code();
+    public static final String STATUS_NON_ROLLBACKABLE = TenantImportStatus.NON_ROLLBACKABLE.code();
+    public static final String STATUS_ROLLED_BACK = TenantImportStatus.ROLLED_BACK.code();
 
+    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
     private static final Set<String> SUPPORTED_OBJECT_TYPES = new LinkedHashSet<>(Arrays.asList(
             "customer", "contact", "lead", "opportunity", "contract", "ticket", "visit", "follow_record"));
-    private static final Set<String> PREVIEW_STATUSES = new LinkedHashSet<>(Arrays.asList(
-            STATUS_PREVIEW_FAILED, STATUS_PREVIEW_PASSED));
-    private static final Set<String> IMPORT_STATUSES = new LinkedHashSet<>(Arrays.asList(
-            STATUS_IMPORTING, STATUS_IMPORT_SUCCESS, STATUS_PARTIAL_SUCCESS, STATUS_IMPORT_FAILED, STATUS_ROLLED_BACK));
+    private static final Set<String> PREVIEW_STATUSES = TenantImportStatus.codes(
+            TenantImportStatus.PREVIEW_FAILED, TenantImportStatus.PREVIEW_PASSED);
+    private static final Set<String> IMPORT_STATUSES = TenantImportStatus.codes(
+            TenantImportStatus.IMPORTING, TenantImportStatus.IMPORT_SUCCESS,
+            TenantImportStatus.PARTIAL_SUCCESS, TenantImportStatus.IMPORT_FAILED,
+            TenantImportStatus.ROLLED_BACK);
     private static final DateTimeFormatter BATCH_TIME_FORMATTER =
             DateTimeFormatter.ofPattern("yyyyMMddHHmmss", Locale.ROOT);
 
@@ -139,6 +147,7 @@ public class TenantImportJobService {
         requireAction(tenantId, actorUserId, roleCode, "import.preview", "import_job", jobId);
         String normalizedStatus = normalizeStatus(status, PREVIEW_STATUSES, "预检状态不受支持");
         TenantImportJob job = loadJob(tenantId, jobId);
+        TenantImportStatus.requireTransition(job.getStatus(), normalizedStatus);
         job.markPreviewResult(normalizedStatus, previewResultJson);
         requireJobMapper().updateById(job);
         syncBatchPreviewResult(tenantId, jobId, normalizedStatus, previewResultJson);
@@ -158,6 +167,7 @@ public class TenantImportJobService {
         requireAction(tenantId, actorUserId, roleCode, "import.execute", "import_job", jobId);
         String normalizedStatus = normalizeStatus(status, IMPORT_STATUSES, "导入状态不受支持");
         TenantImportJob job = loadJob(tenantId, jobId);
+        TenantImportStatus.requireTransition(job.getStatus(), normalizedStatus);
         job.markImportResult(normalizedStatus, importResultJson);
         requireJobMapper().updateById(job);
         syncBatchImportResult(tenantId, jobId, normalizedStatus, importResultJson);
@@ -228,9 +238,11 @@ public class TenantImportJobService {
         if (batches == null) {
             return;
         }
+        ImportCounts counts = resultCounts(previewResultJson);
         for (TenantImportBatch batch : batches) {
             if (batch != null && tenantId.equals(batch.getTenantId()) && jobId.equals(batch.getJobId())) {
                 batch.markPreviewResult(status, previewResultJson);
+                applyCounts(batch, counts);
                 requireBatchMapper().updateById(batch);
             }
         }
@@ -246,12 +258,72 @@ public class TenantImportJobService {
         if (batches == null) {
             return;
         }
+        ImportCounts counts = resultCounts(importResultJson);
         for (TenantImportBatch batch : batches) {
             if (batch != null && tenantId.equals(batch.getTenantId()) && jobId.equals(batch.getJobId())) {
                 batch.markImportResult(status, importResultJson);
+                applyCounts(batch, counts);
                 requireBatchMapper().updateById(batch);
             }
         }
+    }
+
+    /**
+     * 将解析出的统计计数同步到批次，结果摘要缺少计数时不覆盖既有值。
+     */
+    private void applyCounts(TenantImportBatch batch, ImportCounts counts) {
+        if (batch != null && counts != null && !counts.isEmpty()) {
+            batch.markCounts(counts.totalCount, counts.successCount, counts.failedCount, counts.skippedCount);
+        }
+    }
+
+    /**
+     * 从预检或导入结果 JSON 中解析统计计数，兼容根级和 summary 两种摘要结构。
+     */
+    @SuppressWarnings("unchecked")
+    private ImportCounts resultCounts(String resultJson) {
+        if (resultJson == null || resultJson.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            Map<String, Object> root = JSON_MAPPER.readValue(resultJson, new TypeReference<Map<String, Object>>() {});
+            Map<String, Object> summary = root.get("summary") instanceof Map
+                    ? (Map<String, Object>) root.get("summary") : root;
+            return new ImportCounts(
+                    firstInt(summary, "totalCount", "totalRows", "total"),
+                    firstInt(summary, "successCount", "successRows", "validRows", "success"),
+                    firstInt(summary, "failedCount", "failedRows", "errorRows", "failed"),
+                    firstInt(summary, "skippedCount", "skippedRows", "skipped")
+            );
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    /**
+     * 按候选字段顺序读取第一个整数计数，无法解析时返回 null 保持原值。
+     */
+    private Integer firstInt(Map<String, Object> source, String... keys) {
+        if (source == null || keys == null) {
+            return null;
+        }
+        for (String key : keys) {
+            if (!source.containsKey(key)) {
+                continue;
+            }
+            Object value = source.get(key);
+            if (value instanceof Number) {
+                return ((Number) value).intValue();
+            }
+            if (value != null && !String.valueOf(value).trim().isEmpty()) {
+                try {
+                    return Integer.valueOf(String.valueOf(value).trim());
+                } catch (NumberFormatException ignored) {
+                    return null;
+                }
+            }
+        }
+        return null;
     }
 
     /**
@@ -284,7 +356,8 @@ public class TenantImportJobService {
     private Map<String, Object> jobRow(TenantImportJob job) {
         return row("id", job.getId(), "tenantId", job.getTenantId(), "objectType", job.getObjectType(),
                 "fileName", job.getFileName(), "fileSize", job.getFileSize(), "fileDigest", job.getFileDigest(),
-                "status", job.getStatus(), "previewResultJson", job.getPreviewResultJson(),
+                "status", job.getStatus(), "statusLabel", TenantImportStatus.fromCode(job.getStatus()).label(),
+                "previewResultJson", job.getPreviewResultJson(),
                 "importResultJson", job.getImportResultJson(), "createdByUserId", job.getCreatedByUserId(),
                 "createdAt", job.getCreatedAt(), "updatedAt", job.getUpdatedAt());
     }
@@ -307,11 +380,7 @@ public class TenantImportJobService {
      * 规范化状态并限制在当前阶段允许的状态集合内。
      */
     private String normalizeStatus(String status, Set<String> allowedStatuses, String message) {
-        String normalized = requiredString(status, message).toLowerCase(Locale.ROOT);
-        if (!allowedStatuses.contains(normalized)) {
-            throw new IllegalArgumentException(message);
-        }
-        return normalized;
+        return TenantImportStatus.normalize(status, allowedStatuses, message);
     }
 
     /**
@@ -414,5 +483,32 @@ public class TenantImportJobService {
             data.put(String.valueOf(values[i]), values[i + 1]);
         }
         return data;
+    }
+
+    /**
+     * 导入结果统计计数，字段为空表示摘要中未提供该类计数。
+     */
+    private static class ImportCounts {
+        private final Integer totalCount;
+        private final Integer successCount;
+        private final Integer failedCount;
+        private final Integer skippedCount;
+
+        /**
+         * 创建导入计数摘要，服务层会按非空值同步到批次。
+         */
+        private ImportCounts(Integer totalCount, Integer successCount, Integer failedCount, Integer skippedCount) {
+            this.totalCount = totalCount;
+            this.successCount = successCount;
+            this.failedCount = failedCount;
+            this.skippedCount = skippedCount;
+        }
+
+        /**
+         * 判断摘要是否没有任何可同步计数。
+         */
+        private boolean isEmpty() {
+            return totalCount == null && successCount == null && failedCount == null && skippedCount == null;
+        }
     }
 }

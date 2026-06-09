@@ -88,13 +88,19 @@ public class TenantImportRollbackService {
     /**
      * 预览导入任务回滚影响，返回可回滚对象、阻止数量和不可回滚原因。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> previewRollback(Long tenantId, Long actorUserId, String roleCode, Long jobId) {
         requirePositive(tenantId, "租户ID不能为空");
         requirePositive(actorUserId, "操作人不能为空");
         requirePositive(jobId, "导入任务不能为空");
         TenantImportJob job = loadJob(tenantId, jobId);
         RollbackPlan plan = rollbackPlan(job);
-        return rollbackPreviewResult(job, plan);
+        String status = TenantImportStatus.rollbackPreviewStatus(plan.blockedRecords.size());
+        TenantImportStatus.requireTransition(job.getStatus(), status);
+        job.markStatus(status);
+        requireJobMapper().updateById(job);
+        syncBatchesStatus(tenantId, job.getId(), status);
+        return rollbackPreviewResult(job, plan, status);
     }
 
     /**
@@ -107,6 +113,7 @@ public class TenantImportRollbackService {
         requirePositive(jobId, "导入任务不能为空");
         TenantImportJob job = loadJob(tenantId, jobId);
         RollbackPlan plan = rollbackPlan(job);
+        TenantImportStatus.requireTransition(job.getStatus(), TenantImportJobService.STATUS_ROLLED_BACK);
         for (ImportedRecord record : plan.rollbackableRecords) {
             deleteRecord(tenantId, record);
         }
@@ -144,9 +151,10 @@ public class TenantImportRollbackService {
     /**
      * 构造回滚预览结果。
      */
-    private Map<String, Object> rollbackPreviewResult(TenantImportJob job, RollbackPlan plan) {
+    private Map<String, Object> rollbackPreviewResult(TenantImportJob job, RollbackPlan plan, String status) {
         return row("tenantId", job.getTenantId(),
                 "jobId", job.getId(),
+                "status", status,
                 "objectType", job.getObjectType(),
                 "totalCount", plan.totalCount(),
                 "rollbackableCount", plan.rollbackableRecords.size(),
@@ -328,6 +336,23 @@ public class TenantImportRollbackService {
     }
 
     /**
+     * 同步当前任务下所有批次的派生状态，不覆盖原始导入结果摘要。
+     */
+    private void syncBatchesStatus(Long tenantId, Long jobId, String status) {
+        List<TenantImportBatch> batches = requireBatchMapper().selectList(new QueryWrapper<TenantImportBatch>()
+                .eq("tenant_id", tenantId).eq("job_id", jobId));
+        if (batches == null) {
+            return;
+        }
+        for (TenantImportBatch batch : batches) {
+            if (batch != null && tenantId.equals(batch.getTenantId()) && jobId.equals(batch.getJobId())) {
+                batch.markStatus(status);
+                requireBatchMapper().updateById(batch);
+            }
+        }
+    }
+
+    /**
      * 读取当前租户导入任务。
      */
     private TenantImportJob loadJob(Long tenantId, Long jobId) {
@@ -344,8 +369,7 @@ public class TenantImportRollbackService {
      */
     private void ensureRollbackableJob(TenantImportJob job) {
         String status = job.getStatus();
-        if (TenantImportJobService.STATUS_IMPORT_SUCCESS.equals(status)
-                || TenantImportJobService.STATUS_PARTIAL_SUCCESS.equals(status)) {
+        if (TenantImportStatus.isRollbackSource(status)) {
             return;
         }
         throw new IllegalArgumentException("导入任务当前状态不可回滚");

@@ -68,6 +68,14 @@ public class TenantImportJob {
         this.updatedAt = LocalDateTime.now();
     }
 
+    /**
+     * 仅更新任务状态，不覆盖既有预检或导入摘要，适用于重试创建和回滚预览等派生状态。
+     */
+    public void markStatus(String status) {
+        this.status = status;
+        this.updatedAt = LocalDateTime.now();
+    }
+
     public Long getId() { return id; }
     public Long getTenantId() { return tenantId; }
     public String getObjectType() { return objectType; }

@@ -53,19 +53,91 @@ class TenantImportRollbackServiceTest {
                 contactMapper, leadMapper, mock(TenantImportAuditService.class));
         when(jobMapper.selectOne(any(QueryWrapper.class))).thenReturn(job(77L,
                 "{\"createdRecords\":[{\"objectType\":\"customer\",\"objectId\":501},{\"objectType\":\"lead\",\"objectId\":801}]}"));
+        when(batchMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(
+                new TenantImportBatch(301L, 88L, 77L, "IMP-88-001", "customer",
+                        "customers.csv", 100L, null, TenantImportJobService.STATUS_IMPORT_SUCCESS, 10L)
+        ));
         when(contactMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(
                 new Contact(701L, 88L, 501L, "王敏", null, "13800000001", null, true)));
 
         Map<String, Object> result = service.previewRollback(88L, 10L, "admin", 77L);
         List<Map<String, Object>> reasons = (List<Map<String, Object>>) result.get("nonRollbackReasons");
 
+        assertEquals("non_rollbackable", result.get("status"));
         assertEquals(2, result.get("totalCount"));
         assertEquals(1, result.get("rollbackableCount"));
         assertEquals(1, result.get("blockedCount"));
         assertEquals("customer", reasons.get(0).get("objectType"));
         assertEquals(501L, reasons.get(0).get("objectId"));
         assertTrue(String.valueOf(reasons.get(0).get("reason")).contains("已有联系人引用"));
+        ArgumentCaptor<TenantImportJob> jobCaptor = ArgumentCaptor.forClass(TenantImportJob.class);
+        ArgumentCaptor<TenantImportBatch> batchCaptor = ArgumentCaptor.forClass(TenantImportBatch.class);
+        verify(jobMapper).updateById(jobCaptor.capture());
+        verify(batchMapper).updateById(batchCaptor.capture());
+        assertEquals("non_rollbackable", jobCaptor.getValue().getStatus());
+        assertEquals("non_rollbackable", batchCaptor.getValue().getStatus());
         verify(customerMapper, never()).delete(any(QueryWrapper.class));
+        verify(leadMapper, never()).delete(any(QueryWrapper.class));
+    }
+
+    /**
+     * 回滚预览全部可回滚时应标记为 rollback_preview，等待后续受控执行确认。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldMarkRollbackPreviewStatusWhenRecordsAreRollbackable() {
+        TenantImportJobMapper jobMapper = mock(TenantImportJobMapper.class);
+        TenantImportBatchMapper batchMapper = mock(TenantImportBatchMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        TenantImportRollbackService service = service(jobMapper, batchMapper, mock(CustomerMapper.class),
+                mock(ContactMapper.class), leadMapper, mock(TenantImportAuditService.class));
+        when(jobMapper.selectOne(any(QueryWrapper.class))).thenReturn(job(79L,
+                "{\"createdRecords\":[{\"objectType\":\"lead\",\"objectId\":801}]}"));
+        when(batchMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(
+                new TenantImportBatch(302L, 88L, 79L, "IMP-88-002", "lead",
+                        "leads.csv", 100L, null, TenantImportJobService.STATUS_IMPORT_SUCCESS, 10L)
+        ));
+
+        Map<String, Object> result = service.previewRollback(88L, 10L, "admin", 79L);
+
+        assertEquals("rollback_preview", result.get("status"));
+        assertEquals(1, result.get("rollbackableCount"));
+        assertEquals(0, result.get("blockedCount"));
+        ArgumentCaptor<TenantImportJob> jobCaptor = ArgumentCaptor.forClass(TenantImportJob.class);
+        ArgumentCaptor<TenantImportBatch> batchCaptor = ArgumentCaptor.forClass(TenantImportBatch.class);
+        verify(jobMapper).updateById(jobCaptor.capture());
+        verify(batchMapper).updateById(batchCaptor.capture());
+        assertEquals("rollback_preview", jobCaptor.getValue().getStatus());
+        assertEquals("rollback_preview", batchCaptor.getValue().getStatus());
+        verify(leadMapper, never()).delete(any(QueryWrapper.class));
+    }
+
+    /**
+     * 不可回滚阻塞解除后允许再次预览，并将状态重新流转为 rollback_preview。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldPreviewAgainWhenNonRollbackableBlockIsCleared() {
+        TenantImportJobMapper jobMapper = mock(TenantImportJobMapper.class);
+        TenantImportBatchMapper batchMapper = mock(TenantImportBatchMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        TenantImportRollbackService service = service(jobMapper, batchMapper, mock(CustomerMapper.class),
+                mock(ContactMapper.class), leadMapper, mock(TenantImportAuditService.class));
+        TenantImportJob job = job(80L, "{\"createdRecords\":[{\"objectType\":\"lead\",\"objectId\":802}]}");
+        job.markStatus(TenantImportJobService.STATUS_NON_ROLLBACKABLE);
+        when(jobMapper.selectOne(any(QueryWrapper.class))).thenReturn(job);
+        when(batchMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(
+                new TenantImportBatch(303L, 88L, 80L, "IMP-88-003", "lead",
+                        "leads.csv", 100L, null, TenantImportJobService.STATUS_NON_ROLLBACKABLE, 10L)
+        ));
+
+        Map<String, Object> result = service.previewRollback(88L, 10L, "admin", 80L);
+
+        assertEquals("rollback_preview", result.get("status"));
+        assertEquals(1, result.get("rollbackableCount"));
+        ArgumentCaptor<TenantImportJob> jobCaptor = ArgumentCaptor.forClass(TenantImportJob.class);
+        verify(jobMapper).updateById(jobCaptor.capture());
+        assertEquals("rollback_preview", jobCaptor.getValue().getStatus());
         verify(leadMapper, never()).delete(any(QueryWrapper.class));
     }
 

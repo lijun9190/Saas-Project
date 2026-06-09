@@ -1742,6 +1742,9 @@ class DatabaseSchemaTest {
         assertTrue(Pattern.compile("import_result_json\\s+TEXT\\s+NULL", Pattern.CASE_INSENSITIVE)
                 .matcher(jobDefinition)
                 .find());
+        assertTrue(jobDefinition.contains("retry_created已创建重试"));
+        assertTrue(jobDefinition.contains("rollback_preview回滚预览"));
+        assertTrue(jobDefinition.contains("non_rollbackable不可回滚"));
         assertTrue(Pattern.compile("INDEX\\s+idx_import_job_tenant_status\\s+\\(tenant_id,\\s*status,\\s*created_at\\)", Pattern.CASE_INSENSITIVE)
                 .matcher(jobDefinition)
                 .find());
@@ -1754,6 +1757,9 @@ class DatabaseSchemaTest {
         assertTrue(Pattern.compile("success_count\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0", Pattern.CASE_INSENSITIVE)
                 .matcher(batchDefinition)
                 .find());
+        assertTrue(batchDefinition.contains("retry_created已创建重试"));
+        assertTrue(batchDefinition.contains("rollback_preview回滚预览"));
+        assertTrue(batchDefinition.contains("non_rollbackable不可回滚"));
         assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_import_batch_no\\s+\\(tenant_id,\\s*batch_no\\)", Pattern.CASE_INSENSITIVE)
                 .matcher(batchDefinition)
                 .find());
