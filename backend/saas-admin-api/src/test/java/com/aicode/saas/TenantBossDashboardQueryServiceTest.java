@@ -29,6 +29,7 @@ import com.aicode.saas.service.support.ConsoleDisplayNameResolver;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -507,6 +508,57 @@ class TenantBossDashboardQueryServiceTest {
         List<Map<String, Object>> reviews = (List<Map<String, Object>>) stats.get("reviews");
         assertEquals("价格和交付周期落后", reviews.get(0).get("lostReview"));
         assertEquals("下季度重新触达", reviews.get(0).get("lostNextStep"));
+    }
+
+    /**
+     * 验证输单复盘统计能区分普通输单和无效关闭，避免老板看板把数据质量关闭混入竞争输单。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildCloseReviewStatsByCloseType() {
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "professional", "payment"));
+        when(planMapper.selectById("professional"))
+                .thenReturn(new Plan("professional", "专业版", 29900, 100, 5000, true, true));
+        Opportunity lost = new Opportunity(901L, 88L, 501L, "普通输单", 20L,
+                100000, "lost", LocalDate.now(), null);
+        lost.changeStage("lost", "lost", "选择竞品", "竞品A",
+                "价格和交付周期落后", "下季度重新触达");
+        ReflectionTestUtils.setField(lost, "closeType", "lost");
+        ReflectionTestUtils.setField(lost, "closeReason", "选择竞品");
+        ReflectionTestUtils.setField(lost, "closeCompetitor", "竞品A");
+        ReflectionTestUtils.setField(lost, "closeReview", "价格和交付周期落后");
+        ReflectionTestUtils.setField(lost, "closeNextStep", "下季度重新触达");
+        Opportunity invalid = new Opportunity(902L, 88L, 502L, "无效关闭", 20L,
+                200000, "lost", LocalDate.now(), null);
+        invalid.changeStage("lost", "lost", "无效商机", "无明确竞品",
+                "售前确认不匹配", "归档并保留唤醒");
+        ReflectionTestUtils.setField(invalid, "closeType", "invalid");
+        ReflectionTestUtils.setField(invalid, "closeReason", "客户需求与产品能力不匹配");
+        ReflectionTestUtils.setField(invalid, "closeCompetitor", "无明确竞品");
+        ReflectionTestUtils.setField(invalid, "closeReview", "售前确认不匹配");
+        ReflectionTestUtils.setField(invalid, "closeNextStep", "归档并保留唤醒");
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(lost, invalid));
+        TenantBossDashboardQueryService service = new TenantBossDashboardQueryService(
+                provider(planMapper), provider(subscriptionMapper), missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), provider(opportunityMapper), missingProvider(),
+                missingProvider(), null);
+
+        Map<String, Object> stats = service.tenantBossDashboardLostReviewStats(88L, 10L, "owner",
+                null, null, null);
+
+        List<Map<String, Object>> closeTypeStats = (List<Map<String, Object>>) stats.get("closeTypeStats");
+        assertTrue(closeTypeStats.stream().anyMatch(row -> "lost".equals(row.get("closeType"))
+                && Integer.valueOf(1).equals(row.get("closeCount"))));
+        assertTrue(closeTypeStats.stream().anyMatch(row -> "invalid".equals(row.get("closeType"))
+                && Integer.valueOf(1).equals(row.get("closeCount"))));
+        List<Map<String, Object>> reviews = (List<Map<String, Object>>) stats.get("reviews");
+        assertTrue(reviews.stream().anyMatch(row -> "invalid".equals(row.get("closeType"))
+                && "客户需求与产品能力不匹配".equals(row.get("closeReason"))
+                && "归档并保留唤醒".equals(row.get("closeNextStep"))));
     }
 
     @SuppressWarnings("unchecked")

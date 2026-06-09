@@ -170,15 +170,22 @@ public class TenantOpportunityCommandService {
         }
         SalesStageDefinition stageDefinition = normalizeOpportunityStage(tenantId, pipelineCode, body.get("stage"));
         String stage = stageDefinition.getStageCode();
+        String status = opportunityStatusForStage(stageDefinition);
         LocalDate expectedCloseDate = optionalLocalDate(body.get("expectedCloseDate"), "预计成交日期格式必须是 yyyy-MM-dd");
         LocalDateTime nextFollowAt = optionalLocalDateTime(body.get("nextFollowAt"), "下次跟进时间格式无效");
-        String lossReason = normalizeOpportunityLossReason(firstPresent(body, "lossReason", "reason"));
-        String lostCompetitor = normalizeLostReviewField(body.get("lostCompetitor"), "竞争对手不能超过 128 个字符", 128);
-        String lostReview = normalizeLostReviewField(body.get("lostReview"), "输单复盘说明不能超过 500 个字符", 500);
-        String lostNextStep = normalizeLostReviewField(body.get("lostNextStep"), "下一步建议不能超过 500 个字符", 500);
+        String lossReason = normalizeOpportunityLossReason(firstPresentNonBlank(body, "lossReason", "reason", "closeReason"));
+        String lostCompetitor = normalizeLostReviewField(firstPresentNonBlank(body, "lostCompetitor", "closeCompetitor"),
+                "竞争对手不能超过 128 个字符", 128);
+        String lostReview = normalizeLostReviewField(firstPresentNonBlank(body, "lostReview", "closeReview"),
+                "输单复盘说明不能超过 500 个字符", 500);
+        String lostNextStep = normalizeLostReviewField(firstPresentNonBlank(body, "lostNextStep", "closeNextStep"),
+                "下一步建议不能超过 500 个字符", 500);
+        CloseReviewDraft closeReview = closeReviewDraft(status, body, lossReason, lostCompetitor,
+                lostReview, lostNextStep);
         validateStageRequiredFields(stageDefinition, lossReason, expectedCloseDate, nextFollowAt);
-        validateLostReviewFields(opportunityStatusForStage(stageDefinition), lostCompetitor, lostReview, lostNextStep);
-        validateFieldRules(tenantId, opportunityStatusForStage(stageDefinition), stage, roleCode, body);
+        validateLostReviewFields(status, lostCompetitor, lostReview, lostNextStep);
+        validateCloseReviewFields(closeReview);
+        validateFieldRules(tenantId, status, stage, roleCode, body);
         Long ownerUserId = optionalLongValue(body.get("ownerUserId"), customer.getOwnerUserId());
         if (!canReadAllCrm(roleCode)) {
             // 普通成员只能为自己负责的客户创建本人商机，避免通过 ownerUserId 把商机写给其他成员。
@@ -188,8 +195,9 @@ public class TenantOpportunityCommandService {
         Opportunity opportunity = new Opportunity(null, tenantId, customerId, name, ownerUserId,
                 amountCent, stage, expectedCloseDate, nextFollowAt);
         opportunity.usePipeline(pipelineCode);
-        opportunity.changeStage(stage, opportunityStatusForStage(stageDefinition), lossReason,
-                lostCompetitor, lostReview, lostNextStep);
+        opportunity.changeStage(stage, status, lossReason, lostCompetitor, lostReview, lostNextStep,
+                closeReview.closeType, closeReview.closeReason, closeReview.closeCompetitor,
+                closeReview.closeReview, closeReview.closeNextStep);
         requireOpportunityMapper().insert(opportunity);
         FollowTask followTask = createOpportunityFollowTaskIfNeeded(opportunity);
         syncFollowTask(followTask, actorUserId);
@@ -211,10 +219,15 @@ public class TenantOpportunityCommandService {
         SalesStageDefinition stageDefinition = normalizeOpportunityStage(tenantId, pipelineCode, body.get("stage"));
         String stage = stageDefinition.getStageCode();
         String status = opportunityStatusForStage(stageDefinition);
-        String lossReason = normalizeOpportunityLossReason(firstPresent(body, "lossReason", "reason"));
-        String lostCompetitor = normalizeLostReviewField(body.get("lostCompetitor"), "竞争对手不能超过 128 个字符", 128);
-        String lostReview = normalizeLostReviewField(body.get("lostReview"), "输单复盘说明不能超过 500 个字符", 500);
-        String lostNextStep = normalizeLostReviewField(body.get("lostNextStep"), "下一步建议不能超过 500 个字符", 500);
+        String lossReason = normalizeOpportunityLossReason(firstPresentNonBlank(body, "lossReason", "reason", "closeReason"));
+        String lostCompetitor = normalizeLostReviewField(firstPresentNonBlank(body, "lostCompetitor", "closeCompetitor"),
+                "竞争对手不能超过 128 个字符", 128);
+        String lostReview = normalizeLostReviewField(firstPresentNonBlank(body, "lostReview", "closeReview"),
+                "输单复盘说明不能超过 500 个字符", 500);
+        String lostNextStep = normalizeLostReviewField(firstPresentNonBlank(body, "lostNextStep", "closeNextStep"),
+                "下一步建议不能超过 500 个字符", 500);
+        CloseReviewDraft closeReview = closeReviewDraft(status, body, lossReason, lostCompetitor,
+                lostReview, lostNextStep);
         LocalDate expectedCloseDate = body.containsKey("expectedCloseDate")
                 ? optionalLocalDate(body.get("expectedCloseDate"), "预计成交日期格式必须是 yyyy-MM-dd")
                 : opportunity.getExpectedCloseDate();
@@ -223,9 +236,12 @@ public class TenantOpportunityCommandService {
                 : opportunity.getNextFollowAt();
         validateStageRequiredFields(stageDefinition, lossReason, expectedCloseDate, nextFollowAt);
         validateLostReviewFields(status, lostCompetitor, lostReview, lostNextStep);
+        validateCloseReviewFields(closeReview);
         validateFieldRules(tenantId, status, stage, roleCode, body);
         String previousStage = opportunity.getStage();
-        opportunity.changeStage(stage, status, lossReason, lostCompetitor, lostReview, lostNextStep);
+        opportunity.changeStage(stage, status, lossReason, lostCompetitor, lostReview, lostNextStep,
+                closeReview.closeType, closeReview.closeReason, closeReview.closeCompetitor,
+                closeReview.closeReview, closeReview.closeNextStep);
         opportunity.changeStageWithFields(stage, status, lossReason, expectedCloseDate, nextFollowAt);
         updateTenantOpportunityWithinTenant(requireOpportunityMapper(), tenantId, opportunity);
         OpportunityStageHistory history = recordOpportunityStageHistoryIfChanged(tenantId, actorUserId,
@@ -257,19 +273,27 @@ public class TenantOpportunityCommandService {
         SalesStageDefinition stageDefinition = normalizeOpportunityStage(tenantId, pipelineCode, body.get("stage"));
         String stage = stageDefinition.getStageCode();
         String status = opportunityStatusForStage(stageDefinition);
-        String lossReason = normalizeOpportunityLossReason(firstPresent(body, "lossReason", "reason"));
-        String lostCompetitor = normalizeLostReviewField(body.get("lostCompetitor"), "竞争对手不能超过 128 个字符", 128);
-        String lostReview = normalizeLostReviewField(body.get("lostReview"), "输单复盘说明不能超过 500 个字符", 500);
-        String lostNextStep = normalizeLostReviewField(body.get("lostNextStep"), "下一步建议不能超过 500 个字符", 500);
+        String lossReason = normalizeOpportunityLossReason(firstPresentNonBlank(body, "lossReason", "reason", "closeReason"));
+        String lostCompetitor = normalizeLostReviewField(firstPresentNonBlank(body, "lostCompetitor", "closeCompetitor"),
+                "竞争对手不能超过 128 个字符", 128);
+        String lostReview = normalizeLostReviewField(firstPresentNonBlank(body, "lostReview", "closeReview"),
+                "输单复盘说明不能超过 500 个字符", 500);
+        String lostNextStep = normalizeLostReviewField(firstPresentNonBlank(body, "lostNextStep", "closeNextStep"),
+                "下一步建议不能超过 500 个字符", 500);
+        CloseReviewDraft closeReview = closeReviewDraft(status, body, lossReason, lostCompetitor,
+                lostReview, lostNextStep);
         LocalDate expectedCloseDate = optionalLocalDate(body.get("expectedCloseDate"), "预计成交日期格式必须是 yyyy-MM-dd");
         LocalDateTime nextFollowAt = optionalLocalDateTime(body.get("nextFollowAt"), "下次跟进时间格式无效");
         validateStageRequiredFields(stageDefinition, lossReason, expectedCloseDate, nextFollowAt);
         validateLostReviewFields(status, lostCompetitor, lostReview, lostNextStep);
+        validateCloseReviewFields(closeReview);
         validateFieldRules(tenantId, status, stage, roleCode, body);
         String previousStage = opportunity.getStage();
         opportunity.usePipeline(pipelineCode);
         opportunity.updateBasicInfo(name, amountCent, stage, status, expectedCloseDate, nextFollowAt, lossReason);
-        opportunity.changeStage(stage, status, lossReason, lostCompetitor, lostReview, lostNextStep);
+        opportunity.changeStage(stage, status, lossReason, lostCompetitor, lostReview, lostNextStep,
+                closeReview.closeType, closeReview.closeReason, closeReview.closeCompetitor,
+                closeReview.closeReview, closeReview.closeNextStep);
         updateTenantOpportunityWithinTenant(requireOpportunityMapper(), tenantId, opportunity);
         OpportunityStageHistory history = recordOpportunityStageHistoryIfChanged(tenantId, actorUserId,
                 opportunity, previousStage, stage);
@@ -418,7 +442,9 @@ public class TenantOpportunityCommandService {
             return null;
         }
         OpportunityStageHistory history = new OpportunityStageHistory(null, tenantId, opportunity.getCustomerId(),
-                opportunity.getId(), fromStage, toStage, actorUserId);
+                opportunity.getId(), fromStage, toStage, actorUserId,
+                opportunity.getCloseType(), opportunity.getCloseReason(), opportunity.getCloseCompetitor(),
+                opportunity.getCloseReview(), opportunity.getCloseNextStep());
         requireOpportunityStageHistoryMapper().insert(history);
         return history;
     }
@@ -607,6 +633,11 @@ public class TenantOpportunityCommandService {
                 "lostCompetitor", opportunity.getLostCompetitor(),
                 "lostReview", opportunity.getLostReview(),
                 "lostNextStep", opportunity.getLostNextStep(),
+                "closeType", opportunity.getCloseType(),
+                "closeReason", opportunity.getCloseReason(),
+                "closeCompetitor", opportunity.getCloseCompetitor(),
+                "closeReview", opportunity.getCloseReview(),
+                "closeNextStep", opportunity.getCloseNextStep(),
                 "expectedCloseDate", opportunity.getExpectedCloseDate(),
                 "nextFollowAt", opportunity.getNextFollowAt(),
                 "createdAt", opportunity.getCreatedAt(),
@@ -769,6 +800,80 @@ public class TenantOpportunityCommandService {
     }
 
     /**
+     * 组装关闭复盘草稿，输单兼容旧字段，赢单和关闭无效使用统一关闭字段。
+     */
+    private CloseReviewDraft closeReviewDraft(String status, Map<String, Object> body, String lossReason,
+                                              String lostCompetitor, String lostReview, String lostNextStep) {
+        String closeType = closeTypeForStatus(status);
+        if (closeType == null) {
+            return CloseReviewDraft.empty();
+        }
+        Object reasonValue = "lost".equals(closeType)
+                ? firstPresentNonBlank(body, "closeReason", "lossReason", "reason")
+                : firstPresentNonBlank(body, "closeReason", "winReason", "reason");
+        Object competitorValue = "lost".equals(closeType)
+                ? firstPresentNonBlank(body, "closeCompetitor", "lostCompetitor")
+                : firstPresentNonBlank(body, "closeCompetitor", "wonCompetitor");
+        Object reviewValue = "lost".equals(closeType)
+                ? firstPresentNonBlank(body, "closeReview", "lostReview")
+                : firstPresentNonBlank(body, "closeReview", "wonReview");
+        Object nextStepValue = "lost".equals(closeType)
+                ? firstPresentNonBlank(body, "closeNextStep", "lostNextStep")
+                : firstPresentNonBlank(body, "closeNextStep", "closeNextAction", "wonNextStep", "nextAction");
+        String closeReason = normalizeCloseReviewField(reasonValue == null ? lossReason : reasonValue,
+                "关闭原因不能超过 255 个字符", 255);
+        String closeCompetitor = normalizeCloseReviewField(competitorValue == null ? lostCompetitor : competitorValue,
+                "关闭相关竞品不能超过 128 个字符", 128);
+        String closeReview = normalizeCloseReviewField(reviewValue == null ? lostReview : reviewValue,
+                "关闭复盘说明不能超过 500 个字符", 500);
+        String closeNextStep = normalizeCloseReviewField(nextStepValue == null ? lostNextStep : nextStepValue,
+                "关闭下一步动作不能超过 500 个字符", 500);
+        return new CloseReviewDraft(closeType, closeReason, closeCompetitor, closeReview, closeNextStep);
+    }
+
+    /**
+     * 校验关闭复盘必填字段，保证赢单、输单和关闭无效都能进入后续经营复盘。
+     */
+    private void validateCloseReviewFields(CloseReviewDraft draft) {
+        if (draft == null || draft.closeType == null) {
+            return;
+        }
+        if (optionalString(draft.closeReason) == null) {
+            throw new IllegalArgumentException("关闭原因不能为空");
+        }
+        if (optionalString(draft.closeCompetitor) == null) {
+            throw new IllegalArgumentException("关闭相关竞品不能为空");
+        }
+        if (optionalString(draft.closeReview) == null || optionalString(draft.closeNextStep) == null) {
+            throw new IllegalArgumentException("关闭复盘说明和下一步动作不能为空");
+        }
+    }
+
+    /**
+     * 根据商机状态推导默认关闭类型，关闭无效动作由批量服务覆盖为 invalid。
+     */
+    private String closeTypeForStatus(String status) {
+        if ("won".equals(status) || "lost".equals(status)) {
+            return status;
+        }
+        return null;
+    }
+
+    /**
+     * 规范化关闭复盘文本，统一长度限制并把空白文本转为空值。
+     */
+    private String normalizeCloseReviewField(Object value, String message, int maxLength) {
+        String text = optionalString(value);
+        if (text == null) {
+            return null;
+        }
+        if (text.length() > maxLength) {
+            throw new IllegalArgumentException(message);
+        }
+        return text;
+    }
+
+    /**
      * 规范化输单复盘文本，空白转为空值并限制长度，避免长文本污染列表接口。
      */
     private String normalizeLostReviewField(Object value, String message, int maxLength) {
@@ -917,6 +1022,18 @@ public class TenantOpportunityCommandService {
     }
 
     /**
+     * 按顺序读取第一个非空白字段，兼容新旧复盘字段别名但不让空字符串覆盖有效值。
+     */
+    private Object firstPresentNonBlank(Map<String, Object> body, String... keys) {
+        for (String key : keys) {
+            if (body.containsKey(key) && optionalString(body.get(key)) != null) {
+                return body.get(key);
+            }
+        }
+        return null;
+    }
+
+    /**
      * 读取必填数字参数，供客户和商机编号等服务端可信业务动作使用。
      */
     private Long longValue(Object value, String message) {
@@ -995,6 +1112,36 @@ public class TenantOpportunityCommandService {
             return LocalDateTime.parse(text);
         } catch (DateTimeParseException ex) {
             throw new IllegalArgumentException(message);
+        }
+    }
+
+    /**
+     * 关闭复盘草稿，集中保存已规范化的关闭类型、原因、竞品、说明和下一步动作。
+     */
+    private static class CloseReviewDraft {
+        private final String closeType;
+        private final String closeReason;
+        private final String closeCompetitor;
+        private final String closeReview;
+        private final String closeNextStep;
+
+        /**
+         * 创建关闭复盘草稿，字段均来自服务端归一后的可信业务参数。
+         */
+        private CloseReviewDraft(String closeType, String closeReason, String closeCompetitor,
+                                 String closeReview, String closeNextStep) {
+            this.closeType = closeType;
+            this.closeReason = closeReason;
+            this.closeCompetitor = closeCompetitor;
+            this.closeReview = closeReview;
+            this.closeNextStep = closeNextStep;
+        }
+
+        /**
+         * 创建非关闭阶段的空草稿，调用方可统一执行校验流程。
+         */
+        private static CloseReviewDraft empty() {
+            return new CloseReviewDraft(null, null, null, null, null);
         }
     }
 

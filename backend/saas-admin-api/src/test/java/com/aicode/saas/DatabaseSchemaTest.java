@@ -800,6 +800,27 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证商机关闭复盘补丁只新增结构化关闭字段，旧库可无损升级到输赢单复盘口径。
+     */
+    @Test
+    void shouldPatchOpportunityCloseReviewSchemaForExistingDatabase() throws IOException {
+        String patchSql = resourceSql("db/crm_opportunity_close_review_schema_patch.sql");
+        String normalizedSql = normalizedSql(patchSql);
+
+        assertTrue(patchSql.contains("'crm_opportunity'"));
+        assertTrue(patchSql.contains("'crm_opportunity_stage_history'"));
+        assertTrue(patchSql.contains("'close_type'"));
+        assertTrue(patchSql.contains("'close_reason'"));
+        assertTrue(patchSql.contains("'close_next_step'"));
+        assertTrue(normalizedSql.contains("close_type VARCHAR(32) NULL COMMENT '关闭类型：won赢单，lost输单，invalid无效关闭'"));
+        assertTrue(normalizedSql.contains("close_next_step VARCHAR(500) NULL COMMENT '关闭下一步动作'"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(patchSql)
+                .find());
+    }
+
+    /**
      * 验证 CRM 联系人表在数据库层限制同一租户同一客户只能有一个主联系人，同时允许多个非主联系人。
      */
     @Test
@@ -1810,6 +1831,21 @@ class DatabaseSchemaTest {
         assertTrue(Pattern.compile("actor_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'操作人用户ID'", Pattern.CASE_INSENSITIVE)
                 .matcher(historyDefinition)
                 .find());
+        assertTrue(Pattern.compile("close_type\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'关闭类型：won赢单，lost输单，invalid无效关闭'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("close_reason\\s+VARCHAR\\(255\\)\\s+NULL\\s+COMMENT\\s+'关闭原因'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("close_competitor\\s+VARCHAR\\(128\\)\\s+NULL\\s+COMMENT\\s+'关闭相关竞品'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("close_review\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'关闭复盘说明'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
+        assertTrue(Pattern.compile("close_next_step\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'关闭下一步动作'", Pattern.CASE_INSENSITIVE)
+                .matcher(historyDefinition)
+                .find());
         assertTrue(Pattern.compile("changed_at\\s+DATETIME\\s+NOT\\s+NULL\\s+DEFAULT\\s+CURRENT_TIMESTAMP\\s+COMMENT\\s+'变更时间'", Pattern.CASE_INSENSITIVE)
                 .matcher(historyDefinition)
                 .find());
@@ -1835,6 +1871,21 @@ class DatabaseSchemaTest {
                 .matcher(opportunityDefinition)
                 .find());
         assertTrue(Pattern.compile("lost_next_step\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'输单下一步建议'", Pattern.CASE_INSENSITIVE)
+                .matcher(opportunityDefinition)
+                .find());
+        assertTrue(Pattern.compile("close_type\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'关闭类型：won赢单，lost输单，invalid无效关闭'", Pattern.CASE_INSENSITIVE)
+                .matcher(opportunityDefinition)
+                .find());
+        assertTrue(Pattern.compile("close_reason\\s+VARCHAR\\(255\\)\\s+NULL\\s+COMMENT\\s+'关闭原因'", Pattern.CASE_INSENSITIVE)
+                .matcher(opportunityDefinition)
+                .find());
+        assertTrue(Pattern.compile("close_competitor\\s+VARCHAR\\(128\\)\\s+NULL\\s+COMMENT\\s+'关闭相关竞品'", Pattern.CASE_INSENSITIVE)
+                .matcher(opportunityDefinition)
+                .find());
+        assertTrue(Pattern.compile("close_review\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'关闭复盘说明'", Pattern.CASE_INSENSITIVE)
+                .matcher(opportunityDefinition)
+                .find());
+        assertTrue(Pattern.compile("close_next_step\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'关闭下一步动作'", Pattern.CASE_INSENSITIVE)
                 .matcher(opportunityDefinition)
                 .find());
         assertTrue(Pattern.compile("source_contract_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'续约来源合同ID'", Pattern.CASE_INSENSITIVE)

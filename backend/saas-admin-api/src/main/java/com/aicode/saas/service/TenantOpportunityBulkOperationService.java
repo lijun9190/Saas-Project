@@ -100,6 +100,15 @@ public class TenantOpportunityBulkOperationService {
      */
     public Map<String, Object> bulkChangeStage(Long tenantId, Long actorUserId, String roleCode,
                                                List<Long> opportunityIds, Map<String, Object> body) {
+        return bulkChangeStage(tenantId, actorUserId, roleCode, opportunityIds, body, null);
+    }
+
+    /**
+     * 批量调整商机阶段，forcedCloseType 仅由受控服务端入口传入，用于区分无效关闭。
+     */
+    private Map<String, Object> bulkChangeStage(Long tenantId, Long actorUserId, String roleCode,
+                                                List<Long> opportunityIds, Map<String, Object> body,
+                                                String forcedCloseType) {
         Map<String, Object> normalizedBody = body == null ? new LinkedHashMap<String, Object>() : body;
         List<Map<String, Object>> failures = new ArrayList<>();
         int success = 0;
@@ -113,13 +122,19 @@ public class TenantOpportunityBulkOperationService {
                         tenantId, opportunity.getPipelineCode(), normalizedBody.get("stage"));
                 String nextStage = stageDefinition.getStageCode();
                 String status = stageStatus(stageDefinition);
-                String lossReason = normalizeOpportunityLossReason(firstPresent(normalizedBody, "lossReason", "reason"));
-                String lostCompetitor = normalizeLostReviewField(normalizedBody.get("lostCompetitor"),
+                String lossReason = normalizeOpportunityLossReason(firstPresentNonBlank(normalizedBody,
+                        "lossReason", "reason", "closeReason"));
+                String lostCompetitor = normalizeLostReviewField(firstPresentNonBlank(normalizedBody,
+                        "lostCompetitor", "closeCompetitor"),
                         "竞争对手不能超过 128 个字符", 128);
-                String lostReview = normalizeLostReviewField(normalizedBody.get("lostReview"),
+                String lostReview = normalizeLostReviewField(firstPresentNonBlank(normalizedBody,
+                        "lostReview", "closeReview"),
                         "输单复盘说明不能超过 500 个字符", 500);
-                String lostNextStep = normalizeLostReviewField(normalizedBody.get("lostNextStep"),
+                String lostNextStep = normalizeLostReviewField(firstPresentNonBlank(normalizedBody,
+                        "lostNextStep", "closeNextStep"),
                         "下一步建议不能超过 500 个字符", 500);
+                CloseReviewDraft closeReview = closeReviewDraft(status, forcedCloseType, normalizedBody,
+                        lossReason, lostCompetitor, lostReview, lostNextStep);
                 LocalDate expectedCloseDate = normalizedBody.containsKey("expectedCloseDate")
                         ? optionalLocalDate(normalizedBody.get("expectedCloseDate"), "预计成交日期格式必须是 yyyy-MM-dd")
                         : opportunity.getExpectedCloseDate();
@@ -128,8 +143,11 @@ public class TenantOpportunityBulkOperationService {
                         : opportunity.getNextFollowAt();
                 validateStageRequiredFields(stageDefinition, lossReason, expectedCloseDate, nextFollowAt);
                 validateLostReviewFields(status, lostCompetitor, lostReview, lostNextStep);
+                validateCloseReviewFields(closeReview);
                 String previousStage = opportunity.getStage();
-                opportunity.changeStage(nextStage, status, lossReason, lostCompetitor, lostReview, lostNextStep);
+                opportunity.changeStage(nextStage, status, lossReason, lostCompetitor, lostReview, lostNextStep,
+                        closeReview.closeType, closeReview.closeReason, closeReview.closeCompetitor,
+                        closeReview.closeReview, closeReview.closeNextStep);
                 opportunity.changeStageWithFields(nextStage, status, lossReason, expectedCloseDate, nextFollowAt);
                 updateOpportunity(tenantId, opportunity);
                 recordHistory(tenantId, actorUserId, opportunity, previousStage, nextStage);
@@ -161,10 +179,15 @@ public class TenantOpportunityBulkOperationService {
             normalizedBody.putAll(body);
         }
         normalizedBody.put("stage", "lost");
+        normalizedBody.put("closeType", "invalid");
+        if (optionalString(normalizedBody.get("lossReason")) == null
+                && optionalString(normalizedBody.get("closeReason")) != null) {
+            normalizedBody.put("lossReason", normalizedBody.get("closeReason"));
+        }
         if (optionalString(normalizedBody.get("lossReason")) == null) {
             normalizedBody.put("lossReason", "无效商机");
         }
-        return bulkChangeStage(tenantId, actorUserId, roleCode, opportunityIds, normalizedBody);
+        return bulkChangeStage(tenantId, actorUserId, roleCode, opportunityIds, normalizedBody, "invalid");
     }
 
     /**
@@ -321,6 +344,68 @@ public class TenantOpportunityBulkOperationService {
         }
     }
 
+    /**
+     * 组装批量关闭复盘草稿，关闭无效由服务端 forcedCloseType 固定为 invalid。
+     */
+    private CloseReviewDraft closeReviewDraft(String status, String forcedCloseType, Map<String, Object> body,
+                                              String lossReason, String lostCompetitor,
+                                              String lostReview, String lostNextStep) {
+        String closeType = optionalString(forcedCloseType);
+        if (closeType == null) {
+            closeType = closeTypeForStatus(status);
+        }
+        if (closeType == null) {
+            return CloseReviewDraft.empty();
+        }
+        boolean lostLike = "lost".equals(status) || "invalid".equals(closeType);
+        Object reasonValue = lostLike
+                ? firstPresentNonBlank(body, "closeReason", "lossReason", "reason")
+                : firstPresentNonBlank(body, "closeReason", "winReason", "reason");
+        Object competitorValue = lostLike
+                ? firstPresentNonBlank(body, "closeCompetitor", "lostCompetitor")
+                : firstPresentNonBlank(body, "closeCompetitor", "wonCompetitor");
+        Object reviewValue = lostLike
+                ? firstPresentNonBlank(body, "closeReview", "lostReview")
+                : firstPresentNonBlank(body, "closeReview", "wonReview");
+        Object nextStepValue = lostLike
+                ? firstPresentNonBlank(body, "closeNextStep", "lostNextStep")
+                : firstPresentNonBlank(body, "closeNextStep", "closeNextAction", "wonNextStep", "nextAction");
+        return new CloseReviewDraft(closeType,
+                normalizeCloseReviewField(reasonValue == null ? lossReason : reasonValue,
+                        "关闭原因不能超过 255 个字符", 255),
+                normalizeCloseReviewField(competitorValue == null ? lostCompetitor : competitorValue,
+                        "关闭相关竞品不能超过 128 个字符", 128),
+                normalizeCloseReviewField(reviewValue == null ? lostReview : reviewValue,
+                        "关闭复盘说明不能超过 500 个字符", 500),
+                normalizeCloseReviewField(nextStepValue == null ? lostNextStep : nextStepValue,
+                        "关闭下一步动作不能超过 500 个字符", 500));
+    }
+
+    /**
+     * 校验关闭复盘字段，批量赢单、输单和关闭无效都必须可用于后续复盘统计。
+     */
+    private void validateCloseReviewFields(CloseReviewDraft draft) {
+        if (draft == null || draft.closeType == null) {
+            return;
+        }
+        if (optionalString(draft.closeReason) == null) {
+            throw new IllegalArgumentException("关闭原因不能为空");
+        }
+        if (optionalString(draft.closeCompetitor) == null) {
+            throw new IllegalArgumentException("关闭相关竞品不能为空");
+        }
+        if (optionalString(draft.closeReview) == null || optionalString(draft.closeNextStep) == null) {
+            throw new IllegalArgumentException("关闭复盘说明和下一步动作不能为空");
+        }
+    }
+
+    private String closeTypeForStatus(String status) {
+        if ("won".equals(status) || "lost".equals(status)) {
+            return status;
+        }
+        return null;
+    }
+
     private String normalizeOpportunityLossReason(Object value) {
         String reason = optionalString(value);
         if (reason == null) {
@@ -333,6 +418,17 @@ public class TenantOpportunityBulkOperationService {
     }
 
     private String normalizeLostReviewField(Object value, String message, int maxLength) {
+        String text = optionalString(value);
+        if (text == null) {
+            return null;
+        }
+        if (text.length() > maxLength) {
+            throw new IllegalArgumentException(message);
+        }
+        return text;
+    }
+
+    private String normalizeCloseReviewField(Object value, String message, int maxLength) {
         String text = optionalString(value);
         if (text == null) {
             return null;
@@ -369,6 +465,15 @@ public class TenantOpportunityBulkOperationService {
 
     private Object firstPresent(Map<String, Object> body, String firstKey, String secondKey) {
         return body.containsKey(firstKey) ? body.get(firstKey) : body.get(secondKey);
+    }
+
+    private Object firstPresentNonBlank(Map<String, Object> body, String... keys) {
+        for (String key : keys) {
+            if (body.containsKey(key) && optionalString(body.get(key)) != null) {
+                return body.get(key);
+            }
+        }
+        return null;
     }
 
     private String optionalString(Object value) {
@@ -417,7 +522,8 @@ public class TenantOpportunityBulkOperationService {
             return;
         }
         mapper.insert(new OpportunityStageHistory(null, tenantId, opportunity.getCustomerId(), opportunity.getId(),
-                previousStage, stage, actorUserId));
+                previousStage, stage, actorUserId, opportunity.getCloseType(), opportunity.getCloseReason(),
+                opportunity.getCloseCompetitor(), opportunity.getCloseReview(), opportunity.getCloseNextStep()));
     }
 
     private void writeAudit(Long tenantId, Long actorUserId, String action, String detail) {
@@ -448,6 +554,36 @@ public class TenantOpportunityBulkOperationService {
 
     private TenantScopedQueryFactory tenantScope(Long tenantId) {
         return TenantScopedQueryFactory.forTenant(tenantId);
+    }
+
+    /**
+     * 批量关闭复盘草稿，保存每条商机关闭前已通过校验的结构化复盘字段。
+     */
+    private static class CloseReviewDraft {
+        private final String closeType;
+        private final String closeReason;
+        private final String closeCompetitor;
+        private final String closeReview;
+        private final String closeNextStep;
+
+        /**
+         * 创建批量关闭复盘草稿，字段由服务端动作语义和请求体归一生成。
+         */
+        private CloseReviewDraft(String closeType, String closeReason, String closeCompetitor,
+                                 String closeReview, String closeNextStep) {
+            this.closeType = closeType;
+            this.closeReason = closeReason;
+            this.closeCompetitor = closeCompetitor;
+            this.closeReview = closeReview;
+            this.closeNextStep = closeNextStep;
+        }
+
+        /**
+         * 创建推进中阶段的空复盘草稿，便于批量流程统一调用校验。
+         */
+        private static CloseReviewDraft empty() {
+            return new CloseReviewDraft(null, null, null, null, null);
+        }
     }
 
     private Map<String, Object> row(Object... values) {

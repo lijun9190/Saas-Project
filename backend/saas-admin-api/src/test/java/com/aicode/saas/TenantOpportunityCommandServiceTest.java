@@ -318,7 +318,10 @@ class TenantOpportunityCommandServiceTest {
 
         Map<String, Object> result = service.updateTenantOpportunityStage(88L, 20L, "member", 901L, map(
                 "stage", "won",
-                "lossReason", "无需保留"
+                "closeReason", "预算和合同条款确认",
+                "closeCompetitor", "竞品A",
+                "closeReview", "赢在交付周期和权限模型",
+                "closeNextStep", "生成合同并安排启动会"
         ));
 
         assertEquals("won", result.get("stage"));
@@ -352,6 +355,89 @@ class TenantOpportunityCommandServiceTest {
                 .createTenantNotification(any(Long.class), any(Long.class), any(Map.class));
         verify(activitySyncService).syncOpportunityStageHistory(any(Opportunity.class), any(OpportunityStageHistory.class));
         verify(activitySyncService).syncFollowTask(any(FollowTask.class), org.mockito.Mockito.eq(20L));
+    }
+
+    /**
+     * 验证赢单推进必须保留结构化关闭复盘，并把关闭复盘快照写入阶段历史。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldStoreWonCloseReviewAndStageHistorySnapshot() {
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        OpportunityStageHistoryMapper historyMapper = mock(OpportunityStageHistoryMapper.class);
+        Opportunity opportunity = new Opportunity(901L, 88L, 501L, "专业版续费", 20L,
+                128000, "proposal", LocalDate.now().plusDays(3), null);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic"))
+                .thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(opportunityMapper.selectOne(any(QueryWrapper.class))).thenReturn(opportunity);
+        when(followTaskMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        TenantOpportunityCommandService service = new TenantOpportunityCommandService(provider(planMapper),
+                provider(subscriptionMapper), missingProvider(), provider(opportunityMapper),
+                missingProvider(), missingProvider(), missingProvider());
+        service.setFollowTaskMapper(followTaskMapper);
+        service.setOpportunityStageHistoryMapper(historyMapper);
+
+        Map<String, Object> result = service.updateTenantOpportunityStage(88L, 20L, "member", 901L, map(
+                "stage", "won",
+                "closeReason", "决策委员会确认采购",
+                "closeCompetitor", "竞品A",
+                "closeReview", "赢在权限模型和交付周期",
+                "closeNextStep", "生成合同并安排启动会"
+        ));
+
+        assertEquals("won", result.get("status"));
+        assertEquals("won", result.get("closeType"));
+        assertEquals("决策委员会确认采购", result.get("closeReason"));
+        assertEquals("竞品A", result.get("closeCompetitor"));
+        assertEquals("赢在权限模型和交付周期", result.get("closeReview"));
+        assertEquals("生成合同并安排启动会", result.get("closeNextStep"));
+        ArgumentCaptor<OpportunityStageHistory> historyCaptor = ArgumentCaptor.forClass(OpportunityStageHistory.class);
+        verify(historyMapper).insert(historyCaptor.capture());
+        assertEquals("won", ReflectionTestUtils.getField(historyCaptor.getValue(), "closeType"));
+        assertEquals("决策委员会确认采购", ReflectionTestUtils.getField(historyCaptor.getValue(), "closeReason"));
+    }
+
+    /**
+     * 验证赢单推进缺少复盘字段时拒绝写入，避免成交后无法支撑复盘分析。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectWonStageWhenCloseReviewMissing() {
+        PlanMapper planMapper = mock(PlanMapper.class);
+        SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        SalesStageMapper salesStageMapper = mock(SalesStageMapper.class);
+        Opportunity opportunity = new Opportunity(901L, 88L, 501L, "专业版续费", 20L,
+                128000, "proposal", LocalDate.now().plusDays(3), null);
+        when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Subscription(601L, 88L, "basic", "payment"));
+        when(planMapper.selectById("basic"))
+                .thenReturn(new Plan("basic", "基础版", 9900, 20, 500, true, false));
+        when(opportunityMapper.selectOne(any(QueryWrapper.class))).thenReturn(opportunity);
+        when(salesStageMapper.selectList(any(QueryWrapper.class))).thenReturn(java.util.Arrays.asList(
+                new SalesStage(null, 88L, "default", "proposal", "报价方案", "open", 40, 14, "", 20, "active"),
+                new SalesStage(null, 88L, "default", "won", "赢单", "won", 100, 0, "", 30, "active")
+        ));
+        TenantSalesProcessService salesProcessService = new TenantSalesProcessService(missingProvider(),
+                provider(salesStageMapper), missingProvider(), missingProvider());
+        TenantOpportunityCommandService service = new TenantOpportunityCommandService(provider(planMapper),
+                provider(subscriptionMapper), missingProvider(), provider(opportunityMapper),
+                missingProvider(), missingProvider(), missingProvider(), provider(salesProcessService));
+
+        IllegalArgumentException error = org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> service.updateTenantOpportunityStage(88L, 20L, "member", 901L, map(
+                        "stage", "won",
+                        "closeReason", "预算确认",
+                        "closeCompetitor", "竞品A"
+                )));
+
+        assertEquals("关闭复盘说明和下一步动作不能为空", error.getMessage());
+        verify(opportunityMapper, never()).update(any(Opportunity.class), any(QueryWrapper.class));
     }
 
     /**

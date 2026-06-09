@@ -18,6 +18,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
 import java.util.Arrays;
@@ -198,6 +199,40 @@ class TenantOpportunityBulkOperationServiceTest {
         verify(opportunityMapper).update(opportunityCaptor.capture(), any(QueryWrapper.class));
         assertEquals("closed_lost", opportunityCaptor.getValue().getStage());
         assertEquals("lost", opportunityCaptor.getValue().getStatus());
+    }
+
+    /**
+     * 验证批量关闭无效商机要写入独立关闭类型和阶段历史快照，避免与普通输单复盘口径混淆。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCloseInvalidOpportunityWithInvalidCloseReviewSnapshot() {
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        OpportunityStageHistoryMapper historyMapper = mock(OpportunityStageHistoryMapper.class);
+        Opportunity opportunity = new Opportunity(901L, 88L, 501L, "无效关闭商机", 20L,
+                100000, "proposal", LocalDate.now().plusDays(5), null);
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(opportunity));
+        TenantOpportunityBulkOperationService service = new TenantOpportunityBulkOperationService(
+                provider(opportunityMapper), missingProvider(), missingProvider(), missingProvider(),
+                provider(historyMapper));
+
+        Map<String, Object> result = service.bulkCloseInvalid(88L, 20L, "member",
+                Arrays.asList(901L), map(
+                        "closeReason", "客户需求与产品能力不匹配",
+                        "closeCompetitor", "无明确竞品",
+                        "closeReview", "售前确认该线索暂不适合继续推进",
+                        "closeNextStep", "归档并保留后续唤醒"
+                ));
+
+        assertEquals(1, result.get("successCount"));
+        ArgumentCaptor<Opportunity> opportunityCaptor = ArgumentCaptor.forClass(Opportunity.class);
+        verify(opportunityMapper).update(opportunityCaptor.capture(), any(QueryWrapper.class));
+        assertEquals("invalid", ReflectionTestUtils.getField(opportunityCaptor.getValue(), "closeType"));
+        assertEquals("客户需求与产品能力不匹配", ReflectionTestUtils.getField(opportunityCaptor.getValue(), "closeReason"));
+        ArgumentCaptor<OpportunityStageHistory> historyCaptor = ArgumentCaptor.forClass(OpportunityStageHistory.class);
+        verify(historyMapper).insert(historyCaptor.capture());
+        assertEquals("invalid", ReflectionTestUtils.getField(historyCaptor.getValue(), "closeType"));
+        assertEquals("归档并保留后续唤醒", ReflectionTestUtils.getField(historyCaptor.getValue(), "closeNextStep"));
     }
 
     private Map<String, Object> map(Object... values) {

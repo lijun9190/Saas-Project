@@ -80,6 +80,15 @@
           <template slot-scope="scope">{{ pipelineName(scope.row.pipelineCode) }}</template>
         </el-table-column>
         <el-table-column prop="stageName" label="阶段" width="110" />
+        <el-table-column label="关闭复盘" min-width="180">
+          <template slot-scope="scope">
+            <div v-if="scope.row.closeType" class="close-review-cell">
+              <strong>{{ closeTypeName(scope.row.closeType) }}</strong>
+              <span>{{ scope.row.closeReason || scope.row.lossReason || '未填写原因' }}</span>
+            </div>
+            <span v-else class="muted-text">-</span>
+          </template>
+        </el-table-column>
         <el-table-column label="金额" width="120">
           <template slot-scope="scope">{{ formatMoney(scope.row.amountCent) }}</template>
         </el-table-column>
@@ -135,6 +144,8 @@
                     <strong>{{ formatDateTime(card.nextFollowAt) }}</strong>
                     <span>最近跟进</span>
                     <strong>{{ formatDateTime(card.lastFollowAt) }}</strong>
+                    <span v-if="card.closeType">关闭复盘</span>
+                    <strong v-if="card.closeType">{{ card.closeReason || card.lossReason || '未填写原因' }}</strong>
                   </div>
                   <div class="kanban-card-actions">
                     <el-button type="text" size="mini" @click="openEditOpportunityDialog(card)">编辑</el-button>
@@ -206,18 +217,21 @@
         <el-form-item label="目标阶段">
           <el-input :value="stageAdvanceDialog.stageName" disabled />
         </el-form-item>
-        <el-form-item v-if="requiredStageFields.includes('lossReason')" label="输单原因">
+        <el-form-item v-if="requiredStageFields.includes('lossReason') && !isClosedStage(stageAdvanceDialog.row && stageAdvanceDialog.row.pipelineCode, stageAdvanceDialog.stage)" label="输单原因">
           <el-input v-model.trim="stageAdvanceDialog.form.lossReason" maxlength="255" />
         </el-form-item>
-        <template v-if="isLostStage(stageAdvanceDialog.row && stageAdvanceDialog.row.pipelineCode, stageAdvanceDialog.stage)">
-          <el-form-item label="竞争对手">
-            <el-input v-model.trim="stageAdvanceDialog.form.lostCompetitor" maxlength="128" />
+        <template v-if="isClosedStage(stageAdvanceDialog.row && stageAdvanceDialog.row.pipelineCode, stageAdvanceDialog.stage)">
+          <el-form-item :label="isWonStage(stageAdvanceDialog.row && stageAdvanceDialog.row.pipelineCode, stageAdvanceDialog.stage) ? '赢单原因' : '关闭原因'">
+            <el-input v-model.trim="stageAdvanceDialog.form.closeReason" maxlength="255" />
           </el-form-item>
-          <el-form-item label="复盘说明">
-            <el-input v-model.trim="stageAdvanceDialog.form.lostReview" type="textarea" maxlength="500" />
+          <el-form-item label="相关竞品">
+            <el-input v-model.trim="stageAdvanceDialog.form.closeCompetitor" maxlength="128" />
           </el-form-item>
-          <el-form-item label="下一步建议">
-            <el-input v-model.trim="stageAdvanceDialog.form.lostNextStep" type="textarea" maxlength="500" />
+          <el-form-item :label="isWonStage(stageAdvanceDialog.row && stageAdvanceDialog.row.pipelineCode, stageAdvanceDialog.stage) ? '赢单复盘' : '关闭复盘'">
+            <el-input v-model.trim="stageAdvanceDialog.form.closeReview" type="textarea" maxlength="500" />
+          </el-form-item>
+          <el-form-item label="下一步动作">
+            <el-input v-model.trim="stageAdvanceDialog.form.closeNextStep" type="textarea" maxlength="500" />
           </el-form-item>
         </template>
         <el-form-item v-if="requiredStageFields.includes('expectedCloseDate')" label="预计成交日">
@@ -250,18 +264,21 @@
             <el-option v-for="stage in bulkStageOptions" :key="stage.value" :label="stage.label" :value="stage.value" />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="bulkOperationDialog.mode !== 'assign' && bulkRequiredStageFields.includes('lossReason')" label="输单原因">
+        <el-form-item v-if="bulkOperationDialog.mode !== 'assign' && bulkRequiredStageFields.includes('lossReason') && !isBulkClosedStage" label="输单原因">
           <el-input v-model.trim="bulkOperationDialog.form.lossReason" maxlength="255" placeholder="例如：价格过高" />
         </el-form-item>
-        <template v-if="bulkOperationDialog.mode !== 'assign' && isBulkLostStage">
-          <el-form-item label="竞争对手">
-            <el-input v-model.trim="bulkOperationDialog.form.lostCompetitor" maxlength="128" />
+        <template v-if="bulkOperationDialog.mode !== 'assign' && isBulkClosedStage">
+          <el-form-item :label="isBulkWonStage ? '赢单原因' : '关闭原因'">
+            <el-input v-model.trim="bulkOperationDialog.form.closeReason" maxlength="255" />
           </el-form-item>
-          <el-form-item label="复盘说明">
-            <el-input v-model.trim="bulkOperationDialog.form.lostReview" type="textarea" maxlength="500" />
+          <el-form-item label="相关竞品">
+            <el-input v-model.trim="bulkOperationDialog.form.closeCompetitor" maxlength="128" />
           </el-form-item>
-          <el-form-item label="下一步建议">
-            <el-input v-model.trim="bulkOperationDialog.form.lostNextStep" type="textarea" maxlength="500" />
+          <el-form-item :label="isBulkWonStage ? '赢单复盘' : '关闭复盘'">
+            <el-input v-model.trim="bulkOperationDialog.form.closeReview" type="textarea" maxlength="500" />
+          </el-form-item>
+          <el-form-item label="下一步动作">
+            <el-input v-model.trim="bulkOperationDialog.form.closeNextStep" type="textarea" maxlength="500" />
           </el-form-item>
         </template>
         <el-form-item v-if="bulkOperationDialog.mode === 'stage' && bulkRequiredStageFields.includes('expectedCloseDate')" label="预计成交日">
@@ -381,6 +398,10 @@ export default {
           lostCompetitor: '',
           lostReview: '',
           lostNextStep: '',
+          closeReason: '',
+          closeCompetitor: '',
+          closeReview: '',
+          closeNextStep: '',
           expectedCloseDate: '',
           nextFollowAt: ''
         }
@@ -411,6 +432,10 @@ export default {
           lostCompetitor: '',
           lostReview: '',
           lostNextStep: '',
+          closeReason: '',
+          closeCompetitor: '',
+          closeReview: '',
+          closeNextStep: '',
           expectedCloseDate: '',
           nextFollowAt: ''
         }
@@ -457,6 +482,14 @@ export default {
     isBulkLostStage() {
       const stage = this.bulkTargetStageDefinition
       return stage && stage.stageType === 'lost'
+    },
+    isBulkWonStage() {
+      const stage = this.bulkTargetStageDefinition
+      return stage && stage.stageType === 'won'
+    },
+    isBulkClosedStage() {
+      const stage = this.bulkTargetStageDefinition
+      return stage && (stage.stageType === 'won' || stage.stageType === 'lost')
     },
     filterStages() {
       return this.opportunityFilters.pipelineCode
@@ -627,6 +660,10 @@ export default {
           lostCompetitor: '',
           lostReview: '',
           lostNextStep: '',
+          closeReason: '',
+          closeCompetitor: '',
+          closeReview: '',
+          closeNextStep: '',
           expectedCloseDate: '',
           nextFollowAt: ''
         }
@@ -646,6 +683,10 @@ export default {
           lostCompetitor: '',
           lostReview: '',
           lostNextStep: '',
+          closeReason: '',
+          closeCompetitor: '',
+          closeReview: '',
+          closeNextStep: '',
           expectedCloseDate: '',
           nextFollowAt: ''
         }
@@ -663,6 +704,10 @@ export default {
           lostCompetitor: '',
           lostReview: '',
           lostNextStep: '',
+          closeReason: '无效商机',
+          closeCompetitor: '',
+          closeReview: '',
+          closeNextStep: '',
           expectedCloseDate: '',
           nextFollowAt: ''
         }
@@ -687,10 +732,14 @@ export default {
           await bulkChangeTenantOpportunityStage({
             opportunityIds,
             stage: form.stage,
-            lossReason: form.lossReason || null,
-            lostCompetitor: form.lostCompetitor || null,
-            lostReview: form.lostReview || null,
-            lostNextStep: form.lostNextStep || null,
+            lossReason: this.isBulkLostStage ? (form.lossReason || form.closeReason || null) : null,
+            lostCompetitor: this.isBulkLostStage ? (form.lostCompetitor || form.closeCompetitor || null) : null,
+            lostReview: this.isBulkLostStage ? (form.lostReview || form.closeReview || null) : null,
+            lostNextStep: this.isBulkLostStage ? (form.lostNextStep || form.closeNextStep || null) : null,
+            closeReason: form.closeReason || form.lossReason || null,
+            closeCompetitor: form.closeCompetitor || form.lostCompetitor || null,
+            closeReview: form.closeReview || form.lostReview || null,
+            closeNextStep: form.closeNextStep || form.lostNextStep || null,
             expectedCloseDate: form.expectedCloseDate || null,
             nextFollowAt: form.nextFollowAt || null
           })
@@ -698,9 +747,13 @@ export default {
           await bulkCloseInvalidTenantOpportunities({
             opportunityIds,
             lossReason: form.lossReason || '无效商机',
-            lostCompetitor: form.lostCompetitor || null,
-            lostReview: form.lostReview || null,
-            lostNextStep: form.lostNextStep || null
+            lostCompetitor: form.lostCompetitor || form.closeCompetitor || null,
+            lostReview: form.lostReview || form.closeReview || null,
+            lostNextStep: form.lostNextStep || form.closeNextStep || null,
+            closeReason: form.closeReason || form.lossReason || '无效商机',
+            closeCompetitor: form.closeCompetitor || form.lostCompetitor || null,
+            closeReview: form.closeReview || form.lostReview || null,
+            closeNextStep: form.closeNextStep || form.lostNextStep || null
           })
         }
         this.$message.success('商机批量操作已提交')
@@ -722,17 +775,22 @@ export default {
         this.$message.error('请选择阶段')
         return false
       }
-      if (this.bulkRequiredStageFields.includes('lossReason') && !form.lossReason) {
+      const closeReason = form.closeReason || form.lossReason
+      if (this.bulkRequiredStageFields.includes('lossReason') && !closeReason) {
         this.$message.error('请填写输单原因')
         return false
       }
-      if (this.isBulkLostStage) {
-        if (!form.lostCompetitor) {
-          this.$message.error('请填写竞争对手')
+      if (this.isBulkClosedStage) {
+        if (!closeReason) {
+          this.$message.error(this.isBulkWonStage ? '请填写赢单原因' : '请填写关闭原因')
           return false
         }
-        if (!form.lostReview || !form.lostNextStep) {
-          this.$message.error('请填写批量输单复盘说明和下一步建议')
+        if (!form.closeCompetitor && !form.lostCompetitor) {
+          this.$message.error('请填写相关竞品')
+          return false
+        }
+        if ((!form.closeReview && !form.lostReview) || (!form.closeNextStep && !form.lostNextStep)) {
+          this.$message.error(this.isBulkLostStage ? '请填写批量输单复盘说明和下一步建议' : '请填写批量关闭复盘说明和下一步动作')
           return false
         }
       }
@@ -921,6 +979,10 @@ export default {
           lostCompetitor: row.lostCompetitor || '',
           lostReview: row.lostReview || '',
           lostNextStep: row.lostNextStep || '',
+          closeReason: row.closeReason || row.lossReason || '',
+          closeCompetitor: row.closeCompetitor || row.lostCompetitor || '',
+          closeReview: row.closeReview || row.lostReview || '',
+          closeNextStep: row.closeNextStep || row.lostNextStep || '',
           expectedCloseDate: row.expectedCloseDate || '',
           nextFollowAt: row.nextFollowAt || ''
         }
@@ -933,18 +995,25 @@ export default {
     async submitStageAdvance() {
       const fields = this.requiredStageFields
       const form = this.stageAdvanceDialog.form
-      if (fields.includes('lossReason') && !form.lossReason) {
+      const closeReason = form.closeReason || form.lossReason
+      if (fields.includes('lossReason') && !closeReason) {
         this.$message.error('请填写输单原因')
         return
       }
-      if (this.isLostStage(this.stageAdvanceDialog.row && this.stageAdvanceDialog.row.pipelineCode,
+      if (this.isClosedStage(this.stageAdvanceDialog.row && this.stageAdvanceDialog.row.pipelineCode,
         this.stageAdvanceDialog.stage)) {
-        if (!form.lostCompetitor) {
-          this.$message.error('请填写竞争对手')
+        if (!closeReason) {
+          this.$message.error(this.isWonStage(this.stageAdvanceDialog.row && this.stageAdvanceDialog.row.pipelineCode,
+            this.stageAdvanceDialog.stage) ? '请填写赢单原因' : '请填写关闭原因')
           return
         }
-        if (!form.lostReview || !form.lostNextStep) {
-          this.$message.error('请填写输单复盘说明和下一步建议')
+        if (!form.closeCompetitor && !form.lostCompetitor) {
+          this.$message.error('请填写相关竞品')
+          return
+        }
+        if ((!form.closeReview && !form.lostReview) || (!form.closeNextStep && !form.lostNextStep)) {
+          this.$message.error(this.isLostStage(this.stageAdvanceDialog.row && this.stageAdvanceDialog.row.pipelineCode,
+            this.stageAdvanceDialog.stage) ? '请填写输单复盘说明和下一步建议' : '请填写关闭复盘说明和下一步动作')
           return
         }
       }
@@ -961,12 +1030,17 @@ export default {
     async changeStage(row, stage, form = {}) {
       this.stageAdvanceDialog.submitting = true
       try {
+        const isLost = this.isLostStage(row && row.pipelineCode, stage)
         await updateTenantOpportunityStage(row.id, {
           stage,
-          lossReason: form.lossReason || null,
-          lostCompetitor: form.lostCompetitor || null,
-          lostReview: form.lostReview || null,
-          lostNextStep: form.lostNextStep || null,
+          lossReason: isLost ? (form.lossReason || form.closeReason || null) : null,
+          lostCompetitor: isLost ? (form.lostCompetitor || form.closeCompetitor || null) : null,
+          lostReview: isLost ? (form.lostReview || form.closeReview || null) : null,
+          lostNextStep: isLost ? (form.lostNextStep || form.closeNextStep || null) : null,
+          closeReason: form.closeReason || form.lossReason || null,
+          closeCompetitor: form.closeCompetitor || form.lostCompetitor || null,
+          closeReview: form.closeReview || form.lostReview || null,
+          closeNextStep: form.closeNextStep || form.lostNextStep || null,
           expectedCloseDate: form.expectedCloseDate || null,
           nextFollowAt: form.nextFollowAt || null
         })
@@ -1063,6 +1137,21 @@ export default {
       const definition = this.stageDefinition(pipelineCode, stageCode)
       return definition && definition.stageType === 'lost'
     },
+    // 判断目标阶段是否为赢单语义，前端据此展示赢单复盘字段。
+    isWonStage(pipelineCode, stageCode) {
+      const definition = this.stageDefinition(pipelineCode, stageCode)
+      return definition && definition.stageType === 'won'
+    },
+    // 判断目标阶段是否为关闭语义，赢单、输单都需要填写结构化关闭复盘。
+    isClosedStage(pipelineCode, stageCode) {
+      const definition = this.stageDefinition(pipelineCode, stageCode)
+      return definition && (definition.stageType === 'won' || definition.stageType === 'lost')
+    },
+    // 关闭类型中文展示，列表和看板复用同一口径。
+    closeTypeName(closeType) {
+      const names = { won: '赢单', lost: '输单', invalid: '无效关闭' }
+      return names[closeType] || '关闭'
+    },
     // 根据管道编码返回展示名称，旧数据管道为空时使用默认管道名称。
     pipelineName(pipelineCode) {
       const effectiveCode = pipelineCode || this.defaultPipelineCode
@@ -1125,6 +1214,23 @@ export default {
 
 .full-field {
   width: 100%;
+}
+
+.close-review-cell {
+  display: grid;
+  gap: 3px;
+  line-height: 1.35;
+}
+
+.close-review-cell strong {
+  color: #1f2937;
+  font-weight: 600;
+}
+
+.close-review-cell span,
+.muted-text {
+  color: #64748b;
+  font-size: 12px;
 }
 
 .opportunity-kanban {

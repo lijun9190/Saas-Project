@@ -5646,7 +5646,8 @@ class SaasApiSecurityTest {
         mockMvc.perform(patch("/api/tenant/crm/opportunities/901/stage")
                         .header("Authorization", "Bearer " + token)
                         .contentType("application/json")
-                        .content("{\"stage\":\"won\"}"))
+                        .content("{\"stage\":\"won\",\"closeReason\":\"预算已确认\",\"closeCompetitor\":\"竞品A\","
+                                + "\"closeReview\":\"赢在交付周期和权限模型\",\"closeNextStep\":\"生成合同并安排启动会\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0));
 

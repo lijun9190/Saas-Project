@@ -25,6 +25,11 @@ public class Opportunity {
     private String lostCompetitor;
     private String lostReview;
     private String lostNextStep;
+    private String closeType;
+    private String closeReason;
+    private String closeCompetitor;
+    private String closeReview;
+    private String closeNextStep;
     private Long sourceContractId;
     private Long sourceCustomerId;
     private String suggestionReason;
@@ -129,11 +134,9 @@ public class Opportunity {
         this.stage = stage;
         this.status = status;
         this.lossReason = "lost".equals(status) ? lossReason : null;
-        if (!"lost".equals(status)) {
-            this.lostCompetitor = null;
-            this.lostReview = null;
-            this.lostNextStep = null;
-        }
+        applyLegacyLostReview(status, lossReason, this.lostCompetitor, this.lostReview, this.lostNextStep);
+        applyCloseReview(closeTypeForStatus(status), this.lossReason, this.lostCompetitor, this.lostReview,
+                this.lostNextStep);
         this.updatedAt = LocalDateTime.now();
     }
 
@@ -142,12 +145,23 @@ public class Opportunity {
      */
     public void changeStage(String stage, String status, String lossReason, String lostCompetitor,
                             String lostReview, String lostNextStep) {
-        changeStage(stage, status, lossReason);
-        if ("lost".equals(status)) {
-            this.lostCompetitor = lostCompetitor;
-            this.lostReview = lostReview;
-            this.lostNextStep = lostNextStep;
-        }
+        changeStage(stage, status, lossReason, lostCompetitor, lostReview, lostNextStep,
+                closeTypeForStatus(status), "lost".equals(status) ? lossReason : null,
+                lostCompetitor, lostReview, lostNextStep);
+    }
+
+    /**
+     * 更新商机阶段和统一关闭复盘字段，赢单、输单和无效关闭都走同一结构化口径。
+     */
+    public void changeStage(String stage, String status, String lossReason, String lostCompetitor,
+                            String lostReview, String lostNextStep, String closeType, String closeReason,
+                            String closeCompetitor, String closeReview, String closeNextStep) {
+        this.stage = stage;
+        this.status = status;
+        this.lossReason = "lost".equals(status) ? lossReason : null;
+        applyLegacyLostReview(status, lossReason, lostCompetitor, lostReview, lostNextStep);
+        applyCloseReview(closeType, closeReason, closeCompetitor, closeReview, closeNextStep);
+        this.updatedAt = LocalDateTime.now();
     }
 
     /**
@@ -155,10 +169,59 @@ public class Opportunity {
      */
     public void changeStageWithFields(String stage, String status, String lossReason,
                                       LocalDate expectedCloseDate, LocalDateTime nextFollowAt) {
-        changeStage(stage, status, lossReason);
+        this.stage = stage;
+        this.status = status;
+        this.lossReason = "lost".equals(status) ? lossReason : null;
         this.expectedCloseDate = expectedCloseDate;
         this.nextFollowAt = nextFollowAt;
         this.updatedAt = LocalDateTime.now();
+    }
+
+    /**
+     * 同步旧输单复盘字段，保留历史老板看板和导出接口的兼容字段。
+     */
+    private void applyLegacyLostReview(String status, String lossReason, String lostCompetitor,
+                                       String lostReview, String lostNextStep) {
+        if ("lost".equals(status)) {
+            this.lostCompetitor = lostCompetitor;
+            this.lostReview = lostReview;
+            this.lostNextStep = lostNextStep;
+            return;
+        }
+        this.lossReason = null;
+        this.lostCompetitor = null;
+        this.lostReview = null;
+        this.lostNextStep = null;
+    }
+
+    /**
+     * 同步统一关闭复盘字段，非关闭状态清空快照以避免旧关闭原因污染推进中商机。
+     */
+    private void applyCloseReview(String closeType, String closeReason, String closeCompetitor,
+                                  String closeReview, String closeNextStep) {
+        if (closeType == null || closeType.trim().isEmpty()) {
+            this.closeType = null;
+            this.closeReason = null;
+            this.closeCompetitor = null;
+            this.closeReview = null;
+            this.closeNextStep = null;
+            return;
+        }
+        this.closeType = closeType;
+        this.closeReason = closeReason;
+        this.closeCompetitor = closeCompetitor;
+        this.closeReview = closeReview;
+        this.closeNextStep = closeNextStep;
+    }
+
+    /**
+     * 根据商机状态推导默认关闭类型，关闭无效由服务层覆盖为 invalid。
+     */
+    private String closeTypeForStatus(String status) {
+        if ("won".equals(status) || "lost".equals(status)) {
+            return status;
+        }
+        return null;
     }
 
     public Long getId() { return id; }
@@ -174,6 +237,11 @@ public class Opportunity {
     public String getLostCompetitor() { return lostCompetitor; }
     public String getLostReview() { return lostReview; }
     public String getLostNextStep() { return lostNextStep; }
+    public String getCloseType() { return closeType; }
+    public String getCloseReason() { return closeReason; }
+    public String getCloseCompetitor() { return closeCompetitor; }
+    public String getCloseReview() { return closeReview; }
+    public String getCloseNextStep() { return closeNextStep; }
     public Long getSourceContractId() { return sourceContractId; }
     public Long getSourceCustomerId() { return sourceCustomerId; }
     public String getSuggestionReason() { return suggestionReason; }

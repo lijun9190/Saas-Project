@@ -18,6 +18,11 @@ public class OpportunityStageHistory {
     private String fromStage;
     private String toStage;
     private Long actorUserId;
+    private String closeType;
+    private String closeReason;
+    private String closeCompetitor;
+    private String closeReview;
+    private String closeNextStep;
     private LocalDateTime changedAt;
 
     /**
@@ -31,6 +36,17 @@ public class OpportunityStageHistory {
      */
     public OpportunityStageHistory(Long id, Long tenantId, Long customerId, Long opportunityId,
                                    String fromStage, String toStage, Long actorUserId) {
+        this(id, tenantId, customerId, opportunityId, fromStage, toStage, actorUserId,
+                null, null, null, null, null);
+    }
+
+    /**
+     * 创建商机阶段历史并保存关闭复盘快照，避免后续编辑覆盖当次输赢单结论。
+     */
+    public OpportunityStageHistory(Long id, Long tenantId, Long customerId, Long opportunityId,
+                                   String fromStage, String toStage, Long actorUserId,
+                                   String closeType, String closeReason, String closeCompetitor,
+                                   String closeReview, String closeNextStep) {
         this.id = id;
         this.tenantId = tenantId;
         this.customerId = customerId;
@@ -38,6 +54,11 @@ public class OpportunityStageHistory {
         this.fromStage = fromStage;
         this.toStage = toStage;
         this.actorUserId = actorUserId;
+        this.closeType = closeType;
+        this.closeReason = closeReason;
+        this.closeCompetitor = closeCompetitor;
+        this.closeReview = closeReview;
+        this.closeNextStep = closeNextStep;
         this.changedAt = LocalDateTime.now();
     }
 
@@ -48,5 +69,10 @@ public class OpportunityStageHistory {
     public String getFromStage() { return fromStage; }
     public String getToStage() { return toStage; }
     public Long getActorUserId() { return actorUserId; }
+    public String getCloseType() { return closeType; }
+    public String getCloseReason() { return closeReason; }
+    public String getCloseCompetitor() { return closeCompetitor; }
+    public String getCloseReview() { return closeReview; }
+    public String getCloseNextStep() { return closeNextStep; }
     public LocalDateTime getChangedAt() { return changedAt; }
 }

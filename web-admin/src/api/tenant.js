@@ -602,6 +602,10 @@ export function bulkChangeTenantOpportunityStage(data) {
     lostCompetitor: data.lostCompetitor || null,
     lostReview: data.lostReview || null,
     lostNextStep: data.lostNextStep || null,
+    closeReason: data.closeReason || null,
+    closeCompetitor: data.closeCompetitor || null,
+    closeReview: data.closeReview || null,
+    closeNextStep: data.closeNextStep || null,
     expectedCloseDate: data.expectedCloseDate || null,
     nextFollowAt: data.nextFollowAt || null
   })
@@ -614,7 +618,11 @@ export function bulkCloseInvalidTenantOpportunities(data) {
     lossReason: data.lossReason || '无效商机',
     lostCompetitor: data.lostCompetitor || null,
     lostReview: data.lostReview || null,
-    lostNextStep: data.lostNextStep || null
+    lostNextStep: data.lostNextStep || null,
+    closeReason: data.closeReason || data.lossReason || '无效商机',
+    closeCompetitor: data.closeCompetitor || data.lostCompetitor || null,
+    closeReview: data.closeReview || data.lostReview || null,
+    closeNextStep: data.closeNextStep || data.lostNextStep || null
   })
 }
 

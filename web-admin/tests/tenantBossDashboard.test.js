@@ -26,3 +26,14 @@ test('团队报表成员排行支持按成员钻取业务明细', () => {
   assert(source.includes('/tenant/crm/opportunities'))
   assert(source.includes('/tenant/crm/sales-workbench'))
 })
+
+test('团队报表展示输赢单关闭复盘口径', () => {
+  const source = readProjectFile('src/views/TenantTeamReports.vue')
+
+  assert(source.includes('closeTypeStats'))
+  assert(source.includes('关闭类型'))
+  assert(source.includes('closeReason'))
+  assert(source.includes('closeReview'))
+  assert(source.includes('closeNextStep'))
+  assert(source.includes('无效关闭'))
+})

@@ -118,13 +118,44 @@ public class TenantActivitySyncService {
                 limitedText("商机阶段变化：" + firstText(history.getFromStage(), "-")
                         + " -> " + firstText(history.getToStage(), "-"), 128),
                 limitedText("商机 " + opportunityId + " 阶段从 " + firstText(history.getFromStage(), "-")
-                        + " 更新为 " + firstText(history.getToStage(), "-"), 1000),
-                null, "opportunity", opportunityId, customerId, null, opportunityId,
+                        + " 更新为 " + firstText(history.getToStage(), "-")
+                        + closeReviewSummary(history), 1000),
+                limitedText(history.getCloseNextStep(), 1000), "opportunity", opportunityId, customerId, null, opportunityId,
                 opportunity.getOwnerUserId(), history.getActorUserId(), history.getChangedAt(), null,
                 "completed", "normal", "opportunity_stage_history", sourceId,
                 "opportunity_stage_history:" + sourceId, history.getActorUserId(), history.getActorUserId());
         upsertActivity(activity, relation("opportunity", opportunityId, "primary"),
                 relation("customer", customerId, "customer"));
+    }
+
+    /**
+     * 生成商机关闭复盘摘要，只有输赢单或无效关闭历史才补充关闭原因和复盘说明。
+     */
+    private String closeReviewSummary(OpportunityStageHistory history) {
+        String closeType = optionalText(history.getCloseType());
+        if (closeType == null) {
+            return "";
+        }
+        return "，关闭类型=" + closeTypeName(closeType)
+                + "，原因=" + firstText(history.getCloseReason(), "未填写")
+                + "，竞品=" + firstText(history.getCloseCompetitor(), "未填写")
+                + "，复盘=" + firstText(history.getCloseReview(), "未填写");
+    }
+
+    /**
+     * 返回关闭类型展示名，统一活动正文保持业务可读。
+     */
+    private String closeTypeName(String closeType) {
+        if ("won".equals(closeType)) {
+            return "赢单";
+        }
+        if ("lost".equals(closeType)) {
+            return "输单";
+        }
+        if ("invalid".equals(closeType)) {
+            return "无效关闭";
+        }
+        return closeType;
     }
 
     /**

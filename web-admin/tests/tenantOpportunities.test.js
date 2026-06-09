@@ -154,6 +154,10 @@ test('租户商机批量阶段 API 透传阶段准入字段', () => {
     lostCompetitor: '竞品A',
     lostReview: '客户预算不足且竞品价格更低',
     lostNextStep: '下季度预算释放后重新跟进',
+    closeReason: '价格过高',
+    closeCompetitor: '竞品A',
+    closeReview: '客户预算不足且竞品价格更低',
+    closeNextStep: '下季度预算释放后重新跟进',
     expectedCloseDate: '2026-06-30',
     nextFollowAt: '2026-06-10T09:00:00'
   })
@@ -162,7 +166,11 @@ test('租户商机批量阶段 API 透传阶段准入字段', () => {
     lossReason: '无效商机',
     lostCompetitor: '无明确竞品',
     lostReview: '客户需求不匹配，关闭前已完成复盘',
-    lostNextStep: '保留历史记录，不再继续推进'
+    lostNextStep: '保留历史记录，不再继续推进',
+    closeReason: '客户需求不匹配',
+    closeCompetitor: '无明确竞品',
+    closeReview: '客户需求不匹配，关闭前已完成复盘',
+    closeNextStep: '保留历史记录，不再继续推进'
   })
 
   assert.deepStrictEqual(calls, [
@@ -176,6 +184,10 @@ test('租户商机批量阶段 API 透传阶段准入字段', () => {
         lostCompetitor: '竞品A',
         lostReview: '客户预算不足且竞品价格更低',
         lostNextStep: '下季度预算释放后重新跟进',
+        closeReason: '价格过高',
+        closeCompetitor: '竞品A',
+        closeReview: '客户预算不足且竞品价格更低',
+        closeNextStep: '下季度预算释放后重新跟进',
         expectedCloseDate: '2026-06-30',
         nextFollowAt: '2026-06-10T09:00:00'
       }
@@ -188,7 +200,11 @@ test('租户商机批量阶段 API 透传阶段准入字段', () => {
         lossReason: '无效商机',
         lostCompetitor: '无明确竞品',
         lostReview: '客户需求不匹配，关闭前已完成复盘',
-        lostNextStep: '保留历史记录，不再继续推进'
+        lostNextStep: '保留历史记录，不再继续推进',
+        closeReason: '客户需求不匹配',
+        closeCompetitor: '无明确竞品',
+        closeReview: '客户需求不匹配，关闭前已完成复盘',
+        closeNextStep: '保留历史记录，不再继续推进'
       }
     }
   ])
@@ -277,6 +293,12 @@ test('商机管理独立页接入高级筛选栏和编辑弹窗', () => {
   assert(source.includes('lostCompetitor'))
   assert(source.includes('lostReview'))
   assert(source.includes('lostNextStep'))
+  assert(source.includes('closeReason'))
+  assert(source.includes('closeCompetitor'))
+  assert(source.includes('closeReview'))
+  assert(source.includes('closeNextStep'))
+  assert(source.includes('赢单复盘'))
+  assert(source.includes('关闭复盘'))
   assert(source.includes('bulkRequiredStageFields'))
   assert(source.includes('bulkTargetStageDefinition'))
   assert(source.includes('请填写批量输单复盘说明和下一步建议'))

@@ -223,7 +223,8 @@ public class TenantBossDashboardQueryService {
             }
             filtered.add(opportunity);
         }
-        return row("competitorStats", competitorRows(filtered), "reviews", lostReviewRows(filtered));
+        return row("closeTypeStats", closeTypeRows(filtered),
+                "competitorStats", competitorRows(filtered), "reviews", lostReviewRows(filtered));
     }
 
     /**
@@ -592,7 +593,7 @@ public class TenantBossDashboardQueryService {
     private List<Map<String, Object>> competitorRows(List<Opportunity> opportunities) {
         Map<String, long[]> stats = new LinkedHashMap<>();
         for (Opportunity opportunity : opportunities) {
-            String competitor = normalizeOpportunityLossReason(opportunity.getLostCompetitor());
+            String competitor = normalizeOpportunityLossReason(opportunityCloseCompetitor(opportunity));
             String key = competitor == null ? "未标注" : competitor;
             long[] counters = stats.computeIfAbsent(key, ignored -> new long[] {0L, 0L});
             counters[0]++;
@@ -602,6 +603,28 @@ public class TenantBossDashboardQueryService {
         for (Map.Entry<String, long[]> entry : stats.entrySet()) {
             rows.add(row("competitor", entry.getKey(),
                     "lostCount", (int) entry.getValue()[0],
+                    "amountCent", entry.getValue()[1]));
+        }
+        return rows;
+    }
+
+    /**
+     * 按关闭类型聚合数量和金额，区分普通输单与无效关闭的复盘口径。
+     */
+    private List<Map<String, Object>> closeTypeRows(List<Opportunity> opportunities) {
+        Map<String, long[]> stats = new LinkedHashMap<>();
+        for (Opportunity opportunity : opportunities) {
+            String closeType = opportunityCloseType(opportunity);
+            String key = closeType == null ? "unknown" : closeType;
+            long[] counters = stats.computeIfAbsent(key, ignored -> new long[] {0L, 0L});
+            counters[0]++;
+            counters[1] += safeAmountCent(opportunity);
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Map.Entry<String, long[]> entry : stats.entrySet()) {
+            rows.add(row("closeType", entry.getKey(),
+                    "closeTypeName", closeTypeName(entry.getKey()),
+                    "closeCount", (int) entry.getValue()[0],
                     "amountCent", entry.getValue()[1]));
         }
         return rows;
@@ -621,6 +644,12 @@ public class TenantBossDashboardQueryService {
                     "lostCompetitor", opportunity.getLostCompetitor(),
                     "lostReview", opportunity.getLostReview(),
                     "lostNextStep", opportunity.getLostNextStep(),
+                    "closeType", opportunityCloseType(opportunity),
+                    "closeTypeName", closeTypeName(opportunityCloseType(opportunity)),
+                    "closeReason", opportunityCloseReason(opportunity),
+                    "closeCompetitor", opportunityCloseCompetitor(opportunity),
+                    "closeReview", opportunityCloseReview(opportunity),
+                    "closeNextStep", opportunityCloseNextStep(opportunity),
                     "amountCent", safeAmountCent(opportunity)));
         }
         return rows;
@@ -791,6 +820,71 @@ public class TenantBossDashboardQueryService {
             throw new IllegalArgumentException("输单原因不能超过 255 个字符");
         }
         return reason;
+    }
+
+    /**
+     * 读取商机关闭类型，旧输单数据缺少 close_type 时回落为 lost。
+     */
+    private String opportunityCloseType(Opportunity opportunity) {
+        String closeType = optionalString(opportunity.getCloseType());
+        if (closeType != null) {
+            return closeType;
+        }
+        if ("lost".equals(opportunity.getStatus())) {
+            return "lost";
+        }
+        if ("won".equals(opportunity.getStatus())) {
+            return "won";
+        }
+        return null;
+    }
+
+    /**
+     * 读取关闭原因，旧输单数据优先复用 loss_reason。
+     */
+    private String opportunityCloseReason(Opportunity opportunity) {
+        String closeReason = optionalString(opportunity.getCloseReason());
+        return closeReason == null ? opportunity.getLossReason() : closeReason;
+    }
+
+    /**
+     * 读取关闭相关竞品，旧输单数据优先复用 lost_competitor。
+     */
+    private String opportunityCloseCompetitor(Opportunity opportunity) {
+        String closeCompetitor = optionalString(opportunity.getCloseCompetitor());
+        return closeCompetitor == null ? opportunity.getLostCompetitor() : closeCompetitor;
+    }
+
+    /**
+     * 读取关闭复盘说明，旧输单数据优先复用 lost_review。
+     */
+    private String opportunityCloseReview(Opportunity opportunity) {
+        String closeReview = optionalString(opportunity.getCloseReview());
+        return closeReview == null ? opportunity.getLostReview() : closeReview;
+    }
+
+    /**
+     * 读取关闭下一步动作，旧输单数据优先复用 lost_next_step。
+     */
+    private String opportunityCloseNextStep(Opportunity opportunity) {
+        String closeNextStep = optionalString(opportunity.getCloseNextStep());
+        return closeNextStep == null ? opportunity.getLostNextStep() : closeNextStep;
+    }
+
+    /**
+     * 返回关闭类型展示名，前端表格无需重复维护基础枚举。
+     */
+    private String closeTypeName(String closeType) {
+        if ("won".equals(closeType)) {
+            return "赢单";
+        }
+        if ("lost".equals(closeType)) {
+            return "输单";
+        }
+        if ("invalid".equals(closeType)) {
+            return "无效关闭";
+        }
+        return "未标注";
     }
 
     /**

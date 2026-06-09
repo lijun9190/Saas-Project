@@ -165,6 +165,13 @@
               <strong>输单复盘</strong>
               <span>按竞争对手和复盘动作聚合金额，帮助团队沉淀下一步打法。</span>
             </div>
+            <el-table :data="bossDashboard.lostReviewStats.closeTypeStats" size="small" empty-text="暂无关闭类型分布">
+              <el-table-column prop="closeTypeName" label="关闭类型" min-width="140" />
+              <el-table-column prop="closeCount" label="数量" width="100" />
+              <el-table-column label="金额" min-width="140">
+                <template slot-scope="{ row }">{{ formatMoney(row.amountCent) }}</template>
+              </el-table-column>
+            </el-table>
             <el-table :data="bossDashboard.lostReviewStats.competitorStats" size="small" empty-text="暂无竞争对手分布">
               <el-table-column prop="competitor" label="竞争对手" min-width="160" />
               <el-table-column prop="lostCount" label="数量" width="100" />
@@ -174,8 +181,18 @@
             </el-table>
             <el-table :data="bossDashboard.lostReviewStats.reviews" size="small" empty-text="暂无复盘明细">
               <el-table-column prop="name" label="商机" min-width="160" />
-              <el-table-column prop="lostReview" label="复盘说明" min-width="220" />
-              <el-table-column prop="lostNextStep" label="下一步建议" min-width="220" />
+              <el-table-column label="关闭类型" min-width="110">
+                <template slot-scope="{ row }">{{ row.closeTypeName || closeTypeName(row.closeType) }}</template>
+              </el-table-column>
+              <el-table-column label="关闭原因" min-width="160">
+                <template slot-scope="{ row }">{{ row.closeReason || row.lossReason || '未标注' }}</template>
+              </el-table-column>
+              <el-table-column label="复盘说明" min-width="220">
+                <template slot-scope="{ row }">{{ row.closeReview || row.lostReview }}</template>
+              </el-table-column>
+              <el-table-column label="下一步动作" min-width="220">
+                <template slot-scope="{ row }">{{ row.closeNextStep || row.lostNextStep }}</template>
+              </el-table-column>
             </el-table>
           </el-card>
         </div>
@@ -208,7 +225,7 @@ export default {
         summary: {},
         memberRanking: [],
         lossReasonStats: [],
-        lostReviewStats: { competitorStats: [], reviews: [] }
+        lostReviewStats: { closeTypeStats: [], competitorStats: [], reviews: [] }
       },
       memberPerformanceDetail: {}
     }
@@ -258,14 +275,14 @@ export default {
         this.bossDashboard.summary = responses[0].data.data || {}
         this.bossDashboard.memberRanking = responses[1].data.data || []
         this.bossDashboard.lossReasonStats = responses[2].data.data || []
-        this.bossDashboard.lostReviewStats = responses[3].data.data || { competitorStats: [], reviews: [] }
+        this.bossDashboard.lostReviewStats = responses[3].data.data || { closeTypeStats: [], competitorStats: [], reviews: [] }
       } catch (error) {
         this.professionalLimited = true
         this.bossDashboard = {
           summary: {},
           memberRanking: [],
           lossReasonStats: [],
-          lostReviewStats: { competitorStats: [], reviews: [] }
+          lostReviewStats: { closeTypeStats: [], competitorStats: [], reviews: [] }
         }
       }
     },
@@ -308,6 +325,11 @@ export default {
     },
     formatRate(value) {
       return `${Number(value || 0)}%`
+    },
+    // 关闭类型中文展示，兼容旧接口未返回 closeTypeName 的数据。
+    closeTypeName(closeType) {
+      const labels = { won: '赢单', lost: '输单', invalid: '无效关闭' }
+      return labels[closeType] || '未标注'
     },
     goalStatusText(value) {
       const labels = {
