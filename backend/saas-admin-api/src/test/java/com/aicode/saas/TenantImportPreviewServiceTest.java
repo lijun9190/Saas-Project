@@ -76,6 +76,71 @@ class TenantImportPreviewServiceTest {
     }
 
     /**
+     * 验证预检摘要返回可视化字段映射契约，未知表头保留在映射列表中供前端继续调整。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldReturnVisualFieldMappingSummaryForHeaders() {
+        TenantImportPreviewService service = new TenantImportPreviewService(provider(templateService()));
+        String csv = "客户,联系人姓名,未知列\n未来科技,张三,暂存值";
+
+        Map<String, Object> result = service.previewCsv(88L, "contact", map(
+                "content", csv,
+                "fieldMapping", map("客户", "customerName", "联系人姓名", "name")));
+        Map<String, Object> summary = (Map<String, Object>) result.get("summary");
+        List<Map<String, Object>> targetFields = castRows(summary.get("targetFields"));
+        List<Map<String, Object>> fieldMappings = castRows(summary.get("fieldMappings"));
+
+        assertEquals(Arrays.asList("客户", "联系人姓名", "未知列"), summary.get("sourceHeaders"));
+        assertTrue(targetFields.stream().anyMatch(field -> "customerName".equals(field.get("fieldCode"))
+                && "客户名称".equals(field.get("displayName")) && Boolean.TRUE.equals(field.get("required"))));
+        assertEquals(3, fieldMappings.size());
+        assertEquals(0, fieldMappings.get(0).get("index"));
+        assertEquals("客户", fieldMappings.get(0).get("sourceHeader"));
+        assertEquals("customerName", fieldMappings.get(0).get("targetField"));
+        assertEquals("客户名称", fieldMappings.get(0).get("targetDisplayName"));
+        assertEquals(Boolean.TRUE, fieldMappings.get(0).get("required"));
+        assertEquals("string", fieldMappings.get(0).get("dataType"));
+        assertEquals("matched", fieldMappings.get(0).get("status"));
+        assertEquals("未知列", fieldMappings.get(2).get("sourceHeader"));
+        assertEquals("unmatched", fieldMappings.get(2).get("status"));
+        assertTrue(String.valueOf(fieldMappings.get(2).get("reason")).contains("表头未识别"));
+    }
+
+    /**
+     * 验证显式字段映射的目标字段只能来自模板白名单。
+     */
+    @Test
+    void shouldRejectPreviewMappingOutsideTemplateWhitelist() {
+        TenantImportPreviewService service = new TenantImportPreviewService(provider(templateService()));
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> service.previewCsv(88L, "contact", map(
+                        "content", "客户\n未来科技",
+                        "fieldMapping", map("客户", "customer_id"))));
+
+        assertEquals("字段映射不在导入模板白名单内", error.getMessage());
+    }
+
+    /**
+     * 验证预检可利用 CSV 表头消除旧方向映射歧义，避免把合法字段编码表头错当目标字段。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldDisambiguateLegacyMappingWhenCsvHeaderMatchesLegacyValue() {
+        TenantImportPreviewService service = new TenantImportPreviewService(provider(templateService()));
+
+        Map<String, Object> result = service.previewCsv(88L, "customer", map(
+                "content", "source\n未来科技",
+                "fieldMapping", map("name", "source")));
+        Map<String, Object> summary = (Map<String, Object>) result.get("summary");
+
+        assertEquals(1, summary.get("validRows"));
+        assertTrue(((List<String>) summary.get("recognizedFields")).contains("name"));
+        assertTrue(castRows(summary.get("rowErrors")).isEmpty());
+    }
+
+    /**
      * 验证日期、金额和日期时间类型会被服务端预检，而不是留给前端或正式导入阶段才发现。
      */
     @Test
@@ -161,6 +226,8 @@ class TenantImportPreviewServiceTest {
                 field("name", "客户名称", true, "string", null, null, null, null),
                 field("customerLevel", "客户等级", false, "dictionary", "customer_level", null,
                         Arrays.asList(row("itemCode", "vip", "itemName", "重点客户")), null),
+                field("source", "客户来源", false, "dictionary", "customer_source", null,
+                        Arrays.asList(row("itemCode", "manual", "itemName", "人工录入")), null),
                 field("lifecycleStage", "生命周期", false, "stage", null, "customer_lifecycle",
                         null, Arrays.asList(row("stageCode", "active", "stageName", "活跃客户"))),
                 field("phone", "手机号", false, "phone", null, null, null, null),

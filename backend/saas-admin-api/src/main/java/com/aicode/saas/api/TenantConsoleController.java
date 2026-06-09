@@ -3728,6 +3728,7 @@ public class TenantConsoleController {
     public ApiResponse<List<Map<String, Object>>> importMappingTemplates(Authentication authentication,
                                                                          @RequestParam String objectType) {
         TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.import.manage");
         return ApiResponse.success(tenantImportMappingTemplates(context.getTenantId(), objectType));
     }
 
@@ -3738,7 +3739,7 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> saveImportMappingTemplate(Authentication authentication,
                                                                       @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
-        requireTenantPermission(context, "crm.customer.manage");
+        requireTenantPermission(context, "crm.import.manage");
         return ApiResponse.success(saveTenantImportMappingTemplate(context.getTenantId(),
                 context.getUserId(), body));
     }

@@ -240,7 +240,8 @@ public class TenantCustomerImportService {
         if (csvRows.isEmpty()) {
             throw new IllegalArgumentException("导入 CSV 至少需要表头");
         }
-        List<String> fieldsByIndex = fieldsByIndex(csvRows.get(0).columns);
+        List<String> fieldsByIndex = TenantImportFieldMappingSupport.fieldsByIndex(
+                csvRows.get(0).columns, customerFieldAliases(), body.get("fieldMapping"));
         List<CustomerImportRow> rows = new ArrayList<>();
         for (int i = 1; i < csvRows.size(); i++) {
             CsvRow csvRow = csvRows.get(i);

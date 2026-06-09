@@ -68,6 +68,34 @@ class TenantImportDependencyServiceTest {
     }
 
     /**
+     * 同批依赖索引应使用可视化字段映射读取自定义表头，避免引用列换名后无法抵消下游引用错误。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldResolveBatchReferenceWithVisualFieldMapping() {
+        TenantCustomerImportService customerImportService = mock(TenantCustomerImportService.class);
+        TenantContactImportService contactImportService = mock(TenantContactImportService.class);
+        TenantImportDependencyService service = service(customerImportService, contactImportService,
+                mock(TenantImportJobService.class));
+        Map<String, Object> customerObject = object("customer", "客户列\n明光科技\n");
+        customerObject.put("fieldMapping", map("客户列", "name"));
+        Map<String, Object> contactObject = object("contact", "公司列,姓名列\n明光科技,王敏\n");
+        contactObject.put("fieldMapping", map("公司列", "customerName", "姓名列", "name"));
+        when(customerImportService.previewCustomers(eq(88L), any(Map.class)))
+                .thenReturn(preview("customer", 1, 1, 0));
+        when(contactImportService.previewContacts(eq(88L), eq(10L), eq("admin"), any(Map.class)))
+                .thenReturn(preview("contact", 1, 0, 1,
+                        rowError(2, "customerName", "客户不存在或无法唯一关联")));
+
+        Map<String, Object> result = service.previewBatch(88L, 10L, "admin",
+                map("objects", Arrays.asList(contactObject, customerObject)));
+        Map<String, Object> summary = (Map<String, Object>) result.get("summary");
+
+        assertEquals(0, summary.get("errorRows"));
+        assertTrue(((List<Map<String, Object>>) summary.get("rowErrors")).isEmpty());
+    }
+
+    /**
      * 跨对象引用在预检阶段无法解析时，正式导入必须跳过该对象，避免创建孤儿数据。
      */
     @Test

@@ -229,7 +229,8 @@ public class TenantFollowTaskImportService {
 
     private List<FollowImportRow> parseRows(Map<String, Object> body) {
         List<CsvRow> csvRows = parseCsv(requiredString(requiredBody(body).get("content"), "导入 CSV 内容不能为空"));
-        List<String> fields = fieldsByIndex(csvRows.get(0).columns, aliases());
+        List<String> fields = TenantImportFieldMappingSupport.fieldsByIndex(
+                csvRows.get(0).columns, aliases(), body.get("fieldMapping"));
         List<FollowImportRow> rows = new ArrayList<>();
         for (int i = 1; i < csvRows.size(); i++) {
             rows.add(new FollowImportRow(csvRows.get(i).lineNumber, values(csvRows.get(i), fields), isBlankRow(csvRows.get(i).columns)));

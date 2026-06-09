@@ -10,7 +10,7 @@
     </div>
 
     <section class="import-center__toolbar">
-      <el-select v-model="selectedObjectType" size="small" @change="resetPreview">
+      <el-select v-model="selectedObjectType" size="small" @change="handleObjectTypeChange">
         <el-option
           v-for="item in objectOptions"
           :key="item.objectType"
@@ -86,6 +86,95 @@
           :closable="false"
         />
       </div>
+    </section>
+
+    <section class="import-center__panel import-center__mapping">
+      <div class="import-center__panel-head">
+        <div>
+          <h2>字段映射</h2>
+          <p>按 CSV 表头选择目标字段，预检和正式导入都会使用同一份受控映射。</p>
+        </div>
+        <el-tag size="small" type="info">{{ mappingRows.length }} 个表头</el-tag>
+      </div>
+      <div class="import-center__mapping-toolbar">
+        <el-select
+          v-model="selectedMappingTemplateId"
+          size="small"
+          clearable
+          :loading="mappingTemplatesLoading"
+          placeholder="映射模板"
+        >
+          <el-option
+            v-for="template in mappingTemplates"
+            :key="template.id || template.templateName"
+            :label="template.templateName"
+            :value="String(template.id || template.templateName)"
+          />
+        </el-select>
+        <el-button size="small" icon="el-icon-magic-stick" @click="applySelectedMappingTemplate">套用模板</el-button>
+        <el-input
+          v-model.trim="mappingTemplateName"
+          size="small"
+          maxlength="64"
+          placeholder="模板名称"
+        />
+        <el-button
+          size="small"
+          type="primary"
+          icon="el-icon-folder-checked"
+          :loading="mappingTemplateSaving"
+          @click="saveCurrentImportMappingTemplate"
+        >保存映射模板</el-button>
+      </div>
+      <el-alert
+        v-if="missingRequiredFields.length"
+        class="import-center__alert"
+        type="warning"
+        show-icon
+        :closable="false"
+        :title="`仍有必填字段未映射：${missingRequiredFields.map(field => field.displayName).join('、')}`"
+      />
+      <el-table :data="mappingRows" size="small" border empty-text="请先选择或填写 CSV 内容">
+        <el-table-column label="CSV 表头" min-width="150">
+          <template slot-scope="{ row }">{{ safeHeaderText(row.header) }}</template>
+        </el-table-column>
+        <el-table-column label="目标字段" min-width="220">
+          <template slot-scope="{ row }">
+            <el-select
+              v-model="fieldMappingDraft[row.header]"
+              size="small"
+              clearable
+              filterable
+              placeholder="选择目标字段"
+            >
+              <el-option
+                v-for="field in targetFieldOptions"
+                :key="field.fieldCode"
+                :label="`${field.displayName} (${field.fieldCode})`"
+                :value="field.fieldCode"
+              />
+            </el-select>
+          </template>
+        </el-table-column>
+        <el-table-column label="必填" width="100">
+          <template slot-scope="{ row }">
+            <el-tag v-if="row.targetField && row.targetField.required" size="mini" type="danger">必填</el-tag>
+            <el-tag v-else-if="row.targetField" size="mini" type="info">可选</el-tag>
+            <span v-else>-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="类型" width="130">
+          <template slot-scope="{ row }">{{ row.targetField ? row.targetField.dataType : '-' }}</template>
+        </el-table-column>
+        <el-table-column label="字典/阶段选项" min-width="180">
+          <template slot-scope="{ row }">{{ fieldOptionsText(row.targetField) }}</template>
+        </el-table-column>
+        <el-table-column label="识别状态" width="120">
+          <template slot-scope="{ row }">
+            <el-tag :type="mappingStatus(row).type" size="mini">{{ mappingStatus(row).label }}</el-tag>
+          </template>
+        </el-table-column>
+      </el-table>
     </section>
 
     <section v-if="previewResult" class="import-center__result">
@@ -302,10 +391,12 @@ import {
   executeTenantImportJob,
   executeTenantImportRollback,
   fetchTenantImportJobDetail,
+  fetchTenantImportMappingTemplates,
   fetchTenantImportTemplates,
   previewTenantImportCsv,
   previewTenantImportRollback,
-  retryTenantImportJob
+  retryTenantImportJob,
+  saveTenantImportMappingTemplate
 } from '../api/tenant'
 import buttonPermissionHelper from '../utils/buttonPermissions'
 import { downloadCsvFile } from '../utils/csvDownload'
@@ -331,7 +422,20 @@ export default {
       rollbackExecuteResult: null,
       previewError: '',
       resultTab: 'rows',
-      templates: []
+      templates: [],
+      csvHeaders: [],
+      fieldMappingDraft: {},
+      mappingTemplates: [],
+      mappingTemplatesLoading: false,
+      mappingTemplateSaving: false,
+      selectedMappingTemplateId: '',
+      mappingTemplateName: '默认导入映射'
+    }
+  },
+  watch: {
+    // CSV 内容变化时重新解析表头，并保留仍然有效的字段选择。
+    csvContent() {
+      this.refreshCsvHeaders()
     }
   },
   computed: {
@@ -352,6 +456,31 @@ export default {
     // 当前模板字段统一兜底为空数组，避免接口异常导致页面访问报错。
     templateFields() {
       return this.selectedTemplate.fields || []
+    },
+    // 目标字段只来自后端模板白名单，前端不提供自由填写字段编码入口。
+    targetFieldOptions() {
+      return this.templateFields.filter(field => field && field.visible !== false)
+    },
+    // 当前对象允许提交的目标字段编码集合，用于模板套用和提交前过滤。
+    knownTargetFieldCodes() {
+      return this.targetFieldOptions.map(field => field.fieldCode)
+    },
+    // 映射表按 CSV 表头顺序展示，目标字段元数据来自模板字段。
+    mappingRows() {
+      return this.csvHeaders.map((header, index) => {
+        const targetCode = this.fieldMappingDraft[header]
+        return {
+          index,
+          header,
+          targetCode,
+          targetField: this.fieldOptionByCode(targetCode)
+        }
+      })
+    },
+    // 必填字段必须由某个 CSV 表头映射，最终仍由后端预检兜底校验。
+    missingRequiredFields() {
+      const mappedFields = Object.values(this.buildFieldMapping())
+      return this.targetFieldOptions.filter(field => field.required && mappedFields.indexOf(field.fieldCode) === -1)
     },
     // 后端状态文案只用于展示，按钮可用性仍由受控状态编码判断。
     previewStatusLabel() {
@@ -624,12 +753,21 @@ export default {
         if (!this.templates.find(item => item.objectType === this.selectedObjectType) && this.templates.length) {
           this.selectedObjectType = this.templates[0].objectType
         }
+        this.refreshCsvHeaders()
+        await this.loadImportMappingTemplates()
       } catch (error) {
         this.templates = []
         this.previewError = this.sanitizeErrorMessage(error && error.message)
       } finally {
         this.templatesLoading = false
       }
+    },
+    // 切换对象时同步清理结果并加载当前对象的映射模板。
+    async handleObjectTypeChange() {
+      this.resetPreview()
+      this.selectedMappingTemplateId = ''
+      this.refreshCsvHeaders()
+      await this.loadImportMappingTemplates()
     },
     // 对象类型切换后清理上一次预检结果，避免不同对象的错误摘要混在一起。
     resetPreview() {
@@ -663,6 +801,144 @@ export default {
       }
       reader.readAsText(file, 'UTF-8')
     },
+    // 解析 CSV 首行作为表头，支持引号内逗号和换行，避免只用字符串切分造成错列。
+    parseCsvHeaders(content) {
+      const text = String(content || '')
+      const headers = []
+      let current = ''
+      let inQuotes = false
+      for (let i = 0; i < text.length; i++) {
+        const ch = text.charAt(i)
+        if (ch === '"') {
+          if (inQuotes && text.charAt(i + 1) === '"') {
+            current += '"'
+            i++
+          } else {
+            inQuotes = !inQuotes
+          }
+          continue
+        }
+        if (ch === ',' && !inQuotes) {
+          headers.push(current.trim())
+          current = ''
+          continue
+        }
+        if ((ch === '\n' || ch === '\r') && !inQuotes) {
+          headers.push(current.trim())
+          break
+        }
+        current += ch
+      }
+      if (headers.length === 0 && current) {
+        headers.push(current.trim())
+      }
+      return headers.filter(header => header)
+    },
+    // 重新解析表头并自动匹配模板字段，手动选择仍按现有有效值优先保留。
+    refreshCsvHeaders() {
+      const headers = this.parseCsvHeaders(this.csvContent)
+      this.csvHeaders = headers
+      this.autoBuildFieldMappingDraft()
+    },
+    // 根据展示名或字段编码自动构造初始映射，目标字段始终来自当前模板白名单。
+    autoBuildFieldMappingDraft() {
+      const draft = {}
+      this.csvHeaders.forEach(header => {
+        const current = this.fieldMappingDraft[header]
+        if (this.knownTargetFieldCodes.includes(current)) {
+          draft[header] = current
+          return
+        }
+        const matched = this.targetFieldOptions.find(field =>
+          field.displayName === header || field.fieldCode === header
+        )
+        draft[header] = matched ? matched.fieldCode : ''
+      })
+      this.fieldMappingDraft = draft
+    },
+    // 构造提交给后端的表头到目标字段映射，只保留当前对象白名单内的字段编码。
+    buildFieldMapping() {
+      const mapping = {}
+      Object.keys(this.fieldMappingDraft || {}).forEach(header => {
+        const targetField = this.fieldMappingDraft[header]
+        if (header && this.knownTargetFieldCodes.includes(targetField)) {
+          mapping[header] = targetField
+        }
+      })
+      return mapping
+    },
+    // 加载当前对象类型的字段映射模板，模板仍由服务端租户边界隔离。
+    async loadImportMappingTemplates() {
+      this.mappingTemplatesLoading = true
+      try {
+        const response = await fetchTenantImportMappingTemplates({ objectType: this.selectedObjectType })
+        const rows = this.extractResponseData(response)
+        this.mappingTemplates = Array.isArray(rows) ? rows : []
+      } catch (error) {
+        this.mappingTemplates = []
+      } finally {
+        this.mappingTemplatesLoading = false
+      }
+    },
+    // 从下拉框中定位选中的映射模板并套用。
+    applySelectedMappingTemplate() {
+      const template = this.mappingTemplates.find(item =>
+        String(item.id || item.templateName) === String(this.selectedMappingTemplateId)
+      )
+      if (template) {
+        this.applyImportMappingTemplate(template)
+      }
+    },
+    // 套用模板时只保留当前 CSV 表头和当前对象白名单字段，避免跨对象字段混入。
+    applyImportMappingTemplate(template) {
+      const rawMapping = this.parseMappingTemplate(template)
+      const draft = Object.assign({}, this.fieldMappingDraft)
+      Object.keys(rawMapping).forEach(header => {
+        const targetField = rawMapping[header]
+        if (this.csvHeaders.indexOf(header) !== -1 && this.knownTargetFieldCodes.includes(targetField)) {
+          draft[header] = targetField
+        }
+      })
+      this.fieldMappingDraft = draft
+      this.mappingTemplateName = template.templateName || this.mappingTemplateName
+    },
+    // 解析后端模板中的映射内容，兼容 fieldMapping 对象和 JSON 字符串两种返回。
+    parseMappingTemplate(template) {
+      if (!template) {
+        return {}
+      }
+      if (template.fieldMapping && typeof template.fieldMapping === 'object') {
+        return template.fieldMapping
+      }
+      try {
+        return JSON.parse(template.fieldMappingJson || '{}')
+      } catch (error) {
+        return {}
+      }
+    },
+    // 保存当前可视化映射模板，载荷只包含对象类型、模板名称和受控字段映射。
+    async saveCurrentImportMappingTemplate() {
+      const fieldMapping = this.buildFieldMapping()
+      if (!Object.keys(fieldMapping).length) {
+        this.previewError = '请先完成至少一个字段映射'
+        return
+      }
+      this.mappingTemplateSaving = true
+      try {
+        await saveTenantImportMappingTemplate({
+          objectType: this.selectedObjectType,
+          templateName: this.mappingTemplateName || `${this.selectedObjectTypeText}导入映射`,
+          fieldMapping
+        })
+        await this.loadImportMappingTemplates()
+        this.$message && this.$message.success('映射模板已保存')
+      } catch (error) {
+        const data = error && error.response && error.response.data
+        this.previewError = this.sanitizeErrorMessage((data && (data.message || data.error)) || (error && error.message))
+      } finally {
+        this.mappingTemplateSaving = false
+      }
+    },
     // 调用服务端 CSV 预检接口，结果只用于展示摘要和错误，不会写入业务表。
     async submitPreview() {
       if (!this.csvContent.trim()) {
@@ -679,7 +955,7 @@ export default {
           objectType: this.selectedObjectType,
           content: this.csvContent,
           fileName: this.selectedFileName,
-          fieldMapping: {}
+          fieldMapping: this.buildFieldMapping()
         })
         this.previewResult = response.data.data || {}
         this.resultTab = this.rowErrors.length ? 'rows' : 'headers'
@@ -742,7 +1018,7 @@ export default {
           objectType: this.selectedObjectType,
           content: this.csvContent,
           fileName: this.selectedFileName,
-          fieldMapping: {}
+          fieldMapping: this.buildFieldMapping()
         })
         this.previewResult = response.data.data || {}
         this.resultTab = this.rowErrors.length ? 'rows' : 'headers'
@@ -1088,6 +1364,34 @@ export default {
       const field = this.templateFields.find(item => item.fieldCode === fieldCode)
       return field ? field.displayName : fieldCode
     },
+    // 查找目标字段元数据，用于映射行展示必填、类型、字典和阶段选项。
+    fieldOptionByCode(fieldCode) {
+      return this.targetFieldOptions.find(field => field.fieldCode === fieldCode) || null
+    },
+    // 映射状态用于提示运营当前表头是否已匹配模板字段。
+    mappingStatus(row) {
+      if (!row || !row.targetField) {
+        return { label: '未识别', type: 'warning' }
+      }
+      const duplicate = this.mappingRows.filter(item => item.targetCode === row.targetCode).length > 1
+      return duplicate ? { label: '重复', type: 'danger' } : { label: '已识别', type: 'success' }
+    },
+    // 字典和阶段选项只展示服务端模板给出的受控名称，不作为前端信任边界。
+    fieldOptionsText(field) {
+      if (!field) {
+        return '-'
+      }
+      const dictionaryItems = field.dictionaryItems || []
+      const stageOptions = field.stageOptions || []
+      const options = dictionaryItems.map(item => item.itemName || item.itemCode)
+        .concat(stageOptions.map(item => item.stageName || item.stageCode))
+        .filter(Boolean)
+      return options.length ? options.join('、') : '-'
+    },
+    // 表头展示做轻量脱敏，内部映射 key 仍保留原始表头供后端精确匹配。
+    safeHeaderText(header) {
+      return this.sanitizeErrorMessage(header)
+    },
     // CSV 下载值统一转义逗号、引号和换行。
     csvValue(value) {
       const text = String(value == null ? '' : value)
@@ -1209,6 +1513,18 @@ export default {
 }
 
 .import-center__textarea {
+  width: 100%;
+}
+
+.import-center__mapping-toolbar {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) auto minmax(180px, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.import-center__mapping .el-select {
   width: 100%;
 }
 
@@ -1394,6 +1710,10 @@ export default {
 
   .import-center__summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .import-center__mapping-toolbar {
+    grid-template-columns: 1fr;
   }
 
   .import-center__meta,

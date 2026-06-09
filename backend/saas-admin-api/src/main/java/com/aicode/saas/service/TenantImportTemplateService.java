@@ -91,6 +91,15 @@ public class TenantImportTemplateService {
         for (Map.Entry<String, Object> entry : fieldMapping.entrySet()) {
             String sourceHeader = requiredString(entry.getKey(), "源字段不能为空");
             String targetField = requiredString(entry.getValue(), "目标字段不能为空");
+            if (allowedFields.contains(sourceHeader) && allowedFields.contains(targetField)) {
+                throw new IllegalArgumentException("字段映射方向存在歧义，请使用 CSV 表头到目标字段的映射");
+            }
+            // 兼容旧版 targetField -> header 保存方向，统一输出为前端可视化映射使用的 header -> targetField。
+            if (!allowedFields.contains(targetField) && allowedFields.contains(sourceHeader)) {
+                String legacyHeader = targetField;
+                targetField = sourceHeader;
+                sourceHeader = legacyHeader;
+            }
             if (!allowedFields.contains(targetField)) {
                 throw new IllegalArgumentException("字段映射不在导入模板白名单内");
             }

@@ -142,6 +142,42 @@ class TenantImportTemplateServiceTest {
     }
 
     /**
+     * 验证旧版 targetField -> header 映射会兼容规范化为新版 header -> targetField 方向。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldNormalizeLegacyTargetFieldToHeaderMapping() {
+        TenantImportTemplateService service = new TenantImportTemplateService(
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        Map<String, Object> result = service.validateFieldMapping(88L, "ticket", row(
+                "title", "工单标题",
+                "customerName", "客户名称",
+                "ticketStatus", "工单状态"));
+
+        assertEquals("ticket", result.get("objectType"));
+        Map<String, String> mapping = (Map<String, String>) result.get("fieldMapping");
+        assertEquals("title", mapping.get("工单标题"));
+        assertEquals("customerName", mapping.get("客户名称"));
+        assertEquals("ticketStatus", mapping.get("工单状态"));
+        assertEquals(Arrays.asList("title", "customerName", "ticketStatus"), result.get("targetFields"));
+    }
+
+    /**
+     * 验证没有 CSV 表头上下文时，字段编码互映会被拒绝，避免旧方向兼容造成列错配。
+     */
+    @Test
+    void shouldRejectAmbiguousFieldCodeMappingWithoutHeaders() {
+        TenantImportTemplateService service = new TenantImportTemplateService(
+                missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> service.validateFieldMapping(88L, "customer", row("name", "source")));
+
+        assertEquals("字段映射方向存在歧义，请使用 CSV 表头到目标字段的映射", error.getMessage());
+    }
+
+    /**
      * 验证不支持的导入对象类型会被服务端拒绝，避免前端伪造导入目标。
      */
     @Test

@@ -398,7 +398,7 @@ public class TenantImportDependencyService {
         if (csvRows.isEmpty()) {
             return Collections.emptyList();
         }
-        List<String> fieldsByIndex = fieldsByIndex(objectType, csvRows.get(0).columns);
+        List<String> fieldsByIndex = fieldsByIndex(objectType, csvRows.get(0).columns, body.get("fieldMapping"));
         List<ImportRow> rows = new ArrayList<>();
         for (int i = 1; i < csvRows.size(); i++) {
             CsvRow csvRow = csvRows.get(i);
@@ -417,12 +417,43 @@ public class TenantImportDependencyService {
     /**
      * 将表头转换为依赖编排所需的少量引用字段编码。
      */
-    private List<String> fieldsByIndex(String objectType, List<String> headers) {
+    private List<String> fieldsByIndex(String objectType, List<String> headers, Object fieldMappingValue) {
+        Map<String, String> explicitMapping = referenceFieldMapping(objectType, fieldMappingValue);
         List<String> fields = new ArrayList<>();
         for (String header : headers) {
-            fields.add(fieldAlias(objectType, optionalString(header)));
+            String normalizedHeader = optionalString(header);
+            String mappedField = normalizedHeader == null ? null : explicitMapping.get(normalizedHeader);
+            fields.add(mappedField == null ? fieldAlias(objectType, normalizedHeader) : mappedField);
         }
         return fields;
+    }
+
+    /**
+     * 解析可视化字段映射中的引用字段，兼容旧版 targetField -> header 方向。
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, String> referenceFieldMapping(String objectType, Object fieldMappingValue) {
+        Map<String, String> mapping = new LinkedHashMap<>();
+        if (!(fieldMappingValue instanceof Map)) {
+            return mapping;
+        }
+        Set<String> allowedReferenceFields = new LinkedHashSet<>(referenceFieldAliases(objectType).values());
+        for (Map.Entry<Object, Object> entry : ((Map<Object, Object>) fieldMappingValue).entrySet()) {
+            String sourceHeader = optionalString(entry.getKey());
+            String targetField = optionalString(entry.getValue());
+            if (sourceHeader == null || targetField == null) {
+                continue;
+            }
+            if (!allowedReferenceFields.contains(targetField) && allowedReferenceFields.contains(sourceHeader)) {
+                String legacyHeader = targetField;
+                targetField = sourceHeader;
+                sourceHeader = legacyHeader;
+            }
+            if (allowedReferenceFields.contains(targetField)) {
+                mapping.put(sourceHeader, targetField);
+            }
+        }
+        return mapping;
     }
 
     /**

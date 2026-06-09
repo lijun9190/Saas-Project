@@ -124,6 +124,44 @@ class TenantCustomerImportServiceTest {
     }
 
     /**
+     * 验证正式导入解析层会消费可视化字段映射，自定义表头不能只停留在通用预检阶段。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldImportCustomersWithVisualFieldMappingHeaders() {
+        TenantImportPreviewService previewService = mock(TenantImportPreviewService.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ContactMapper contactMapper = mock(ContactMapper.class);
+        TenantMemberMapper memberMapper = mock(TenantMemberMapper.class);
+        String csv = "客户列,等级列,来源列,负责人列,阶段列,地址列\n新客户,vip,manual,10,active,上海\n";
+        Map<String, Object> fieldMapping = map("客户列", "name",
+                "等级列", "customerLevel",
+                "来源列", "source",
+                "负责人列", "ownerUserId",
+                "阶段列", "lifecycleStage",
+                "地址列", "address");
+        Map<String, Object> body = map("content", csv, "fieldMapping", fieldMapping);
+        when(previewService.previewCsv(88L, "customer", body)).thenReturn(basePreview(1, 1, 0));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(contactMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(memberMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantMember(1L, 88L, 10L, "tenant_admin"));
+        TenantCustomerImportService service = new TenantCustomerImportService(provider(previewService),
+                provider(customerMapper), provider(contactMapper), provider(memberMapper), missingProvider());
+
+        Map<String, Object> result = service.importCustomers(88L, 10L, body);
+
+        assertEquals(1, result.get("createdCount"));
+        ArgumentCaptor<Customer> customerCaptor = ArgumentCaptor.forClass(Customer.class);
+        verify(customerMapper).insert(customerCaptor.capture());
+        Customer created = customerCaptor.getValue();
+        assertEquals("新客户", created.getName());
+        assertEquals("vip", created.getPriority());
+        assertEquals("manual", created.getSource());
+        assertEquals("active", created.getLifecycleStage());
+        assertEquals("上海", created.getAddress());
+    }
+
+    /**
      * 验证正式导入遇到非重复类错误时不写入脏客户，并返回行级错误摘要。
      */
     @Test

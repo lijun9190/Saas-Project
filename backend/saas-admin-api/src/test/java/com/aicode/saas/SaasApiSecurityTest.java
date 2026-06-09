@@ -5120,11 +5120,12 @@ class SaasApiSecurityTest {
     @Test
     void shouldRestrictMemberActivityActionQueueToCurrentTenantAndOwner() throws Exception {
         String token = tenantToken("member");
+        LocalDateTime todayNoon = LocalDate.now().atTime(12, 0);
         when(crmActivityMapper.selectList(any())).thenReturn(Arrays.asList(
                 activity(901L, 1L, 10L, "pending", LocalDateTime.now().minusDays(1), null),
-                activity(902L, 1L, 10L, "pending", LocalDateTime.now().plusHours(2), null),
-                activity(903L, 1L, 20L, "pending", LocalDateTime.now().plusHours(2), null),
-                activity(904L, 2L, 10L, "pending", LocalDateTime.now().plusHours(2), null)
+                activity(902L, 1L, 10L, "pending", todayNoon, null),
+                activity(903L, 1L, 20L, "pending", todayNoon, null),
+                activity(904L, 2L, 10L, "pending", todayNoon, null)
         ));
 
         mockMvc.perform(get("/api/tenant/crm/activities/action-queue")

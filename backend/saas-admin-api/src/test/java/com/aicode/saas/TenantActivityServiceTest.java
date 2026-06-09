@@ -17,6 +17,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Collections;
@@ -48,10 +49,11 @@ class TenantActivityServiceTest {
         CrmDataScopeResolver dataScopeResolver = mock(CrmDataScopeResolver.class);
         when(dataScopeResolver.readableOwnerUserIds(88L, 10L, "member", null))
                 .thenReturn(Collections.singletonList(10L));
+        LocalDateTime todayNoon = LocalDate.now().atTime(12, 0);
         when(activityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
-                activity(901L, 88L, 10L, "pending", LocalDateTime.now().plusHours(2), null),
-                activity(902L, 88L, 20L, "pending", LocalDateTime.now().plusHours(2), null),
-                activity(903L, 99L, 10L, "pending", LocalDateTime.now().plusHours(2), null)
+                activity(901L, 88L, 10L, "pending", todayNoon, null),
+                activity(902L, 88L, 20L, "pending", todayNoon, null),
+                activity(903L, 99L, 10L, "pending", todayNoon, null)
         ));
         TenantActivityService service = service(activityMapper, mock(CrmActivityRelationMapper.class),
                 dataScopeResolver, mock(CustomerMapper.class), mock(LeadMapper.class), mock(OpportunityMapper.class));

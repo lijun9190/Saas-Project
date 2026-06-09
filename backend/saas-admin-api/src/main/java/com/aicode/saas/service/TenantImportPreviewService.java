@@ -63,6 +63,9 @@ public class TenantImportPreviewService {
                         "errorRows", summary.errorRows,
                         "skippedRows", summary.skippedRows,
                         "recognizedFields", headerResolution.recognizedFields,
+                        "sourceHeaders", headerResolution.sourceHeaders,
+                        "targetFields", targetFieldRows(fields),
+                        "fieldMappings", headerResolution.fieldMappings,
                         "headerErrors", headerResolution.headerErrors,
                         "rowErrors", summary.rowErrors));
     }
@@ -154,22 +157,26 @@ public class TenantImportPreviewService {
     /**
      * 解析和识别表头，支持前端显式字段映射，也支持按展示名或字段编码自动匹配。
      */
-    @SuppressWarnings("unchecked")
     private HeaderResolution resolveHeaders(List<String> headers, List<ImportField> fields,
                                             Map<String, ImportField> fieldsByCode, Object mappingValue) {
-        Map<String, String> fieldMapping = mappingValue instanceof Map
-                ? normalizeFieldMapping((Map<Object, Object>) mappingValue, fieldsByCode) : Collections.<String, String>emptyMap();
+        Map<String, String> fieldMapping = TenantImportFieldMappingSupport.normalizeFieldMapping(
+                headers, fieldsByCode.keySet(), mappingValue);
         Map<String, ImportField> fieldsByDisplayName = fieldsByDisplayName(fields);
         HeaderResolution resolution = new HeaderResolution();
         for (int i = 0; i < headers.size(); i++) {
             String header = optionalString(headers.get(i));
+            String displayHeader = header == null ? "" : header;
             ImportField field = fieldByHeader(header, fieldMapping, fieldsByCode, fieldsByDisplayName);
+            resolution.sourceHeaders.add(displayHeader);
             resolution.fieldsByIndex.add(field);
             if (field == null) {
-                resolution.headerErrors.add(row("header", header == null ? "" : header,
-                        "reason", "表头未识别，请确认字段映射或导入模板"));
+                String reason = "表头未识别，请确认字段映射或导入模板";
+                resolution.headerErrors.add(row("index", i, "header", displayHeader,
+                        "sourceHeader", displayHeader, "reason", reason));
+                resolution.fieldMappings.add(fieldMappingRow(i, displayHeader, null, "unmatched", reason));
                 continue;
             }
+            resolution.fieldMappings.add(fieldMappingRow(i, displayHeader, field, "matched", null));
             if (!resolution.indexByField.containsKey(field.fieldCode)) {
                 resolution.indexByField.put(field.fieldCode, i);
             }
@@ -178,26 +185,6 @@ public class TenantImportPreviewService {
             }
         }
         return resolution;
-    }
-
-    /**
-     * 规范化显式字段映射，目标字段必须命中当前模板字段白名单。
-     */
-    private Map<String, String> normalizeFieldMapping(Map<Object, Object> mappingValue,
-                                                      Map<String, ImportField> fieldsByCode) {
-        Map<String, String> mapping = new LinkedHashMap<>();
-        for (Map.Entry<Object, Object> entry : mappingValue.entrySet()) {
-            String sourceHeader = optionalString(entry.getKey());
-            String targetField = optionalString(entry.getValue());
-            if (sourceHeader == null || targetField == null) {
-                continue;
-            }
-            if (!fieldsByCode.containsKey(targetField)) {
-                throw new IllegalArgumentException("字段映射不在导入模板白名单内");
-            }
-            mapping.put(sourceHeader, targetField);
-        }
-        return mapping;
     }
 
     /**
@@ -239,10 +226,73 @@ public class TenantImportPreviewService {
                     requiredString(field.get("displayName"), "导入字段名称不能为空"),
                     Boolean.TRUE.equals(field.get("required")),
                     requiredString(field.get("dataType"), "导入字段类型不能为空"),
+                    optionalString(field.get("dictionaryType")),
+                    optionalString(field.get("stageGroup")),
+                    options(field),
                     codeSet(field.get("dictionaryItems"), "itemCode"),
                     codeSet(field.get("stageOptions"), "stageCode")));
         }
         return fields;
+    }
+
+    /**
+     * 构造模板目标字段列表，供前端可视化映射面板展示可选目标字段。
+     */
+    private List<Map<String, Object>> targetFieldRows(List<ImportField> fields) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (ImportField field : fields) {
+            rows.add(targetFieldRow(field));
+        }
+        return rows;
+    }
+
+    /**
+     * 构造目标字段元数据，统一字典和阶段选项字段名，降低前端分支判断。
+     */
+    private Map<String, Object> targetFieldRow(ImportField field) {
+        return row("fieldCode", field.fieldCode,
+                "displayName", field.displayName,
+                "required", field.required,
+                "dataType", field.dataType,
+                "dictionaryType", field.dictionaryType,
+                "stageGroup", field.stageGroup,
+                "options", field.options);
+    }
+
+    /**
+     * 构造单列表头到目标字段的可视化映射状态，未知列也必须保留在列表中。
+     */
+    private Map<String, Object> fieldMappingRow(int index, String sourceHeader, ImportField field,
+                                                String status, String reason) {
+        return row("index", index,
+                "sourceHeader", sourceHeader,
+                "targetField", field == null ? null : field.fieldCode,
+                "targetDisplayName", field == null ? null : field.displayName,
+                "required", field != null && field.required,
+                "dataType", field == null ? null : field.dataType,
+                "dictionaryType", field == null ? null : field.dictionaryType,
+                "stageGroup", field == null ? null : field.stageGroup,
+                "options", field == null ? Collections.emptyList() : field.options,
+                "status", status,
+                "reason", reason);
+    }
+
+    /**
+     * 根据字段类型选择可视化映射要展示的受控选项。
+     */
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> options(Map<String, Object> field) {
+        Object rowsValue = field.get("dictionaryType") == null ? field.get("stageOptions") : field.get("dictionaryItems");
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (!(rowsValue instanceof List)) {
+            return rows;
+        }
+        for (Object rowValue : (List<Object>) rowsValue) {
+            if (rowValue instanceof Map) {
+                rows.add(new LinkedHashMap<>((Map<String, Object>) rowValue));
+            }
+        }
+        return rows;
     }
 
     /**
@@ -493,6 +543,8 @@ public class TenantImportPreviewService {
         private final List<ImportField> fieldsByIndex = new ArrayList<>();
         private final Map<String, Integer> indexByField = new LinkedHashMap<>();
         private final List<String> recognizedFields = new ArrayList<>();
+        private final List<String> sourceHeaders = new ArrayList<>();
+        private final List<Map<String, Object>> fieldMappings = new ArrayList<>();
         private final List<Map<String, Object>> headerErrors = new ArrayList<>();
     }
 
@@ -515,6 +567,9 @@ public class TenantImportPreviewService {
         private final String displayName;
         private final boolean required;
         private final String dataType;
+        private final String dictionaryType;
+        private final String stageGroup;
+        private final List<Map<String, Object>> options;
         private final Set<String> dictionaryValues;
         private final Set<String> stageValues;
 
@@ -522,11 +577,15 @@ public class TenantImportPreviewService {
          * 创建预检字段定义，字典和阶段集合用于服务端枚举校验。
          */
         private ImportField(String fieldCode, String displayName, boolean required, String dataType,
+                            String dictionaryType, String stageGroup, List<Map<String, Object>> options,
                             Set<String> dictionaryValues, Set<String> stageValues) {
             this.fieldCode = fieldCode;
             this.displayName = displayName;
             this.required = required;
             this.dataType = dataType;
+            this.dictionaryType = dictionaryType;
+            this.stageGroup = stageGroup;
+            this.options = options;
             this.dictionaryValues = dictionaryValues;
             this.stageValues = stageValues;
         }

@@ -29,6 +29,7 @@ import com.aicode.saas.service.TenantLeadMergeService;
 import com.aicode.saas.service.TenantLeadOwnerLoadService;
 import com.aicode.saas.service.TenantLeadService;
 import com.aicode.saas.service.TenantImportExecutionService;
+import com.aicode.saas.service.TenantImportMappingTemplateService;
 import com.aicode.saas.service.TenantImportTemplateService;
 import com.aicode.saas.service.TenantImportJobDetailService;
 import com.aicode.saas.service.TenantImportRollbackService;
@@ -621,6 +622,39 @@ class TenantConsoleControllerTest {
         verify(detailService).jobDetail(88L, 77L);
         verify(rollbackService).previewRollback(88L, 10L, "tenant_admin", 77L);
         verify(rollbackService).rollbackJob(88L, 10L, "tenant_admin", 77L, rollbackBody);
+    }
+
+    /**
+     * 验证导入字段映射模板读取和保存都使用导入管理权限，避免导入中心入口与客户管理权限错配。
+     */
+    @Test
+    void shouldGuardImportMappingTemplatesWithImportPermission() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        TenantProfileService tenantProfileService = mock(TenantProfileService.class);
+        TenantImportMappingTemplateService mappingTemplateService = mock(TenantImportMappingTemplateService.class);
+        List<Map<String, Object>> templates = Collections.singletonList(map(
+                "templateName", "客户映射", "fieldMapping", map("客户", "name")));
+        Map<String, Object> body = map("objectType", "customer",
+                "templateName", "客户映射", "fieldMapping", map("客户", "name"));
+        Map<String, Object> saved = map("id", 1L, "objectType", "customer",
+                "templateName", "客户映射", "fieldMapping", map("客户", "name"));
+        when(mappingTemplateService.templates(88L, "customer")).thenReturn(templates);
+        when(mappingTemplateService.saveTemplate(88L, 10L, body)).thenReturn(saved);
+        TenantConsoleController controller = new TenantConsoleController(rbacPermissionService,
+                mock(SecurityUsers.class), tenantProfileService);
+        controller.setTenantImportMappingTemplateService(mappingTemplateService);
+
+        ApiResponse<List<Map<String, Object>>> listResponse =
+                controller.importMappingTemplates(tenantAuthentication(), "customer");
+        ApiResponse<Map<String, Object>> saveResponse =
+                controller.saveImportMappingTemplate(tenantAuthentication(), body);
+
+        assertEquals(templates, listResponse.getData());
+        assertEquals(saved, saveResponse.getData());
+        verify(tenantProfileService, times(2)).ensureTenantActive(88L);
+        verify(rbacPermissionService, times(2)).requirePermission("tenant", "tenant_admin", "crm.import.manage");
+        verify(mappingTemplateService).templates(88L, "customer");
+        verify(mappingTemplateService).saveTemplate(88L, 10L, body);
     }
 
     /**
