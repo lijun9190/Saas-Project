@@ -4,8 +4,8 @@
       <el-form-item label="客户">
         <span>{{ transferCustomerName || '-' }}</span>
       </el-form-item>
-      <el-form-item label="接收人ID" prop="toOwnerUserId">
-        <el-input-number v-model="toOwnerUserId" :min="1" controls-position="right" />
+      <el-form-item label="接收人" prop="toOwnerUserId">
+        <tenant-member-select v-model="toOwnerUserId" scope="assignable" />
       </el-form-item>
       <el-form-item label="转移原因" prop="reason">
         <el-input v-model.trim="reason" type="textarea" :rows="3" maxlength="255" />
@@ -19,8 +19,13 @@
 </template>
 
 <script>
+import TenantMemberSelect from '../../components/crm/TenantMemberSelect.vue'
+
 export default {
   name: 'CustomerOwnershipActions',
+  components: {
+    TenantMemberSelect
+  },
   props: {
     visible: {
       type: Boolean,

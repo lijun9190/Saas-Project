@@ -65,3 +65,14 @@ test('客户成功工作台提供交接清单预览创建确认和退回入口',
   assert(source.includes('退回备注'))
   assert(source.includes('确认交接'))
 })
+
+test('客户成功负责人筛选和交接使用成员选择器', () => {
+  const source = readProjectFile('src/views/TenantCustomerSuccess.vue')
+
+  assert(source.includes('TenantMemberSelect'))
+  assert(source.includes('<tenant-member-select v-model="filters.ownerUserId"'))
+  assert(source.includes('<tenant-member-select v-model="handoffForm.fromOwnerUserId"'))
+  assert(source.includes('<tenant-member-select v-model="handoffForm.toOwnerUserId"'))
+  assert(source.includes('scope="assignable"'))
+  assert(!source.includes('placeholder="用户ID"'))
+})

@@ -231,8 +231,8 @@
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="负责人ID" prop="ownerUserId">
-          <el-input-number v-model="customerForm.ownerUserId" :min="1" controls-position="right" />
+        <el-form-item label="负责人" prop="ownerUserId">
+          <tenant-member-select v-model="customerForm.ownerUserId" scope="assignable" />
         </el-form-item>
       </el-form>
       <span slot="footer" class="dialog-footer">
@@ -266,7 +266,7 @@
         <el-descriptions-item label="客户来源">{{ customerDetail.source || '-' }}</el-descriptions-item>
         <el-descriptions-item label="最近成交">{{ customerDetail.lastDealAt || '-' }}</el-descriptions-item>
         <el-descriptions-item label="健康状态">{{ customerHealthLabel(customerDetail.healthStatus) }}</el-descriptions-item>
-        <el-descriptions-item label="负责人ID">{{ customerDetail.ownerUserId || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="负责人">{{ customerDetail.ownerUserId || '-' }}</el-descriptions-item>
         <el-descriptions-item label="来源线索ID">{{ customerDetail.sourceLeadId || '-' }}</el-descriptions-item>
       </el-descriptions>
       <customer-sharing-panel
@@ -905,6 +905,7 @@ import CustomerBatchActions from './tenant-customers/CustomerBatchActions.vue'
 import CustomerDetailDrawer from './tenant-customers/CustomerDetailDrawer.vue'
 import CustomerSharingPanel from './tenant-customers/CustomerSharingPanel.vue'
 import CustomerOwnershipActions from './tenant-customers/CustomerOwnershipActions.vue'
+import TenantMemberSelect from '../components/crm/TenantMemberSelect.vue'
 
 export default {
   name: 'TenantCustomers',
@@ -914,7 +915,8 @@ export default {
     CustomerBatchActions,
     CustomerDetailDrawer,
     CustomerSharingPanel,
-    CustomerOwnershipActions
+    CustomerOwnershipActions,
+    TenantMemberSelect
   },
   data() {
     return {
@@ -1097,7 +1099,7 @@ export default {
       },
       customerRules: {
         name: [{ required: true, message: '请输入客户名称', trigger: 'blur' }],
-        ownerUserId: [{ required: true, message: '请输入负责人ID', trigger: 'change' }]
+        ownerUserId: [{ required: true, message: '请选择负责人', trigger: 'change' }]
       },
       contactRules: {
         name: [{ required: true, message: '请输入联系人姓名', trigger: 'blur' }],

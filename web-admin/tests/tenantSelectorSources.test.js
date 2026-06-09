@@ -100,3 +100,19 @@ test('CRM 对象选择器 API 编码对象类型并只提交白名单筛选参�
     }
   ])
 })
+
+test('成员和部门选择器组件使用远程选择数据源', () => {
+  const memberSelect = fs.readFileSync(path.resolve(__dirname, '../src/components/crm/TenantMemberSelect.vue'), 'utf8')
+  const departmentSelect = fs.readFileSync(path.resolve(__dirname, '../src/components/crm/TenantDepartmentSelect.vue'), 'utf8')
+
+  assert(memberSelect.includes('name: \'TenantMemberSelect\''))
+  assert(memberSelect.includes('fetchTenantSelectableMembers'))
+  assert(memberSelect.includes('remote-method="remoteSearch"'))
+  assert(memberSelect.includes('scope:'))
+  assert(memberSelect.includes('departmentId:'))
+  assert(memberSelect.includes('this.$emit(\'input\''))
+  assert(departmentSelect.includes('name: \'TenantDepartmentSelect\''))
+  assert(departmentSelect.includes('fetchTenantSelectableDepartments'))
+  assert(departmentSelect.includes('remote-method="remoteSearch"'))
+  assert(departmentSelect.includes('this.$emit(\'input\''))
+})

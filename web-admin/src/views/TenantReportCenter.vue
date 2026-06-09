@@ -26,10 +26,10 @@
           </el-select>
         </el-form-item>
         <el-form-item label="负责人">
-          <el-input v-model.trim="filters.ownerUserId" placeholder="用户ID" />
+          <tenant-member-select v-model="filters.ownerUserId" placeholder="请选择负责人" />
         </el-form-item>
         <el-form-item label="部门">
-          <el-input v-model.trim="filters.departmentId" placeholder="部门ID" />
+          <tenant-department-select v-model="filters.departmentId" placeholder="请选择部门" />
         </el-form-item>
         <el-form-item label="健康">
           <el-select v-model="filters.healthLevel" clearable placeholder="全部">
@@ -223,9 +223,15 @@ import {
   saveTenantReportView,
   updateTenantReportView
 } from '../api/tenant'
+import TenantMemberSelect from '../components/crm/TenantMemberSelect.vue'
+import TenantDepartmentSelect from '../components/crm/TenantDepartmentSelect.vue'
 
 export default {
   name: 'TenantReportCenter',
+  components: {
+    TenantMemberSelect,
+    TenantDepartmentSelect
+  },
   data() {
     return {
       loading: false,

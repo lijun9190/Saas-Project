@@ -10,7 +10,7 @@
 
     <el-form class="filter-bar" inline size="small">
       <el-form-item label="负责人">
-        <el-input v-model.trim="filters.ownerUserId" placeholder="用户ID" />
+        <tenant-member-select v-model="filters.ownerUserId" placeholder="请选择负责人" />
       </el-form-item>
       <el-form-item label="风险等级">
         <el-select v-model="filters.riskLevel" clearable placeholder="全部">
@@ -89,10 +89,10 @@
       <h2>客户交接清单</h2>
       <el-form class="handoff-form" inline size="small">
         <el-form-item label="原负责人">
-          <el-input v-model.trim="handoffForm.fromOwnerUserId" placeholder="用户ID" />
+          <tenant-member-select v-model="handoffForm.fromOwnerUserId" placeholder="请选择原负责人" />
         </el-form-item>
         <el-form-item label="接收人">
-          <el-input v-model.trim="handoffForm.toOwnerUserId" placeholder="用户ID" />
+          <tenant-member-select v-model="handoffForm.toOwnerUserId" scope="assignable" placeholder="请选择接收人" />
         </el-form-item>
         <el-form-item label="交接原因">
           <el-input v-model.trim="handoffForm.reason" placeholder="例如：客户成功接手续约经营" />
@@ -230,9 +230,13 @@ import {
   previewTenantCustomerHandoff,
   rejectTenantCustomerHandoff
 } from '../api/tenant'
+import TenantMemberSelect from '../components/crm/TenantMemberSelect.vue'
 
 export default {
   name: 'TenantCustomerSuccess',
+  components: {
+    TenantMemberSelect
+  },
   data() {
     return {
       loading: false,

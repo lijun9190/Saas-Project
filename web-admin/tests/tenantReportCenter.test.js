@@ -71,3 +71,14 @@ test('报表中心页面支持指标、分布和明细钻取动作', () => {
   assert(source.includes('amountPermissionCode'))
   assert(source.includes('crm.metrics.amount.view'))
 })
+
+test('报表中心负责人和部门筛选使用选择器组件', () => {
+  const source = readProjectFile('src/views/TenantReportCenter.vue')
+
+  assert(source.includes('TenantMemberSelect'))
+  assert(source.includes('TenantDepartmentSelect'))
+  assert(source.includes('<tenant-member-select v-model="filters.ownerUserId"'))
+  assert(source.includes('<tenant-department-select v-model="filters.departmentId"'))
+  assert(!source.includes('placeholder="用户ID"'))
+  assert(!source.includes('placeholder="部门ID"'))
+})
