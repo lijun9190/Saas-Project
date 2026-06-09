@@ -42,6 +42,7 @@ public class TenantReportCenterService {
     private ObjectProvider<VisitPlanMapper> visitPlanMapperProvider;
     private ObjectProvider<VisitCheckinMapper> visitCheckinMapperProvider;
     private ObjectProvider<FollowTaskMapper> followTaskMapperProvider;
+    private ObjectProvider<TenantOpportunityForecastCalculationService> forecastCalculationServiceProvider;
 
     /**
      * 注入指标口径和筛选服务，查询入口统一复用后端口径与数据范围收敛逻辑。
@@ -110,6 +111,15 @@ public class TenantReportCenterService {
     }
 
     /**
+     * 注入统一预测计算服务，销售报表明细和汇总复用服务端阶段赢率。
+     */
+    @Autowired(required = false)
+    public void setForecastCalculationServiceProvider(
+            ObjectProvider<TenantOpportunityForecastCalculationService> forecastCalculationServiceProvider) {
+        this.forecastCalculationServiceProvider = forecastCalculationServiceProvider;
+    }
+
+    /**
      * 查询指定报表类型的基础数据结构，报表类型和排序字段都先经过白名单校验。
      */
     public Map<String, Object> queryReport(Long tenantId, Long currentUserId, String roleCode,
@@ -170,14 +180,20 @@ public class TenantReportCenterService {
         }
         Map<String, Map<String, Object>> stages = new LinkedHashMap<>();
         for (Opportunity opportunity : scopedOpportunities(tenantId, filters)) {
+            TenantOpportunityForecastCalculationService.OpportunityForecastSummary summary =
+                    forecastCalculationService().summarizeOpportunity(tenantId, opportunity, ownerScope(filters),
+                            null, null);
             String stage = opportunity.getStage() == null ? "unknown" : opportunity.getStage();
             Map<String, Object> row = stages.get(stage);
             if (row == null) {
-                row = row("stage", stage, "count", 0, "amountCent", 0L);
+                row = row("stage", stage, "count", 0, "amountCent", 0L,
+                        "forecastAmountCent", 0L, "winProbability", summary.getWinProbability());
                 stages.put(stage, row);
             }
             row.put("count", Integer.valueOf(String.valueOf(row.get("count"))) + 1);
             row.put("amountCent", Long.valueOf(String.valueOf(row.get("amountCent"))) + safeAmountCent(opportunity));
+            row.put("forecastAmountCent", Long.valueOf(String.valueOf(row.get("forecastAmountCent")))
+                    + summary.getForecastAmountCent());
         }
         return new ArrayList<>(stages.values());
     }
@@ -197,8 +213,12 @@ public class TenantReportCenterService {
             return rows;
         }
         for (Opportunity opportunity : scopedOpportunities(tenantId, filters)) {
+            TenantOpportunityForecastCalculationService.OpportunityForecastSummary summary =
+                    forecastCalculationService().summarizeOpportunity(tenantId, opportunity, ownerScope(filters),
+                            null, null);
             rows.add(row("id", opportunity.getId(), "name", opportunity.getName(), "stage", opportunity.getStage(),
                     "amountCent", safeAmountCent(opportunity), "ownerUserId", opportunity.getOwnerUserId(),
+                    "winProbability", summary.getWinProbability(), "forecastAmountCent", summary.getForecastAmountCent(),
                     "detailType", "sales_funnel", "objectType", "opportunity", "objectId", opportunity.getId(),
                     "drillReason", "查看商机阶段和金额明细", "path", "/tenant/crm/opportunities",
                     "amountPermissionCode", "crm.metrics.amount.view"));
@@ -209,12 +229,16 @@ public class TenantReportCenterService {
     private void fillSalesSummary(Map<String, Object> card, Long tenantId, Map<String, Object> filters) {
         int count = 0;
         long amountCent = 0L;
+        long forecastAmountCent = 0L;
         for (Opportunity opportunity : scopedOpportunities(tenantId, filters)) {
             count++;
             amountCent += safeAmountCent(opportunity);
+            forecastAmountCent += forecastCalculationService().summarizeOpportunity(tenantId, opportunity,
+                    ownerScope(filters), null, null).getForecastAmountCent();
         }
         card.put("count", count);
         card.put("amountCent", amountCent);
+        card.put("forecastAmountCent", forecastAmountCent);
     }
 
     private void fillCustomerSuccessSummary(Map<String, Object> card, Long tenantId, Map<String, Object> filters) {
@@ -507,6 +531,23 @@ public class TenantReportCenterService {
 
     private long safeAmountCent(Opportunity opportunity) {
         return opportunity.getAmountCent() == null ? 0L : opportunity.getAmountCent().longValue();
+    }
+
+    /**
+     * 读取当前报表筛选后的负责人范围，空值表示管理员或 owner 查看全租户。
+     */
+    private List<Long> ownerScope(Map<String, Object> filters) {
+        Long ownerUserId = (Long) filters.get("ownerUserId");
+        return ownerUserId == null ? null : java.util.Collections.singletonList(ownerUserId);
+    }
+
+    /**
+     * 获取统一预测计算服务，组件缺失时使用默认阶段赢率保持旧测试路径可运行。
+     */
+    private TenantOpportunityForecastCalculationService forecastCalculationService() {
+        TenantOpportunityForecastCalculationService service = forecastCalculationServiceProvider == null
+                ? null : forecastCalculationServiceProvider.getIfAvailable();
+        return service == null ? new TenantOpportunityForecastCalculationService(null) : service;
     }
 
     private List<String> metricCodesForReport(String reportType) {

@@ -32,6 +32,7 @@ public class TenantOpportunityForecastCommitService {
     private final ObjectProvider<OpportunityMapper> opportunityMapperProvider;
     private final ObjectProvider<TenantSalesProcessService> salesProcessServiceProvider;
     private final ObjectProvider<CrmDataScopeResolver> dataScopeResolverProvider;
+    private ObjectProvider<TenantOpportunityForecastCalculationService> forecastCalculationServiceProvider;
 
     /**
      * 注入预测提交依赖，所有写入 Mapper 均由服务层使用登录态上下文控制范围。
@@ -77,6 +78,15 @@ public class TenantOpportunityForecastCommitService {
                 "snapshotCount", summary.snapshotCount, "openAmountCent", summary.openAmountCent,
                 "forecastAmountCent", summary.forecastAmountCent,
                 "revisedFromId", commit.getRevisedFromId());
+    }
+
+    /**
+     * 注入统一预测计算服务，预测提交快照固化的赢率和预测金额与报表页面保持一致。
+     */
+    @Autowired(required = false)
+    public void setForecastCalculationServiceProvider(
+            ObjectProvider<TenantOpportunityForecastCalculationService> forecastCalculationServiceProvider) {
+        this.forecastCalculationServiceProvider = forecastCalculationServiceProvider;
     }
 
     /**
@@ -157,9 +167,12 @@ public class TenantOpportunityForecastCommitService {
             if (!matchesSnapshotScope(opportunity, tenantId, commit, scope, range)) {
                 continue;
             }
-            long amount = opportunity.getAmountCent() == null ? 0L : opportunity.getAmountCent().longValue();
-            int probability = stageProbability(tenantId, opportunity.getPipelineCode(), opportunity.getStage());
-            long forecast = amount * probability / 100;
+            TenantOpportunityForecastCalculationService.OpportunityForecastSummary forecastSummary =
+                    forecastCalculationService().summarizeOpportunity(tenantId, opportunity, scope.ownerUserIds,
+                            range[0], range[1]);
+            long amount = forecastSummary.getOpenAmountCent();
+            int probability = forecastSummary.getWinProbability();
+            long forecast = forecastSummary.getForecastAmountCent();
             requireSnapshotMapper().insert(new OpportunityForecastSnapshot(null, tenantId, commit.getId(),
                     commit.getPeriodType(), commit.getPeriodKey(), commit.getScopeType(), opportunity.getOwnerUserId(),
                     commit.getDepartmentId(), commit.getPipelineCode(), opportunity.getId(), opportunity.getStage(),
@@ -186,28 +199,6 @@ public class TenantOpportunityForecastCommitService {
             return false;
         }
         return scope.ownerUserIds == null || scope.ownerUserIds.contains(opportunity.getOwnerUserId());
-    }
-
-    /**
-     * 按销售流程配置读取阶段赢率，配置服务缺失时使用内置默认阶段权重兜底。
-     */
-    @SuppressWarnings("unchecked")
-    private int stageProbability(Long tenantId, String pipelineCode, String stageCode) {
-        TenantSalesProcessService service = salesProcessServiceProvider == null
-                ? null : salesProcessServiceProvider.getIfAvailable();
-        if (service == null) {
-            Integer probability = defaultStageWeights().get(stageCode);
-            return probability == null ? 0 : probability;
-        }
-        Object stages = service.tenantSalesProcess(tenantId).get("stages");
-        if (stages instanceof List) {
-            for (Map<String, Object> stage : (List<Map<String, Object>>) stages) {
-                if (stageCode != null && stageCode.equals(String.valueOf(stage.get("stageCode")))) {
-                    return boundedInt(stage.get("winProbability"), 0, 100);
-                }
-            }
-        }
-        return 0;
     }
 
     /**
@@ -336,14 +327,6 @@ public class TenantOpportunityForecastCommitService {
     }
 
     /**
-     * 将对象转为指定范围内整数，用于限制阶段赢率只能在 0 到 100 之间。
-     */
-    private int boundedInt(Object value, int min, int max) {
-        int parsed = value == null ? 0 : Integer.parseInt(String.valueOf(value));
-        return Math.max(min, Math.min(max, parsed));
-    }
-
-    /**
      * 构造单负责人范围，空负责人返回空集合表示不能读取任何负责人商机。
      */
     private List<Long> singleton(Long value) {
@@ -352,19 +335,6 @@ public class TenantOpportunityForecastCommitService {
             values.add(value);
         }
         return values;
-    }
-
-    /**
-     * 返回未配置销售流程时的默认阶段赢率，兼容旧租户已有商机预测口径。
-     */
-    private Map<String, Integer> defaultStageWeights() {
-        Map<String, Integer> weights = new LinkedHashMap<>();
-        weights.put("qualified", 30);
-        weights.put("proposal", 55);
-        weights.put("negotiation", 75);
-        weights.put("won", 100);
-        weights.put("lost", 0);
-        return weights;
     }
 
     /**
@@ -409,6 +379,17 @@ public class TenantOpportunityForecastCommitService {
             throw new IllegalStateException("数据范围服务不可用");
         }
         return resolver;
+    }
+
+    /**
+     * 获取统一预测计算服务，未注入时基于销售流程配置构造兼容实例。
+     */
+    private TenantOpportunityForecastCalculationService forecastCalculationService() {
+        TenantOpportunityForecastCalculationService service = forecastCalculationServiceProvider == null
+                ? null : forecastCalculationServiceProvider.getIfAvailable();
+        return service == null
+                ? new TenantOpportunityForecastCalculationService(salesProcessServiceProvider)
+                : service;
     }
 
     /**

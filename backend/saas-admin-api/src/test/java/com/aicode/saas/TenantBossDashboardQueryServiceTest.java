@@ -129,6 +129,7 @@ class TenantBossDashboardQueryServiceTest {
         assertEquals(1, summary.get("overdueFollowCount"));
         assertEquals(100000L, summary.get("monthWonAmountCent"));
         assertEquals(200000L, summary.get("monthExpectedAmountCent"));
+        assertEquals(110000L, summary.get("monthForecastAmountCent"));
         assertEquals(1, summary.get("highRiskOpportunityCount"));
     }
 
@@ -186,6 +187,7 @@ class TenantBossDashboardQueryServiceTest {
 
         assertEquals(2, summary.get("todayNewLeadCount"));
         assertEquals(300000L, summary.get("monthExpectedAmountCent"));
+        assertEquals(165000L, summary.get("monthForecastAmountCent"));
     }
 
     /**

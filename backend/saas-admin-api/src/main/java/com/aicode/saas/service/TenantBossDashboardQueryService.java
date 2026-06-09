@@ -54,6 +54,7 @@ public class TenantBossDashboardQueryService {
     private TenantBossDashboardScopeService dashboardScopeService;
     private ObjectProvider<RbacPermissionService> rbacPermissionServiceProvider;
     private ObjectProvider<TenantDepartmentMapper> tenantDepartmentMapperProvider;
+    private ObjectProvider<TenantOpportunityForecastCalculationService> forecastCalculationServiceProvider;
 
     /**
      * 注入老板看板查询依赖，所有指标都在租户业务服务内按租户边界和负责人范围聚合。
@@ -115,6 +116,15 @@ public class TenantBossDashboardQueryService {
     }
 
     /**
+     * 注入统一预测计算服务，老板看板月度预测金额与工作台和报表中心使用同一阶段赢率。
+     */
+    @Autowired(required = false)
+    public void setForecastCalculationServiceProvider(
+            ObjectProvider<TenantOpportunityForecastCalculationService> forecastCalculationServiceProvider) {
+        this.forecastCalculationServiceProvider = forecastCalculationServiceProvider;
+    }
+
+    /**
      * 查询老板看板汇总指标，直接在租户老板看板服务内按套餐权益和负责人范围聚合核心经营指标。
      */
     public Map<String, Object> tenantBossDashboardSummary(Long tenantId, Long currentUserId, String roleCode) {
@@ -134,6 +144,7 @@ public class TenantBossDashboardQueryService {
                 "overdueFollowCount", countOverdueFollowTasks(tasks, tenantId, ownerScope),
                 "monthWonAmountCent", sumMonthWonOpportunityAmount(opportunities, tenantId, ownerScope),
                 "monthExpectedAmountCent", sumMonthExpectedOpportunityAmount(opportunities, tenantId, ownerScope),
+                "monthForecastAmountCent", sumMonthForecastOpportunityAmount(opportunities, tenantId, ownerScope),
                 "highRiskOpportunityCount", countHighRiskOpportunities(opportunities, tenantId, ownerScope)
         );
     }
@@ -719,6 +730,17 @@ public class TenantBossDashboardQueryService {
     }
 
     /**
+     * 获取统一预测计算服务，未注入时使用销售流程配置构造兼容实例。
+     */
+    private TenantOpportunityForecastCalculationService forecastCalculationService() {
+        TenantOpportunityForecastCalculationService service = forecastCalculationServiceProvider == null
+                ? null : forecastCalculationServiceProvider.getIfAvailable();
+        return service == null
+                ? new TenantOpportunityForecastCalculationService(salesProcessServiceProvider)
+                : service;
+    }
+
+    /**
      * 按线索来源聚合转化率，空来源统一归为未标注。
      */
     private List<Map<String, Object>> leadSourceConversionRows(List<Lead> leads) {
@@ -975,6 +997,24 @@ public class TenantBossDashboardQueryService {
                     && !opportunity.getExpectedCloseDate().isBefore(monthStart)
                     && opportunity.getExpectedCloseDate().isBefore(nextMonthStart)) {
                 amountCent += safeAmountCent(opportunity);
+            }
+        }
+        return amountCent;
+    }
+
+    /**
+     * 汇总本月预测成交金额，使用统一阶段赢率服务计算开放商机加权金额。
+     */
+    private long sumMonthForecastOpportunityAmount(List<Opportunity> opportunities, Long tenantId, List<Long> ownerScope) {
+        long amountCent = 0L;
+        LocalDate monthStart = LocalDate.now().withDayOfMonth(1);
+        LocalDate monthEnd = monthStart.plusMonths(1).minusDays(1);
+        List<TenantOpportunityForecastCalculationService.OpportunityForecastSummary> summaries =
+                forecastCalculationService().summarizeOpportunities(tenantId, opportunities, ownerScope,
+                        monthStart, monthEnd);
+        for (TenantOpportunityForecastCalculationService.OpportunityForecastSummary summary : summaries) {
+            if (summary.isOpen() && summary.isInPeriod()) {
+                amountCent += summary.getForecastAmountCent();
             }
         }
         return amountCent;

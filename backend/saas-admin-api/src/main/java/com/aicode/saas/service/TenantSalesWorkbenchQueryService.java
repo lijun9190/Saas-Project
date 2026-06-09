@@ -31,6 +31,7 @@ import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,6 +62,7 @@ public class TenantSalesWorkbenchQueryService {
     private final ConsoleDisplayNameResolver displayNameResolver;
     private ObjectProvider<TenantContractRenewalService> contractRenewalServiceProvider;
     private ObjectProvider<TenantTicketSlaService> tenantTicketSlaServiceProvider;
+    private ObjectProvider<TenantOpportunityForecastCalculationService> forecastCalculationServiceProvider;
     private TenantAutomationExecutionService automationExecutionService;
 
     /**
@@ -144,7 +146,7 @@ public class TenantSalesWorkbenchQueryService {
         List<Map<String, Object>> salesStages = salesStageRows(tenantId);
         List<Map<String, Object>> stagnantOpportunities = stagnantOpportunityRows(tenantId, ownerScope,
                 opportunities, salesStages);
-        Map<String, Object> expectedRevenue = expectedRevenueSummary(opportunities, tenantId, ownerScope, salesStages);
+        Map<String, Object> expectedRevenue = expectedRevenueSummary(opportunities, tenantId, ownerScope);
         Map<String, Object> data = row(
                 "planCode", plan.getCode(),
                 "planName", plan.getName(),
@@ -191,6 +193,15 @@ public class TenantSalesWorkbenchQueryService {
     @Autowired(required = false)
     public void setTenantTicketSlaServiceProvider(ObjectProvider<TenantTicketSlaService> tenantTicketSlaServiceProvider) {
         this.tenantTicketSlaServiceProvider = tenantTicketSlaServiceProvider;
+    }
+
+    /**
+     * 注入统一预测计算服务，工作台预计收入不再自行维护阶段预测公式。
+     */
+    @Autowired(required = false)
+    public void setForecastCalculationServiceProvider(
+            ObjectProvider<TenantOpportunityForecastCalculationService> forecastCalculationServiceProvider) {
+        this.forecastCalculationServiceProvider = forecastCalculationServiceProvider;
     }
 
     /**
@@ -477,33 +488,32 @@ public class TenantSalesWorkbenchQueryService {
      * 汇总预计成交金额，按开放商机、预计成交日期和漏斗阶段权重输出销售预测。
      */
     private Map<String, Object> expectedRevenueSummary(List<Opportunity> opportunities, Long tenantId,
-                                                       Long ownerScope, List<Map<String, Object>> stages) {
+                                                       Long ownerScope) {
         LocalDate today = LocalDate.now();
         LocalDate monthStart = today.withDayOfMonth(1);
         LocalDate nextMonthStart = monthStart.plusMonths(1);
+        List<TenantOpportunityForecastCalculationService.OpportunityForecastSummary> summaries =
+                forecastCalculationService().summarizeOpportunities(tenantId, opportunities,
+                        ownerScopeIds(ownerScope), monthStart, nextMonthStart.minusDays(1));
         long monthExpectedAmountCent = 0L;
         long weightedExpectedAmountCent = 0L;
         long overdueExpectedAmountCent = 0L;
         int monthExpectedCount = 0;
         int overdueExpectedCount = 0;
-        for (Opportunity opportunity : opportunities) {
-            if (!isCurrentOwnerOpportunity(opportunity, tenantId, ownerScope)
-                    || !"open".equals(opportunity.getStatus())
-                    || opportunity.getExpectedCloseDate() == null) {
+        for (TenantOpportunityForecastCalculationService.OpportunityForecastSummary summary : summaries) {
+            if (!summary.isOpen() || summary.getExpectedCloseDate() == null) {
                 continue;
             }
-            long amountCent = safeAmountCent(opportunity);
             // 加权预测只计算尚未逾期的开放商机，逾期预计成交额单独进入风险口径。
-            if (!opportunity.getExpectedCloseDate().isBefore(today)) {
-                weightedExpectedAmountCent += amountCent * stageWeightPercent(opportunity.getStage(), stages) / 100;
+            if (!summary.isOverdue()) {
+                weightedExpectedAmountCent += summary.getForecastAmountCent();
             }
-            if (!opportunity.getExpectedCloseDate().isBefore(monthStart)
-                    && opportunity.getExpectedCloseDate().isBefore(nextMonthStart)) {
-                monthExpectedAmountCent += amountCent;
+            if (summary.isInPeriod()) {
+                monthExpectedAmountCent += summary.getOpenAmountCent();
                 monthExpectedCount++;
             }
-            if (opportunity.getExpectedCloseDate().isBefore(today)) {
-                overdueExpectedAmountCent += amountCent;
+            if (summary.isOverdue()) {
+                overdueExpectedAmountCent += summary.getOpenAmountCent();
                 overdueExpectedCount++;
             }
         }
@@ -797,24 +807,10 @@ public class TenantSalesWorkbenchQueryService {
     }
 
     /**
-     * 根据商机阶段返回销售预测权重。
+     * 将工作台旧单负责人范围转换为统一预测服务使用的负责人集合。
      */
-    private int stageWeightPercent(String stage, List<Map<String, Object>> stages) {
-        for (Map<String, Object> stageRow : stages) {
-            if (stage.equals(stageRow.get("stageCode"))) {
-                return safeWinProbability(stageRow);
-            }
-        }
-        if ("qualified".equals(stage)) {
-            return 30;
-        }
-        if ("proposal".equals(stage)) {
-            return 55;
-        }
-        if ("negotiation".equals(stage)) {
-            return 75;
-        }
-        return 0;
+    private List<Long> ownerScopeIds(Long ownerScope) {
+        return ownerScope == null ? null : Collections.singletonList(ownerScope);
     }
 
     /**
@@ -876,6 +872,17 @@ public class TenantSalesWorkbenchQueryService {
 
     private TenantSalesProcessService salesProcessService() {
         return salesProcessServiceProvider == null ? null : salesProcessServiceProvider.getIfAvailable();
+    }
+
+    /**
+     * 获取统一预测计算服务，未注入时使用销售流程配置构造兼容实例。
+     */
+    private TenantOpportunityForecastCalculationService forecastCalculationService() {
+        TenantOpportunityForecastCalculationService service = forecastCalculationServiceProvider == null
+                ? null : forecastCalculationServiceProvider.getIfAvailable();
+        return service == null
+                ? new TenantOpportunityForecastCalculationService(salesProcessServiceProvider)
+                : service;
     }
 
     private OpportunityStageHistoryMapper opportunityStageHistoryMapper() {

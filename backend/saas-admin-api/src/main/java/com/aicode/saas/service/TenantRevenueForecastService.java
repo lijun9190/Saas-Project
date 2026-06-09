@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,6 +20,7 @@ import java.util.Map;
 public class TenantRevenueForecastService {
     private final ObjectProvider<OpportunityMapper> opportunityMapperProvider;
     private final ObjectProvider<TenantSalesProcessService> salesProcessServiceProvider;
+    private ObjectProvider<TenantOpportunityForecastCalculationService> forecastCalculationServiceProvider;
 
     /**
      * 注入收入预测依赖，商机读取和阶段赢率都必须按当前租户上下文计算。
@@ -39,23 +41,25 @@ public class TenantRevenueForecastService {
         Long ownerScope = effectiveOwnerScope(currentUserId, roleCode);
         List<Opportunity> opportunities = requireOpportunityMapper().selectList(new QueryWrapper<Opportunity>()
                 .eq("tenant_id", tenantId));
-        Map<String, Integer> stageWeights = stageWeights(tenantId);
+        List<TenantOpportunityForecastCalculationService.OpportunityForecastSummary> summaries =
+                forecastCalculationService().summarizeOpportunities(tenantId, opportunities,
+                        ownerScopeIds(ownerScope), range[0], range[1]);
         long openAmountCent = 0L;
         long forecastAmountCent = 0L;
         long wonAmountCent = 0L;
         int openCount = 0;
         int wonCount = 0;
         int probabilitySum = 0;
-        for (Opportunity opportunity : opportunities) {
+        for (int i = 0; i < opportunities.size(); i++) {
+            Opportunity opportunity = opportunities.get(i);
             if (!isCurrentScopeOpportunity(opportunity, tenantId, ownerScope)) {
                 continue;
             }
-            if ("open".equals(opportunity.getStatus()) && inDateRange(opportunity.getExpectedCloseDate(), range)) {
-                long amount = safeAmountCent(opportunity);
-                openAmountCent += amount;
-                int probability = stageWeight(opportunity.getStage(), stageWeights);
-                forecastAmountCent += forecastAmountCent(tenantId, opportunity, amount, probability);
-                probabilitySum += probability;
+            TenantOpportunityForecastCalculationService.OpportunityForecastSummary summary = summaries.get(i);
+            if (summary.isOpen() && summary.isInPeriod()) {
+                openAmountCent += summary.getOpenAmountCent();
+                forecastAmountCent += summary.getForecastAmountCent();
+                probabilitySum += summary.getWinProbability();
                 openCount++;
             }
             if ("won".equals(opportunity.getStatus()) && inDateRange(opportunity.getUpdatedAt() == null
@@ -72,14 +76,12 @@ public class TenantRevenueForecastService {
     }
 
     /**
-     * 统一调用销售流程服务计算预测金额，服务缺失时回落到已读取的阶段赢率。
+     * 注入统一预测计算服务，收入预测与其他页面共用同一阶段赢率和预测金额口径。
      */
-    private long forecastAmountCent(Long tenantId, Opportunity opportunity, long amount, int fallbackProbability) {
-        TenantSalesProcessService service = salesProcessServiceProvider == null ? null : salesProcessServiceProvider.getIfAvailable();
-        if (service == null) {
-            return amount * fallbackProbability / 100;
-        }
-        return service.forecastAmountCent(tenantId, opportunity.getPipelineCode(), opportunity.getStage(), amount);
+    @Autowired(required = false)
+    public void setForecastCalculationServiceProvider(
+            ObjectProvider<TenantOpportunityForecastCalculationService> forecastCalculationServiceProvider) {
+        this.forecastCalculationServiceProvider = forecastCalculationServiceProvider;
     }
 
     /**
@@ -104,38 +106,6 @@ public class TenantRevenueForecastService {
         return new LocalDate[] {start, start.plusMonths(1).minusDays(1)};
     }
 
-    /**
-     * 读取租户阶段赢率配置，配置服务缺失时使用默认销售阶段权重。
-     */
-    @SuppressWarnings("unchecked")
-    private Map<String, Integer> stageWeights(Long tenantId) {
-        Map<String, Integer> weights = defaultStageWeights();
-        TenantSalesProcessService service = salesProcessServiceProvider == null ? null : salesProcessServiceProvider.getIfAvailable();
-        if (service == null) {
-            return weights;
-        }
-        Object stages = service.tenantSalesProcess(tenantId).get("stages");
-        if (stages instanceof List) {
-            for (Map<String, Object> stage : (List<Map<String, Object>>) stages) {
-                weights.put(String.valueOf(stage.get("stageCode")), intValue(stage.get("winProbability")));
-            }
-        }
-        return weights;
-    }
-
-    /**
-     * 默认阶段赢率兼容未配置销售流程的旧租户。
-     */
-    private Map<String, Integer> defaultStageWeights() {
-        Map<String, Integer> weights = new LinkedHashMap<>();
-        weights.put("qualified", 30);
-        weights.put("proposal", 55);
-        weights.put("negotiation", 75);
-        weights.put("won", 100);
-        weights.put("lost", 0);
-        return weights;
-    }
-
     private String normalizeRangeType(String value) {
         if ("quarter".equals(value) || "year".equals(value) || "custom".equals(value)) {
             return value;
@@ -151,25 +121,31 @@ public class TenantRevenueForecastService {
         return roleCode == null || "owner".equals(roleCode) || "admin".equals(roleCode) ? null : currentUserId;
     }
 
+    /**
+     * 将旧单负责人范围转换为统一预测服务使用的负责人集合。
+     */
+    private List<Long> ownerScopeIds(Long ownerScope) {
+        return ownerScope == null ? null : Collections.singletonList(ownerScope);
+    }
+
     private boolean isCurrentScopeOpportunity(Opportunity opportunity, Long tenantId, Long ownerScope) {
         return opportunity != null && tenantId.equals(opportunity.getTenantId())
                 && (ownerScope == null || ownerScope.equals(opportunity.getOwnerUserId()));
-    }
-
-    private int stageWeight(String stage, Map<String, Integer> weights) {
-        Integer weight = weights.get(stage);
-        return weight == null ? 0 : weight;
     }
 
     private long safeAmountCent(Opportunity opportunity) {
         return opportunity.getAmountCent() == null ? 0L : opportunity.getAmountCent().longValue();
     }
 
-    private int intValue(Object value) {
-        if (value == null || String.valueOf(value).trim().isEmpty()) {
-            return 0;
-        }
-        return Integer.parseInt(String.valueOf(value));
+    /**
+     * 获取统一预测计算服务，测试路径未注入时用销售流程服务构造兼容实例。
+     */
+    private TenantOpportunityForecastCalculationService forecastCalculationService() {
+        TenantOpportunityForecastCalculationService service = forecastCalculationServiceProvider == null
+                ? null : forecastCalculationServiceProvider.getIfAvailable();
+        return service == null
+                ? new TenantOpportunityForecastCalculationService(salesProcessServiceProvider)
+                : service;
     }
 
     private OpportunityMapper requireOpportunityMapper() {

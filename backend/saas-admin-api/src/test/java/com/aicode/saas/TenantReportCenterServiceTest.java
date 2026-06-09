@@ -7,16 +7,20 @@ import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.TicketMapper;
 import com.aicode.saas.module.crm.mapper.VisitCheckinMapper;
 import com.aicode.saas.module.crm.mapper.VisitPlanMapper;
+import com.aicode.saas.module.crm.mapper.SalesStageMapper;
 import com.aicode.saas.module.crm.model.Contract;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Opportunity;
+import com.aicode.saas.module.crm.model.SalesStage;
 import com.aicode.saas.module.crm.model.Ticket;
 import com.aicode.saas.module.crm.model.VisitCheckin;
 import com.aicode.saas.module.crm.model.VisitPlan;
+import com.aicode.saas.service.TenantOpportunityForecastCalculationService;
 import com.aicode.saas.service.TenantReportCenterService;
 import com.aicode.saas.service.TenantReportFilterService;
 import com.aicode.saas.service.TenantReportMetricService;
+import com.aicode.saas.service.TenantSalesProcessService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -45,14 +49,23 @@ class TenantReportCenterServiceTest {
     @SuppressWarnings("unchecked")
     void shouldBuildSalesReportWithinMemberScope() {
         OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        SalesStageMapper salesStageMapper = mock(SalesStageMapper.class);
         when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
                 new Opportunity(901L, 88L, 501L, "需求商机", 20L, 100000, "qualified", LocalDate.now(), null),
                 new Opportunity(902L, 88L, 502L, "方案商机", 20L, 200000, "proposal", LocalDate.now(), null),
                 new Opportunity(903L, 88L, 503L, "他人商机", 21L, 300000, "proposal", LocalDate.now(), null)
         ));
+        when(salesStageMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new SalesStage(null, 88L, "default", "qualified", "需求确认", "open", 20, 10, "", 10, "active"),
+                new SalesStage(null, 88L, "default", "proposal", "方案报价", "open", 80, 10, "", 20, "active")
+        ));
+        TenantSalesProcessService salesProcessService = new TenantSalesProcessService(missingProvider(),
+                provider(salesStageMapper), missingProvider(), missingProvider());
         TenantReportCenterService service = new TenantReportCenterService(
                 new TenantReportMetricService(null, null), new TenantReportFilterService());
         service.setOpportunityMapperProvider(provider(opportunityMapper));
+        service.setForecastCalculationServiceProvider(provider(new TenantOpportunityForecastCalculationService(
+                provider(salesProcessService))));
 
         Map<String, Object> report = service.queryReport(88L, 20L, "member", "sales", map(
                 "sortField", "amountCent", "sortDirection", "desc"));
@@ -64,12 +77,16 @@ class TenantReportCenterServiceTest {
         assertEquals(Arrays.asList("sales_funnel_conversion"), metricCodes((List<Map<String, Object>>) report.get("metricCards")));
         assertEquals(2, ((Map<String, Object>) ((List<Map<String, Object>>) report.get("metricCards")).get(0)).get("count"));
         assertEquals(300000L, ((Map<String, Object>) ((List<Map<String, Object>>) report.get("metricCards")).get(0)).get("amountCent"));
+        assertEquals(180000L, ((Map<String, Object>) ((List<Map<String, Object>>) report.get("metricCards")).get(0)).get("forecastAmountCent"));
         assertEquals(2, ((List<Map<String, Object>>) report.get("distributionRows")).size());
+        assertEquals(20000L, ((List<Map<String, Object>>) report.get("distributionRows")).get(0).get("forecastAmountCent"));
         assertEquals(2, ((List<Map<String, Object>>) report.get("detailRows")).size());
         Map<String, Object> firstDetail = ((List<Map<String, Object>>) report.get("detailRows")).get(0);
         assertEquals("sales_funnel", firstDetail.get("detailType"));
         assertEquals("opportunity", firstDetail.get("objectType"));
         assertEquals(901L, firstDetail.get("objectId"));
+        assertEquals(20, firstDetail.get("winProbability"));
+        assertEquals(20000L, firstDetail.get("forecastAmountCent"));
         assertEquals("/tenant/crm/opportunities", firstDetail.get("path"));
         assertEquals("crm.metrics.amount.view", firstDetail.get("amountPermissionCode"));
     }
@@ -195,6 +212,13 @@ class TenantReportCenterServiceTest {
     private <T> ObjectProvider<T> provider(T value) {
         ObjectProvider<T> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(value);
+        return provider;
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> ObjectProvider<T> missingProvider() {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(null);
         return provider;
     }
 
