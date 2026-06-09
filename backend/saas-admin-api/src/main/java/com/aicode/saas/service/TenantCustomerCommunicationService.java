@@ -22,6 +22,7 @@ import java.util.Map;
 public class TenantCustomerCommunicationService {
     private final ObjectProvider<CustomerMapper> customerMapperProvider;
     private final ObjectProvider<CustomerCommunicationMapper> customerCommunicationMapperProvider;
+    private TenantActivitySyncService tenantActivitySyncService;
 
     /**
      * 注入客户和沟通记录 Mapper，沟通记录读写必须先通过客户可见范围校验。
@@ -34,17 +35,26 @@ public class TenantCustomerCommunicationService {
     }
 
     /**
+     * 注入统一活动同步服务，沟通记录写入后进入客户活动时间线。
+     */
+    @Autowired(required = false)
+    public void setTenantActivitySyncService(TenantActivitySyncService tenantActivitySyncService) {
+        this.tenantActivitySyncService = tenantActivitySyncService;
+    }
+
+    /**
      * 新增客户沟通记录，租户、客户和记录人均来自服务端登录态和路径参数。
      */
     public Map<String, Object> createCommunication(Long tenantId, Long actorUserId, String roleCode,
                                                    Long customerId, Map<String, Object> body) {
-        loadTenantCustomerForRead(tenantId, customerId, actorUserId, roleCode);
+        Customer customer = loadTenantCustomerForRead(tenantId, customerId, actorUserId, roleCode);
         String communicationType = normalizeCommunicationType(body.get("communicationType"));
         String content = stringValue(body.get("content"), "沟通内容不能为空");
         LocalDateTime communicatedAt = dateTimeValue(body.get("communicatedAt"));
         CustomerCommunication communication = new CustomerCommunication(null, tenantId, customerId,
                 communicationType, content, actorUserId, communicatedAt);
         requireCommunicationMapper().insert(communication);
+        syncCustomerCommunication(customer, communication);
         return communicationRow(communication);
     }
 
@@ -87,6 +97,15 @@ public class TenantCustomerCommunicationService {
             throw new IllegalStateException("无权读取该 CRM 数据");
         }
         return customer;
+    }
+
+    /**
+     * 同步客户沟通活动，组件缺失时保持旧客户沟通主流程兼容。
+     */
+    private void syncCustomerCommunication(Customer customer, CustomerCommunication communication) {
+        if (tenantActivitySyncService != null) {
+            tenantActivitySyncService.syncCustomerCommunication(customer, communication);
+        }
     }
 
     /**

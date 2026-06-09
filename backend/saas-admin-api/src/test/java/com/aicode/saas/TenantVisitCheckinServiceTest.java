@@ -7,6 +7,7 @@ import com.aicode.saas.module.crm.mapper.VisitPlanMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.VisitCheckin;
 import com.aicode.saas.module.crm.model.VisitPlan;
+import com.aicode.saas.service.TenantActivitySyncService;
 import com.aicode.saas.service.TenantVisitCheckinService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -38,6 +39,7 @@ class TenantVisitCheckinServiceTest {
         VisitPlanMapper visitPlanMapper = mock(VisitPlanMapper.class);
         VisitCheckinMapper checkinMapper = mock(VisitCheckinMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantActivitySyncService activitySyncService = mock(TenantActivitySyncService.class);
         when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Customer(501L, 88L, "拜访客户", 10L, null, "陈总"));
         when(visitPlanMapper.selectOne(any(QueryWrapper.class))).thenReturn(new VisitPlan(801L, 88L, 501L, 301L,
                 10L, LocalDateTime.now(), "续约沟通", "planned", 10L));
@@ -47,6 +49,7 @@ class TenantVisitCheckinServiceTest {
         });
         TenantVisitCheckinService service = new TenantVisitCheckinService(provider(customerMapper),
                 provider(visitPlanMapper), provider(checkinMapper), provider(auditLogMapper));
+        service.setTenantActivitySyncService(activitySyncService);
 
         Map<String, Object> row = service.checkin(88L, 10L, "member", map(
                 "visitPlanId", 801L, "customerId", 501L, "locationText", "客户办公室",
@@ -56,6 +59,7 @@ class TenantVisitCheckinServiceTest {
         assertEquals(901L, row.get("id"));
         assertEquals("客户办公室", row.get("locationText"));
         verify(auditLogMapper).insert(any());
+        verify(activitySyncService).syncVisitCheckin(any(VisitPlan.class), any(VisitCheckin.class));
     }
 
     /**

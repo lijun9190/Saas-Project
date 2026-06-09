@@ -28,6 +28,7 @@ public class TenantVisitCheckinService {
     private final ObjectProvider<VisitPlanMapper> visitPlanMapperProvider;
     private final ObjectProvider<VisitCheckinMapper> visitCheckinMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private TenantActivitySyncService tenantActivitySyncService;
 
     /**
      * 注入签到依赖，签到前必须校验计划和客户同属当前租户。
@@ -41,6 +42,14 @@ public class TenantVisitCheckinService {
         this.visitPlanMapperProvider = visitPlanMapperProvider;
         this.visitCheckinMapperProvider = visitCheckinMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
+    }
+
+    /**
+     * 注入统一活动同步服务，拜访签到成功后进入客户活动时间线。
+     */
+    @Autowired(required = false)
+    public void setTenantActivitySyncService(TenantActivitySyncService tenantActivitySyncService) {
+        this.tenantActivitySyncService = tenantActivitySyncService;
     }
 
     /**
@@ -63,6 +72,7 @@ public class TenantVisitCheckinService {
                 optionalString(body.get("remark")), optionalString(body.get("attachmentMeta")),
                 optionalDateTime(body.get("checkedInAt")));
         requireVisitCheckinMapper().insert(checkin);
+        syncVisitCheckin(plan, checkin);
         writeAudit(tenantId, actorUserId, "visit_checkin.created", "客户 " + customerId + " 完成拜访签到");
         return checkinRow(checkin);
     }
@@ -105,6 +115,15 @@ public class TenantVisitCheckinService {
                 "locationText", checkin.getLocationText(), "longitude", checkin.getLongitude(),
                 "latitude", checkin.getLatitude(), "remark", checkin.getRemark(),
                 "attachmentMeta", checkin.getAttachmentMeta(), "checkedInAt", checkin.getCheckedInAt());
+    }
+
+    /**
+     * 同步拜访签到活动，组件缺失时保持签到主流程兼容。
+     */
+    private void syncVisitCheckin(VisitPlan plan, VisitCheckin checkin) {
+        if (tenantActivitySyncService != null) {
+            tenantActivitySyncService.syncVisitCheckin(plan, checkin);
+        }
     }
 
     private CustomerMapper requireCustomerMapper() {

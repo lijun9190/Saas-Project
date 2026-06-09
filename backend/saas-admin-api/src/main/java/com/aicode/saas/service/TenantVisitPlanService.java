@@ -27,6 +27,7 @@ public class TenantVisitPlanService {
     private final ObjectProvider<VisitPlanMapper> visitPlanMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private TenantNumberingRuleService tenantNumberingRuleService;
+    private TenantActivitySyncService tenantActivitySyncService;
 
     /**
      * 注入拜访计划依赖，计划创建前必须校验客户属于当前租户和当前可见范围。
@@ -49,6 +50,14 @@ public class TenantVisitPlanService {
     }
 
     /**
+     * 注入统一活动同步服务，拜访计划创建后进入活动日程。
+     */
+    @Autowired(required = false)
+    public void setTenantActivitySyncService(TenantActivitySyncService tenantActivitySyncService) {
+        this.tenantActivitySyncService = tenantActivitySyncService;
+    }
+
+    /**
      * 创建拜访计划，负责人缺省时优先使用客户负责人，便于客户详情直接发起拜访。
      */
     public Map<String, Object> createPlan(Long tenantId, Long actorUserId, String roleCode, Map<String, Object> body) {
@@ -67,6 +76,7 @@ public class TenantVisitPlanService {
                 requiredDateTime(body.get("plannedAt"), "计划时间不能为空"),
                 requiredString(body.get("purpose"), "拜访目的不能为空"), "planned", actorUserId);
         requireVisitPlanMapper().insert(plan);
+        syncVisitPlan(plan);
         writeAudit(tenantId, actorUserId, "visit_plan.created", "客户 " + customerId + " 新增拜访计划");
         return planRow(plan);
     }
@@ -133,6 +143,15 @@ public class TenantVisitPlanService {
                 "contactId", plan.getContactId(), "ownerUserId", plan.getOwnerUserId(),
                 "plannedAt", plan.getPlannedAt(), "purpose", plan.getPurpose(),
                 "visitStatus", plan.getVisitStatus(), "createdByUserId", plan.getCreatedByUserId());
+    }
+
+    /**
+     * 同步拜访计划活动，组件缺失时保持拜访计划主流程兼容。
+     */
+    private void syncVisitPlan(VisitPlan plan) {
+        if (tenantActivitySyncService != null) {
+            tenantActivitySyncService.syncVisitPlan(plan);
+        }
     }
 
     private CustomerMapper requireCustomerMapper() {

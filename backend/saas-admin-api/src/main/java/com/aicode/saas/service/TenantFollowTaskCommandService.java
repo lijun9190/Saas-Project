@@ -36,6 +36,7 @@ public class TenantFollowTaskCommandService {
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private FollowTaskMapper followTaskMapper;
     private TenantCrmSettingMapper tenantCrmSettingMapper;
+    private TenantActivitySyncService tenantActivitySyncService;
 
     /**
      * 注入跟进任务命令所需 Mapper，所有任务写操作都基于服务端可信租户和当前登录用户完成。
@@ -72,6 +73,14 @@ public class TenantFollowTaskCommandService {
     }
 
     /**
+     * 注入统一活动同步服务，跟进任务创建和状态流转后进入活动队列。
+     */
+    @Autowired(required = false)
+    public void setTenantActivitySyncService(TenantActivitySyncService tenantActivitySyncService) {
+        this.tenantActivitySyncService = tenantActivitySyncService;
+    }
+
+    /**
      * 创建独立跟进任务，租户来自登录态，普通销售只能给自己创建任务。
      */
     public Map<String, Object> createTenantFollowTask(Long tenantId, Long actorUserId,
@@ -92,6 +101,7 @@ public class TenantFollowTaskCommandService {
         ensureAssignableTenantMember(tenantId, ownerUserId);
         FollowTask task = new FollowTask(null, tenantId, ownerUserId, sourceType, sourceId, title, content, dueAt);
         requireFollowTaskMapper().insert(task);
+        syncFollowTask(task, actorUserId);
         writeTenantAuditLog(tenantId, actorUserId, "follow_task.created",
                 "新增跟进任务 " + title + "，负责人=" + ownerUserId);
         return followTaskRow(task);
@@ -106,6 +116,7 @@ public class TenantFollowTaskCommandService {
         if (!"completed".equals(task.getStatus())) {
             task.complete(LocalDateTime.now());
             updateTenantFollowTaskWithinTenant(requireFollowTaskMapper(), tenantId, task);
+            syncFollowTask(task, actorUserId);
             writeTenantAuditLog(tenantId, actorUserId, "follow_task.completed",
                     "完成跟进任务 " + taskId + "，标题=" + task.getTitle());
         }
@@ -127,6 +138,7 @@ public class TenantFollowTaskCommandService {
         }
         task.postpone(dueAt, LocalDateTime.now());
         updateTenantFollowTaskWithinTenant(requireFollowTaskMapper(), tenantId, task);
+        syncFollowTask(task, actorUserId);
         writeTenantAuditLog(tenantId, actorUserId, "follow_task.postponed",
                 "延期跟进任务 " + taskId + "，新截止时间=" + dueAt);
         return followTaskRow(task);
@@ -141,6 +153,7 @@ public class TenantFollowTaskCommandService {
         if (!"closed".equals(task.getStatus())) {
             task.close(LocalDateTime.now());
             updateTenantFollowTaskWithinTenant(requireFollowTaskMapper(), tenantId, task);
+            syncFollowTask(task, actorUserId);
             writeTenantAuditLog(tenantId, actorUserId, "follow_task.closed",
                     "关闭跟进任务 " + taskId + "，标题=" + task.getTitle());
         }
@@ -156,6 +169,7 @@ public class TenantFollowTaskCommandService {
         if (!"pending".equals(task.getStatus())) {
             task.reopen(LocalDateTime.now());
             updateTenantFollowTaskWithinTenant(requireFollowTaskMapper(), tenantId, task);
+            syncFollowTask(task, actorUserId);
             writeTenantAuditLog(tenantId, actorUserId, "follow_task.reopened",
                     "重开跟进任务 " + taskId + "，标题=" + task.getTitle());
         }
@@ -185,6 +199,15 @@ public class TenantFollowTaskCommandService {
      */
     private void updateTenantFollowTaskWithinTenant(FollowTaskMapper mapper, Long tenantId, FollowTask task) {
         mapper.update(task, tenantScope(tenantId).followTaskQuery().eq("id", task.getId()));
+    }
+
+    /**
+     * 同步跟进任务活动，组件缺失时保持原任务命令流程兼容。
+     */
+    private void syncFollowTask(FollowTask task, Long actorUserId) {
+        if (tenantActivitySyncService != null) {
+            tenantActivitySyncService.syncFollowTask(task, actorUserId);
+        }
     }
 
     /**

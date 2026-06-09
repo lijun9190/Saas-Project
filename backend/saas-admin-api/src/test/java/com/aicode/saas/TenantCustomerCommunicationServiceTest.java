@@ -4,6 +4,7 @@ import com.aicode.saas.module.crm.mapper.CustomerCommunicationMapper;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.CustomerCommunication;
+import com.aicode.saas.service.TenantActivitySyncService;
 import com.aicode.saas.service.TenantCustomerCommunicationService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -36,10 +37,12 @@ class TenantCustomerCommunicationServiceTest {
     void shouldCreateCustomerCommunicationWithinTenantCustomer() {
         CustomerMapper customerMapper = mock(CustomerMapper.class);
         CustomerCommunicationMapper communicationMapper = mock(CustomerCommunicationMapper.class);
+        TenantActivitySyncService activitySyncService = mock(TenantActivitySyncService.class);
         when(customerMapper.selectOne(any(QueryWrapper.class)))
                 .thenReturn(new Customer(501L, 88L, "未来客户", 10L, null, "陈总"));
         TenantCustomerCommunicationService service = new TenantCustomerCommunicationService(
                 provider(customerMapper), provider(communicationMapper));
+        service.setTenantActivitySyncService(activitySyncService);
 
         Map<String, Object> row = service.createCommunication(88L, 10L, "member", 501L, map(
                 "communicationType", "phone",
@@ -54,6 +57,7 @@ class TenantCustomerCommunicationServiceTest {
         assertEquals(88L, captor.getValue().getTenantId());
         assertEquals(501L, captor.getValue().getCustomerId());
         assertEquals(10L, captor.getValue().getActorUserId());
+        verify(activitySyncService).syncCustomerCommunication(any(Customer.class), any(CustomerCommunication.class));
     }
 
     /**

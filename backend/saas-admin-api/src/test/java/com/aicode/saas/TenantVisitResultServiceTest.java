@@ -7,6 +7,7 @@ import com.aicode.saas.module.crm.mapper.VisitResultMapper;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.VisitPlan;
 import com.aicode.saas.module.crm.model.VisitResult;
+import com.aicode.saas.service.TenantActivitySyncService;
 import com.aicode.saas.service.TenantVisitResultService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,7 @@ class TenantVisitResultServiceTest {
         VisitResultMapper resultMapper = mock(VisitResultMapper.class);
         FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantActivitySyncService activitySyncService = mock(TenantActivitySyncService.class);
         when(planMapper.selectOne(any(QueryWrapper.class))).thenReturn(new VisitPlan(801L, 88L, 501L, 301L,
                 10L, LocalDateTime.now(), "续约沟通", "checked_in", 10L));
         when(resultMapper.insert(any(VisitResult.class))).thenAnswer(invocation -> {
@@ -44,6 +46,7 @@ class TenantVisitResultServiceTest {
         });
         TenantVisitResultService service = new TenantVisitResultService(provider(planMapper), provider(resultMapper),
                 provider(followTaskMapper), provider(auditLogMapper));
+        service.setTenantActivitySyncService(activitySyncService);
 
         Map<String, Object> row = service.completeVisit(88L, 10L, "member", map(
                 "visitPlanId", 801L, "resultSummary", "客户认可方案", "customerFeedback", "预算确认中",
@@ -55,6 +58,8 @@ class TenantVisitResultServiceTest {
         verify(resultMapper).insert(any(VisitResult.class));
         verify(followTaskMapper).insert(any(FollowTask.class));
         verify(auditLogMapper).insert(any());
+        verify(activitySyncService).syncVisitResult(any(VisitResult.class));
+        verify(activitySyncService).syncFollowTask(any(FollowTask.class), org.mockito.Mockito.eq(10L));
     }
 
     private void setId(Object target, Long value) throws Exception {

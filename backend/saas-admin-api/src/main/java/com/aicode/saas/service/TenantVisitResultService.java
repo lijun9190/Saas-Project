@@ -26,6 +26,7 @@ public class TenantVisitResultService {
     private final ObjectProvider<VisitResultMapper> visitResultMapperProvider;
     private final ObjectProvider<FollowTaskMapper> followTaskMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private TenantActivitySyncService tenantActivitySyncService;
 
     /**
      * 注入拜访结果依赖，结果写入前必须确认计划属于当前租户和当前负责人范围。
@@ -39,6 +40,14 @@ public class TenantVisitResultService {
         this.visitResultMapperProvider = visitResultMapperProvider;
         this.followTaskMapperProvider = followTaskMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
+    }
+
+    /**
+     * 注入统一活动同步服务，拜访结果和后续任务写入后进入活动时间线。
+     */
+    @Autowired(required = false)
+    public void setTenantActivitySyncService(TenantActivitySyncService tenantActivitySyncService) {
+        this.tenantActivitySyncService = tenantActivitySyncService;
     }
 
     /**
@@ -57,10 +66,13 @@ public class TenantVisitResultService {
                 stringValue(body.get("nextAction"), "下一步动作不能为空"),
                 optionalDateTime(body.get("nextFollowAt")), actorUserId);
         requireVisitResultMapper().insert(result);
+        syncVisitResult(result);
         if (Boolean.TRUE.equals(body.get("createFollowTask")) && result.getNextFollowAt() != null) {
-            requireFollowTaskMapper().insert(new FollowTask(null, tenantId, plan.getOwnerUserId(), "customer",
+            FollowTask followTask = new FollowTask(null, tenantId, plan.getOwnerUserId(), "customer",
                     plan.getCustomerId(), "拜访后跟进：" + result.getNextAction(),
-                    result.getCustomerFeedback(), result.getNextFollowAt()));
+                    result.getCustomerFeedback(), result.getNextFollowAt());
+            requireFollowTaskMapper().insert(followTask);
+            syncFollowTask(followTask, actorUserId);
         }
         writeAudit(tenantId, actorUserId, "visit_result.created", "完成拜访计划 " + visitPlanId);
         return row("id", result.getId(), "tenantId", tenantId, "visitPlanId", visitPlanId,
@@ -75,6 +87,24 @@ public class TenantVisitResultService {
             throw new IllegalStateException("拜访计划组件不可用");
         }
         return mapper;
+    }
+
+    /**
+     * 同步拜访结果活动，组件缺失时保持拜访结果主流程兼容。
+     */
+    private void syncVisitResult(VisitResult result) {
+        if (tenantActivitySyncService != null) {
+            tenantActivitySyncService.syncVisitResult(result);
+        }
+    }
+
+    /**
+     * 同步拜访结果派生的后续任务活动，未创建任务时不写活动。
+     */
+    private void syncFollowTask(FollowTask followTask, Long actorUserId) {
+        if (tenantActivitySyncService != null && followTask != null) {
+            tenantActivitySyncService.syncFollowTask(followTask, actorUserId);
+        }
     }
 
     private VisitResultMapper requireVisitResultMapper() {

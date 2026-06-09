@@ -20,6 +20,7 @@ import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
+import com.aicode.saas.service.TenantActivitySyncService;
 import com.aicode.saas.service.TenantSalesProcessService;
 import com.aicode.saas.service.TenantAutomationExecutionService;
 import com.aicode.saas.service.TenantNotificationService;
@@ -63,6 +64,7 @@ class TenantOpportunityCommandServiceTest {
         TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
         UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantActivitySyncService activitySyncService = mock(TenantActivitySyncService.class);
         when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
                 .thenReturn(new Subscription(601L, 88L, "basic", "payment"));
         when(planMapper.selectById("basic"))
@@ -82,6 +84,7 @@ class TenantOpportunityCommandServiceTest {
                 provider(subscriptionMapper), provider(customerMapper), provider(opportunityMapper),
                 provider(tenantMemberMapper), provider(userAccountMapper), provider(auditLogMapper));
         service.setFollowTaskMapper(followTaskMapper);
+        service.setTenantActivitySyncService(activitySyncService);
 
         Map<String, Object> result = service.createTenantOpportunity(88L, 20L, "member", map(
                 "tenantId", 999L,
@@ -122,6 +125,7 @@ class TenantOpportunityCommandServiceTest {
         assertEquals(901L, task.getSourceId());
         assertEquals(LocalDateTime.of(2026, 6, 1, 9, 30), task.getDueAt());
         verify(auditLogMapper).insert(any(AuditLog.class));
+        verify(activitySyncService).syncFollowTask(any(FollowTask.class), org.mockito.Mockito.eq(20L));
     }
 
     /**
@@ -290,6 +294,7 @@ class TenantOpportunityCommandServiceTest {
         FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
         OpportunityStageHistoryMapper historyMapper = mock(OpportunityStageHistoryMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantActivitySyncService activitySyncService = mock(TenantActivitySyncService.class);
         TenantAutomationExecutionService automationExecutionService = mock(TenantAutomationExecutionService.class);
         TenantNotificationService notificationService = mock(TenantNotificationService.class);
         Opportunity opportunity = new Opportunity(901L, 88L, 501L, "专业版续费", 20L,
@@ -307,6 +312,7 @@ class TenantOpportunityCommandServiceTest {
                 missingProvider(), missingProvider(), provider(auditLogMapper));
         service.setFollowTaskMapper(followTaskMapper);
         service.setOpportunityStageHistoryMapper(historyMapper);
+        service.setTenantActivitySyncService(activitySyncService);
         service.setAutomationExecutionService(automationExecutionService);
         service.setTenantNotificationService(notificationService);
 
@@ -344,6 +350,8 @@ class TenantOpportunityCommandServiceTest {
         verify(automationExecutionService).executeOpportunityStageChanged(88L, opportunity, "proposal", "won");
         verify(notificationService, never())
                 .createTenantNotification(any(Long.class), any(Long.class), any(Map.class));
+        verify(activitySyncService).syncOpportunityStageHistory(any(Opportunity.class), any(OpportunityStageHistory.class));
+        verify(activitySyncService).syncFollowTask(any(FollowTask.class), org.mockito.Mockito.eq(20L));
     }
 
     /**

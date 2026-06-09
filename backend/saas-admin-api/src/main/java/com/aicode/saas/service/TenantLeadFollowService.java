@@ -30,6 +30,7 @@ public class TenantLeadFollowService {
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private LeadFollowRecordMapper leadFollowRecordMapper;
     private FollowTaskMapper followTaskMapper;
+    private TenantActivitySyncService tenantActivitySyncService;
 
     /**
      * 注入线索跟进业务所需的基础 Mapper Provider，便于旧门面手动构造时保持兼容。
@@ -54,6 +55,14 @@ public class TenantLeadFollowService {
     @Autowired(required = false)
     public void setFollowTaskMapper(FollowTaskMapper followTaskMapper) {
         this.followTaskMapper = followTaskMapper;
+    }
+
+    /**
+     * 注入统一活动同步服务，线索跟进和派生待办写入后进入活动时间线。
+     */
+    @Autowired(required = false)
+    public void setTenantActivitySyncService(TenantActivitySyncService tenantActivitySyncService) {
+        this.tenantActivitySyncService = tenantActivitySyncService;
     }
 
     /**
@@ -91,7 +100,9 @@ public class TenantLeadFollowService {
         String content = stringValue(body.get("content"), "跟进内容不能为空");
         LeadFollowRecord record = new LeadFollowRecord(null, tenantId, leadId, actorUserId, followType, content);
         requireLeadFollowRecordMapper().insert(record);
-        createLeadFollowTaskIfNeeded(lead, actorUserId, body);
+        syncLeadFollowRecord(lead, record);
+        FollowTask followTask = createLeadFollowTaskIfNeeded(lead, actorUserId, body);
+        syncFollowTask(followTask, actorUserId);
         writeTenantAuditLog(tenantId, actorUserId, "lead.follow_record_created",
                 "线索 " + leadId + " 新增跟进记录，类型=" + followType);
         return leadFollowRecordRow(record);
@@ -100,10 +111,10 @@ public class TenantLeadFollowService {
     /**
      * 线索跟进可同步生成下一次沟通待办，任务负责人继承线索负责人，未分配线索回落为当前跟进人。
      */
-    private void createLeadFollowTaskIfNeeded(Lead lead, Long actorUserId, Map<String, Object> body) {
+    private FollowTask createLeadFollowTaskIfNeeded(Lead lead, Long actorUserId, Map<String, Object> body) {
         LocalDateTime nextFollowAt = optionalLocalDateTime(body.get("nextFollowAt"), "下次跟进时间格式无效");
         if (nextFollowAt == null) {
-            return;
+            return null;
         }
         FollowTask pendingTask = pendingLeadFollowTask(lead);
         if (pendingTask != null) {
@@ -112,16 +123,17 @@ public class TenantLeadFollowService {
             writeTenantAuditLog(lead.getTenantId(), actorUserId, "follow_task.rescheduled",
                     "线索 " + lead.getId() + " 跟进记录改期未完成任务 " + pendingTask.getId()
                             + "，触发来源=lead.follow_record");
-            return;
+            return pendingTask;
         }
         Long ownerUserId = lead.getOwnerUserId() == null ? actorUserId : lead.getOwnerUserId();
         if (ownerUserId == null) {
-            return;
+            return null;
         }
         FollowTask task = new FollowTask(null, lead.getTenantId(), ownerUserId,
                 "lead", lead.getId(), "跟进线索：" + lead.getName(),
                 "线索跟进记录设置的下次沟通时间", nextFollowAt);
         requireFollowTaskMapper().insert(task);
+        return task;
     }
 
     /**
@@ -230,6 +242,24 @@ public class TenantLeadFollowService {
      */
     private void updateTenantFollowTaskWithinTenant(FollowTaskMapper mapper, Long tenantId, FollowTask task) {
         mapper.update(task, tenantScope(tenantId).followTaskQuery().eq("id", task.getId()));
+    }
+
+    /**
+     * 同步线索跟进活动，组件缺失时不影响原线索跟进主流程。
+     */
+    private void syncLeadFollowRecord(Lead lead, LeadFollowRecord record) {
+        if (tenantActivitySyncService != null) {
+            tenantActivitySyncService.syncLeadFollowRecord(lead, record);
+        }
+    }
+
+    /**
+     * 同步线索派生待办活动，未生成任务时无需写活动。
+     */
+    private void syncFollowTask(FollowTask task, Long actorUserId) {
+        if (tenantActivitySyncService != null && task != null) {
+            tenantActivitySyncService.syncFollowTask(task, actorUserId);
+        }
     }
 
     /**

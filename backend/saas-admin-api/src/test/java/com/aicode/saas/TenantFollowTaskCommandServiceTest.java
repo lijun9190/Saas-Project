@@ -8,6 +8,7 @@ import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
+import com.aicode.saas.service.TenantActivitySyncService;
 import com.aicode.saas.service.TenantFollowTaskCommandService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -42,6 +43,7 @@ class TenantFollowTaskCommandServiceTest {
         TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
         UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantActivitySyncService activitySyncService = mock(TenantActivitySyncService.class);
         when(tenantMemberMapper.selectOne(any(QueryWrapper.class)))
                 .thenReturn(new TenantMember(201L, 88L, 20L, "member"));
         when(userAccountMapper.selectById(20L))
@@ -53,6 +55,7 @@ class TenantFollowTaskCommandServiceTest {
         }).when(followTaskMapper).insert(any(FollowTask.class));
         TenantFollowTaskCommandService service = new TenantFollowTaskCommandService(provider(followTaskMapper),
                 provider(tenantMemberMapper), provider(userAccountMapper), provider(auditLogMapper));
+        service.setTenantActivitySyncService(activitySyncService);
 
         Map<String, Object> result = service.createTenantFollowTask(88L, 20L, "member", map(
                 "tenantId", 999L,
@@ -82,6 +85,7 @@ class TenantFollowTaskCommandServiceTest {
         assertEquals("pending", task.getStatus());
         assertEquals(LocalDateTime.parse("2026-06-01T09:30:00"), task.getDueAt());
         verify(auditLogMapper).insert(any(AuditLog.class));
+        verify(activitySyncService).syncFollowTask(any(FollowTask.class), org.mockito.Mockito.eq(20L));
     }
 
     /**
@@ -95,8 +99,10 @@ class TenantFollowTaskCommandServiceTest {
         FollowTask task = new FollowTask(801L, 88L, 20L, "lead", 301L,
                 "跟进线索：未来科技", "需要电话沟通", LocalDateTime.now().plusDays(1));
         when(followTaskMapper.selectOne(any(QueryWrapper.class))).thenReturn(task);
+        TenantActivitySyncService activitySyncService = mock(TenantActivitySyncService.class);
         TenantFollowTaskCommandService service = new TenantFollowTaskCommandService(provider(followTaskMapper),
                 missingProvider(), missingProvider(), provider(auditLogMapper));
+        service.setTenantActivitySyncService(activitySyncService);
 
         Map<String, Object> result = service.completeTenantFollowTask(88L, 20L, "member", 801L);
 
@@ -113,6 +119,7 @@ class TenantFollowTaskCommandServiceTest {
         assertTrue(updateQueryCaptor.getValue().getParamNameValuePairs().containsValue(801L));
         verify(followTaskMapper, never()).updateById(any(FollowTask.class));
         verify(auditLogMapper).insert(any(AuditLog.class));
+        verify(activitySyncService).syncFollowTask(any(FollowTask.class), org.mockito.Mockito.eq(20L));
     }
 
     /**

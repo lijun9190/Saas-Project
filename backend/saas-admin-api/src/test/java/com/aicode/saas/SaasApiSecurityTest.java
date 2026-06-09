@@ -19,6 +19,8 @@ import com.aicode.saas.module.billing.model.RefundRecord;
 import com.aicode.saas.module.billing.model.Subscription;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.ContactMapper;
+import com.aicode.saas.module.crm.mapper.CrmActivityMapper;
+import com.aicode.saas.module.crm.mapper.CrmActivityRelationMapper;
 import com.aicode.saas.module.crm.mapper.CustomerNoteMapper;
 import com.aicode.saas.module.crm.mapper.CustomerOwnerHistoryMapper;
 import com.aicode.saas.module.crm.mapper.CustomerSuccessVisitMapper;
@@ -36,11 +38,14 @@ import com.aicode.saas.module.crm.mapper.TicketRecordMapper;
 import com.aicode.saas.module.crm.mapper.TicketSlaRuleMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Contact;
+import com.aicode.saas.module.crm.model.CrmActivity;
+import com.aicode.saas.module.crm.model.CrmActivityRelation;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadAssignmentHistory;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
 import com.aicode.saas.module.crm.model.Opportunity;
+import com.aicode.saas.module.crm.model.OpportunityStageHistory;
 import com.aicode.saas.module.rbac.mapper.PermissionMapper;
 import com.aicode.saas.module.rbac.mapper.RoleMapper;
 import com.aicode.saas.module.rbac.mapper.RolePermissionMapper;
@@ -169,6 +174,12 @@ class SaasApiSecurityTest {
     private FollowTaskMapper followTaskMapper;
 
     @MockBean
+    private CrmActivityMapper crmActivityMapper;
+
+    @MockBean
+    private CrmActivityRelationMapper crmActivityRelationMapper;
+
+    @MockBean
     private LeadAssignmentHistoryMapper leadAssignmentHistoryMapper;
 
     @MockBean
@@ -249,6 +260,35 @@ class SaasApiSecurityTest {
         when(entitlementUsageMapper.selectOne(any())).thenReturn(null);
         when(fieldRuleMapper.selectList(any())).thenReturn(Collections.emptyList());
         when(customerSuccessVisitMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(crmActivityMapper.selectOne(any())).thenReturn(null);
+        when(crmActivityMapper.update(any(), any())).thenReturn(1);
+        when(crmActivityRelationMapper.selectOne(any())).thenReturn(null);
+        // 自动生成的跟进任务和商机阶段历史也依赖数据库主键回填，用默认桩覆盖未单独设置的安全用例。
+        doAnswer(invocation -> {
+            FollowTask task = invocation.getArgument(0);
+            if (task.getId() == null) {
+                ReflectionTestUtils.setField(task, "id", 99003L);
+            }
+            return 1;
+        }).when(followTaskMapper).insert(any(FollowTask.class));
+        doAnswer(invocation -> {
+            OpportunityStageHistory history = invocation.getArgument(0);
+            if (history.getId() == null) {
+                ReflectionTestUtils.setField(history, "id", 99004L);
+            }
+            return 1;
+        }).when(opportunityStageHistoryMapper).insert(any(OpportunityStageHistory.class));
+        // 统一活动同步依赖数据库回填主键，MockMvc 安全测试需要模拟 MyBatis 插入后的 ID 行为。
+        doAnswer(invocation -> {
+            CrmActivity activity = invocation.getArgument(0);
+            ReflectionTestUtils.setField(activity, "id", 99001L);
+            return 1;
+        }).when(crmActivityMapper).insert(any(CrmActivity.class));
+        doAnswer(invocation -> {
+            CrmActivityRelation relation = invocation.getArgument(0);
+            ReflectionTestUtils.setField(relation, "id", 99002L);
+            return 1;
+        }).when(crmActivityRelationMapper).insert(any(CrmActivityRelation.class));
         doAnswer(invocation -> 1).when(entitlementUsageMapper).insert(any());
     }
 

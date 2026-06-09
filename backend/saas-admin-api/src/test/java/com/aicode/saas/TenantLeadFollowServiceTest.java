@@ -8,6 +8,7 @@ import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
+import com.aicode.saas.service.TenantActivitySyncService;
 import com.aicode.saas.service.TenantLeadFollowService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -77,6 +78,7 @@ class TenantLeadFollowServiceTest {
         LeadFollowRecordMapper leadFollowRecordMapper = mock(LeadFollowRecordMapper.class);
         FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantActivitySyncService activitySyncService = mock(TenantActivitySyncService.class);
         Lead lead = new Lead(301L, 88L, "未来科技", "官网", 20L);
         when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(lead);
         LocalDateTime oldDueAt = LocalDateTime.now().plusDays(1);
@@ -94,6 +96,7 @@ class TenantLeadFollowServiceTest {
         TenantLeadFollowService service = new TenantLeadFollowService(provider(leadMapper), provider(auditLogMapper));
         service.setLeadFollowRecordMapper(leadFollowRecordMapper);
         service.setFollowTaskMapper(followTaskMapper);
+        service.setTenantActivitySyncService(activitySyncService);
 
         service.createTenantLeadFollowRecord(88L, 10L, 301L, map(
                 "followType", "phone",
@@ -116,6 +119,8 @@ class TenantLeadFollowServiceTest {
                 .anyMatch(log -> "follow_task.rescheduled".equals(log.getAction())
                         && log.getDetail().contains("301")
                         && log.getDetail().contains("801")));
+        verify(activitySyncService).syncLeadFollowRecord(any(Lead.class), any(LeadFollowRecord.class));
+        verify(activitySyncService).syncFollowTask(any(FollowTask.class), org.mockito.Mockito.eq(10L));
     }
 
     @SuppressWarnings("unchecked")

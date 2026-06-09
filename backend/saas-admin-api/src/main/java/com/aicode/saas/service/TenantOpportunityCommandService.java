@@ -51,6 +51,7 @@ public class TenantOpportunityCommandService {
     private TenantAutomationExecutionService automationExecutionService;
     private TenantNotificationService tenantNotificationService;
     private TenantFieldRuleService tenantFieldRuleService;
+    private TenantActivitySyncService tenantActivitySyncService;
 
     /**
      * 注入商机命令所需 Mapper，所有商机写操作都基于服务端可信租户和当前登录用户完成。
@@ -145,6 +146,14 @@ public class TenantOpportunityCommandService {
     }
 
     /**
+     * 注入统一活动同步服务，商机阶段动作和自动待办写入后进入活动中枢。
+     */
+    @Autowired(required = false)
+    public void setTenantActivitySyncService(TenantActivitySyncService tenantActivitySyncService) {
+        this.tenantActivitySyncService = tenantActivitySyncService;
+    }
+
+    /**
      * 创建当前租户销售商机，客户归属、负责人和套餐层级都由服务端校验。
      */
     public Map<String, Object> createTenantOpportunity(Long tenantId, Long actorUserId,
@@ -182,7 +191,8 @@ public class TenantOpportunityCommandService {
         opportunity.changeStage(stage, opportunityStatusForStage(stageDefinition), lossReason,
                 lostCompetitor, lostReview, lostNextStep);
         requireOpportunityMapper().insert(opportunity);
-        createOpportunityFollowTaskIfNeeded(opportunity);
+        FollowTask followTask = createOpportunityFollowTaskIfNeeded(opportunity);
+        syncFollowTask(followTask, actorUserId);
         writeTenantAuditLog(tenantId, actorUserId, "opportunity.created",
                 "客户 " + customerId + " 新增商机 " + name + "，阶段=" + stage);
         return opportunityRow(opportunity);
@@ -218,8 +228,10 @@ public class TenantOpportunityCommandService {
         opportunity.changeStage(stage, status, lossReason, lostCompetitor, lostReview, lostNextStep);
         opportunity.changeStageWithFields(stage, status, lossReason, expectedCloseDate, nextFollowAt);
         updateTenantOpportunityWithinTenant(requireOpportunityMapper(), tenantId, opportunity);
-        recordOpportunityStageHistoryIfChanged(tenantId, actorUserId, opportunity, previousStage, stage);
-        syncOpportunityFollowTask(opportunity);
+        OpportunityStageHistory history = recordOpportunityStageHistoryIfChanged(tenantId, actorUserId,
+                opportunity, previousStage, stage);
+        syncOpportunityStageHistory(opportunity, history);
+        syncOpportunityFollowTask(opportunity, actorUserId);
         executeOpportunityStageAutomation(tenantId, opportunity, previousStage, stage);
         notifyOpportunityStageChanged(tenantId, actorUserId, opportunity, previousStage, stage);
         writeTenantAuditLog(tenantId, actorUserId, "opportunity.stage_changed",
@@ -259,8 +271,10 @@ public class TenantOpportunityCommandService {
         opportunity.updateBasicInfo(name, amountCent, stage, status, expectedCloseDate, nextFollowAt, lossReason);
         opportunity.changeStage(stage, status, lossReason, lostCompetitor, lostReview, lostNextStep);
         updateTenantOpportunityWithinTenant(requireOpportunityMapper(), tenantId, opportunity);
-        recordOpportunityStageHistoryIfChanged(tenantId, actorUserId, opportunity, previousStage, stage);
-        syncOpportunityFollowTask(opportunity);
+        OpportunityStageHistory history = recordOpportunityStageHistoryIfChanged(tenantId, actorUserId,
+                opportunity, previousStage, stage);
+        syncOpportunityStageHistory(opportunity, history);
+        syncOpportunityFollowTask(opportunity, actorUserId);
         executeOpportunityStageAutomation(tenantId, opportunity, previousStage, stage);
         notifyOpportunityStageChanged(tenantId, actorUserId, opportunity, previousStage, stage);
         writeTenantAuditLog(tenantId, actorUserId, "opportunity.updated",
@@ -291,33 +305,35 @@ public class TenantOpportunityCommandService {
     /**
      * 为仍需跟进的商机创建自动待办，任务归属完全继承已校验的商机数据。
      */
-    private void createOpportunityFollowTaskIfNeeded(Opportunity opportunity) {
+    private FollowTask createOpportunityFollowTaskIfNeeded(Opportunity opportunity) {
         LocalDateTime dueAt = opportunityFollowTaskDueAt(opportunity);
         if (!"open".equals(opportunity.getStatus()) || dueAt == null) {
-            return;
+            return null;
         }
         FollowTask task = new FollowTask(null, opportunity.getTenantId(), opportunity.getOwnerUserId(),
                 "opportunity", opportunity.getId(), "跟进商机：" + opportunity.getName(),
                 opportunityFollowTaskContent(opportunity), dueAt);
         requireFollowTaskMapper().insert(task);
+        return task;
     }
 
     /**
      * 同步商机当前待完成任务，避免改期后工作台继续展示旧计划。
      */
-    private void syncOpportunityFollowTask(Opportunity opportunity) {
+    private void syncOpportunityFollowTask(Opportunity opportunity, Long actorUserId) {
         FollowTask pendingTask = pendingOpportunityFollowTask(opportunity);
         LocalDateTime dueAt = opportunityFollowTaskDueAt(opportunity);
         if (!"open".equals(opportunity.getStatus()) || dueAt == null) {
-            closePendingOpportunityFollowTask(pendingTask);
+            syncFollowTask(closePendingOpportunityFollowTask(pendingTask), actorUserId);
             return;
         }
         if (pendingTask == null) {
-            createOpportunityFollowTaskIfNeeded(opportunity);
+            syncFollowTask(createOpportunityFollowTaskIfNeeded(opportunity), actorUserId);
             return;
         }
         pendingTask.reschedule(dueAt, LocalDateTime.now());
         updateTenantFollowTaskWithinTenant(requireFollowTaskMapper(), opportunity.getTenantId(), pendingTask);
+        syncFollowTask(pendingTask, actorUserId);
     }
 
     /**
@@ -383,25 +399,28 @@ public class TenantOpportunityCommandService {
     /**
      * 关闭商机当前待办，不影响已完成和已关闭的历史记录。
      */
-    private void closePendingOpportunityFollowTask(FollowTask pendingTask) {
+    private FollowTask closePendingOpportunityFollowTask(FollowTask pendingTask) {
         if (pendingTask == null) {
-            return;
+            return null;
         }
         pendingTask.close(LocalDateTime.now());
         updateTenantFollowTaskWithinTenant(requireFollowTaskMapper(), pendingTask.getTenantId(), pendingTask);
+        return pendingTask;
     }
 
     /**
      * 记录商机阶段变化历史，只有阶段实际变化时才写入，避免重复保存污染客户时间线。
      */
-    private void recordOpportunityStageHistoryIfChanged(Long tenantId, Long actorUserId,
-                                                        Opportunity opportunity, String fromStage, String toStage) {
+    private OpportunityStageHistory recordOpportunityStageHistoryIfChanged(Long tenantId, Long actorUserId,
+                                                                           Opportunity opportunity, String fromStage,
+                                                                           String toStage) {
         if (fromStage == null ? toStage == null : fromStage.equals(toStage)) {
-            return;
+            return null;
         }
         OpportunityStageHistory history = new OpportunityStageHistory(null, tenantId, opportunity.getCustomerId(),
                 opportunity.getId(), fromStage, toStage, actorUserId);
         requireOpportunityStageHistoryMapper().insert(history);
+        return history;
     }
 
     /**
@@ -463,6 +482,24 @@ public class TenantOpportunityCommandService {
      */
     private void updateTenantFollowTaskWithinTenant(FollowTaskMapper mapper, Long tenantId, FollowTask task) {
         mapper.update(task, tenantScope(tenantId).followTaskQuery().eq("id", task.getId()));
+    }
+
+    /**
+     * 同步商机阶段变化活动，只有真实写入阶段历史后才生成活动。
+     */
+    private void syncOpportunityStageHistory(Opportunity opportunity, OpportunityStageHistory history) {
+        if (tenantActivitySyncService != null && history != null) {
+            tenantActivitySyncService.syncOpportunityStageHistory(opportunity, history);
+        }
+    }
+
+    /**
+     * 同步商机自动待办活动，未生成或未改动任务时不写活动。
+     */
+    private void syncFollowTask(FollowTask task, Long actorUserId) {
+        if (tenantActivitySyncService != null && task != null) {
+            tenantActivitySyncService.syncFollowTask(task, actorUserId);
+        }
     }
 
     /**
