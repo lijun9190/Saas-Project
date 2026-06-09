@@ -25,6 +25,7 @@ public class TenantMemberService {
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final ObjectProvider<PlanEntitlementService> planEntitlementServiceProvider;
     private ObjectProvider<CommercialLimitGuardService> commercialLimitGuardServiceProvider;
+    private ObjectProvider<CrmDataScopeResolver> crmDataScopeResolverProvider;
 
     /**
      * 注入成员管理所需 Mapper 和套餐权益服务，Mapper 不可用时列表保留演示兜底。
@@ -45,6 +46,14 @@ public class TenantMemberService {
     @Autowired(required = false)
     public void setCommercialLimitGuardServiceProvider(ObjectProvider<CommercialLimitGuardService> commercialLimitGuardServiceProvider) {
         this.commercialLimitGuardServiceProvider = commercialLimitGuardServiceProvider;
+    }
+
+    /**
+     * 注入 CRM 数据范围解析器，成员选择器需要按当前角色收敛可分配负责人。
+     */
+    @Autowired(required = false)
+    public void setCrmDataScopeResolverProvider(ObjectProvider<CrmDataScopeResolver> crmDataScopeResolverProvider) {
+        this.crmDataScopeResolverProvider = crmDataScopeResolverProvider;
     }
 
     /**
@@ -69,6 +78,39 @@ public class TenantMemberService {
         rows.add(row("tenantId", tenantId, "name", "销售A", "email", "sales-a@example.com",
                 "roleCode", "member", "status", "active"));
         return rows;
+    }
+
+    /**
+     * 查询成员选择器选项，服务端按登录态租户、成员状态和当前角色数据范围过滤。
+     */
+    public List<Map<String, Object>> selectableMembers(Long tenantId, Long currentUserId, String roleCode,
+                                                       Map<String, Object> params) {
+        TenantMemberMapper tenantMemberMapper = requireTenantMemberMapper();
+        List<TenantMember> members = tenantMemberMapper.selectList(tenantScope(tenantId).tenantMemberQuery()
+                .eq("status", "active")
+                .orderByAsc("id"));
+        Long departmentId = optionalLong(params == null ? null : params.get("departmentId"));
+        String keyword = optionalString(params == null ? null : params.get("keyword"));
+        int limit = limitValue(params == null ? null : params.get("limit"));
+        List<Long> allowedOwnerIds = selectableOwnerUserIds(tenantId, currentUserId, roleCode);
+        List<Map<String, Object>> options = new ArrayList<>();
+        if (members == null) {
+            return options;
+        }
+        for (TenantMember member : members) {
+            if (!matchesSelectableMember(tenantId, departmentId, allowedOwnerIds, member)) {
+                continue;
+            }
+            UserAccount account = loadUserAccount(member.getUserId());
+            if (!matchesKeyword(member, account, keyword)) {
+                continue;
+            }
+            options.add(tenantMemberOption(member, account));
+            if (options.size() >= limit) {
+                break;
+            }
+        }
+        return options;
     }
 
     /**
@@ -288,6 +330,104 @@ public class TenantMemberService {
         }
         String text = String.valueOf(value).trim();
         return text.isEmpty() ? null : text;
+    }
+
+    /**
+     * 读取可选长整型参数，选择器筛选项为空时不追加该条件。
+     */
+    private Long optionalLong(Object value) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return null;
+        }
+        if (value instanceof Number) {
+            return ((Number) value).longValue();
+        }
+        return Long.valueOf(String.valueOf(value).trim());
+    }
+
+    /**
+     * 读取选择器返回数量，防止前端一次拉取过多成员影响页面响应。
+     */
+    private int limitValue(Object value) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return 20;
+        }
+        int limit = value instanceof Number ? ((Number) value).intValue()
+                : Integer.parseInt(String.valueOf(value).trim());
+        if (limit < 1) {
+            return 20;
+        }
+        return Math.min(limit, 50);
+    }
+
+    /**
+     * 计算当前用户可选择的负责人集合，数据范围组件缺失时按角色做安全兜底。
+     */
+    private List<Long> selectableOwnerUserIds(Long tenantId, Long currentUserId, String roleCode) {
+        CrmDataScopeResolver resolver = crmDataScopeResolverProvider == null
+                ? null : crmDataScopeResolverProvider.getIfAvailable();
+        if (resolver != null) {
+            return resolver.readableOwnerUserIds(tenantId, currentUserId, roleCode, null);
+        }
+        if (roleCode == null || "owner".equals(roleCode) || "admin".equals(roleCode) || "tenant_admin".equals(roleCode)) {
+            return null;
+        }
+        List<Long> ids = new ArrayList<>();
+        if (currentUserId != null) {
+            ids.add(currentUserId);
+        }
+        return ids;
+    }
+
+    /**
+     * 判断成员是否满足租户、启用状态、部门和负责人范围条件。
+     */
+    private boolean matchesSelectableMember(Long tenantId, Long departmentId, List<Long> allowedOwnerIds,
+                                            TenantMember member) {
+        if (member == null || !tenantId.equals(member.getTenantId())) {
+            return false;
+        }
+        if (!"active".equals(member.getStatus()) || member.getUserId() == null) {
+            return false;
+        }
+        if (departmentId != null && !departmentId.equals(member.getDepartmentId())) {
+            return false;
+        }
+        return allowedOwnerIds == null || allowedOwnerIds.contains(member.getUserId());
+    }
+
+    /**
+     * 判断成员账号是否命中选择器关键词，支持姓名、邮箱和用户编号。
+     */
+    private boolean matchesKeyword(TenantMember member, UserAccount account, String keyword) {
+        if (keyword == null) {
+            return true;
+        }
+        String normalized = keyword.toLowerCase();
+        String name = account == null ? "" : String.valueOf(account.getName()).toLowerCase();
+        String email = account == null ? "" : String.valueOf(account.getEmail()).toLowerCase();
+        String userId = String.valueOf(member.getUserId());
+        return name.contains(normalized) || email.contains(normalized) || userId.contains(normalized);
+    }
+
+    /**
+     * 将成员关系转换为选择器选项，提交值统一使用 userId。
+     */
+    private Map<String, Object> tenantMemberOption(TenantMember member, UserAccount account) {
+        String name = account == null ? "用户-" + member.getUserId() : account.getName();
+        String email = account == null ? "" : account.getEmail();
+        return row(
+                "id", member.getUserId(),
+                "userId", member.getUserId(),
+                "memberId", member.getId(),
+                "label", name,
+                "name", name,
+                "subtitle", email,
+                "email", email,
+                "roleCode", member.getRoleCode(),
+                "departmentId", member.getDepartmentId(),
+                "status", member.getStatus()
+        );
     }
 
     /**

@@ -5,6 +5,7 @@ import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantDepartment;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
@@ -20,6 +21,7 @@ import java.util.Map;
 public class TenantOrgService {
     private final ObjectProvider<TenantDepartmentMapper> tenantDepartmentMapperProvider;
     private final ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
+    private ObjectProvider<CrmDataScopeResolver> crmDataScopeResolverProvider;
 
     /**
      * 注入部门和成员 Mapper，所有组织结构写入都按当前租户限定。
@@ -28,6 +30,14 @@ public class TenantOrgService {
                             ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider) {
         this.tenantDepartmentMapperProvider = tenantDepartmentMapperProvider;
         this.tenantMemberMapperProvider = tenantMemberMapperProvider;
+    }
+
+    /**
+     * 注入 CRM 数据范围解析器，部门选择器需要按当前角色收敛可见部门。
+     */
+    @Autowired(required = false)
+    public void setCrmDataScopeResolverProvider(ObjectProvider<CrmDataScopeResolver> crmDataScopeResolverProvider) {
+        this.crmDataScopeResolverProvider = crmDataScopeResolverProvider;
     }
 
     /**
@@ -60,6 +70,37 @@ public class TenantOrgService {
             }
         }
         return rows;
+    }
+
+    /**
+     * 查询部门选择器选项，部门范围由登录态角色和服务端组织数据共同决定。
+     */
+    public List<Map<String, Object>> selectableDepartments(Long tenantId, Long currentUserId, String roleCode,
+                                                           Map<String, Object> params) {
+        List<TenantDepartment> departments = requireDepartmentMapper()
+                .selectList(tenantScope(tenantId).tenantDepartmentQuery()
+                        .eq("status", "active")
+                        .orderByAsc("id"));
+        String keyword = optionalString(params == null ? null : params.get("keyword"));
+        int limit = limitValue(params == null ? null : params.get("limit"));
+        List<Long> allowedDepartmentIds = selectableDepartmentIds(tenantId, currentUserId, roleCode);
+        List<Map<String, Object>> options = new ArrayList<>();
+        if (departments == null) {
+            return options;
+        }
+        for (TenantDepartment department : departments) {
+            if (!matchesSelectableDepartment(tenantId, allowedDepartmentIds, department)) {
+                continue;
+            }
+            if (!matchesKeyword(department, keyword)) {
+                continue;
+            }
+            options.add(departmentOption(department));
+            if (options.size() >= limit) {
+                break;
+            }
+        }
+        return options;
     }
 
     /**
@@ -124,11 +165,89 @@ public class TenantOrgService {
         return String.valueOf(value).trim();
     }
 
+    private String optionalString(Object value) {
+        if (value == null) {
+            return null;
+        }
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() ? null : text;
+    }
+
     private Long optionalLong(Object value) {
         if (value == null || String.valueOf(value).trim().isEmpty()) {
             return null;
         }
         return Long.valueOf(String.valueOf(value).trim());
+    }
+
+    /**
+     * 读取选择器返回数量，限制部门一次性返回规模。
+     */
+    private int limitValue(Object value) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return 20;
+        }
+        int limit = value instanceof Number ? ((Number) value).intValue()
+                : Integer.parseInt(String.valueOf(value).trim());
+        if (limit < 1) {
+            return 20;
+        }
+        return Math.min(limit, 50);
+    }
+
+    /**
+     * 计算当前角色可见部门集合，数据范围组件缺失时管理员可见全量，普通成员不扩大范围。
+     */
+    private List<Long> selectableDepartmentIds(Long tenantId, Long currentUserId, String roleCode) {
+        CrmDataScopeResolver resolver = crmDataScopeResolverProvider == null
+                ? null : crmDataScopeResolverProvider.getIfAvailable();
+        if (resolver != null) {
+            return resolver.readableDepartmentIds(tenantId, currentUserId, roleCode, null);
+        }
+        if (roleCode == null || "owner".equals(roleCode) || "admin".equals(roleCode) || "tenant_admin".equals(roleCode)) {
+            return null;
+        }
+        return new ArrayList<>();
+    }
+
+    /**
+     * 判断部门是否满足租户、启用状态和当前角色可见范围。
+     */
+    private boolean matchesSelectableDepartment(Long tenantId, List<Long> allowedDepartmentIds,
+                                                TenantDepartment department) {
+        if (department == null || !tenantId.equals(department.getTenantId())) {
+            return false;
+        }
+        if (!"active".equals(department.getStatus())) {
+            return false;
+        }
+        return allowedDepartmentIds == null || allowedDepartmentIds.contains(department.getId());
+    }
+
+    /**
+     * 判断部门名称或编号是否命中关键词。
+     */
+    private boolean matchesKeyword(TenantDepartment department, String keyword) {
+        if (keyword == null) {
+            return true;
+        }
+        String normalized = keyword.toLowerCase();
+        String name = department.getDepartmentName() == null ? "" : department.getDepartmentName().toLowerCase();
+        String id = String.valueOf(department.getId());
+        return name.contains(normalized) || id.contains(normalized);
+    }
+
+    /**
+     * 将部门模型转换为选择器选项，提交值统一使用部门编号。
+     */
+    private Map<String, Object> departmentOption(TenantDepartment department) {
+        return row(
+                "id", department.getId(),
+                "label", department.getDepartmentName(),
+                "departmentName", department.getDepartmentName(),
+                "parentId", department.getParentId(),
+                "status", department.getStatus()
+        );
     }
 
     private Map<String, Object> row(Object... values) {

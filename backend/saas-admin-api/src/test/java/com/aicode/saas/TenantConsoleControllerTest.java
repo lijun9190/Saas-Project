@@ -31,6 +31,7 @@ import com.aicode.saas.service.TenantImportPreviewService;
 import com.aicode.saas.service.TenantImportTemplateService;
 import com.aicode.saas.service.TenantMemberService;
 import com.aicode.saas.service.TenantMemberSalesTargetService;
+import com.aicode.saas.service.TenantOrgService;
 import com.aicode.saas.service.TenantOpportunityCommandService;
 import com.aicode.saas.service.TenantOpportunityQueryService;
 import com.aicode.saas.service.TenantProfileService;
@@ -438,6 +439,50 @@ class TenantConsoleControllerTest {
         assertEquals(members, response.getData());
         verify(tenantProfileService).ensureTenantActive(88L);
         verify(tenantMemberService).tenantMembers(88L);
+    }
+
+    /**
+     * 验证成员和部门选择器入口只传登录态上下文与筛选参数，不接收前端租户编号。
+     */
+    @Test
+    void shouldExposeSelectableMemberAndDepartmentSourcesFromLoginTenant() {
+        TenantProfileService tenantProfileService = mock(TenantProfileService.class);
+        TenantMemberService tenantMemberService = mock(TenantMemberService.class);
+        TenantOrgService tenantOrgService = mock(TenantOrgService.class);
+        List<Map<String, Object>> members = Collections.singletonList(map("userId", 11L, "label", "王销售"));
+        List<Map<String, Object>> departments = Collections.singletonList(map("id", 30L, "label", "华东销售部"));
+        when(tenantMemberService.selectableMembers(88L, 10L, "tenant_admin", map(
+                "scope", "assignable",
+                "departmentId", 30L,
+                "keyword", "王",
+                "limit", 20
+        ))).thenReturn(members);
+        when(tenantOrgService.selectableDepartments(88L, 10L, "tenant_admin", map(
+                "keyword", "华东",
+                "limit", 20
+        ))).thenReturn(departments);
+        TenantConsoleController controller = new TenantConsoleController(mock(RbacPermissionService.class),
+                mock(SecurityUsers.class), tenantProfileService, tenantMemberService);
+        controller.setTenantOrgService(tenantOrgService);
+
+        ApiResponse<List<Map<String, Object>>> memberResponse = controller.selectableMembers(
+                tenantAuthentication(), "assignable", 30L, "王", 20);
+        ApiResponse<List<Map<String, Object>>> departmentResponse = controller.selectableDepartments(
+                tenantAuthentication(), "华东", 20);
+
+        assertEquals(members, memberResponse.getData());
+        assertEquals(departments, departmentResponse.getData());
+        verify(tenantProfileService, times(2)).ensureTenantActive(88L);
+        verify(tenantMemberService).selectableMembers(88L, 10L, "tenant_admin", map(
+                "scope", "assignable",
+                "departmentId", 30L,
+                "keyword", "王",
+                "limit", 20
+        ));
+        verify(tenantOrgService).selectableDepartments(88L, 10L, "tenant_admin", map(
+                "keyword", "华东",
+                "limit", 20
+        ));
     }
 
     /**

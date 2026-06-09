@@ -1868,6 +1868,14 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询成员选择器数据，租户和当前用户信息只取自服务端上下文。
+     */
+    private List<Map<String, Object>> selectableTenantMembers(TenantContext context, Map<String, Object> params) {
+        return tenantMemberService.selectableMembers(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), params);
+    }
+
+    /**
      * 邀请租户成员，租户编号和操作者编号都来自服务端登录态。
      */
     private Map<String, Object> inviteTenantMember(Long tenantId, Long actorUserId, Map<String, Object> body) {
@@ -1895,6 +1903,14 @@ public class TenantConsoleController {
      */
     private List<Map<String, Object>> tenantDepartments(Long tenantId) {
         return tenantOrgService.departments(tenantId);
+    }
+
+    /**
+     * 查询部门选择器数据，租户和当前用户信息只取自服务端上下文。
+     */
+    private List<Map<String, Object>> selectableTenantDepartments(TenantContext context, Map<String, Object> params) {
+        return tenantOrgService.selectableDepartments(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), params);
     }
 
     /**
@@ -3059,6 +3075,24 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询当前租户可选成员，选择范围由服务端登录态和角色数据范围决定。
+     */
+    @GetMapping("/members/selectable")
+    public ApiResponse<List<Map<String, Object>>> selectableMembers(Authentication authentication,
+                                                                    @RequestParam(required = false) String scope,
+                                                                    @RequestParam(required = false) Long departmentId,
+                                                                    @RequestParam(required = false) String keyword,
+                                                                    @RequestParam(required = false) Integer limit) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(selectableTenantMembers(context, row(
+                "scope", scope,
+                "departmentId", departmentId,
+                "keyword", keyword,
+                "limit", limit
+        )));
+    }
+
+    /**
      * 邀请租户成员，租户编号来自登录态，并由服务层完成容量校验和真实成员关系写入。
      */
     @PostMapping("/members")
@@ -3162,6 +3196,20 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "member.manage");
         return ApiResponse.success(tenantDepartments(context.getTenantId()));
+    }
+
+    /**
+     * 查询当前租户可选部门，部门范围由服务端登录态和角色数据范围决定。
+     */
+    @GetMapping("/departments/selectable")
+    public ApiResponse<List<Map<String, Object>>> selectableDepartments(Authentication authentication,
+                                                                       @RequestParam(required = false) String keyword,
+                                                                       @RequestParam(required = false) Integer limit) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(selectableTenantDepartments(context, row(
+                "keyword", keyword,
+                "limit", limit
+        )));
     }
 
     /**

@@ -1,0 +1,69 @@
+const assert = require('assert')
+const fs = require('fs')
+const path = require('path')
+
+function test(name, fn) {
+  try {
+    fn()
+    console.log(`PASS ${name}`)
+  } catch (error) {
+    console.error(`FAIL ${name}`)
+    throw error
+  }
+}
+
+function loadTenantApi(request) {
+  const sourcePath = path.resolve(__dirname, '../src/api/tenant.js')
+  const source = fs.readFileSync(sourcePath, 'utf8')
+    .replace(/import request from '.\/request'\r?\n/, '')
+    .replace(/import \{ pathSegment } from '.\/path'\r?\n/, '')
+    .replace(/export function /g, 'function ')
+
+  const exportedNames = Array.from(source.matchAll(/function\s+([A-Za-z0-9_]+)\s*\(/g)).map(match => match[1])
+  const factory = new Function('request', 'pathSegment', `${source}\nreturn { ${exportedNames.join(', ')} }`)
+  return factory(request, value => encodeURIComponent(String(value)))
+}
+
+test('租户成员和部门选择器 API 不提交前端租户编号', () => {
+  const calls = []
+  const api = loadTenantApi({
+    get(url, options) {
+      calls.push({ method: 'get', url, params: options && options.params })
+      return Promise.resolve({ data: { data: [] } })
+    }
+  })
+
+  api.fetchTenantSelectableMembers({
+    scope: 'assignable',
+    departmentId: 30,
+    keyword: '王',
+    limit: 20,
+    tenantId: 99
+  })
+  api.fetchTenantSelectableDepartments({
+    keyword: '华东',
+    limit: 20,
+    tenantId: 99
+  })
+
+  assert.deepStrictEqual(calls, [
+    {
+      method: 'get',
+      url: '/api/tenant/members/selectable',
+      params: {
+        scope: 'assignable',
+        departmentId: 30,
+        keyword: '王',
+        limit: 20
+      }
+    },
+    {
+      method: 'get',
+      url: '/api/tenant/departments/selectable',
+      params: {
+        keyword: '华东',
+        limit: 20
+      }
+    }
+  ])
+})

@@ -4,6 +4,7 @@ import com.aicode.saas.module.tenant.mapper.TenantDepartmentMapper;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantDepartment;
 import com.aicode.saas.module.tenant.model.TenantMember;
+import com.aicode.saas.service.CrmDataScopeResolver;
 import com.aicode.saas.service.TenantOrgService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -11,6 +12,8 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.Collections;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -88,6 +91,38 @@ class TenantOrgServiceTest {
         assertEquals("华东销售部", row.get("departmentName"));
     }
 
+    /**
+     * 验证部门选择器只返回当前角色可见范围内的启用部门，并支持关键词筛选。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldReturnSelectableDepartmentsWithinDataScope() {
+        TenantDepartmentMapper departmentMapper = mock(TenantDepartmentMapper.class);
+        CrmDataScopeResolver dataScopeResolver = mock(CrmDataScopeResolver.class);
+        TenantDepartment salesDepartment = new TenantDepartment(10L, 88L, null, "华东销售部");
+        TenantDepartment serviceDepartment = new TenantDepartment(11L, 88L, null, "客户成功部");
+        TenantDepartment inactiveDepartment = new TenantDepartment(12L, 88L, null, "停用部门");
+        changeDepartmentStatus(inactiveDepartment, "inactive");
+        TenantDepartment otherTenantDepartment = new TenantDepartment(13L, 99L, null, "其他租户销售部");
+        when(departmentMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                salesDepartment, serviceDepartment, inactiveDepartment, otherTenantDepartment
+        ));
+        when(dataScopeResolver.readableDepartmentIds(88L, 10L, "department_manager", null))
+                .thenReturn(Collections.singletonList(10L));
+        TenantOrgService service = new TenantOrgService(provider(departmentMapper), missingProvider());
+        service.setCrmDataScopeResolverProvider(provider(dataScopeResolver));
+
+        List<Map<String, Object>> options = service.selectableDepartments(88L, 10L, "department_manager", map(
+                "keyword", "销售",
+                "limit", 20
+        ));
+
+        assertEquals(1, options.size());
+        assertEquals(10L, options.get(0).get("id"));
+        assertEquals("华东销售部", options.get(0).get("label"));
+        assertEquals("active", options.get(0).get("status"));
+    }
+
     @SuppressWarnings("unchecked")
     private <T> ObjectProvider<T> provider(T value) {
         ObjectProvider<T> provider = mock(ObjectProvider.class);
@@ -108,5 +143,15 @@ class TenantOrgServiceTest {
             data.put(String.valueOf(values[i]), values[i + 1]);
         }
         return data;
+    }
+
+    private void changeDepartmentStatus(TenantDepartment department, String status) {
+        try {
+            java.lang.reflect.Field field = TenantDepartment.class.getDeclaredField("status");
+            field.setAccessible(true);
+            field.set(department, status);
+        } catch (ReflectiveOperationException exception) {
+            throw new AssertionError("无法设置部门测试状态", exception);
+        }
     }
 }

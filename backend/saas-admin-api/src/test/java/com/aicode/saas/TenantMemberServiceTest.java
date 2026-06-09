@@ -8,6 +8,7 @@ import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.service.CommercialLimitExceededException;
 import com.aicode.saas.service.CommercialLimitGuardService;
+import com.aicode.saas.service.CrmDataScopeResolver;
 import com.aicode.saas.service.PlanEntitlementService;
 import com.aicode.saas.service.TenantMemberService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -65,6 +66,82 @@ class TenantMemberServiceTest {
         assertEquals("active", members.get(0).get("status"));
         assertFalse(members.get(0).containsKey("passwordHash"));
         assertEquals("销售成员", members.get(1).get("name"));
+    }
+
+    /**
+     * 验证成员选择器只返回当前租户启用且在当前用户可分配范围内的成员。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldReturnSelectableMembersWithinAssignableScope() {
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        CrmDataScopeResolver dataScopeResolver = mock(CrmDataScopeResolver.class);
+        TenantMember allowedMember = new TenantMember(701L, 88L, 11L, "member");
+        allowedMember.assignDepartment(30L);
+        TenantMember blockedMember = new TenantMember(702L, 88L, 12L, "member");
+        blockedMember.assignDepartment(31L);
+        TenantMember inactiveMember = new TenantMember(703L, 88L, 13L, "member");
+        inactiveMember.changeStatus("inactive");
+        TenantMember otherTenantMember = new TenantMember(704L, 99L, 14L, "member");
+        when(tenantMemberMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                allowedMember, blockedMember, inactiveMember, otherTenantMember
+        ));
+        when(userAccountMapper.selectById(11L)).thenReturn(new UserAccount(11L, "王销售",
+                "wang@example.com", "[REDACTED]"));
+        when(userAccountMapper.selectById(12L)).thenReturn(new UserAccount(12L, "李销售",
+                "li@example.com", "[REDACTED]"));
+        when(dataScopeResolver.readableOwnerUserIds(88L, 10L, "member", null))
+                .thenReturn(Arrays.asList(10L, 11L));
+        TenantMemberService service = new TenantMemberService(provider(tenantMemberMapper),
+                provider(userAccountMapper), missingProvider(), missingProvider());
+        service.setCrmDataScopeResolverProvider(provider(dataScopeResolver));
+
+        List<Map<String, Object>> options = service.selectableMembers(88L, 10L, "member", map(
+                "scope", "assignable",
+                "limit", 20
+        ));
+
+        assertEquals(1, options.size());
+        assertEquals(11L, options.get(0).get("userId"));
+        assertEquals("王销售", options.get(0).get("label"));
+        assertEquals("wang@example.com", options.get(0).get("subtitle"));
+        assertFalse(options.get(0).containsKey("passwordHash"));
+    }
+
+    /**
+     * 验证成员选择器支持部门和关键词筛选，筛选仍不能越过服务端允许的负责人范围。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldFilterSelectableMembersByDepartmentAndKeyword() {
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        CrmDataScopeResolver dataScopeResolver = mock(CrmDataScopeResolver.class);
+        TenantMember firstMember = new TenantMember(701L, 88L, 11L, "member");
+        firstMember.assignDepartment(30L);
+        TenantMember secondMember = new TenantMember(702L, 88L, 12L, "member");
+        secondMember.assignDepartment(30L);
+        when(tenantMemberMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(firstMember, secondMember));
+        when(userAccountMapper.selectById(11L)).thenReturn(new UserAccount(11L, "王销售",
+                "wang@example.com", "[REDACTED]"));
+        when(userAccountMapper.selectById(12L)).thenReturn(new UserAccount(12L, "李销售",
+                "li@example.com", "[REDACTED]"));
+        when(dataScopeResolver.readableOwnerUserIds(88L, 10L, "admin", null)).thenReturn(null);
+        TenantMemberService service = new TenantMemberService(provider(tenantMemberMapper),
+                provider(userAccountMapper), missingProvider(), missingProvider());
+        service.setCrmDataScopeResolverProvider(provider(dataScopeResolver));
+
+        List<Map<String, Object>> options = service.selectableMembers(88L, 10L, "admin", map(
+                "scope", "department",
+                "departmentId", 30L,
+                "keyword", "王",
+                "limit", 20
+        ));
+
+        assertEquals(1, options.size());
+        assertEquals(11L, options.get(0).get("id"));
+        assertEquals(30L, options.get(0).get("departmentId"));
     }
 
     /**

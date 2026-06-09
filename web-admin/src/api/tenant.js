@@ -26,9 +26,31 @@ export function fetchTenantMembers() {
   return request.get('/api/tenant/members')
 }
 
+// 查询当前租户可选成员，租户和数据范围由后端登录态决定。
+export function fetchTenantSelectableMembers(params = {}) {
+  return request.get('/api/tenant/members/selectable', {
+    params: {
+      scope: params.scope || undefined,
+      departmentId: params.departmentId || undefined,
+      keyword: params.keyword || undefined,
+      limit: params.limit || undefined
+    }
+  })
+}
+
 // 查询当前租户部门列表，用于成员管理页展示团队结构。
 export function fetchTenantDepartments() {
   return request.get('/api/tenant/departments')
+}
+
+// 查询当前租户可选部门，租户和部门范围由后端登录态决定。
+export function fetchTenantSelectableDepartments(params = {}) {
+  return request.get('/api/tenant/departments/selectable', {
+    params: {
+      keyword: params.keyword || undefined,
+      limit: params.limit || undefined
+    }
+  })
 }
 
 // 新增当前租户部门，父部门和租户边界由后端校验。
