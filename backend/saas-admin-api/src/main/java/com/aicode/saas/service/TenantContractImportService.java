@@ -107,6 +107,7 @@ public class TenantContractImportService {
         ContractImportContext context = contractImportContext(tenantId);
         int createdCount = 0;
         int errorRows = 0;
+        List<Map<String, Object>> createdRecords = new ArrayList<>();
 
         for (ContractImportRow row : rows) {
             if (row.blank) {
@@ -117,13 +118,23 @@ public class TenantContractImportService {
                 errorRows++;
                 continue;
             }
-            requireContractMapper().insert(contractFromRow(tenantId, actorUserId, row, context));
+            Contract contract = contractFromRow(tenantId, actorUserId, row, context);
+            requireContractMapper().insert(contract);
+            createdRecords.add(createdRecord("contract", contract.getId(), row.lineNumber));
             createdCount++;
         }
         return row("tenantId", tenantId, "objectType", "contract", "imported", true,
                 "createdCount", createdCount,
                 "errorRows", errorRows,
+                "createdRecords", createdRecords,
                 "rowErrors", rowErrors);
+    }
+
+    /**
+     * 记录本次导入新建合同标识，后续回滚预览基于该摘要定位批次影响。
+     */
+    private Map<String, Object> createdRecord(String objectType, Long objectId, Integer lineNumber) {
+        return row("objectType", objectType, "objectId", objectId, "lineNumber", lineNumber);
     }
 
     /**

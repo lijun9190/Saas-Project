@@ -89,6 +89,7 @@ public class TenantContactImportService {
         int createdCount = 0;
         int skippedDuplicateCount = 0;
         int errorRows = 0;
+        List<Map<String, Object>> createdRecords = new ArrayList<>();
 
         for (ContactImportRow row : rows) {
             if (row.blank) {
@@ -104,14 +105,24 @@ public class TenantContactImportService {
                 continue;
             }
             Customer customer = resolveCustomer(row, context);
-            requireContactMapper().insert(contactFromRow(tenantId, customer.getId(), row));
+            Contact contact = contactFromRow(tenantId, customer.getId(), row);
+            requireContactMapper().insert(contact);
+            createdRecords.add(createdRecord("contact", contact.getId(), row.lineNumber));
             createdCount++;
         }
         return row("tenantId", tenantId, "objectType", "contact", "imported", true,
                 "createdCount", createdCount,
                 "skippedDuplicateCount", skippedDuplicateCount,
                 "errorRows", errorRows,
+                "createdRecords", createdRecords,
                 "rowErrors", rowErrors);
+    }
+
+    /**
+     * 记录本次导入新建联系人标识，后续回滚预览按批次摘要定位受影响对象。
+     */
+    private Map<String, Object> createdRecord(String objectType, Long objectId, Integer lineNumber) {
+        return row("objectType", objectType, "objectId", objectId, "lineNumber", lineNumber);
     }
 
     /**

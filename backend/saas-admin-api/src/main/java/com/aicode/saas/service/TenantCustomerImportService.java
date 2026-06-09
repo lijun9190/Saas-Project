@@ -92,6 +92,7 @@ public class TenantCustomerImportService {
         int createdCount = 0;
         int skippedDuplicateCount = 0;
         int errorRows = 0;
+        List<Map<String, Object>> createdRecords = new ArrayList<>();
 
         for (CustomerImportRow row : rows) {
             if (row.blank) {
@@ -106,14 +107,24 @@ public class TenantCustomerImportService {
                 }
                 continue;
             }
-            requireCustomerMapper().insert(customerFromRow(tenantId, actorUserId, row));
+            Customer customer = customerFromRow(tenantId, actorUserId, row);
+            requireCustomerMapper().insert(customer);
+            createdRecords.add(createdRecord("customer", customer.getId(), row.lineNumber));
             createdCount++;
         }
         return row("tenantId", tenantId, "objectType", "customer", "imported", true,
                 "createdCount", createdCount,
                 "skippedDuplicateCount", skippedDuplicateCount,
                 "errorRows", errorRows,
+                "createdRecords", createdRecords,
                 "rowErrors", rowErrors);
+    }
+
+    /**
+     * 记录本次导入新建客户标识，后续回滚预览只处理这些由当前批次创建的对象。
+     */
+    private Map<String, Object> createdRecord(String objectType, Long objectId, Integer lineNumber) {
+        return row("objectType", objectType, "objectId", objectId, "lineNumber", lineNumber);
     }
 
     /**

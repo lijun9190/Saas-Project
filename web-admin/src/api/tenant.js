@@ -1026,6 +1026,11 @@ export function retryTenantImportJob(jobId, data = {}) {
   return request.post(`/api/tenant/crm/import/jobs/${jobId}/retry`, data)
 }
 
+// 执行预检通过的导入任务，任务归属、状态流转和写入权限由后端统一校验。
+export function executeTenantImportJob(jobId, data = {}) {
+  return request.post(`/api/tenant/crm/import/jobs/${jobId}/execute`, data)
+}
+
 // 查询当前租户指定对象类型的导入字段映射模板。
 export function fetchTenantImportMappingTemplates(params = {}) {
   return request.get('/api/tenant/crm/import-mapping-templates', { params })

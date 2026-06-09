@@ -46,6 +46,7 @@ import com.aicode.saas.service.TenantLeadMergeService;
 import com.aicode.saas.service.TenantLeadOwnerLoadService;
 import com.aicode.saas.service.TenantImportMappingTemplateService;
 import com.aicode.saas.service.TenantImportErrorReportService;
+import com.aicode.saas.service.TenantImportExecutionService;
 import com.aicode.saas.service.TenantImportPreviewService;
 import com.aicode.saas.service.TenantImportTemplateService;
 import com.aicode.saas.service.TenantLeadService;
@@ -214,6 +215,7 @@ public class TenantConsoleController {
     private TenantCrmImportPreviewService tenantCrmImportPreviewService;
     private TenantImportMappingTemplateService tenantImportMappingTemplateService;
     private TenantImportErrorReportService tenantImportErrorReportService;
+    private TenantImportExecutionService tenantImportExecutionService;
     private TenantImportTemplateService tenantImportTemplateService;
     private TenantImportPreviewService tenantImportPreviewService;
     private TenantVisitPlanService tenantVisitPlanService;
@@ -1073,6 +1075,14 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantImportErrorReportService(TenantImportErrorReportService tenantImportErrorReportService) {
         this.tenantImportErrorReportService = tenantImportErrorReportService;
+    }
+
+    /**
+     * 注入导入执行服务，用于预检任务持久化和正式导入状态闭环。
+     */
+    @Autowired(required = false)
+    public void setTenantImportExecutionService(TenantImportExecutionService tenantImportExecutionService) {
+        this.tenantImportExecutionService = tenantImportExecutionService;
     }
 
     /**
@@ -2134,6 +2144,16 @@ public class TenantConsoleController {
     }
 
     /**
+     * 获取导入执行服务，预检任务和正式导入都必须走统一状态机闭环。
+     */
+    private TenantImportExecutionService requireTenantImportExecutionService() {
+        if (tenantImportExecutionService == null) {
+            throw new IllegalStateException("导入执行组件不可用");
+        }
+        return tenantImportExecutionService;
+    }
+
+    /**
      * 新增租户线索，生产路径走线索命令服务统一处理容量、字段校验和审计。
      */
     private Map<String, Object> createTenantLead(Long tenantId, Long actorUserId, Map<String, Object> body) {
@@ -2856,8 +2876,17 @@ public class TenantConsoleController {
     /**
      * 执行新版 CSV 预检，预检服务负责解析、行级校验和错误脱敏。
      */
-    private Map<String, Object> previewTenantImportCsv(Long tenantId, String objectType, Map<String, Object> body) {
-        return tenantImportPreviewService.previewCsv(tenantId, objectType, body);
+    private Map<String, Object> previewTenantImportCsv(Long tenantId, Long actorUserId, String roleCode,
+                                                       Map<String, Object> body) {
+        return requireTenantImportExecutionService().previewImportCsv(tenantId, actorUserId, roleCode, body);
+    }
+
+    /**
+     * 执行预检通过的导入任务，服务层负责状态前置条件和对象导入编排。
+     */
+    private Map<String, Object> executeTenantImportJob(Long tenantId, Long actorUserId, String roleCode,
+                                                       Long jobId, Map<String, Object> body) {
+        return requireTenantImportExecutionService().executeImport(tenantId, actorUserId, roleCode, jobId, body);
     }
 
     /**
@@ -3534,13 +3563,14 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> previewImportCsv(Authentication authentication,
                                                              @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
-        requireTenantPermission(context, "crm.customer.manage");
+        requireTenantPermission(context, "crm.import.manage");
         Map<String, Object> input = requiredBody(body);
         String objectType = optionalString(input.get("objectType"));
         if (objectType == null) {
             throw new IllegalArgumentException("导入对象类型不能为空");
         }
-        return ApiResponse.success(previewTenantImportCsv(context.getTenantId(), objectType, input));
+        return ApiResponse.success(previewTenantImportCsv(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), input));
     }
 
     /**
@@ -3576,6 +3606,19 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.import.manage");
         return ApiResponse.success(retryTenantImportJob(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), jobId, requiredBody(body)));
+    }
+
+    /**
+     * 执行预检通过的导入任务，正式写业务表前服务层会再次校验预检状态和字段白名单。
+     */
+    @PostMapping("/crm/import/jobs/{jobId}/execute")
+    public ApiResponse<Map<String, Object>> executeImportJob(Authentication authentication,
+                                                            @PathVariable Long jobId,
+                                                            @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.import.manage");
+        return ApiResponse.success(executeTenantImportJob(context.getTenantId(), context.getUserId(),
                 context.getRoleCode(), jobId, requiredBody(body)));
     }
 

@@ -71,6 +71,7 @@ public class TenantFollowTaskImportService {
         FollowContext context = context(tenantId);
         int createdCount = 0;
         int errorRows = 0;
+        List<Map<String, Object>> createdRecords = new ArrayList<>();
         for (FollowImportRow row : rows) {
             if (row.blank) {
                 continue;
@@ -81,10 +82,19 @@ public class TenantFollowTaskImportService {
             }
             FollowTask task = taskFromRow(tenantId, actorUserId, row, context);
             requireFollowTaskMapper().insert(task);
+            createdRecords.add(createdRecord("follow_record", task.getId(), row.lineNumber));
             createdCount++;
         }
         return row("tenantId", tenantId, "objectType", "follow_record", "imported", true,
-                "createdCount", createdCount, "errorRows", errorRows, "rowErrors", summary.get("rowErrors"));
+                "createdCount", createdCount, "errorRows", errorRows,
+                "createdRecords", createdRecords, "rowErrors", summary.get("rowErrors"));
+    }
+
+    /**
+     * 记录本次导入新建跟进记录标识，回滚预览以该批次摘要限定可处理范围。
+     */
+    private Map<String, Object> createdRecord(String objectType, Long objectId, Integer lineNumber) {
+        return row("objectType", objectType, "objectId", objectId, "lineNumber", lineNumber);
     }
 
     /**

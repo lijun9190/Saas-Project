@@ -85,6 +85,7 @@ public class TenantVisitImportService {
         VisitContext context = context(tenantId);
         int createdCount = 0;
         int errorRows = 0;
+        List<Map<String, Object>> createdRecords = new ArrayList<>();
         for (VisitImportRow row : rows) {
             if (row.blank) {
                 continue;
@@ -102,11 +103,20 @@ public class TenantVisitImportService {
                         optionalString(row.value("remark")) == null ? visitResult : optionalString(row.value("remark")),
                         "", null, actorUserId));
             }
+            createdRecords.add(createdRecord("visit", plan.getId(), row.lineNumber));
             createdCount++;
         }
         return row("tenantId", tenantId, "objectType", "visit", "imported", true,
                 "createdCount", createdCount, "errorRows", errorRows,
+                "createdRecords", createdRecords,
                 "rowErrors", summary.get("rowErrors"));
+    }
+
+    /**
+     * 记录本次导入新建拜访计划标识，后续回滚预览再检查拜访结果等引用关系。
+     */
+    private Map<String, Object> createdRecord(String objectType, Long objectId, Integer lineNumber) {
+        return row("objectType", objectType, "objectId", objectId, "lineNumber", lineNumber);
     }
 
     /**

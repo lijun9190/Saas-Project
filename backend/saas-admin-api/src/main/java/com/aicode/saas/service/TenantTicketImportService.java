@@ -102,6 +102,7 @@ public class TenantTicketImportService {
         TicketImportContext context = context(tenantId);
         int createdCount = 0;
         int errorRows = 0;
+        List<Map<String, Object>> createdRecords = new ArrayList<>();
         for (TicketImportRow row : rows) {
             if (row.blank) {
                 continue;
@@ -117,10 +118,19 @@ public class TenantTicketImportService {
                 requireTicketRecordMapper().insert(new TicketRecord(null, tenantId, ticket.getId(), actorUserId,
                         "import_result", null, ticket.getTicketStatus(), result));
             }
+            createdRecords.add(createdRecord("ticket", ticket.getId(), row.lineNumber));
             createdCount++;
         }
         return row("tenantId", tenantId, "objectType", "ticket", "imported", true,
-                "createdCount", createdCount, "errorRows", errorRows, "rowErrors", rowErrors);
+                "createdCount", createdCount, "errorRows", errorRows,
+                "createdRecords", createdRecords, "rowErrors", rowErrors);
+    }
+
+    /**
+     * 记录本次导入新建工单标识，后续回滚预览按主工单判断处理记录影响。
+     */
+    private Map<String, Object> createdRecord(String objectType, Long objectId, Integer lineNumber) {
+        return row("objectType", objectType, "objectId", objectId, "lineNumber", lineNumber);
     }
 
     /**

@@ -120,6 +120,7 @@ public class TenantImportDependencyService {
         List<Map<String, Object>> previewObjectResults = copyRows(previewSummary.get("objectResults"));
         List<Map<String, Object>> objectResults = new ArrayList<>();
         List<Map<String, Object>> rowErrors = new ArrayList<>();
+        List<Map<String, Object>> createdRecords = new ArrayList<>();
         int successCount = 0;
         int skipCount = 0;
         int failCount = 0;
@@ -144,12 +145,14 @@ public class TenantImportDependencyService {
             successCount += intValue(objectResult.get("successCount"), 0);
             skipCount += intValue(objectResult.get("skipCount"), 0);
             failCount += intValue(objectResult.get("failCount"), 0);
+            createdRecords.addAll(copyRows(objectResult.get("createdRecords")));
             rowErrors.addAll(copyRows(objectResult.get("rowErrors")));
         }
 
         Map<String, Object> summary = row("successCount", successCount,
                 "skipCount", skipCount,
                 "failCount", failCount,
+                "createdRecords", createdRecords,
                 "rowErrors", rowErrors,
                 "objectResults", objectResults);
         String status = importStatus(successCount, failCount);
@@ -167,12 +170,13 @@ public class TenantImportDependencyService {
      */
     private Map<String, Object> objectPreviewSummary(BatchObject object, Map<String, Object> baseSummary,
                                                      BatchReferenceIndex referenceIndex) {
-        List<Map<String, Object>> filteredRowErrors = filteredReferenceErrors(object,
-                copyRows(baseSummary.get("rowErrors")), referenceIndex);
+        List<Map<String, Object>> baseRowErrors = copyRows(baseSummary.get("rowErrors"));
+        List<Map<String, Object>> filteredRowErrors = filteredReferenceErrors(object, baseRowErrors, referenceIndex);
         List<Map<String, Object>> headerErrors = copyRows(baseSummary.get("headerErrors"));
         int totalRows = intValue(baseSummary.get("totalRows"), nonBlankRowCount(object.rows));
         int skippedRows = intValue(baseSummary.get("skippedRows"), 0);
-        int errorRows = errorLines(filteredRowErrors).size();
+        int errorRows = baseRowErrors.isEmpty()
+                ? intValue(baseSummary.get("errorRows"), 0) : errorLines(filteredRowErrors).size();
         int validRows = Math.max(totalRows - errorRows, 0);
         return row("objectType", object.objectType,
                 "totalRows", totalRows,
@@ -191,11 +195,13 @@ public class TenantImportDependencyService {
         int successCount = firstInt(imported, 0, "successCount", "createdCount", "importedCount");
         int skipCount = firstInt(imported, 0, "skipCount", "skippedDuplicateCount", "skippedRows");
         int failCount = firstInt(imported, errors.size(), "failCount", "errorRows", "failedCount");
+        List<Map<String, Object>> createdRecords = copyRows(imported.get("createdRecords"));
         return row("objectType", objectType,
                 "imported", true,
                 "successCount", successCount,
                 "skipCount", skipCount,
                 "failCount", failCount,
+                "createdRecords", createdRecords,
                 "rowErrors", errors);
     }
 

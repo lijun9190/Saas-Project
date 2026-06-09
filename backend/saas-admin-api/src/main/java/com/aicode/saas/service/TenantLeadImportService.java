@@ -92,6 +92,7 @@ public class TenantLeadImportService {
         Map<Integer, List<Map<String, Object>>> errorsByLine = errorsByLine(rowErrors);
         List<LeadImportRow> rows = parseRows(input);
         List<Lead> leadsToCreate = new ArrayList<>();
+        List<Map<String, Object>> createdRecords = new ArrayList<>();
         int skippedDuplicateCount = 0;
         int errorRows = 0;
 
@@ -115,6 +116,7 @@ public class TenantLeadImportService {
         int automationTriggeredCount = 0;
         for (Lead lead : leadsToCreate) {
             requireLeadMapper().insert(lead);
+            createdRecords.add(createdRecord("lead", lead.getId(), null));
             if (shouldTriggerAutoAssignment(lead, assignmentStrategy)) {
                 executeLeadCreatedAutomation(tenantId, actorUserId, lead);
                 automationTriggeredCount++;
@@ -126,7 +128,15 @@ public class TenantLeadImportService {
                 "errorRows", errorRows,
                 "automationTriggeredCount", automationTriggeredCount,
                 "assignmentStrategy", assignmentStrategy,
+                "createdRecords", createdRecords,
                 "rowErrors", rowErrors);
+    }
+
+    /**
+     * 记录本次导入新建线索标识，后续回滚预览只处理当前批次创建的数据。
+     */
+    private Map<String, Object> createdRecord(String objectType, Long objectId, Integer lineNumber) {
+        return row("objectType", objectType, "objectId", objectId, "lineNumber", lineNumber);
     }
 
     /**

@@ -22,7 +22,7 @@
         <el-button size="small" icon="el-icon-download" @click="downloadCurrentTemplate">下载模板</el-button>
         <el-button size="small" icon="el-icon-document" @click="triggerCsvFile">选择 CSV</el-button>
         <el-button
-          v-if="canUseTenantButton('crm.data.import')"
+          v-if="canUseTenantButton('crm.import.upload')"
           size="small"
           type="primary"
           icon="el-icon-search"
@@ -100,6 +100,7 @@
         <el-tag v-for="field in recognizedFields" :key="field" size="mini">{{ fieldLabel(field) }}</el-tag>
       </div>
       <div v-if="previewResult.jobId" class="import-center__result-actions">
+        <el-tag v-if="previewStatusLabel" size="small" type="info">{{ previewStatusLabel }}</el-tag>
         <el-button
           size="small"
           icon="el-icon-download"
@@ -112,6 +113,14 @@
           :loading="retryLoading"
           @click="retryImportJob(previewResult.jobId)"
         >重新上传修正文件</el-button>
+        <el-button
+          size="small"
+          type="primary"
+          icon="el-icon-upload2"
+          :loading="executeLoading"
+          :disabled="!canExecuteImport"
+          @click="executeImportJob(previewResult.jobId)"
+        >正式导入</el-button>
       </div>
       <el-tabs v-model="resultTab">
         <el-tab-pane :label="`行级错误 ${rowErrors.length}`" name="rows">
@@ -141,6 +150,7 @@
 <script>
 import {
   downloadTenantImportErrorReport,
+  executeTenantImportJob,
   fetchTenantImportTemplates,
   previewTenantImportCsv,
   retryTenantImportJob
@@ -156,6 +166,7 @@ export default {
       previewLoading: false,
       reportLoading: false,
       retryLoading: false,
+      executeLoading: false,
       selectedObjectType: 'customer',
       selectedFileName: '',
       csvContent: '',
@@ -184,29 +195,70 @@ export default {
     templateFields() {
       return this.selectedTemplate.fields || []
     },
+    // 后端状态文案只用于展示，按钮可用性仍由受控状态编码判断。
+    previewStatusLabel() {
+      return (this.previewResult && this.previewResult.statusLabel) || ''
+    },
+    // 正式导入只允许基于当前预检通过的任务执行，不提供手动输入 jobId 的入口。
+    canExecuteImport() {
+      return Boolean(this.previewResult && this.previewResult.jobId && this.previewResult.status === 'preview_passed')
+    },
+    // 导入结果摘要兼容直接 summary 和任务行 JSON 字符串两种返回结构。
+    resultSummary() {
+      if (!this.previewResult) {
+        return {}
+      }
+      return this.previewResult.summary ||
+        this.parseResultJsonSummary(this.previewResult.importResultJson) ||
+        this.parseResultJsonSummary(this.previewResult.previewResultJson) ||
+        {}
+    },
+    // 正式导入完成后用后端状态文案叠加行数摘要，避免在前端重新翻译状态码。
+    importExecuteSummary() {
+      const summary = this.resultSummary
+      const parts = []
+      const successRows = this.firstSummaryCount(summary, ['createdCount', 'successRows', 'successCount', 'validRows', 'success'])
+      const failedRows = this.firstSummaryCount(summary, ['failedCount', 'failedRows', 'failCount', 'errorRows', 'failed'])
+      const skippedRows = this.firstSummaryCount(summary, ['skippedCount', 'skippedRows', 'skipCount', 'skipped'])
+      if (successRows !== null) {
+        parts.push(`成功 ${successRows} 行`)
+      }
+      if (failedRows !== null) {
+        parts.push(`失败 ${failedRows} 行`)
+      }
+      if (skippedRows !== null) {
+        parts.push(`跳过 ${skippedRows} 行`)
+      }
+      return `${this.previewStatusLabel || '正式导入已完成'}${parts.length ? `：${parts.join('，')}` : ''}`
+    },
     // 预检摘要做默认值归一化，旧响应或空响应不会挤压布局。
     previewSummary() {
-      const summary = (this.previewResult && this.previewResult.summary) || {}
+      const summary = this.resultSummary
+      const successRows = this.firstSummaryCount(summary, ['createdCount', 'successRows', 'successCount', 'validRows'])
+      const failedRows = this.firstSummaryCount(summary, ['failedCount', 'failedRows', 'failCount', 'errorRows'])
+      const skippedRows = this.firstSummaryCount(summary, ['skippedCount', 'skippedRows', 'skipCount'])
       return {
-        totalRows: summary.totalRows || 0,
-        validRows: summary.validRows || 0,
-        errorRows: summary.errorRows || 0,
-        skippedRows: summary.skippedRows || 0
+        totalRows: summary.totalRows || [successRows, failedRows, skippedRows]
+          .filter(value => value !== null)
+          .reduce((total, value) => total + value, 0),
+        validRows: summary.validRows || successRows || 0,
+        errorRows: summary.errorRows || failedRows || 0,
+        skippedRows: summary.skippedRows || skippedRows || 0
       }
     },
     // 行级错误直接来自服务端预检结果，原因展示前再次脱敏。
     rowErrors() {
-      const summary = (this.previewResult && this.previewResult.summary) || {}
+      const summary = this.resultSummary
       return summary.rowErrors || []
     },
     // 表头错误直接来自服务端预检结果，未知表头不参与正式导入。
     headerErrors() {
-      const summary = (this.previewResult && this.previewResult.summary) || {}
+      const summary = this.resultSummary
       return summary.headerErrors || []
     },
     // 已识别字段用于运营快速确认表头映射结果。
     recognizedFields() {
-      const summary = (this.previewResult && this.previewResult.summary) || {}
+      const summary = this.resultSummary
       return summary.recognizedFields || []
     },
     // 当前对象中文名用于模板缺失时的页面兜底。
@@ -334,6 +386,44 @@ export default {
         this.retryLoading = false
       }
     },
+    // 执行当前预检通过的导入任务，jobId 只来自后端预检结果，CSV 内容用于服务端复跑预检后再写表。
+    async executeImportJob(jobId) {
+      if (!this.canExecuteImport || !jobId) {
+        return
+      }
+      this.executeLoading = true
+      this.previewError = ''
+      try {
+        const response = await executeTenantImportJob(jobId, {
+          objectType: this.selectedObjectType,
+          content: this.csvContent,
+          fileName: this.selectedFileName,
+          fieldMapping: {}
+        })
+        this.previewResult = response.data.data || {}
+        this.resultTab = this.rowErrors.length ? 'rows' : 'headers'
+        this.notifyImportExecuteResult()
+      } catch (error) {
+        const data = error && error.response && error.response.data
+        this.previewError = this.sanitizeErrorMessage((data && (data.message || data.error)) || (error && error.message))
+      } finally {
+        this.executeLoading = false
+      }
+    },
+    // 根据后端执行状态选择 Element 消息类型，展示文案仍使用 statusLabel 和摘要计数。
+    notifyImportExecuteResult() {
+      if (!this.$message) {
+        return
+      }
+      const status = this.previewResult && this.previewResult.status
+      if (status === 'partial_success') {
+        this.$message.warning(this.importExecuteSummary)
+      } else if (status === 'import_failed') {
+        this.$message.error(this.importExecuteSummary)
+      } else {
+        this.$message.success(this.importExecuteSummary)
+      }
+    },
     // 下载当前对象的 CSV 模板，表头和示例值均来自后端模板字段。
     downloadCurrentTemplate() {
       const fields = this.templateFields
@@ -356,6 +446,34 @@ export default {
       text = text.replace(/tenant\/\d+\/[^\s，。；]+/ig, '[已脱敏]')
       text = text.replace(/\b(Exception|StackTrace)\b/ig, '')
       return text.trim() || '导入预检失败'
+    },
+    // 解析后端任务行中的结果 JSON，兼容根级摘要和 summary 包裹结构。
+    parseResultJsonSummary(value) {
+      if (!value) {
+        return null
+      }
+      if (typeof value === 'object') {
+        return value.summary || value
+      }
+      try {
+        const parsed = JSON.parse(value)
+        return (parsed && (parsed.summary || parsed)) || null
+      } catch (error) {
+        return null
+      }
+    },
+    // 从多个候选计数字段中取第一个有效值，兼容预检和正式导入的不同命名。
+    firstSummaryCount(summary, keys) {
+      if (!summary || !keys) {
+        return null
+      }
+      for (const key of keys) {
+        if (summary[key] !== undefined && summary[key] !== null && summary[key] !== '') {
+          const value = Number(summary[key])
+          return Number.isNaN(value) ? null : value
+        }
+      }
+      return null
     },
     // 将字段编码转换为展示名，未命中模板时回退编码便于定位。
     fieldLabel(fieldCode) {

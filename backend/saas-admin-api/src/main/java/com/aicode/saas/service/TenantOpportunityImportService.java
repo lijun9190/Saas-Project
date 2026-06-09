@@ -104,6 +104,7 @@ public class TenantOpportunityImportService {
         OpportunityImportContext context = opportunityImportContext(tenantId);
         int createdCount = 0;
         int errorRows = 0;
+        List<Map<String, Object>> createdRecords = new ArrayList<>();
 
         for (OpportunityImportRow row : rows) {
             if (row.blank) {
@@ -114,13 +115,23 @@ public class TenantOpportunityImportService {
                 errorRows++;
                 continue;
             }
-            requireOpportunityMapper().insert(opportunityFromRow(tenantId, row, context));
+            Opportunity opportunity = opportunityFromRow(tenantId, row, context);
+            requireOpportunityMapper().insert(opportunity);
+            createdRecords.add(createdRecord("opportunity", opportunity.getId(), row.lineNumber));
             createdCount++;
         }
         return row("tenantId", tenantId, "objectType", "opportunity", "imported", true,
                 "createdCount", createdCount,
                 "errorRows", errorRows,
+                "createdRecords", createdRecords,
                 "rowErrors", rowErrors);
+    }
+
+    /**
+     * 记录本次导入新建商机标识，供后续回滚预览判断影响范围。
+     */
+    private Map<String, Object> createdRecord(String objectType, Long objectId, Integer lineNumber) {
+        return row("objectType", objectType, "objectId", objectId, "lineNumber", lineNumber);
     }
 
     /**

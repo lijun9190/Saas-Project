@@ -130,7 +130,7 @@ export default {
         { path: '/tenant/crm/customer-success', label: '客户成功', permission: 'crm.customer.manage', entitlement: 'customer.success' },
         { path: '/tenant/crm/configuration', label: 'CRM 配置', permission: 'crm.settings.manage' },
         { path: '/tenant/crm/business-config', label: '配置中心', permission: 'crm.config.view' },
-        { path: '/tenant/crm/import-center', label: '导入中心', permission: 'crm.customer.manage', entitlement: 'data.import' },
+        { path: '/tenant/crm/import-center', label: '导入中心', permission: 'crm.import.manage', entitlement: 'data.import' },
         { path: '/tenant/pilot-feedback', label: '试点反馈', permission: 'tenant.profile.manage' },
         { path: '/tenant/crm/priority-customers', label: '重点客户', permission: 'crm.customer.manage', entitlement: 'customer.success' },
         { path: '/tenant/crm/report-center', label: '报表中心', permission: 'crm.opportunity.manage', entitlement: 'report.export' },
