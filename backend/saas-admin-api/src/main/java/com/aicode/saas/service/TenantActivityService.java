@@ -34,6 +34,7 @@ public class TenantActivityService {
     private final ObjectProvider<CrmActivityMapper> activityMapperProvider;
     private final ObjectProvider<CrmActivityRelationMapper> relationMapperProvider;
     private final CrmDataScopeResolver dataScopeResolver;
+    private ObjectProvider<TenantDataScopeService> tenantDataScopeServiceProvider;
     private final ObjectProvider<CustomerMapper> customerMapperProvider;
     private final ObjectProvider<LeadMapper> leadMapperProvider;
     private final ObjectProvider<OpportunityMapper> opportunityMapperProvider;
@@ -54,6 +55,14 @@ public class TenantActivityService {
         this.customerMapperProvider = customerMapperProvider;
         this.leadMapperProvider = leadMapperProvider;
         this.opportunityMapperProvider = opportunityMapperProvider;
+    }
+
+    /**
+     * 注入通用对象数据范围服务，协作客户或协作商机的对象时间线读取复用该服务判定。
+     */
+    @Autowired
+    public void setTenantDataScopeServiceProvider(ObjectProvider<TenantDataScopeService> tenantDataScopeServiceProvider) {
+        this.tenantDataScopeServiceProvider = tenantDataScopeServiceProvider;
     }
 
     /**
@@ -501,10 +510,16 @@ public class TenantActivityService {
                                       String objectType, Long objectId) {
         List<Long> ownerUserIds = readableOwnerUserIds(tenantId, currentUserId, roleCode, null);
         if ("customer".equals(objectType)) {
-            Customer customer = requireCustomerMapper().selectOne(ownerScopedQuery(new QueryWrapper<Customer>()
-                    .eq("tenant_id", tenantId).eq("id", objectId), ownerUserIds));
+            TenantDataScopeService objectScopeService = optionalTenantDataScopeService();
+            QueryWrapper<Customer> query = new QueryWrapper<Customer>()
+                    .eq("tenant_id", tenantId).eq("id", objectId);
+            if (objectScopeService == null) {
+                ownerScopedQuery(query, ownerUserIds);
+            }
+            Customer customer = requireCustomerMapper().selectOne(query);
             if (customer == null || !tenantId.equals(customer.getTenantId())
-                    || !canReadOwner(ownerUserIds, customer.getOwnerUserId())) {
+                    || !canReadObject(objectScopeService, tenantId, currentUserId, roleCode,
+                    objectType, objectId, customer.getOwnerUserId(), ownerUserIds)) {
                 throw new IllegalArgumentException("客户不存在或无权读取");
             }
             return;
@@ -519,10 +534,16 @@ public class TenantActivityService {
             return;
         }
         if ("opportunity".equals(objectType)) {
-            Opportunity opportunity = requireOpportunityMapper().selectOne(ownerScopedQuery(new QueryWrapper<Opportunity>()
-                    .eq("tenant_id", tenantId).eq("id", objectId), ownerUserIds));
+            TenantDataScopeService objectScopeService = optionalTenantDataScopeService();
+            QueryWrapper<Opportunity> query = new QueryWrapper<Opportunity>()
+                    .eq("tenant_id", tenantId).eq("id", objectId);
+            if (objectScopeService == null) {
+                ownerScopedQuery(query, ownerUserIds);
+            }
+            Opportunity opportunity = requireOpportunityMapper().selectOne(query);
             if (opportunity == null || !tenantId.equals(opportunity.getTenantId())
-                    || !canReadOwner(ownerUserIds, opportunity.getOwnerUserId())) {
+                    || !canReadObject(objectScopeService, tenantId, currentUserId, roleCode,
+                    objectType, objectId, opportunity.getOwnerUserId(), ownerUserIds)) {
                 throw new IllegalArgumentException("商机不存在或无权读取");
             }
             return;
@@ -591,6 +612,26 @@ public class TenantActivityService {
             return true;
         }
         return ownerUserId != null && ownerUserIds.contains(ownerUserId);
+    }
+
+    /**
+     * 判断对象是否可读；客户和商机可通过显式协作关系补充可见性，线索仍只按负责人范围。
+     */
+    private boolean canReadObject(TenantDataScopeService objectScopeService, Long tenantId, Long currentUserId,
+                                  String roleCode, String objectType, Long objectId, Long ownerUserId,
+                                  List<Long> ownerUserIds) {
+        if (objectScopeService != null && ("customer".equals(objectType) || "opportunity".equals(objectType))) {
+            return objectScopeService.canReadObject(tenantId, currentUserId, roleCode,
+                    objectType, objectId, ownerUserId);
+        }
+        return canReadOwner(ownerUserIds, ownerUserId);
+    }
+
+    /**
+     * 获取可选对象数据范围服务，未装配时保持原负责人范围兜底。
+     */
+    private TenantDataScopeService optionalTenantDataScopeService() {
+        return tenantDataScopeServiceProvider == null ? null : tenantDataScopeServiceProvider.getIfAvailable();
     }
 
     /**

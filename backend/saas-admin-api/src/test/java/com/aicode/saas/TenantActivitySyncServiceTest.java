@@ -11,6 +11,7 @@ import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.OpportunityStageHistory;
+import com.aicode.saas.module.crm.model.VisitCheckin;
 import com.aicode.saas.module.crm.model.VisitPlan;
 import com.aicode.saas.module.crm.model.VisitResult;
 import com.aicode.saas.service.TenantActivitySyncService;
@@ -171,6 +172,78 @@ class TenantActivitySyncServiceTest {
                 && Long.valueOf(901L).equals(relation.getObjectId())));
         assertTrue(relations.stream().anyMatch(relation -> "customer".equals(relation.getObjectType())
                 && Long.valueOf(501L).equals(relation.getObjectId())));
+    }
+
+    /**
+     * 验证拜访计划会同步为待处理活动，并同时关联拜访计划和客户以支撑对象时间线审计。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldInsertVisitPlanActivityWithVisitAndCustomerRelations() {
+        CrmActivityMapper activityMapper = mock(CrmActivityMapper.class);
+        CrmActivityRelationMapper relationMapper = mock(CrmActivityRelationMapper.class);
+        when(activityMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        when(relationMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        setInsertedActivityId(activityMapper, 1005L);
+        TenantActivitySyncService service = new TenantActivitySyncService(provider(activityMapper), provider(relationMapper));
+        VisitPlan plan = new VisitPlan(801L, 88L, "VP-001", 501L, 601L, 20L,
+                LocalDateTime.of(2026, 6, 10, 9, 30), "上门确认方案", "planned", 10L);
+
+        service.syncVisitPlan(plan);
+
+        ArgumentCaptor<CrmActivity> activityCaptor = ArgumentCaptor.forClass(CrmActivity.class);
+        verify(activityMapper).insert(activityCaptor.capture());
+        CrmActivity activity = activityCaptor.getValue();
+        assertEquals("visit_plan", activity.getActivityType());
+        assertEquals("pending", activity.getActivityStatus());
+        assertEquals(801L, activity.getPrimaryObjectId());
+        assertEquals(501L, activity.getCustomerId());
+        assertEquals("visit_plan:801:plan", activity.getSourceEventKey());
+        ArgumentCaptor<CrmActivityRelation> relationCaptor = ArgumentCaptor.forClass(CrmActivityRelation.class);
+        verify(relationMapper, org.mockito.Mockito.times(2)).insert(relationCaptor.capture());
+        assertTrue(relationCaptor.getAllValues().stream()
+                .anyMatch(relation -> "visit_plan".equals(relation.getObjectType())
+                        && Long.valueOf(801L).equals(relation.getObjectId())));
+        assertTrue(relationCaptor.getAllValues().stream()
+                .anyMatch(relation -> "customer".equals(relation.getObjectType())
+                        && Long.valueOf(501L).equals(relation.getObjectId())));
+    }
+
+    /**
+     * 验证拜访签到会同步为已完成活动，并通过客户关联进入客户对象时间线。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldInsertVisitCheckinActivityWithVisitAndCustomerRelations() {
+        CrmActivityMapper activityMapper = mock(CrmActivityMapper.class);
+        CrmActivityRelationMapper relationMapper = mock(CrmActivityRelationMapper.class);
+        when(activityMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        when(relationMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        setInsertedActivityId(activityMapper, 1006L);
+        TenantActivitySyncService service = new TenantActivitySyncService(provider(activityMapper), provider(relationMapper));
+        VisitPlan plan = new VisitPlan(801L, 88L, "VP-001", 501L, 601L, 20L,
+                LocalDateTime.of(2026, 6, 10, 9, 30), "上门确认方案", "checked_in", 10L);
+        VisitCheckin checkin = new VisitCheckin(901L, 88L, 801L, 501L, 10L,
+                "客户总部", "120.10", "30.20", "已到访", null,
+                LocalDateTime.of(2026, 6, 10, 9, 20));
+
+        service.syncVisitCheckin(plan, checkin);
+
+        ArgumentCaptor<CrmActivity> activityCaptor = ArgumentCaptor.forClass(CrmActivity.class);
+        verify(activityMapper).insert(activityCaptor.capture());
+        CrmActivity activity = activityCaptor.getValue();
+        assertEquals("visit_checkin", activity.getActivityType());
+        assertEquals("completed", activity.getActivityStatus());
+        assertEquals(LocalDateTime.of(2026, 6, 10, 9, 20), activity.getOccurredAt());
+        assertEquals("visit_checkin:901", activity.getSourceEventKey());
+        ArgumentCaptor<CrmActivityRelation> relationCaptor = ArgumentCaptor.forClass(CrmActivityRelation.class);
+        verify(relationMapper, org.mockito.Mockito.times(2)).insert(relationCaptor.capture());
+        assertTrue(relationCaptor.getAllValues().stream()
+                .anyMatch(relation -> "visit_plan".equals(relation.getObjectType())
+                        && Long.valueOf(801L).equals(relation.getObjectId())));
+        assertTrue(relationCaptor.getAllValues().stream()
+                .anyMatch(relation -> "customer".equals(relation.getObjectType())
+                        && Long.valueOf(501L).equals(relation.getObjectId())));
     }
 
     /**

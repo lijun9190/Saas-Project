@@ -9,6 +9,7 @@ import com.aicode.saas.module.crm.model.CrmActivity;
 import com.aicode.saas.module.crm.model.CrmActivityRelation;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.service.CrmDataScopeResolver;
+import com.aicode.saas.service.TenantDataScopeService;
 import com.aicode.saas.service.TenantActivityService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -181,6 +182,44 @@ class TenantActivityServiceTest {
     }
 
     /**
+     * 验证普通成员可读取显式协作客户的对象活动时间线，但团队级活动列表仍不能因此扩大负责人范围。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldReturnSharedCustomerObjectActivitiesForMemberWithoutExpandingTeamList() {
+        CrmActivityMapper activityMapper = mock(CrmActivityMapper.class);
+        CrmActivityRelationMapper relationMapper = mock(CrmActivityRelationMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        CrmDataScopeResolver dataScopeResolver = mock(CrmDataScopeResolver.class);
+        TenantDataScopeService dataScopeService = mock(TenantDataScopeService.class);
+        when(dataScopeResolver.readableOwnerUserIds(88L, 10L, "member", null))
+                .thenReturn(Collections.singletonList(10L));
+        when(dataScopeService.canReadObject(88L, 10L, "member", "customer", 501L, 30L))
+                .thenReturn(true);
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Customer(501L, 88L,
+                "协作客户", 30L, null, "陈总"));
+        when(relationMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(
+                relation(1001L, 88L, 901L, "customer", 501L)
+        ));
+        when(activityMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(
+                activity(901L, 88L, 30L, "completed", null, LocalDateTime.now().minusHours(1))
+        ));
+        TenantActivityService service = service(activityMapper, relationMapper,
+                dataScopeResolver, customerMapper, mock(LeadMapper.class), mock(OpportunityMapper.class));
+        service.setTenantDataScopeServiceProvider(provider(dataScopeService));
+
+        List<Map<String, Object>> rows = service.tenantObjectActivities(88L, 10L, "member",
+                "customer", 501L);
+        List<Map<String, Object>> teamRows = service.tenantActivities(88L, 10L, "member",
+                map("scope", "completed"));
+
+        assertEquals(1, rows.size());
+        assertEquals(901L, rows.get(0).get("id"));
+        assertEquals(0, teamRows.size());
+        verify(dataScopeService).canReadObject(88L, 10L, "member", "customer", 501L, 30L);
+    }
+
+    /**
      * 验证客户可读后对象活动按活动关联表读取，异常返回仍会做租户和活动 ID 二次过滤。
      */
     @Test
@@ -255,6 +294,38 @@ class TenantActivityServiceTest {
     }
 
     /**
+     * 验证部门主管行动队列只能汇总部门范围内成员活动，异常返回的部门外和跨租户活动会被二次过滤。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldBuildDepartmentManagerActionQueueWithinDepartmentScope() {
+        CrmActivityMapper activityMapper = mock(CrmActivityMapper.class);
+        CrmDataScopeResolver dataScopeResolver = mock(CrmDataScopeResolver.class);
+        when(dataScopeResolver.readableOwnerUserIds(88L, 10L, "department_manager", null))
+                .thenReturn(Arrays.asList(10L, 20L));
+        LocalDateTime now = LocalDateTime.of(2026, 6, 9, 10, 0);
+        when(activityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                activity(901L, 88L, 10L, "pending", now.plusHours(1), null),
+                activity(902L, 88L, 20L, "pending", now.plusDays(1), null),
+                activity(903L, 88L, 30L, "pending", now.plusHours(1), null),
+                activity(904L, 99L, 20L, "pending", now.plusHours(1), null)
+        ));
+        TenantActivityService service = service(activityMapper, mock(CrmActivityRelationMapper.class),
+                dataScopeResolver, mock(CustomerMapper.class), mock(LeadMapper.class), mock(OpportunityMapper.class));
+
+        Map<String, Object> queue = service.tenantActionQueue(88L, 10L, "department_manager", now);
+
+        assertEquals(1, ((List<?>) queue.get("todayActions")).size());
+        assertEquals(1, ((List<?>) queue.get("futureActions")).size());
+        assertEquals(2, queue.get("totalPendingCount"));
+        ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(activityMapper).selectList(queryCaptor.capture());
+        assertTrue(queryCaptor.getValue().getSqlSegment().contains("owner_user_id"));
+        assertTrue(queryCaptor.getValue().getParamNameValuePairs().containsValue(10L));
+        assertTrue(queryCaptor.getValue().getParamNameValuePairs().containsValue(20L));
+    }
+
+    /**
      * 验证站内日历按服务端日期区间和负责人范围读取活动，并输出日历所需字段。
      */
     @Test
@@ -290,6 +361,78 @@ class TenantActivityServiceTest {
         assertTrue(sql.contains("owner_user_id"));
         assertTrue(sql.contains("due_at"));
         assertTrue(sql.contains("occurred_at"));
+    }
+
+    /**
+     * 验证租户管理员日历可读取当前租户内全部负责人活动，但仍过滤异常返回的其他租户活动。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldReturnTenantAdminCalendarAcrossOwnersAndFilterCrossTenantRows() {
+        CrmActivityMapper activityMapper = mock(CrmActivityMapper.class);
+        CrmDataScopeResolver dataScopeResolver = mock(CrmDataScopeResolver.class);
+        when(dataScopeResolver.readableOwnerUserIds(88L, 10L, "tenant_admin", null)).thenReturn(null);
+        when(activityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                activity(901L, 88L, 10L, "pending", LocalDateTime.of(2026, 6, 10, 9, 0), null),
+                activity(902L, 88L, 20L, "completed", null, LocalDateTime.of(2026, 6, 11, 15, 0)),
+                activity(903L, 99L, 20L, "pending", LocalDateTime.of(2026, 6, 10, 9, 0), null)
+        ));
+        TenantActivityService service = service(activityMapper, mock(CrmActivityRelationMapper.class),
+                dataScopeResolver, mock(CustomerMapper.class), mock(LeadMapper.class), mock(OpportunityMapper.class));
+
+        List<Map<String, Object>> events = service.tenantActivityCalendar(88L, 10L, "tenant_admin",
+                map("startDate", "2026-06-09", "endDate", "2026-06-16"));
+
+        assertEquals(2, events.size());
+        assertEquals(901L, events.get(0).get("id"));
+        assertEquals(902L, events.get(1).get("id"));
+        ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(activityMapper).selectList(queryCaptor.capture());
+        assertTrue(!queryCaptor.getValue().getSqlSegment().contains("owner_user_id"));
+    }
+
+    /**
+     * 验证线索对象活动查询在负责人范围外时直接拒绝，不读取活动关联表。
+     */
+    @Test
+    void shouldRejectLeadObjectActivitiesWhenLeadOwnerIsOutsideScope() {
+        CrmActivityMapper activityMapper = mock(CrmActivityMapper.class);
+        CrmActivityRelationMapper relationMapper = mock(CrmActivityRelationMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        CrmDataScopeResolver dataScopeResolver = mock(CrmDataScopeResolver.class);
+        when(dataScopeResolver.readableOwnerUserIds(88L, 10L, "member", null))
+                .thenReturn(Collections.singletonList(10L));
+        when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        TenantActivityService service = service(activityMapper, relationMapper,
+                dataScopeResolver, mock(CustomerMapper.class), leadMapper, mock(OpportunityMapper.class));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.tenantObjectActivities(88L, 10L, "member", "lead", 301L));
+
+        verify(relationMapper, never()).selectList(any(QueryWrapper.class));
+        verify(activityMapper, never()).selectList(any(QueryWrapper.class));
+    }
+
+    /**
+     * 验证商机对象活动查询在对象不可读时直接拒绝，避免通过活动关联表探测商机时间线。
+     */
+    @Test
+    void shouldRejectOpportunityObjectActivitiesWhenOpportunityIsOutsideScope() {
+        CrmActivityMapper activityMapper = mock(CrmActivityMapper.class);
+        CrmActivityRelationMapper relationMapper = mock(CrmActivityRelationMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        CrmDataScopeResolver dataScopeResolver = mock(CrmDataScopeResolver.class);
+        when(dataScopeResolver.readableOwnerUserIds(88L, 10L, "member", null))
+                .thenReturn(Collections.singletonList(10L));
+        when(opportunityMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        TenantActivityService service = service(activityMapper, relationMapper,
+                dataScopeResolver, mock(CustomerMapper.class), mock(LeadMapper.class), opportunityMapper);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.tenantObjectActivities(88L, 10L, "member", "opportunity", 901L));
+
+        verify(relationMapper, never()).selectList(any(QueryWrapper.class));
+        verify(activityMapper, never()).selectList(any(QueryWrapper.class));
     }
 
     /**

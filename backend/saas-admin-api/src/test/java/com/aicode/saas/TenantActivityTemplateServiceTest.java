@@ -9,6 +9,7 @@ import com.aicode.saas.module.crm.model.CrmActivity;
 import com.aicode.saas.module.crm.model.CrmActivityRelation;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.service.CrmDataScopeResolver;
+import com.aicode.saas.service.TenantDataScopeService;
 import com.aicode.saas.service.TenantActivityTemplateService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -235,6 +236,48 @@ class TenantActivityTemplateServiceTest {
                 )));
 
         verify(activityMapper, never()).insert(any(CrmActivity.class));
+    }
+
+    /**
+     * 验证普通成员可在显式协作客户上创建模板活动，活动负责人仍由服务端收敛为当前成员。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCreateTemplateActivityForSharedCustomerAsCurrentMemberOwner() {
+        CrmActivityMapper activityMapper = mock(CrmActivityMapper.class);
+        CrmActivityRelationMapper relationMapper = mock(CrmActivityRelationMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        CrmDataScopeResolver dataScopeResolver = mock(CrmDataScopeResolver.class);
+        TenantDataScopeService dataScopeService = mock(TenantDataScopeService.class);
+        when(dataScopeResolver.readableOwnerUserIds(88L, 10L, "member", 10L))
+                .thenReturn(Collections.singletonList(10L));
+        when(dataScopeService.canReadObject(88L, 10L, "member", "customer", 501L, 30L))
+                .thenReturn(true);
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Customer(501L, 88L,
+                "协作客户", 30L, null, "陈总"));
+        setInsertedActivityId(activityMapper, 901L);
+        TenantActivityTemplateService service = service(activityMapper, relationMapper,
+                dataScopeResolver, customerMapper, mock(LeadMapper.class), mock(OpportunityMapper.class));
+        service.setTenantDataScopeServiceProvider(provider(dataScopeService));
+
+        Map<String, Object> result = service.createActivityFromTemplate(88L, 10L, "member",
+                "common_follow_up", map(
+                        "tenantId", 999L,
+                        "ownerUserId", 30L,
+                        "objectType", "customer",
+                        "objectId", 501L,
+                        "dueAt", "2026-06-10T09:30:00"
+                ));
+
+        assertEquals(901L, result.get("id"));
+        assertEquals(88L, result.get("tenantId"));
+        assertEquals(10L, result.get("ownerUserId"));
+        ArgumentCaptor<CrmActivity> activityCaptor = ArgumentCaptor.forClass(CrmActivity.class);
+        verify(activityMapper).insert(activityCaptor.capture());
+        assertEquals(10L, activityCaptor.getValue().getOwnerUserId());
+        assertEquals(501L, activityCaptor.getValue().getCustomerId());
+        verify(dataScopeService).canReadObject(88L, 10L, "member", "customer", 501L, 30L);
+        verify(relationMapper).insert(any(CrmActivityRelation.class));
     }
 
     /**
