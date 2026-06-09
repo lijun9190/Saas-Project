@@ -34,6 +34,7 @@ import com.aicode.saas.service.TenantMemberService;
 import com.aicode.saas.service.TenantMemberSalesTargetService;
 import com.aicode.saas.service.TenantOrgService;
 import com.aicode.saas.service.TenantOpportunityCommandService;
+import com.aicode.saas.service.TenantOpportunityForecastCommitService;
 import com.aicode.saas.service.TenantOpportunityQueryService;
 import com.aicode.saas.service.TenantProfileService;
 import com.aicode.saas.service.TenantReportCenterService;
@@ -1917,6 +1918,30 @@ class TenantConsoleControllerTest {
         assertEquals(reasons, response.getData());
         verify(tenantProfileService).ensureTenantActive(88L);
         verify(bossDashboardQueryService).tenantBossDashboardLossReasonStats(88L, 10L, "tenant_admin");
+    }
+
+    /**
+     * 验证预测提交接口从登录态绑定租户、提交人和角色，前端请求体中的 tenantId 不会成为控制器参数。
+     */
+    @Test
+    void shouldSubmitOpportunityForecastCommitFromTenantContext() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        TenantProfileService tenantProfileService = mock(TenantProfileService.class);
+        TenantOpportunityForecastCommitService forecastCommitService = mock(TenantOpportunityForecastCommitService.class);
+        Map<String, Object> body = map("tenantId", 999L, "scopeType", "tenant", "ownerUserId", 99L,
+                "periodType", "month", "periodKey", "2026-06", "commitAmountCent", 880000L);
+        Map<String, Object> submitted = map("scopeType", "owner", "ownerUserId", 10L, "snapshotCount", 2);
+        when(forecastCommitService.submitForecastCommit(88L, 10L, "tenant_admin", body)).thenReturn(submitted);
+        TenantConsoleController controller = tenantOperationsController(rbacPermissionService,
+                tenantProfileService, mock(TenantMemberSalesTargetService.class), mock(TenantAutomationService.class));
+        controller.setTenantOpportunityForecastCommitService(forecastCommitService);
+
+        ApiResponse<Map<String, Object>> response = controller.submitOpportunityForecastCommit(tenantAuthentication(), body);
+
+        assertEquals(submitted, response.getData());
+        verify(tenantProfileService).ensureTenantActive(88L);
+        verify(rbacPermissionService).requirePermission("tenant", "tenant_admin", "crm.opportunity.manage");
+        verify(forecastCommitService).submitForecastCommit(88L, 10L, "tenant_admin", body);
     }
 
     /**

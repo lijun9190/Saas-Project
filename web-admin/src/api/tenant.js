@@ -1294,6 +1294,22 @@ export function fetchTenantRevenueForecast(params = {}) {
   return request.get('/api/tenant/crm/revenue-forecast', { params })
 }
 
+// 提交当前租户商机预测承诺，租户和提交人由后端登录态写入。
+export function submitTenantOpportunityForecastCommit(data) {
+  return request.post('/api/tenant/crm/opportunity-forecast/commits', {
+    periodType: data.periodType,
+    periodKey: data.periodKey,
+    scopeType: data.scopeType,
+    ownerUserId: data.ownerUserId || null,
+    departmentId: data.departmentId || null,
+    pipelineCode: data.pipelineCode || null,
+    commitAmountCent: data.commitAmountCent,
+    bestCaseAmountCent: data.bestCaseAmountCent,
+    conservativeAmountCent: data.conservativeAmountCent,
+    note: data.note
+  })
+}
+
 // 查询来源转化报表，后端按登录态租户和负责人范围汇总。
 export function fetchTenantSourceConversionReport() {
   return request.get('/api/tenant/crm/source-conversions')

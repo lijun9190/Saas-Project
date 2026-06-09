@@ -55,6 +55,7 @@ import com.aicode.saas.service.TenantNotificationDigestService;
 import com.aicode.saas.service.TenantNotificationService;
 import com.aicode.saas.service.TenantOpportunityCommandService;
 import com.aicode.saas.service.TenantOpportunityBulkOperationService;
+import com.aicode.saas.service.TenantOpportunityForecastCommitService;
 import com.aicode.saas.service.TenantOpportunityQueryService;
 import com.aicode.saas.service.TenantOrgService;
 import com.aicode.saas.service.TenantProfileService;
@@ -194,6 +195,7 @@ public class TenantConsoleController {
     private TenantProductService tenantProductService;
     private TenantOpportunityLineItemService tenantOpportunityLineItemService;
     private TenantOpportunityBulkOperationService tenantOpportunityBulkOperationService;
+    private TenantOpportunityForecastCommitService tenantOpportunityForecastCommitService;
     private TenantGlobalSearchService tenantGlobalSearchService;
     private TenantQuoteService tenantQuoteService;
     private TenantContractService tenantContractService;
@@ -647,6 +649,14 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantRevenueForecastService(TenantRevenueForecastService tenantRevenueForecastService) {
         this.tenantRevenueForecastService = tenantRevenueForecastService;
+    }
+
+    /**
+     * 注入商机预测提交服务，提交接口只接收登录态租户和操作者上下文。
+     */
+    @Autowired(required = false)
+    public void setTenantOpportunityForecastCommitService(TenantOpportunityForecastCommitService tenantOpportunityForecastCommitService) {
+        this.tenantOpportunityForecastCommitService = tenantOpportunityForecastCommitService;
     }
 
     /**
@@ -2371,6 +2381,15 @@ public class TenantConsoleController {
                                                       String rangeType, String startDate, String endDate) {
         return tenantRevenueForecastService.tenantRevenueForecast(tenantId, currentUserId, roleCode,
                 rangeType, startDate, endDate);
+    }
+
+    /**
+     * 提交商机预测承诺，服务层会按角色范围生成提交快照并忽略前端租户编号。
+     */
+    private Map<String, Object> submitTenantOpportunityForecastCommit(Long tenantId, Long currentUserId,
+                                                                      String roleCode,
+                                                                      Map<String, Object> body) {
+        return tenantOpportunityForecastCommitService.submitForecastCommit(tenantId, currentUserId, roleCode, body);
     }
 
     /**
@@ -5115,6 +5134,17 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(tenantRevenueForecast(context.getTenantId(), context.getUserId(),
                 context.getRoleCode(), rangeType, startDate, endDate));
+    }
+
+    /**
+     * 提交当前租户商机预测承诺，租户和提交人来自登录态，权限与商机管理保持一致。
+     */
+    @PostMapping("/crm/opportunity-forecast/commits")
+    public ApiResponse<Map<String, Object>> submitOpportunityForecastCommit(Authentication authentication,
+                                                                            @RequestBody(required = false) Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(submitTenantOpportunityForecastCommit(context.getTenantId(), context.getUserId(), context.getRoleCode(), body));
     }
 
     /**

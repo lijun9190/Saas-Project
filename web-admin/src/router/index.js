@@ -20,6 +20,7 @@ const router = new Router({
     { path: '/tenant/crm/priority-customers', component: view('TenantPriorityCustomers'), meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/report-center', component: view('TenantReportCenter'), meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/business-goals', component: view('TenantBusinessGoals'), meta: { requiresAuth: true, space: 'tenant' } },
+    { path: '/tenant/crm/forecast-commit', component: view('TenantForecastCommit'), meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/opportunities', component: view('TenantOpportunities'), meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/products', component: view('TenantProducts'), meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/automation-rules', component: view('TenantAutomationRules'), meta: { requiresAuth: true, space: 'tenant' } },
