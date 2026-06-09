@@ -81,3 +81,14 @@ test('租户导入中心移动端布局避免文件名和操作按钮遮挡', ()
   assert(source.includes('word-break: break-all'))
   assert(source.includes('min-width: 0'))
 })
+
+test('导入中心使用后端返回任务上下文而不是手填 jobId', () => {
+  const source = readProjectFile('src/views/TenantImportCenter.vue')
+
+  assert(source.includes('previewResult.jobId'))
+  assert(source.includes('downloadErrorReport(previewResult.jobId)'))
+  assert(source.includes('retryImportJob(previewResult.jobId)'))
+  assert(!source.includes('v-model="jobId"'))
+  assert(!source.includes('v-model.trim="jobId"'))
+  assert(!source.includes('placeholder="jobId"'))
+})

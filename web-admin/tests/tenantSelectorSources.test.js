@@ -116,3 +116,16 @@ test('成员和部门选择器组件使用远程选择数据源', () => {
   assert(departmentSelect.includes('remote-method="remoteSearch"'))
   assert(departmentSelect.includes('this.$emit(\'input\''))
 })
+
+test('CRM 对象选择器组件使用统一对象选择数据源', () => {
+  const objectSelect = fs.readFileSync(path.resolve(__dirname, '../src/components/crm/TenantCrmObjectSelect.vue'), 'utf8')
+
+  assert(objectSelect.includes('name: \'TenantCrmObjectSelect\''))
+  assert(objectSelect.includes('fetchTenantCrmSelectorOptions'))
+  assert(objectSelect.includes('remote-method="remoteSearch"'))
+  assert(objectSelect.includes('objectType:'))
+  assert(objectSelect.includes('customerId:'))
+  assert(objectSelect.includes('ownerUserId:'))
+  assert(objectSelect.includes('status:'))
+  assert(objectSelect.includes('this.$emit(\'input\''))
+})

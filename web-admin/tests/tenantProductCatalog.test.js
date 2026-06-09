@@ -61,3 +61,17 @@ test('商机页面支持产品明细、报价和合同入口', () => {
   assert(source.includes('报价单'))
   assert(source.includes('生成合同'))
 })
+
+test('报价合同动作继续使用商机行上下文且不新增手填对象 ID', () => {
+  const source = readProjectFile('src/views/TenantOpportunities.vue')
+
+  assert(source.includes('createTenantQuoteFromOpportunity(row.id'))
+  assert(source.includes('createTenantContractFromOpportunity(row.id'))
+  assert(source.includes('updateTenantQuoteStatus(quotes[0].id'))
+  assert(!source.includes('v-model="quoteId"'))
+  assert(!source.includes('v-model="contractId"'))
+  assert(!source.includes('v-model="ticketId"'))
+  assert(!source.includes('placeholder="报价ID"'))
+  assert(!source.includes('placeholder="合同ID"'))
+  assert(!source.includes('placeholder="工单ID"'))
+})

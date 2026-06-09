@@ -111,7 +111,7 @@
       </div>
       <el-form class="handoff-review" inline size="small">
         <el-form-item label="交接批次">
-          <el-input v-model.trim="handoffReview.handoffId" placeholder="批次ID" />
+          <tenant-crm-object-select v-model="handoffReview.handoffId" object-type="handoff" status="pending" placeholder="请选择交接批次" />
         </el-form-item>
         <el-form-item label="确认或退回备注">
           <el-input v-model.trim="handoffReview.remark" placeholder="确认备注 / 退回备注" />
@@ -231,11 +231,13 @@ import {
   rejectTenantCustomerHandoff
 } from '../api/tenant'
 import TenantMemberSelect from '../components/crm/TenantMemberSelect.vue'
+import TenantCrmObjectSelect from '../components/crm/TenantCrmObjectSelect.vue'
 
 export default {
   name: 'TenantCustomerSuccess',
   components: {
-    TenantMemberSelect
+    TenantMemberSelect,
+    TenantCrmObjectSelect
   },
   data() {
     return {
@@ -440,7 +442,7 @@ export default {
     // 统一处理交接确认或退回动作，避免两个按钮重复校验逻辑。
     async reviewCustomerHandoff(action) {
       if (!this.handoffReview.handoffId) {
-        this.$message.warning('请填写交接批次ID')
+        this.$message.warning('请选择交接批次')
         return
       }
       this.handoffReviewing = true

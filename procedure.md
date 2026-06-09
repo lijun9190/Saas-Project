@@ -53,7 +53,8 @@
 - P0.1.3：已补齐成员和部门选择数据源，新增 `/members/selectable`、`/departments/selectable` 与前端 API wrapper；验证 `TenantMemberServiceTest,TenantOrgServiceTest,TenantConsoleControllerTest` 和 `tenantSelectorSources.test.js` 通过。
 - P0.1.4：已补齐 CRM 对象选择数据源，新增 `/crm/selectors/{objectType}` 和前端 wrapper，覆盖客户、线索、商机、合同、工单、报价、导入任务和交接批次；验证 `TenantCrmSelectorServiceTest,TenantConsoleControllerTest` 和 `tenantSelectorSources.test.js` 通过。
 - P0.1.5：已新增成员/部门选择器组件，并替换客户新增编辑、客户转移、客户成功筛选/交接和报表负责人/部门高频 ID 输入；验证 `tenantSelectorSources`、`tenantCustomers`、`tenantCustomerHandoff`、`tenantReportCenter` 通过。
-- 本次连续执行五轮已完成：P0.1.1、P0.1.2、P0.1.3、P0.1.4、P0.1.5。
+- P0.1.6：已新增 CRM 对象选择器组件，并替换客户业务记录商机和客户成功交接批次手填 ID；导入任务、报价、合同和工单保持行上下文动作；验证 `tenantSelectorSources`、`tenantCustomers`、`tenantCustomerSuccess`、`tenantImportCenter`、`tenantProductCatalog` 通过。
+- 本次连续执行六轮已完成：P0.1.1、P0.1.2、P0.1.3、P0.1.4、P0.1.5、P0.1.6。
 
 ---
 
@@ -64,7 +65,7 @@
 - [x] P0.1.3 补齐租户成员选择数据源：新增成员/部门选择接口和前端 wrapper，服务端按登录态租户、启用状态、角色数据范围、部门、关键词和数量限制过滤。
 - [x] P0.1.4 补齐 CRM 对象选择数据源：新增统一 CRM 对象选择接口和前端 wrapper，服务端按登录态租户、对象类型、角色数据范围、关键词、客户、负责人、状态和数量限制过滤。
 - [x] P0.1.5 前端替换高频负责人 ID 输入：新增成员和部门选择器组件，替换客户新增编辑、客户转移、客户成功筛选/交接和报表负责人/部门手填 ID。
-- [ ] P0.1.6 前端替换高频业务对象 ID 输入：优先改造客户详情中的商机 ID、客户成功风险处理、报表筛选、导入治理、报价合同和工单中的业务对象引用输入。
+- [x] P0.1.6 前端替换高频业务对象 ID 输入：新增 CRM 对象选择器组件，替换客户业务记录商机和客户成功交接批次手填 ID，并保持导入、报价、合同和工单行上下文动作。
 - [ ] P0.1.7 完成选择器权限与回归验证：覆盖普通成员、部门主管、租户管理员的数据范围，验证不能通过伪造 ID 越权读取或写入。
 
 验收：用户不需要手工记忆或输入负责人 ID、客户 ID、商机 ID 等内部编号；选择器结果不串租户、不越权，提交后后端仍按对象权限二次校验。

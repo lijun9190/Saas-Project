@@ -51,3 +51,13 @@ test('客户成功看板展示续约、工单、低满意度和待回访', () =>
   assert(!source.includes('短信'))
   assert(!source.includes('企微'))
 })
+
+test('客户成功交接复核使用交接批次选择器', () => {
+  const source = readProjectFile('src/views/TenantCustomerSuccess.vue')
+
+  assert(source.includes('TenantCrmObjectSelect'))
+  assert(source.includes('<tenant-crm-object-select v-model="handoffReview.handoffId"'))
+  assert(source.includes('object-type="handoff"'))
+  assert(source.includes('status="pending"'))
+  assert(!source.includes('placeholder="批次ID"'))
+})

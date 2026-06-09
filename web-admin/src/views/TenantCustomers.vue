@@ -646,8 +646,13 @@
               </el-form-item>
             </el-col>
             <el-col :xs="24" :sm="12">
-              <el-form-item label="商机ID">
-                <el-input-number v-model="businessRecordForm.opportunityId" :min="1" controls-position="right" />
+              <el-form-item label="关联商机">
+                <tenant-crm-object-select
+                  v-model="businessRecordForm.opportunityId"
+                  object-type="opportunity"
+                  :customer-id="customerDetail.id"
+                  placeholder="请选择商机"
+                />
               </el-form-item>
             </el-col>
             <el-col :xs="24" :sm="12">
@@ -906,6 +911,7 @@ import CustomerDetailDrawer from './tenant-customers/CustomerDetailDrawer.vue'
 import CustomerSharingPanel from './tenant-customers/CustomerSharingPanel.vue'
 import CustomerOwnershipActions from './tenant-customers/CustomerOwnershipActions.vue'
 import TenantMemberSelect from '../components/crm/TenantMemberSelect.vue'
+import TenantCrmObjectSelect from '../components/crm/TenantCrmObjectSelect.vue'
 
 export default {
   name: 'TenantCustomers',
@@ -916,7 +922,8 @@ export default {
     CustomerDetailDrawer,
     CustomerSharingPanel,
     CustomerOwnershipActions,
-    TenantMemberSelect
+    TenantMemberSelect,
+    TenantCrmObjectSelect
   },
   data() {
     return {

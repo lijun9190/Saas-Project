@@ -75,3 +75,15 @@ test('客户新增编辑和转移使用成员选择器替代负责人 ID 输入'
   assert(!ownershipActions.includes('label="接收人ID"'))
   assert(!ownershipActions.includes('<el-input-number v-model="toOwnerUserId"'))
 })
+
+test('客户业务记录使用商机选择器替代商机 ID 输入', () => {
+  const customerPage = readProjectFile('src/views/TenantCustomers.vue')
+
+  assert(customerPage.includes('TenantCrmObjectSelect'))
+  assert(customerPage.includes('<tenant-crm-object-select'))
+  assert(customerPage.includes('object-type="opportunity"'))
+  assert(customerPage.includes('v-model="businessRecordForm.opportunityId"'))
+  assert(customerPage.includes(':customer-id="customerDetail.id"'))
+  assert(!customerPage.includes('label="商机ID"'))
+  assert(!customerPage.includes('<el-input-number v-model="businessRecordForm.opportunityId"'))
+})
