@@ -96,6 +96,28 @@ class TenantImportAuditServiceTest {
     }
 
     /**
+     * 验证逐对象回滚删除审计只记录对象类型、编号和任务链路，不泄露外部传入的异常文本。
+     */
+    @Test
+    void shouldRecordImportRollbackObjectDeletedAuditWithSanitizedDetail() {
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantImportAuditService service = new TenantImportAuditService(provider(auditLogMapper));
+
+        service.recordImportRollbackObjectDeleted(88L, 10L, 77L, "lead token=secret", 801L);
+
+        AuditLog log = capturedLog(auditLogMapper);
+        assertEquals(88L, log.getTenantId());
+        assertEquals(10L, log.getActorUserId());
+        assertEquals("import.rollback.object_deleted", log.getAction());
+        assertEquals("unknown", log.getObjectType());
+        assertEquals(801L, log.getObjectId());
+        assertEquals("high", log.getRiskLevel());
+        assertEquals("回滚删除导入对象，任务=77，对象=unknown，记录=801", log.getDetail());
+        assertFalse(log.getDetail().contains("secret"));
+        assertFalse(log.getDetail().contains("token"));
+    }
+
+    /**
      * 捕获写入的审计日志。
      */
     private AuditLog capturedLog(AuditLogMapper auditLogMapper) {

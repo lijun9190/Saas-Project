@@ -29,12 +29,18 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * 租户导入批次回滚服务，负责按导入任务撤销本批新建且未被后续引用的数据。
@@ -108,18 +114,41 @@ public class TenantImportRollbackService {
     }
 
     /**
-     * 执行导入任务回滚，只删除预检确认可回滚的对象，并同步任务、批次状态和审计。
+     * 兼容旧回滚执行入口，旧入口缺少确认预览信息，因此统一拒绝以避免绕过受控回滚确认。
      */
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> rollbackJob(Long tenantId, Long actorUserId, String roleCode, Long jobId) {
+        return rollbackJob(tenantId, actorUserId, roleCode, jobId, null);
+    }
+
+    /**
+     * 执行导入任务回滚，必须携带前端回传的后端预览签名，并在删除前重新计算影响范围。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> rollbackJob(Long tenantId, Long actorUserId, String roleCode, Long jobId,
+                                           Map<String, Object> body) {
         requirePositive(tenantId, "租户ID不能为空");
         requirePositive(actorUserId, "操作人不能为空");
         requirePositive(jobId, "导入任务不能为空");
+        requireAction(tenantId, actorUserId, roleCode, "import.rollback.execute", jobId);
+        Map<String, Object> confirmedPreview = confirmedPreview(body);
         TenantImportJob job = loadJob(tenantId, jobId);
+        requireRollbackPreviewStatus(job);
         RollbackPlan plan = rollbackPlan(job);
+        if (!plan.blockedRecords.isEmpty()) {
+            throw new IllegalStateException("当前影响范围存在不可回滚对象，请重新预览后再执行");
+        }
+        Map<String, Object> currentPreview = rollbackPreviewResult(job, plan,
+                TenantImportJobService.STATUS_ROLLBACK_PREVIEW);
+        requireConfirmedPreviewMatches(confirmedPreview, currentPreview);
         TenantImportStatus.requireTransition(job.getStatus(), TenantImportJobService.STATUS_ROLLED_BACK);
         for (ImportedRecord record : plan.rollbackableRecords) {
-            deleteRecord(tenantId, record);
+            int deletedRows = deleteRecord(tenantId, record);
+            if (deletedRows != 1) {
+                throw new IllegalStateException("回滚删除失败，请重新预览后重试");
+            }
+            requireImportAuditService().recordImportRollbackObjectDeleted(tenantId, actorUserId, job.getId(),
+                    record.objectType, record.objectId);
         }
         Map<String, Object> result = rollbackExecuteResult(job, plan);
         String resultJson = toJson(result);
@@ -164,7 +193,10 @@ public class TenantImportRollbackService {
                 "rollbackableCount", plan.rollbackableRecords.size(),
                 "blockedCount", plan.blockedRecords.size(),
                 "objectCounts", plan.objectCounts,
-                "nonRollbackReasons", plan.nonRollbackReasons);
+                "nonRollbackReasons", plan.nonRollbackReasons,
+                "confirmationRequired", true,
+                "previewSignature", previewSignature(job, plan, status),
+                "previewGeneratedAt", LocalDateTime.now().toString());
     }
 
     /**
@@ -178,6 +210,176 @@ public class TenantImportRollbackService {
                 "blockedCount", plan.blockedRecords.size(),
                 "objectCounts", plan.objectCounts,
                 "nonRollbackReasons", plan.nonRollbackReasons);
+    }
+
+    /**
+     * 读取并校验回滚确认请求体，确认动作和确认预览缺一不可。
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> confirmedPreview(Map<String, Object> body) {
+        if (body == null) {
+            throw new IllegalArgumentException("回滚执行需要确认预览");
+        }
+        if (!"ROLLBACK_IMPORT_JOB".equals(String.valueOf(body.get("confirmAction")))) {
+            throw new IllegalArgumentException("回滚确认动作无效");
+        }
+        Object confirmedPreview = body.get("confirmedPreview");
+        if (!(confirmedPreview instanceof Map)) {
+            throw new IllegalArgumentException("回滚执行需要确认预览");
+        }
+        return (Map<String, Object>) confirmedPreview;
+    }
+
+    /**
+     * 执行回滚前强制要求任务已完成回滚预览，禁止从导入成功状态直接删除数据。
+     */
+    private void requireRollbackPreviewStatus(TenantImportJob job) {
+        if (!TenantImportJobService.STATUS_ROLLBACK_PREVIEW.equals(job.getStatus())) {
+            throw new IllegalStateException("导入任务必须先完成回滚预览");
+        }
+    }
+
+    /**
+     * 校验前端回传的确认预览与后端重新计算结果一致，任何漂移都要求重新预览。
+     */
+    private void requireConfirmedPreviewMatches(Map<String, Object> confirmedPreview,
+                                                Map<String, Object> currentPreview) {
+        String message = "回滚影响范围已变化，请重新预览后确认";
+        if (!requiredLongValue(confirmedPreview.get("jobId"), message)
+                .equals(requiredLongValue(currentPreview.get("jobId"), message))) {
+            throw new IllegalStateException(message);
+        }
+        if (!requiredString(confirmedPreview.get("status"), message)
+                .equals(requiredString(currentPreview.get("status"), message))) {
+            throw new IllegalStateException(message);
+        }
+        if (requiredIntValue(confirmedPreview.get("totalCount"), message)
+                != requiredIntValue(currentPreview.get("totalCount"), message)) {
+            throw new IllegalStateException(message);
+        }
+        if (requiredIntValue(confirmedPreview.get("rollbackableCount"), message)
+                != requiredIntValue(currentPreview.get("rollbackableCount"), message)) {
+            throw new IllegalStateException(message);
+        }
+        if (requiredIntValue(confirmedPreview.get("blockedCount"), message)
+                != requiredIntValue(currentPreview.get("blockedCount"), message)) {
+            throw new IllegalStateException(message);
+        }
+        if (!normalizedObjectCounts(confirmedPreview.get("objectCounts"), message)
+                .equals(normalizedObjectCounts(currentPreview.get("objectCounts"), message))) {
+            throw new IllegalStateException(message);
+        }
+        if (!requiredString(confirmedPreview.get("previewSignature"), message)
+                .equals(requiredString(currentPreview.get("previewSignature"), message))) {
+            throw new IllegalStateException(message);
+        }
+    }
+
+    /**
+     * 生成后端回滚预览签名，签名只覆盖规范化影响范围，不包含生成时间。
+     */
+    private String previewSignature(TenantImportJob job, RollbackPlan plan, String status) {
+        Map<String, Object> canonical = row("tenantId", job.getTenantId(),
+                "jobId", job.getId(),
+                "status", status,
+                "objectType", job.getObjectType(),
+                "totalCount", plan.totalCount(),
+                "rollbackableCount", plan.rollbackableRecords.size(),
+                "blockedCount", plan.blockedRecords.size(),
+                "objectCounts", new TreeMap<>(plan.objectCounts),
+                "records", signatureRecords(plan));
+        return sha256Hex(toJson(canonical));
+    }
+
+    /**
+     * 构造签名使用的规范化记录列表，按对象类型、编号和状态排序避免导入结果顺序影响签名。
+     */
+    private List<Map<String, Object>> signatureRecords(RollbackPlan plan) {
+        List<Map<String, Object>> records = new ArrayList<>();
+        for (ImportedRecord record : plan.rollbackableRecords) {
+            records.add(row("objectType", record.objectType,
+                    "objectId", record.objectId,
+                    "state", "rollbackable"));
+        }
+        for (int i = 0; i < plan.blockedRecords.size(); i++) {
+            ImportedRecord record = plan.blockedRecords.get(i);
+            Object reason = i < plan.nonRollbackReasons.size()
+                    ? plan.nonRollbackReasons.get(i).get("reason") : "";
+            records.add(row("objectType", record.objectType,
+                    "objectId", record.objectId,
+                    "state", "blocked",
+                    "reason", reason));
+        }
+        Collections.sort(records, new Comparator<Map<String, Object>>() {
+            @Override
+            public int compare(Map<String, Object> left, Map<String, Object> right) {
+                return signatureRecordKey(left).compareTo(signatureRecordKey(right));
+            }
+        });
+        return records;
+    }
+
+    /**
+     * 构造单条记录的排序键，保持签名计算稳定。
+     */
+    private String signatureRecordKey(Map<String, Object> record) {
+        return String.valueOf(record.get("objectType")) + "#"
+                + String.valueOf(record.get("objectId")) + "#"
+                + String.valueOf(record.get("state"));
+    }
+
+    /**
+     * 使用 SHA-256 计算规范化预览文本摘要，避免前端伪造确认范围。
+     */
+    private String sha256Hex(String text) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] bytes = digest.digest(text.getBytes(StandardCharsets.UTF_8));
+            StringBuilder builder = new StringBuilder();
+            for (byte value : bytes) {
+                builder.append(String.format("%02x", value & 0xff));
+            }
+            return builder.toString();
+        } catch (Exception ex) {
+            throw new IllegalStateException("回滚预览签名生成失败");
+        }
+    }
+
+    /**
+     * 读取必填 Long，用于确认预览字段对比。
+     */
+    private Long requiredLongValue(Object value, String message) {
+        Long result = optionalLong(value);
+        if (result == null) {
+            throw new IllegalStateException(message);
+        }
+        return result;
+    }
+
+    /**
+     * 读取必填 int，用于确认预览计数字段对比。
+     */
+    private int requiredIntValue(Object value, String message) {
+        Long result = optionalLong(value);
+        if (result == null || result > Integer.MAX_VALUE || result < Integer.MIN_VALUE) {
+            throw new IllegalStateException(message);
+        }
+        return result.intValue();
+    }
+
+    /**
+     * 规范化确认预览中的对象计数，兼容 JSON 数字反序列化产生的不同 Number 类型。
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Integer> normalizedObjectCounts(Object value, String message) {
+        if (!(value instanceof Map)) {
+            throw new IllegalStateException(message);
+        }
+        Map<String, Integer> counts = new TreeMap<>();
+        for (Map.Entry<Object, Object> entry : ((Map<Object, Object>) value).entrySet()) {
+            counts.put(requiredString(entry.getKey(), message), requiredIntValue(entry.getValue(), message));
+        }
+        return counts;
     }
 
     /**
@@ -286,40 +488,34 @@ public class TenantImportRollbackService {
     }
 
     /**
-     * 删除单条可回滚记录，所有删除条件都带租户和对象编号。
+     * 删除单条可回滚记录，所有删除条件都带租户和对象编号，并返回命中行数供事务守卫。
      */
-    private void deleteRecord(Long tenantId, ImportedRecord record) {
+    private int deleteRecord(Long tenantId, ImportedRecord record) {
         if ("customer".equals(record.objectType)) {
-            requireCustomerMapper().delete(new QueryWrapper<Customer>().eq("tenant_id", tenantId).eq("id", record.objectId));
-            return;
+            return requireCustomerMapper().delete(new QueryWrapper<Customer>().eq("tenant_id", tenantId).eq("id", record.objectId));
         }
         if ("contact".equals(record.objectType)) {
-            requireContactMapper().delete(new QueryWrapper<Contact>().eq("tenant_id", tenantId).eq("id", record.objectId));
-            return;
+            return requireContactMapper().delete(new QueryWrapper<Contact>().eq("tenant_id", tenantId).eq("id", record.objectId));
         }
         if ("lead".equals(record.objectType)) {
-            requireLeadMapper().delete(new QueryWrapper<Lead>().eq("tenant_id", tenantId).eq("id", record.objectId));
-            return;
+            return requireLeadMapper().delete(new QueryWrapper<Lead>().eq("tenant_id", tenantId).eq("id", record.objectId));
         }
         if ("opportunity".equals(record.objectType)) {
-            requireOpportunityMapper().delete(new QueryWrapper<Opportunity>().eq("tenant_id", tenantId).eq("id", record.objectId));
-            return;
+            return requireOpportunityMapper().delete(new QueryWrapper<Opportunity>().eq("tenant_id", tenantId).eq("id", record.objectId));
         }
         if ("contract".equals(record.objectType)) {
-            requireContractMapper().delete(new QueryWrapper<Contract>().eq("tenant_id", tenantId).eq("id", record.objectId));
-            return;
+            return requireContractMapper().delete(new QueryWrapper<Contract>().eq("tenant_id", tenantId).eq("id", record.objectId));
         }
         if ("ticket".equals(record.objectType)) {
-            requireTicketMapper().delete(new QueryWrapper<Ticket>().eq("tenant_id", tenantId).eq("id", record.objectId));
-            return;
+            return requireTicketMapper().delete(new QueryWrapper<Ticket>().eq("tenant_id", tenantId).eq("id", record.objectId));
         }
         if ("visit".equals(record.objectType)) {
-            requireVisitPlanMapper().delete(new QueryWrapper<VisitPlan>().eq("tenant_id", tenantId).eq("id", record.objectId));
-            return;
+            return requireVisitPlanMapper().delete(new QueryWrapper<VisitPlan>().eq("tenant_id", tenantId).eq("id", record.objectId));
         }
         if ("follow_record".equals(record.objectType)) {
-            requireFollowTaskMapper().delete(new QueryWrapper<FollowTask>().eq("tenant_id", tenantId).eq("id", record.objectId));
+            return requireFollowTaskMapper().delete(new QueryWrapper<FollowTask>().eq("tenant_id", tenantId).eq("id", record.objectId));
         }
+        throw new IllegalArgumentException("回滚对象类型无效");
     }
 
     /**

@@ -90,6 +90,18 @@ public class TenantImportAuditService {
     }
 
     /**
+     * 记录导入回滚逐对象删除审计，只写内部对象编码和记录编号，不携带行级原始数据。
+     */
+    public void recordImportRollbackObjectDeleted(Long tenantId, Long actorUserId, Long jobId,
+                                                  String objectType, Long objectId) {
+        String safeType = safeObjectType(objectType);
+        AuditLog log = new AuditLog(null, tenantId, actorUserId, "import.rollback.object_deleted",
+                "回滚删除导入对象，任务=" + jobId + "，对象=" + safeType + "，记录=" + objectId);
+        log.markObject(safeType, objectId, "high");
+        requireAuditLogMapper().insert(log);
+    }
+
+    /**
      * 清理对象类型显示文本，避免空值或超长文本污染审计详情。
      */
     private String safeObjectType(String objectType) {
@@ -97,6 +109,9 @@ public class TenantImportAuditService {
             return "unknown";
         }
         String text = objectType.trim();
+        if (!text.matches("[A-Za-z0-9_.-]+")) {
+            return "unknown";
+        }
         return text.length() > 64 ? text.substring(0, 64) : text;
     }
 

@@ -1098,7 +1098,7 @@ public class TenantConsoleController {
     }
 
     /**
-     * 注入导入回滚服务，本轮控制器只使用回滚预览，不暴露真实回滚执行。
+     * 注入导入回滚服务，控制器只负责登录态和权限边界，具体回滚确认由服务层处理。
      */
     @Autowired(required = false)
     public void setTenantImportRollbackService(TenantImportRollbackService tenantImportRollbackService) {
@@ -2184,7 +2184,7 @@ public class TenantConsoleController {
     }
 
     /**
-     * 获取导入回滚服务，本轮只暴露回滚预览能力。
+     * 获取导入回滚服务，缺失时返回明确错误避免控制器空指针。
      */
     private TenantImportRollbackService requireTenantImportRollbackService() {
         if (tenantImportRollbackService == null) {
@@ -2945,6 +2945,14 @@ public class TenantConsoleController {
     }
 
     /**
+     * 执行导入任务受控回滚，确认体只作为后端预览签名校验材料，不参与删除对象选择。
+     */
+    private Map<String, Object> rollbackTenantImportJob(Long tenantId, Long actorUserId, String roleCode,
+                                                        Long jobId, Map<String, Object> body) {
+        return requireTenantImportRollbackService().rollbackJob(tenantId, actorUserId, roleCode, jobId, body);
+    }
+
+    /**
      * 导出导入预览错误行，便于运营修正原始文件。
      */
     private Map<String, Object> tenantImportErrorsCsv(Long tenantId, Map<String, Object> body) {
@@ -3689,7 +3697,7 @@ public class TenantConsoleController {
     }
 
     /**
-     * 预览导入任务回滚影响，本入口不提供真实回滚删除能力。
+     * 预览导入任务回滚影响，本入口只生成确认签名，不执行删除。
      */
     @PostMapping("/crm/import/jobs/{jobId}/rollback-preview")
     public ApiResponse<Map<String, Object>> previewImportRollback(Authentication authentication,
@@ -3698,6 +3706,19 @@ public class TenantConsoleController {
         requireTenantPermission(context, "crm.import.manage");
         return ApiResponse.success(previewTenantImportRollback(context.getTenantId(), context.getUserId(),
                 context.getRoleCode(), jobId));
+    }
+
+    /**
+     * 执行导入任务受控回滚，服务层会重新计算影响范围并校验确认签名后才删除本批记录。
+     */
+    @PostMapping("/crm/import/jobs/{jobId}/rollback")
+    public ApiResponse<Map<String, Object>> rollbackImportJob(Authentication authentication,
+                                                              @PathVariable Long jobId,
+                                                              @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.import.manage");
+        return ApiResponse.success(rollbackTenantImportJob(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), jobId, requiredBody(body)));
     }
 
     /**

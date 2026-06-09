@@ -199,6 +199,14 @@
             <h3>回滚预览</h3>
             <p>仅展示可回滚影响范围</p>
           </div>
+          <el-button
+            size="small"
+            type="danger"
+            icon="el-icon-refresh-left"
+            :loading="rollbackExecuteLoading"
+            :disabled="!canExecuteRollback"
+            @click="confirmExecuteRollback(currentJobId)"
+          >确认执行受控回滚</el-button>
         </div>
         <div class="import-center__impact-grid import-center__impact-grid--compact">
           <div>
@@ -210,6 +218,14 @@
             <strong>{{ rollbackPreviewDetail.blockedCount || 0 }}</strong>
           </div>
         </div>
+        <el-alert
+          v-if="rollbackBlocked"
+          class="import-center__alert"
+          title="当前预览存在阻塞项，需处理后重新预览才能执行回滚"
+          type="warning"
+          show-icon
+          :closable="false"
+        />
         <div v-if="rollbackObjectCountItems.length" class="import-center__inline-list">
           <span>对象数量</span>
           <el-tag
@@ -226,6 +242,33 @@
               {{ sanitizeErrorMessage(errorItemText(item)) }}
             </li>
           </ul>
+        </div>
+      </div>
+      <div v-if="rollbackExecuteResult" class="import-center__rollback">
+        <div class="import-center__section-head">
+          <div>
+            <h3>回滚结果</h3>
+            <p>受控回滚执行摘要</p>
+          </div>
+        </div>
+        <div class="import-center__impact-grid import-center__impact-grid--compact">
+          <div>
+            <span>已回滚</span>
+            <strong>{{ rollbackExecuteDetail.rolledBackCount || 0 }}</strong>
+          </div>
+          <div>
+            <span>阻塞</span>
+            <strong>{{ rollbackExecuteDetail.blockedCount || 0 }}</strong>
+          </div>
+        </div>
+        <div v-if="rollbackExecuteObjectCountItems.length" class="import-center__inline-list">
+          <span>对象数量</span>
+          <el-tag
+            v-for="(item, index) in rollbackExecuteObjectCountItems"
+            :key="`rollback-execute-object-${index}`"
+            size="mini"
+            type="success"
+          >{{ objectCountText(item) }}</el-tag>
         </div>
       </div>
       <el-tabs v-model="resultTab">
@@ -257,6 +300,7 @@
 import {
   downloadTenantImportErrorReport,
   executeTenantImportJob,
+  executeTenantImportRollback,
   fetchTenantImportJobDetail,
   fetchTenantImportTemplates,
   previewTenantImportCsv,
@@ -277,12 +321,14 @@ export default {
       executeLoading: false,
       jobDetailLoading: false,
       rollbackPreviewLoading: false,
+      rollbackExecuteLoading: false,
       selectedObjectType: 'customer',
       selectedFileName: '',
       csvContent: '',
       previewResult: null,
       batchDetail: null,
       rollbackPreviewResult: null,
+      rollbackExecuteResult: null,
       previewError: '',
       resultTab: 'rows',
       templates: []
@@ -453,6 +499,46 @@ export default {
       const detail = this.rollbackPreviewDetail
       return this.normalizedRecordList(detail.nonRollbackReasons || detail.blockedReasons || detail.reasons)
     },
+    // 回滚阻塞只基于预览摘要判断，用于提示用户重新处理后再预览。
+    rollbackBlocked() {
+      const detail = this.rollbackPreviewDetail
+      const status = detail.status || (this.rollbackPreviewResult && this.rollbackPreviewResult.status)
+      const blockedCount = Number(detail.blockedCount || 0)
+      return Boolean(blockedCount > 0 || status === 'non_rollbackable')
+    },
+    // 受控回滚必须来自最近一次成功预览，且预览无阻塞并存在可回滚记录。
+    canExecuteRollback() {
+      const detail = this.rollbackPreviewDetail
+      const status = detail.status || (this.rollbackPreviewResult && this.rollbackPreviewResult.status)
+      const rollbackableCount = Number(detail.rollbackableCount || 0)
+      const blockedCount = Number(detail.blockedCount || 0)
+      const previewSignature = detail.previewSignature || (this.rollbackPreviewResult && this.rollbackPreviewResult.previewSignature)
+      return Boolean(
+        this.currentJobId &&
+          this.rollbackPreviewResult &&
+          previewSignature &&
+          status === 'rollback_preview' &&
+          blockedCount === 0 &&
+          rollbackableCount > 0
+      )
+    },
+    // 确认文案只展示预览摘要数量和对象名称，避免外显对象编号或错误明细。
+    rollbackConfirmText() {
+      const detail = this.rollbackPreviewDetail
+      const rollbackableCount = Number(detail.rollbackableCount || 0)
+      const blockedCount = Number(detail.blockedCount || 0)
+      const objectText = this.rollbackObjectCountItems.map(item => this.objectCountText(item)).filter(Boolean).join('、') || '暂无对象数量'
+      return `确认执行受控回滚？预计回滚 ${rollbackableCount} 条记录，阻塞 ${blockedCount} 条。对象范围：${objectText}。执行后需重新预览才能再次回滚。`
+    },
+    // 回滚执行结果兼容根级返回和 rollbackResult/detail 包裹结构。
+    rollbackExecuteDetail() {
+      const result = this.rollbackExecuteResult || {}
+      return result.rollbackResult || result.result || result.detail || result
+    },
+    // 回滚执行对象数量复用预览的对象数量归一化逻辑。
+    rollbackExecuteObjectCountItems() {
+      return this.objectCountEntries(this.rollbackExecuteDetail.objectCounts)
+    },
     // 导入结果摘要兼容直接 summary 和任务行 JSON 字符串两种返回结构。
     resultSummary() {
       if (!this.previewResult) {
@@ -550,6 +636,7 @@ export default {
       this.previewResult = null
       this.batchDetail = null
       this.rollbackPreviewResult = null
+      this.rollbackExecuteResult = null
       this.previewError = ''
       this.resultTab = 'rows'
     },
@@ -586,6 +673,7 @@ export default {
       this.previewError = ''
       this.batchDetail = null
       this.rollbackPreviewResult = null
+      this.rollbackExecuteResult = null
       try {
         const response = await previewTenantImportCsv({
           objectType: this.selectedObjectType,
@@ -648,6 +736,7 @@ export default {
       this.executeLoading = true
       this.previewError = ''
       this.rollbackPreviewResult = null
+      this.rollbackExecuteResult = null
       try {
         const response = await executeTenantImportJob(jobId, {
           objectType: this.selectedObjectType,
@@ -689,6 +778,100 @@ export default {
         this.jobDetailLoading = false
       }
     },
+    // 构造受控回滚确认载荷，仅提交最近一次预览的状态、计数和签名摘要。
+    buildRollbackConfirmPayload() {
+      const detail = this.rollbackPreviewDetail
+      const result = this.rollbackPreviewResult || {}
+      const status = detail.status || result.status
+      const rollbackableCount = Number(detail.rollbackableCount || 0)
+      const blockedCount = Number(detail.blockedCount || 0)
+      const rawTotalCount = Number(detail.totalCount || detail.totalRows || rollbackableCount + blockedCount || 0)
+      const totalCount = Number.isNaN(rawTotalCount) ? rollbackableCount + blockedCount : rawTotalCount
+      const objectCounts = {}
+      this.rollbackObjectCountItems.forEach((item, index) => {
+        const fallbackKey = `object_${index + 1}`
+        if (item && typeof item === 'object') {
+          const objectType = item.objectType || item.objectCode || item.type || item.name || item.label || fallbackKey
+          const count = this.firstSummaryCount(item, ['count', 'total', 'totalCount', 'recordCount', 'rollbackableCount', 'rows', 'size'])
+          objectCounts[this.safeDisplayText(objectType, fallbackKey)] = count === null ? 0 : count
+        } else {
+          const count = this.valueCount(item)
+          objectCounts[fallbackKey] = count === null ? 0 : count
+        }
+      })
+      const previewSignature = detail.previewSignature || result.previewSignature || detail.signature || result.signature || ''
+      const confirmedPreview = {
+        jobId: this.currentJobId,
+        status,
+        previewStatus: status,
+        totalCount,
+        rollbackableCount,
+        blockedCount,
+        objectCounts,
+        previewSignature
+      }
+      return {
+        confirmAction: 'ROLLBACK_IMPORT_JOB',
+        jobId: this.currentJobId,
+        status,
+        previewStatus: status,
+        totalCount,
+        rollbackableCount,
+        blockedCount,
+        objectCounts,
+        previewSignature,
+        nonRollbackReasonCount: this.nonRollbackReasonItems.length,
+        confirmedPreview
+      }
+    },
+    // 执行前要求用户确认最近一次回滚预览摘要；无确认组件时直接进入执行流程。
+    confirmExecuteRollback(jobId) {
+      if (!this.canExecuteRollback || !jobId) {
+        return
+      }
+      if (!this.$confirm) {
+        this.executeRollback(jobId)
+        return
+      }
+      this.$confirm(this.rollbackConfirmText, '确认执行受控回滚', {
+        confirmButtonText: '确认执行',
+        cancelButtonText: '取消',
+        type: 'warning'
+      }).then(() => this.executeRollback(jobId)).catch(() => {})
+    },
+    // 调用受控回滚接口，成功后刷新批次详情并清理旧预览，失败时要求重新预览。
+    async executeRollback(jobId) {
+      if (!this.canExecuteRollback || !jobId) {
+        return
+      }
+      this.rollbackExecuteLoading = true
+      this.previewError = ''
+      this.rollbackExecuteResult = null
+      try {
+        const response = await executeTenantImportRollback(jobId, this.buildRollbackConfirmPayload())
+        const result = this.extractResponseData(response)
+        this.rollbackExecuteResult = result
+        this.previewResult = Object.assign({}, this.previewResult || {}, result, {
+          jobId: (result && result.jobId) || jobId
+        })
+        this.rollbackPreviewResult = null
+        await this.loadImportJobDetail(jobId, { silent: true })
+        if (this.$message) {
+          this.$message.success(`受控回滚完成，已回滚 ${this.rollbackExecuteDetail.rolledBackCount || 0} 条`)
+        }
+      } catch (error) {
+        const data = error && error.response && error.response.data
+        const message = this.sanitizeErrorMessage((data && (data.message || data.error)) || (error && error.message))
+        this.previewError = message
+        this.rollbackPreviewResult = null
+        this.rollbackExecuteResult = null
+        if (this.$message) {
+          this.$message.error(message)
+        }
+      } finally {
+        this.rollbackExecuteLoading = false
+      }
+    },
     // 只请求回滚预览影响范围，前端不提供任何真实回滚或删除入口。
     async previewRollback(jobId) {
       if (!this.canPreviewRollback || !jobId) {
@@ -696,6 +879,7 @@ export default {
       }
       this.rollbackPreviewLoading = true
       this.previewError = ''
+      this.rollbackExecuteResult = null
       try {
         const response = await previewTenantImportRollback(jobId)
         this.rollbackPreviewResult = this.extractResponseData(response)

@@ -1041,6 +1041,11 @@ export function previewTenantImportRollback(jobId) {
   return request.post(`/api/tenant/crm/import/jobs/${jobId}/rollback-preview`, {})
 }
 
+// 执行当前导入批次的受控回滚，确认载荷只包含最近一次预览摘要。
+export function executeTenantImportRollback(jobId, data = {}) {
+  return request.post(`/api/tenant/crm/import/jobs/${jobId}/rollback`, data)
+}
+
 // 查询当前租户指定对象类型的导入字段映射模板。
 export function fetchTenantImportMappingTemplates(params = {}) {
   return request.get('/api/tenant/crm/import-mapping-templates', { params })
