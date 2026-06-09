@@ -515,6 +515,30 @@ CREATE TABLE crm_import_mapping_template (
   INDEX idx_import_template_tenant_object (tenant_id, object_type)
 ) COMMENT='CRM导入字段映射模板表';
 
+CREATE TABLE crm_import_quality_task (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '质量任务ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  import_job_id BIGINT NOT NULL COMMENT '导入任务ID',
+  task_key VARCHAR(160) NOT NULL COMMENT '导入任务内幂等键',
+  object_type VARCHAR(32) NOT NULL COMMENT '导入对象类型',
+  object_id BIGINT NULL COMMENT '影响业务对象ID',
+  line_number INT NULL COMMENT 'CSV行号',
+  issue_type VARCHAR(32) NOT NULL COMMENT '问题类型：duplicate重复，missing_field缺失字段，abnormal_amount金额异常，missing_relation缺少关联客户，unassigned_owner未分配负责人',
+  issue_label VARCHAR(64) NOT NULL COMMENT '问题类型中文标签',
+  field_code VARCHAR(64) NULL COMMENT '涉及字段编码',
+  issue_summary VARCHAR(255) NOT NULL COMMENT '脱敏问题摘要',
+  status VARCHAR(16) NOT NULL DEFAULT 'pending' COMMENT '状态：pending待处理，resolved已解决，ignored已忽略',
+  route_path VARCHAR(255) NULL COMMENT '站内处理上下文路由',
+  created_by_user_id BIGINT NOT NULL COMMENT '创建任务的导入操作者',
+  resolved_by_user_id BIGINT NULL COMMENT '最近处理人用户ID',
+  resolved_at DATETIME NULL COMMENT '最近处理时间',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_import_quality_task (tenant_id, import_job_id, task_key),
+  INDEX idx_import_quality_job_status (tenant_id, import_job_id, status),
+  INDEX idx_import_quality_tenant_status (tenant_id, status, created_at)
+) COMMENT='CRM导入数据质量任务表';
+
 CREATE TABLE crm_member_sales_target (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '目标ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',

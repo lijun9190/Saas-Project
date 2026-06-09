@@ -1036,6 +1036,26 @@ export function fetchTenantImportJobDetail(jobId) {
   return request.get(`/api/tenant/crm/import/jobs/${jobId}`)
 }
 
+// 从已持久化导入结果幂等补生成数据质量任务。
+export function generateTenantImportQualityTasks(jobId) {
+  return request.post(`/api/tenant/crm/import/jobs/${jobId}/quality-tasks/generate`, {})
+}
+
+// 查询指定导入任务的数据质量任务，筛选条件不包含租户编号。
+export function fetchTenantImportQualityTasks(jobId, params = {}) {
+  return request.get(`/api/tenant/crm/import/jobs/${jobId}/quality-tasks`, {
+    params: {
+      status: params.status || undefined,
+      issueType: params.issueType || undefined
+    }
+  })
+}
+
+// 更新导入数据质量任务处理状态，后端负责校验任务租户归属。
+export function updateTenantImportQualityTaskStatus(taskId, status) {
+  return request.patch(`/api/tenant/crm/import/quality-tasks/${taskId}/status`, { status })
+}
+
 // 预览当前导入批次的可回滚范围，只返回影响评估，不执行真实回滚动作。
 export function previewTenantImportRollback(jobId) {
   return request.post(`/api/tenant/crm/import/jobs/${jobId}/rollback-preview`, {})

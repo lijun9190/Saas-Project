@@ -32,6 +32,7 @@ import com.aicode.saas.service.TenantImportExecutionService;
 import com.aicode.saas.service.TenantImportMappingTemplateService;
 import com.aicode.saas.service.TenantImportTemplateService;
 import com.aicode.saas.service.TenantImportJobDetailService;
+import com.aicode.saas.service.TenantImportQualityTaskService;
 import com.aicode.saas.service.TenantImportRollbackService;
 import com.aicode.saas.service.TenantMemberService;
 import com.aicode.saas.service.TenantMemberSalesTargetService;
@@ -622,6 +623,39 @@ class TenantConsoleControllerTest {
         verify(detailService).jobDetail(88L, 77L);
         verify(rollbackService).previewRollback(88L, 10L, "tenant_admin", 77L);
         verify(rollbackService).rollbackJob(88L, 10L, "tenant_admin", 77L, rollbackBody);
+    }
+
+    /**
+     * 验证导入质量任务生成、查询和状态更新都使用登录态租户及导入管理权限。
+     */
+    @Test
+    void shouldManageImportQualityTasksWithinTenantPermission() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        TenantProfileService tenantProfileService = mock(TenantProfileService.class);
+        TenantImportQualityTaskService qualityTaskService = mock(TenantImportQualityTaskService.class);
+        Map<String, Object> generated = map("jobId", 77L, "createdCount", 2);
+        List<Map<String, Object>> tasks = Collections.singletonList(
+                map("id", 9L, "issueType", "duplicate", "status", "pending"));
+        Map<String, Object> resolved = map("id", 9L, "status", "resolved");
+        when(qualityTaskService.generateTasks(88L, 10L, 77L)).thenReturn(generated);
+        when(qualityTaskService.listTasks(88L, 77L, "pending", "duplicate")).thenReturn(tasks);
+        when(qualityTaskService.updateStatus(88L, 10L, 9L, "resolved")).thenReturn(resolved);
+        TenantConsoleController controller = new TenantConsoleController(rbacPermissionService,
+                mock(SecurityUsers.class), tenantProfileService);
+        controller.setTenantImportQualityTaskService(qualityTaskService);
+
+        assertEquals(generated, controller.generateImportQualityTasks(tenantAuthentication(), 77L).getData());
+        assertEquals(tasks, controller.importQualityTasks(
+                tenantAuthentication(), 77L, "pending", "duplicate").getData());
+        assertEquals(resolved, controller.updateImportQualityTaskStatus(
+                tenantAuthentication(), 9L, map("status", "resolved")).getData());
+
+        verify(tenantProfileService, times(3)).ensureTenantActive(88L);
+        verify(rbacPermissionService, times(3))
+                .requirePermission("tenant", "tenant_admin", "crm.import.manage");
+        verify(qualityTaskService).generateTasks(88L, 10L, 77L);
+        verify(qualityTaskService).listTasks(88L, 77L, "pending", "duplicate");
+        verify(qualityTaskService).updateStatus(88L, 10L, 9L, "resolved");
     }
 
     /**

@@ -1766,6 +1766,31 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证导入数据质量任务具备租户隔离、幂等、状态处理和导入任务查询索引。
+     */
+    @Test
+    void shouldPersistImportQualityTaskTable() throws IOException {
+        String definition = tableDefinition("crm_import_quality_task", "CRM导入数据质量任务表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("import_job_id\\s+BIGINT\\s+NOT\\s+NULL", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("task_key\\s+VARCHAR\\(160\\)\\s+NOT\\s+NULL", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("issue_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("status\\s+VARCHAR\\(16\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'pending'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("resolved_by_user_id\\s+BIGINT\\s+NULL", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_import_quality_task\\s+\\(tenant_id,\\s*import_job_id,\\s*task_key\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_import_quality_job_status\\s+\\(tenant_id,\\s*import_job_id,\\s*status\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+    }
+
+    /**
      * 验证租户部门和成员部门归属字段存在，后续数据权限可基于组织结构计算。
      */
     @Test

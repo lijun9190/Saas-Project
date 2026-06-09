@@ -48,6 +48,7 @@ import com.aicode.saas.service.TenantImportMappingTemplateService;
 import com.aicode.saas.service.TenantImportErrorReportService;
 import com.aicode.saas.service.TenantImportExecutionService;
 import com.aicode.saas.service.TenantImportJobDetailService;
+import com.aicode.saas.service.TenantImportQualityTaskService;
 import com.aicode.saas.service.TenantImportPreviewService;
 import com.aicode.saas.service.TenantImportRollbackService;
 import com.aicode.saas.service.TenantImportTemplateService;
@@ -219,6 +220,7 @@ public class TenantConsoleController {
     private TenantImportErrorReportService tenantImportErrorReportService;
     private TenantImportExecutionService tenantImportExecutionService;
     private TenantImportJobDetailService tenantImportJobDetailService;
+    private TenantImportQualityTaskService tenantImportQualityTaskService;
     private TenantImportRollbackService tenantImportRollbackService;
     private TenantImportTemplateService tenantImportTemplateService;
     private TenantImportPreviewService tenantImportPreviewService;
@@ -1095,6 +1097,14 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantImportJobDetailService(TenantImportJobDetailService tenantImportJobDetailService) {
         this.tenantImportJobDetailService = tenantImportJobDetailService;
+    }
+
+    /**
+     * 注入导入数据质量任务服务，用于导入中心生成、查询和处理问题任务。
+     */
+    @Autowired(required = false)
+    public void setTenantImportQualityTaskService(TenantImportQualityTaskService tenantImportQualityTaskService) {
+        this.tenantImportQualityTaskService = tenantImportQualityTaskService;
     }
 
     /**
@@ -2181,6 +2191,16 @@ public class TenantConsoleController {
             throw new IllegalStateException("导入详情组件不可用");
         }
         return tenantImportJobDetailService;
+    }
+
+    /**
+     * 获取导入质量任务服务，缺失时返回明确装配错误。
+     */
+    private TenantImportQualityTaskService requireTenantImportQualityTaskService() {
+        if (tenantImportQualityTaskService == null) {
+            throw new IllegalStateException("导入质量任务组件不可用");
+        }
+        return tenantImportQualityTaskService;
     }
 
     /**
@@ -3694,6 +3714,48 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.import.manage");
         return ApiResponse.success(tenantImportJobDetail(context.getTenantId(), jobId));
+    }
+
+    /**
+     * 从已持久化导入结果补生成质量任务，重复调用由服务层幂等保护。
+     */
+    @PostMapping("/crm/import/jobs/{jobId}/quality-tasks/generate")
+    public ApiResponse<Map<String, Object>> generateImportQualityTasks(Authentication authentication,
+                                                                       @PathVariable Long jobId) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.import.manage");
+        return ApiResponse.success(requireTenantImportQualityTaskService().generateTasks(
+                context.getTenantId(), context.getUserId(), jobId));
+    }
+
+    /**
+     * 查询指定导入任务的数据质量任务，筛选条件不能扩大当前租户范围。
+     */
+    @GetMapping("/crm/import/jobs/{jobId}/quality-tasks")
+    public ApiResponse<List<Map<String, Object>>> importQualityTasks(
+            Authentication authentication,
+            @PathVariable Long jobId,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String issueType) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.import.manage");
+        return ApiResponse.success(requireTenantImportQualityTaskService().listTasks(
+                context.getTenantId(), jobId, status, issueType));
+    }
+
+    /**
+     * 更新导入质量任务处理状态，任务和操作者均从登录态租户边界校验。
+     */
+    @PatchMapping("/crm/import/quality-tasks/{taskId}/status")
+    public ApiResponse<Map<String, Object>> updateImportQualityTaskStatus(
+            Authentication authentication,
+            @PathVariable Long taskId,
+            @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.import.manage");
+        return ApiResponse.success(requireTenantImportQualityTaskService().updateStatus(
+                context.getTenantId(), context.getUserId(), taskId,
+                optionalString(requiredBody(body).get("status"))));
     }
 
     /**

@@ -8,6 +8,7 @@ import com.aicode.saas.service.TenantCustomerImportService;
 import com.aicode.saas.service.TenantFollowTaskImportService;
 import com.aicode.saas.service.TenantImportExecutionService;
 import com.aicode.saas.service.TenantImportJobService;
+import com.aicode.saas.service.TenantImportQualityTaskService;
 import com.aicode.saas.service.TenantLeadImportService;
 import com.aicode.saas.service.TenantOpportunityImportService;
 import com.aicode.saas.service.TenantTicketImportService;
@@ -97,6 +98,8 @@ class TenantImportExecutionServiceTest {
                 "statusLabel", "导入成功"
         ));
         TenantImportExecutionService service = service(jobMapper, jobService, customerImportService);
+        TenantImportQualityTaskService qualityTaskService = mock(TenantImportQualityTaskService.class);
+        service.setImportQualityTaskService(qualityTaskService);
 
         Map<String, Object> result = service.executeImport(88L, 10L, "tenant_admin", 77L, body);
 
@@ -108,6 +111,7 @@ class TenantImportExecutionServiceTest {
         ArgumentCaptor<String> resultJsonCaptor = ArgumentCaptor.forClass(String.class);
         verify(jobService).markImportResult(eq(88L), eq(10L), eq("tenant_admin"),
                 eq(77L), eq("import_success"), resultJsonCaptor.capture());
+        verify(qualityTaskService).generateTasks(88L, 10L, 77L);
         assertTrue(resultJsonCaptor.getValue().contains("\"createdRecords\""));
     }
 

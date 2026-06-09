@@ -282,6 +282,91 @@
           </ul>
         </div>
       </div>
+      <div v-if="hasBatchContext" class="import-center__quality">
+        <div class="import-center__section-head">
+          <div>
+            <h3>数据质量任务</h3>
+            <p>跟踪导入后的重复、缺失和关联问题</p>
+          </div>
+          <el-button
+            size="small"
+            icon="el-icon-refresh"
+            :loading="qualityTasksLoading"
+            @click="generateImportQualityTasks(currentJobId)"
+          >重新扫描</el-button>
+        </div>
+        <div class="import-center__quality-toolbar">
+          <el-select
+            v-model="qualityTaskStatus"
+            size="small"
+            clearable
+            placeholder="处理状态"
+            @change="loadImportQualityTasks(currentJobId)"
+          >
+            <el-option label="待处理" value="pending" />
+            <el-option label="已解决" value="resolved" />
+            <el-option label="已忽略" value="ignored" />
+          </el-select>
+          <el-select
+            v-model="qualityTaskIssueType"
+            size="small"
+            clearable
+            placeholder="问题类型"
+            @change="loadImportQualityTasks(currentJobId)"
+          >
+            <el-option label="重复数据" value="duplicate" />
+            <el-option label="缺失字段" value="missing_field" />
+            <el-option label="金额异常" value="abnormal_amount" />
+            <el-option label="缺少关联客户" value="missing_relation" />
+            <el-option label="未分配负责人" value="unassigned_owner" />
+          </el-select>
+        </div>
+        <el-table
+          :data="qualityTasks"
+          size="small"
+          border
+          empty-text="暂无数据质量任务"
+        >
+          <el-table-column prop="issueLabel" label="问题类型" width="140" />
+          <el-table-column label="影响范围" min-width="140">
+            <template slot-scope="{ row }">
+              {{ qualityTaskContextText(row) }}
+            </template>
+          </el-table-column>
+          <el-table-column prop="issueSummary" label="问题摘要" min-width="220" />
+          <el-table-column label="状态" width="100">
+            <template slot-scope="{ row }">
+              <el-tag :type="qualityTaskStatusType(row.status)" size="mini">
+                {{ row.statusLabel || row.status }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="250">
+            <template slot-scope="{ row }">
+              <el-button
+                type="text"
+                icon="el-icon-position"
+                @click="openQualityTaskContext(row)"
+              >查看</el-button>
+              <el-button
+                v-if="row.status !== 'resolved'"
+                type="text"
+                @click="changeQualityTaskStatus(row, 'resolved')"
+              >标记解决</el-button>
+              <el-button
+                v-if="row.status !== 'ignored'"
+                type="text"
+                @click="changeQualityTaskStatus(row, 'ignored')"
+              >忽略</el-button>
+              <el-button
+                v-if="row.status !== 'pending'"
+                type="text"
+                @click="changeQualityTaskStatus(row, 'pending')"
+              >重新打开</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
       <div v-if="rollbackPreviewResult" class="import-center__rollback">
         <div class="import-center__section-head">
           <div>
@@ -391,12 +476,15 @@ import {
   executeTenantImportJob,
   executeTenantImportRollback,
   fetchTenantImportJobDetail,
+  fetchTenantImportQualityTasks,
   fetchTenantImportMappingTemplates,
   fetchTenantImportTemplates,
+  generateTenantImportQualityTasks,
   previewTenantImportCsv,
   previewTenantImportRollback,
   retryTenantImportJob,
-  saveTenantImportMappingTemplate
+  saveTenantImportMappingTemplate,
+  updateTenantImportQualityTaskStatus
 } from '../api/tenant'
 import buttonPermissionHelper from '../utils/buttonPermissions'
 import { downloadCsvFile } from '../utils/csvDownload'
@@ -429,7 +517,11 @@ export default {
       mappingTemplatesLoading: false,
       mappingTemplateSaving: false,
       selectedMappingTemplateId: '',
-      mappingTemplateName: '默认导入映射'
+      mappingTemplateName: '默认导入映射',
+      qualityTasks: [],
+      qualityTasksLoading: false,
+      qualityTaskStatus: '',
+      qualityTaskIssueType: ''
     }
   },
   watch: {
@@ -775,6 +867,9 @@ export default {
       this.batchDetail = null
       this.rollbackPreviewResult = null
       this.rollbackExecuteResult = null
+      this.qualityTasks = []
+      this.qualityTaskStatus = ''
+      this.qualityTaskIssueType = ''
       this.previewError = ''
       this.resultTab = 'rows'
     },
@@ -1025,6 +1120,7 @@ export default {
         this.notifyImportExecuteResult()
         if (this.shouldAutoLoadImportJobDetail(this.previewResult.status) && this.currentJobId) {
           await this.loadImportJobDetail(this.currentJobId, { silent: true })
+          await this.loadImportQualityTasks(this.currentJobId, { generate: true, silent: true })
         }
       } catch (error) {
         const data = error && error.response && error.response.data
@@ -1045,6 +1141,7 @@ export default {
       try {
         const response = await fetchTenantImportJobDetail(jobId)
         this.batchDetail = this.mergeBatchDetailData(this.extractResponseData(response))
+        await this.loadImportQualityTasks(jobId, { silent: true })
       } catch (error) {
         if (!options.silent) {
           const data = error && error.response && error.response.data
@@ -1053,6 +1150,78 @@ export default {
       } finally {
         this.jobDetailLoading = false
       }
+    },
+    // 从已持久化导入结果补生成任务后刷新列表，重复扫描不会创建重复任务。
+    async generateImportQualityTasks(jobId) {
+      if (!jobId) {
+        return
+      }
+      await this.loadImportQualityTasks(jobId, { generate: true })
+    },
+    // 查询当前导入任务的质量任务，状态和问题类型只作为服务端收窄条件。
+    async loadImportQualityTasks(jobId, options = {}) {
+      if (!jobId) {
+        return
+      }
+      this.qualityTasksLoading = true
+      try {
+        if (options.generate) {
+          await generateTenantImportQualityTasks(jobId)
+        }
+        const response = await fetchTenantImportQualityTasks(jobId, {
+          status: this.qualityTaskStatus,
+          issueType: this.qualityTaskIssueType
+        })
+        this.qualityTasks = this.extractResponseData(response) || []
+      } catch (error) {
+        if (!options.silent) {
+          const data = error && error.response && error.response.data
+          this.previewError = this.sanitizeErrorMessage((data && (data.message || data.error)) || (error && error.message))
+        }
+      } finally {
+        this.qualityTasksLoading = false
+      }
+    },
+    // 更新质量任务状态后局部替换当前行，避免重置用户筛选条件。
+    async changeQualityTaskStatus(task, status) {
+      if (!task || !task.id) {
+        return
+      }
+      try {
+        const response = await updateTenantImportQualityTaskStatus(task.id, status)
+        const updated = this.extractResponseData(response) || {}
+        this.qualityTasks = this.qualityTasks
+          .map(item => (item.id === task.id ? updated : item))
+          .filter(item => !this.qualityTaskStatus || item.status === this.qualityTaskStatus)
+      } catch (error) {
+        const data = error && error.response && error.response.data
+        this.previewError = this.sanitizeErrorMessage((data && (data.message || data.error)) || (error && error.message))
+      }
+    },
+    // 质量任务只允许跳转租户站内路由，拒绝后端异常返回的外部地址。
+    openQualityTaskContext(task) {
+      const routePath = task && task.routePath
+      if (!routePath || !routePath.startsWith('/tenant/')) {
+        return
+      }
+      this.$router && this.$router.push(routePath)
+    },
+    // 生成稳定影响范围文本，没有业务对象编号时保留 CSV 行号上下文。
+    qualityTaskContextText(task) {
+      if (task && task.objectId) {
+        return `${this.objectName(task.objectType)} #${task.objectId}`
+      }
+      return task && task.lineNumber ? `CSV 第 ${task.lineNumber} 行` : '导入任务'
+    },
+    // Element 标签颜色按任务状态统一映射。
+    qualityTaskStatusType(status) {
+      if (status === 'resolved') {
+        return 'success'
+      }
+      if (status === 'ignored') {
+        return 'info'
+      }
+      return 'warning'
     },
     // 构造受控回滚确认载荷，仅提交最近一次预览的状态、计数和签名摘要。
     buildRollbackConfirmPayload() {
@@ -1583,11 +1752,23 @@ export default {
 
 .import-center__detail,
 .import-center__impact,
+.import-center__quality,
 .import-center__rollback {
   min-width: 0;
   margin: 14px 0;
   padding-top: 14px;
   border-top: 1px solid #e5e7eb;
+}
+
+.import-center__quality-toolbar {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.import-center__quality-toolbar .el-select {
+  width: 180px;
 }
 
 .import-center__section-head {
@@ -1724,6 +1905,10 @@ export default {
   .import-center__filename {
     max-width: 100%;
     text-align: left;
+  }
+
+  .import-center__quality-toolbar .el-select {
+    width: 100%;
   }
 }
 </style>

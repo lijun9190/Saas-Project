@@ -26,6 +26,7 @@ public class TenantImportExecutionService {
     private final ObjectProvider<TenantImportJobMapper> importJobMapperProvider;
     private final ObjectProvider<TenantImportJobService> importJobServiceProvider;
     private final TenantImportDependencyService dependencyService;
+    private TenantImportQualityTaskService importQualityTaskService;
 
     /**
      * 注入导入任务和八类对象导入服务，执行层只做状态前置校验和结果持久化。
@@ -47,6 +48,14 @@ public class TenantImportExecutionService {
                 contactImportServiceProvider, leadImportServiceProvider, opportunityImportServiceProvider,
                 contractImportServiceProvider, ticketImportServiceProvider, visitImportServiceProvider,
                 followTaskImportServiceProvider, importJobServiceProvider);
+    }
+
+    /**
+     * 注入导入质量任务服务，正式结果落库后自动生成可跟踪问题任务。
+     */
+    @Autowired(required = false)
+    public void setImportQualityTaskService(TenantImportQualityTaskService importQualityTaskService) {
+        this.importQualityTaskService = importQualityTaskService;
     }
 
     /**
@@ -109,6 +118,7 @@ public class TenantImportExecutionService {
             String status = String.valueOf(imported.get("status"));
             Map<String, Object> marked = requireImportJobService().markImportResult(tenantId, actorUserId,
                     roleCode, jobId, status, toJson(resultForStorage));
+            generateQualityTasksSafely(tenantId, actorUserId, jobId);
             Map<String, Object> result = new LinkedHashMap<>(marked);
             result.putAll(resultForStorage);
             result.put("status", marked.get("status"));
@@ -117,6 +127,20 @@ public class TenantImportExecutionService {
         } catch (RuntimeException ex) {
             markFailedAfterUnexpectedError(tenantId, actorUserId, roleCode, jobId, ex);
             throw ex;
+        }
+    }
+
+    /**
+     * 质量任务属于导入后治理能力，生成异常不能覆盖已经成功持久化的正式导入结果。
+     */
+    private void generateQualityTasksSafely(Long tenantId, Long actorUserId, Long jobId) {
+        if (importQualityTaskService == null) {
+            return;
+        }
+        try {
+            importQualityTaskService.generateTasks(tenantId, actorUserId, jobId);
+        } catch (RuntimeException ignored) {
+            // 用户仍可从导入中心手动补生成，正式导入结果不能因治理任务异常被回滚。
         }
     }
 
