@@ -20,6 +20,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -109,6 +110,26 @@ class TenantHandoverServiceTest {
         assertEquals(4L, preview.get("opportunityCount"));
         assertEquals(5L, preview.get("taskCount"));
         assertEquals(Boolean.TRUE, preview.get("handoverRequired"));
+    }
+
+    /**
+     * 验证伪造交接批次编号不能跨租户或重复复核，更新失败时不返回成功结果。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectReviewingForgedHandoverBatchId() {
+        HandoverBatchMapper handoverBatchMapper = mock(HandoverBatchMapper.class);
+        when(handoverBatchMapper.update(any(), any(UpdateWrapper.class))).thenReturn(0);
+        TenantHandoverService service = new TenantHandoverService(provider(mock(LeadMapper.class)),
+                provider(mock(CustomerMapper.class)), provider(mock(OpportunityMapper.class)),
+                provider(mock(FollowTaskMapper.class)), provider(handoverBatchMapper),
+                provider(mock(TenantMemberMapper.class)), provider(mock(UserAccountMapper.class)));
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> service.confirmHandover(88L, 10L, 999L, map("remark", "伪造批次")));
+
+        assertEquals("交接批次不存在或已复核", exception.getMessage());
+        verify(handoverBatchMapper).update(any(), any(UpdateWrapper.class));
     }
 
     @SuppressWarnings("unchecked")

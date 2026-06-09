@@ -274,7 +274,7 @@ public class TenantCrmSelectorService {
         String status = optionalString(param(params, "status"));
         Long customerId = optionalLong(param(params, "customerId"));
         int limit = limitValue(param(params, "limit"));
-        Map<Long, Opportunity> visibleOpportunities = visibleOpportunityMap(tenantId, ownerUserIds);
+        Map<Long, Opportunity> tenantOpportunities = tenantOpportunityMap(tenantId);
         List<Map<String, Object>> options = new ArrayList<>();
         for (Quote quote : safeList(quoteMapper().selectList(new QueryWrapper<Quote>()
                 .eq("tenant_id", tenantId)
@@ -282,7 +282,7 @@ public class TenantCrmSelectorService {
             if (quote == null || !tenantId.equals(quote.getTenantId())) {
                 continue;
             }
-            Opportunity opportunity = visibleOpportunities.get(quote.getOpportunityId());
+            Opportunity opportunity = tenantOpportunities.get(quote.getOpportunityId());
             if (!canReadQuote(ownerUserIds, quote, opportunity)) {
                 continue;
             }
@@ -396,13 +396,13 @@ public class TenantCrmSelectorService {
     }
 
     /**
-     * 构建可见商机索引，便于报价按 opportunityId 快速判断客户和负责人归属。
+     * 构建当前租户商机索引，报价权限必须先找到关联商机再按商机负责人判断。
      */
-    private Map<Long, Opportunity> visibleOpportunityMap(Long tenantId, List<Long> ownerUserIds) {
+    private Map<Long, Opportunity> tenantOpportunityMap(Long tenantId) {
         Map<Long, Opportunity> map = new HashMap<>();
-        for (Opportunity opportunity : visibleOpportunities(tenantId, ownerUserIds)) {
-            if (opportunity != null && tenantId.equals(opportunity.getTenantId())
-                    && canReadOwner(ownerUserIds, opportunity.getOwnerUserId())) {
+        for (Opportunity opportunity : safeList(opportunityMapper().selectList(new QueryWrapper<Opportunity>()
+                .eq("tenant_id", tenantId)))) {
+            if (opportunity != null && tenantId.equals(opportunity.getTenantId())) {
                 map.put(opportunity.getId(), opportunity);
             }
         }
@@ -438,6 +438,9 @@ public class TenantCrmSelectorService {
         }
         if (opportunity != null) {
             return canReadOwner(ownerUserIds, opportunity.getOwnerUserId());
+        }
+        if (quote.getOpportunityId() != null) {
+            return false;
         }
         return canReadOwner(ownerUserIds, quote.getCreatedByUserId());
     }

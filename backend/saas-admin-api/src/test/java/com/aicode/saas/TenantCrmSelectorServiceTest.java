@@ -129,6 +129,80 @@ class TenantCrmSelectorServiceTest {
     }
 
     /**
+     * 验证各类 CRM 对象选择器都遵循普通成员、部门主管和租户管理员的数据范围。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldApplyRoleDataScopeToAllCrmObjectSelectors() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        ContractMapper contractMapper = mock(ContractMapper.class);
+        TicketMapper ticketMapper = mock(TicketMapper.class);
+        QuoteMapper quoteMapper = mock(QuoteMapper.class);
+        TenantImportJobMapper importJobMapper = mock(TenantImportJobMapper.class);
+        HandoverBatchMapper handoverBatchMapper = mock(HandoverBatchMapper.class);
+        CrmDataScopeResolver dataScopeResolver = mock(CrmDataScopeResolver.class);
+        when(dataScopeResolver.readableOwnerUserIds(88L, 10L, "member", null))
+                .thenReturn(Collections.singletonList(10L));
+        when(dataScopeResolver.readableOwnerUserIds(88L, 10L, "department_manager", null))
+                .thenReturn(Arrays.asList(10L, 20L));
+        when(dataScopeResolver.readableOwnerUserIds(88L, 10L, "tenant_admin", null)).thenReturn(null);
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Customer(501L, 88L, "本人客户", 10L, null, "本人联系人"),
+                new Customer(502L, 88L, "部门客户", 20L, null, "部门联系人"),
+                new Customer(503L, 88L, "外部客户", 30L, null, "外部联系人")
+        ));
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Lead(601L, 88L, "本人线索", "官网", 10L),
+                new Lead(602L, 88L, "部门线索", "官网", 20L),
+                new Lead(603L, 88L, "外部线索", "官网", 30L)
+        ));
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Opportunity(701L, 88L, 501L, "本人商机", 10L, 1000, "proposal", LocalDate.now(), null),
+                new Opportunity(702L, 88L, 502L, "部门商机", 20L, 1000, "proposal", LocalDate.now(), null),
+                new Opportunity(703L, 88L, 503L, "外部商机", 30L, 1000, "proposal", LocalDate.now(), null)
+        ));
+        when(contractMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Contract(801L, 88L, 501L, 701L, null, "HT-1", "本人合同",
+                        1000L, LocalDate.now(), LocalDate.now(), LocalDate.now(), "active", 10L),
+                new Contract(802L, 88L, 502L, 702L, null, "HT-2", "部门合同",
+                        1000L, LocalDate.now(), LocalDate.now(), LocalDate.now(), "active", 20L),
+                new Contract(803L, 88L, 503L, 703L, null, "HT-3", "外部合同",
+                        1000L, LocalDate.now(), LocalDate.now(), LocalDate.now(), "active", 30L)
+        ));
+        when(ticketMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Ticket(901L, 88L, "TK-1", 501L, null, "本人工单", "support", "normal", "open", 10L, null, "manual", 10L),
+                new Ticket(902L, 88L, "TK-2", 502L, null, "部门工单", "support", "normal", "open", 20L, null, "manual", 20L),
+                new Ticket(903L, 88L, "TK-3", 503L, null, "外部工单", "support", "normal", "open", 30L, null, "manual", 30L)
+        ));
+        when(quoteMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new Quote(1001L, 88L, 701L, "Q-1", "本人报价", "draft", 1000L, 30L),
+                new Quote(1002L, 88L, 702L, "Q-2", "部门报价", "draft", 1000L, 30L),
+                new Quote(1003L, 88L, 703L, "Q-3", "外部报价", "draft", 1000L, 30L)
+        ));
+        when(importJobMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new TenantImportJob(1101L, 88L, "customer", "本人导入.csv", 1L, "d1", "previewed", "{}", null, 10L),
+                new TenantImportJob(1102L, 88L, "customer", "部门导入.csv", 1L, "d2", "previewed", "{}", null, 20L),
+                new TenantImportJob(1103L, 88L, "customer", "外部导入.csv", 1L, "d3", "previewed", "{}", null, 30L)
+        ));
+        when(handoverBatchMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new HandoverBatch(1201L, 88L, 10L, 20L, 10L, "本人交接", 1, 1, 1, 1),
+                new HandoverBatch(1202L, 88L, 20L, 30L, 20L, "部门交接", 1, 1, 1, 1),
+                new HandoverBatch(1203L, 88L, 30L, 31L, 30L, "外部交接", 1, 1, 1, 1)
+        ));
+        TenantCrmSelectorService service = service(customerMapper, leadMapper, opportunityMapper,
+                contractMapper, ticketMapper, quoteMapper, importJobMapper, handoverBatchMapper, dataScopeResolver);
+
+        for (String objectType : Arrays.asList("customer", "lead", "opportunity", "contract",
+                "ticket", "quote", "import_job", "handoff")) {
+            assertEquals(1, service.selectableOptions(88L, 10L, "member", objectType, map()).size(), objectType);
+            assertEquals(2, service.selectableOptions(88L, 10L, "department_manager", objectType, map()).size(), objectType);
+            assertEquals(3, service.selectableOptions(88L, 10L, "tenant_admin", objectType, map()).size(), objectType);
+        }
+    }
+
+    /**
      * 验证业务筛选条件会继续在权限范围内收敛，并拒绝不支持的对象类型。
      */
     @Test
@@ -158,6 +232,33 @@ class TenantCrmSelectorServiceTest {
         assertEquals(701L, options.get(0).get("id"));
         assertThrows(IllegalArgumentException.class, () -> service.selectableOptions(88L, 10L,
                 "tenant_admin", "unknown", map()));
+    }
+
+    /**
+     * 验证报价选择器必须以关联商机负责人为准，不能因报价创建人是当前用户而绕过商机数据范围。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectQuoteWhenRelatedOpportunityIsOutsideReadableScope() {
+        OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        QuoteMapper quoteMapper = mock(QuoteMapper.class);
+        CrmDataScopeResolver dataScopeResolver = mock(CrmDataScopeResolver.class);
+        when(dataScopeResolver.readableOwnerUserIds(88L, 10L, "member", null))
+                .thenReturn(Collections.singletonList(10L));
+        when(opportunityMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(
+                new Opportunity(701L, 88L, 501L, "跨团队商机", 20L,
+                        90000, "proposal", LocalDate.now().plusDays(30), null)
+        ));
+        when(quoteMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(
+                new Quote(1001L, 88L, 701L, "Q-001", "跨团队报价", "draft", 90000L, 10L)
+        ));
+        TenantCrmSelectorService service = service(mock(CustomerMapper.class), mock(LeadMapper.class),
+                opportunityMapper, mock(ContractMapper.class), mock(TicketMapper.class), quoteMapper,
+                mock(TenantImportJobMapper.class), mock(HandoverBatchMapper.class), dataScopeResolver);
+
+        List<Map<String, Object>> options = service.selectableOptions(88L, 10L, "member", "quote", map());
+
+        assertEquals(0, options.size());
     }
 
     private TenantCrmSelectorService service(CustomerMapper customerMapper,
