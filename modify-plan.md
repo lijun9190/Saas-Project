@@ -5,31 +5,33 @@
 - 来源：`review.md`、`modify-procedure.md`。
 - 当前阶段：R7 浏览器会话与 CSP 加固。
 - 执行规则：本文件仅保留下一轮待领取任务，已完成记录统一维护在 `modify-procedure.md`。
-- 下一步待领取：R7.2 审计前端 XSS 与依赖入口。
-- 当前目标：持续禁止不可信 `v-html`、动态脚本和未审查第三方资源，补充依赖与页面行为测试。
-- 暂缓范围：HttpOnly Cookie 会话设计、认证存储迁移和会话安全回归分别在 R7.3-R7.5 推进。
+- 下一步待领取：R7.3 设计 HttpOnly Cookie 会话方案。
+- 当前目标：明确 Secure、SameSite、跨域、CSRF Token、刷新、退出、会话版本和多端失效策略，为后续认证存储迁移提供可执行方案。
+- 暂缓范围：认证存储迁移和会话安全回归分别在 R7.4-R7.5 推进。
 - 明确忽略：不得修改 `application.yml` 中默认激活 `dev` 的配置。
 
 ## 后续待领取步骤
 
 范围：
 
-- 扫描 `web-admin/src`、`web-admin/public` 和构建配置中是否存在不可信 `v-html`、动态脚本注入、远程脚本样式、内联 HTML 拼接等 XSS 高风险入口。
-- 核对第三方依赖来源、锁文件和既有前端测试，明确 Vue 2、Element UI、axios 等依赖的审计入口和升级边界。
-- 对发现的风险入口做最小修复或明确受控原因，不能依赖“页面不可见”作为安全边界。
-- 补充可自动验证的前端安全检查或页面行为测试，覆盖 XSS 高风险模式和依赖审计入口。
-- 本步骤完成后，只在 `modify-procedure.md` 勾选 R7.2 并保留一行高信号摘要；再将 `modify-plan.md` 更新为 R7.3。
+- 盘点当前 Bearer Token 登录、刷新、退出、密码变更、成员停用和角色变更后的会话失效链路。
+- 设计 HttpOnly Cookie 会话方案，明确 access/refresh Cookie、Secure、SameSite、Domain、Path、Max-Age 和跨域部署要求。
+- 设计 CSRF Token 获取、提交、校验、轮换和退出清理策略，覆盖同源、跨域和本地开发场景。
+- 设计会话版本、多端失效、密码变更、成员停用、角色变更后的强制失效策略。
+- 本步骤完成后，只在 `modify-procedure.md` 勾选 R7.3 并保留一行高信号摘要；再将 `modify-plan.md` 更新为 R7.4。
 
 建议文件：
 
 - `web-admin/`
-- `web-admin/src/`
-- `web-admin/tests/`
+- `backend/saas-admin-api/src/main/java/com/aicode/saas/security/`
+- `backend/saas-admin-api/src/main/java/com/aicode/saas/api/AuthController.java`
+- `web-admin/src/api/`
+- `web-admin/src/store/`
 - `docs/`
 
 验证：
 
-- 运行前端产品行为测试和生产构建。
-- 运行新增前端安全检查。
+- 运行会话方案文档检查或相关安全测试。
+- 如涉及代码探针，运行相关后端安全测试和前端认证测试。
 - `git diff --check`
 - 确认未修改 `backend/saas-admin-api/src/main/resources/application.yml` 中默认激活 `dev` 的配置。

@@ -8,7 +8,9 @@
     "lint": "vue-cli-service lint",
     "test": "node scripts/run-tests.js --category product",
     "test:docs": "node scripts/run-tests.js --category docs",
-    "test:all": "node scripts/run-tests.js --category all"
+    "test:all": "node scripts/run-tests.js --category all",
+    "security:xss": "node scripts/security-xss-scan.js",
+    "audit:prod": "npm audit --omit=dev --registry=https://registry.npmjs.org"
   },
   "dependencies": {
     "axios": "^1.6.8",
