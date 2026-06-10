@@ -10,6 +10,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -118,7 +119,7 @@ public class TenantMemberService {
      */
     public Map<String, Object> inviteTenantMember(Long tenantId, Long actorUserId, Map<String, Object> body) {
         String email = stringValue(body.get("email"), "成员邮箱不能为空");
-        String roleCode = normalizeTenantRole(body.get("roleCode"));
+        String roleCode = normalizeRegularTenantRole(body.get("roleCode"));
         ensureMemberCapacity(tenantId);
         UserAccountMapper userAccountMapper = requireUserAccountMapper();
         TenantMemberMapper tenantMemberMapper = requireTenantMemberMapper();
@@ -149,6 +150,9 @@ public class TenantMemberService {
         String status = normalizeMemberStatus(body.get("status"));
         TenantMemberMapper tenantMemberMapper = requireTenantMemberMapper();
         TenantMember member = loadTenantMemberForUpdate(tenantMemberMapper, tenantId, memberId);
+        if ("owner".equals(member.getRoleCode())) {
+            throw new IllegalArgumentException("owner 状态必须通过所有者专属流程变更");
+        }
         member.changeStatus(status);
         tenantMemberMapper.updateById(member);
         bumpMemberSessionVersion(member);
@@ -162,15 +166,124 @@ public class TenantMemberService {
      */
     public Map<String, Object> updateTenantMemberRole(Long tenantId, Long actorUserId,
                                                       Long memberId, Map<String, Object> body) {
-        String roleCode = normalizeTenantRole(body.get("roleCode"));
+        String roleCode = normalizeRegularTenantRole(body.get("roleCode"));
         TenantMemberMapper tenantMemberMapper = requireTenantMemberMapper();
         TenantMember member = loadTenantMemberForUpdate(tenantMemberMapper, tenantId, memberId);
+        if ("owner".equals(member.getRoleCode())) {
+            throw new IllegalArgumentException("owner 角色必须通过所有者专属流程变更");
+        }
         member.changeRole(roleCode);
         tenantMemberMapper.updateById(member);
         bumpMemberSessionVersion(member);
         writeTenantAuditLog(tenantId, actorUserId, "member.role_changed",
                 "成员 " + memberId + " 角色调整为 " + roleCode);
         return tenantMemberRow(member);
+    }
+
+    /**
+     * 由当前启用 owner 邀请新的 owner，普通 member.manage 流程不能调用此能力。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> inviteTenantOwner(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        TenantMemberMapper memberMapper = requireTenantMemberMapper();
+        lockAndRequireActiveOwner(memberMapper, tenantId, actorUserId);
+        Map<String, Object> ownerBody = new java.util.LinkedHashMap<>(body);
+        ownerBody.put("roleCode", "owner");
+        String email = stringValue(ownerBody.get("email"), "成员邮箱不能为空");
+        ensureMemberCapacity(tenantId);
+        UserAccount account = requireUserAccountMapper().selectOne(new QueryWrapper<UserAccount>().eq("email", email));
+        if (account == null) {
+            throw new IllegalArgumentException("用户账号不存在，请先完成注册");
+        }
+        if (!"active".equals(account.getStatus())) {
+            throw new IllegalStateException("用户账号不可用");
+        }
+        if (memberMapper.selectOne(tenantScope(tenantId).tenantMemberQuery()
+                .eq("user_id", account.getId())) != null) {
+            throw new IllegalStateException("成员已在当前企业");
+        }
+        TenantMember owner = new TenantMember(null, tenantId, account.getId(), "owner");
+        memberMapper.insert(owner);
+        writeTenantAuditLog(tenantId, actorUserId, "member.owner_invited",
+                "邀请账号 " + email + " 成为企业 owner");
+        return tenantMemberRow(owner, account);
+    }
+
+    /**
+     * 由当前启用 owner 调整 owner 状态，并锁定 owner 集合保证至少保留一个启用 owner。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> updateTenantOwnerStatus(Long tenantId, Long actorUserId,
+                                                       Long memberId, Map<String, Object> body) {
+        String status = normalizeMemberStatus(body.get("status"));
+        TenantMemberMapper memberMapper = requireTenantMemberMapper();
+        List<TenantMember> activeOwners = lockAndRequireActiveOwner(memberMapper, tenantId, actorUserId);
+        TenantMember member = loadTenantMemberForUpdate(memberMapper, tenantId, memberId);
+        requireOwnerMember(member);
+        if ("inactive".equals(status) && activeOwnerCount(activeOwners) <= 1) {
+            throw new IllegalStateException("租户必须至少保留一个启用 owner");
+        }
+        member.changeStatus(status);
+        memberMapper.updateById(member);
+        bumpMemberSessionVersion(member);
+        writeTenantAuditLog(tenantId, actorUserId, "member.owner_status_changed",
+                "owner 成员 " + memberId + " 状态更新为 " + status);
+        return tenantMemberRow(member);
+    }
+
+    /**
+     * 由当前启用 owner 授予或降级 owner，降级前锁定 owner 集合并保护最后一个启用 owner。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> updateTenantOwnerRole(Long tenantId, Long actorUserId,
+                                                     Long memberId, Map<String, Object> body) {
+        String roleCode = normalizeTenantRole(body.get("roleCode"));
+        TenantMemberMapper memberMapper = requireTenantMemberMapper();
+        List<TenantMember> activeOwners = lockAndRequireActiveOwner(memberMapper, tenantId, actorUserId);
+        TenantMember member = loadTenantMemberForUpdate(memberMapper, tenantId, memberId);
+        if (!"active".equals(member.getStatus())) {
+            throw new IllegalStateException("停用成员不能授予 owner");
+        }
+        if ("owner".equals(member.getRoleCode()) && !"owner".equals(roleCode)
+                && activeOwnerCount(activeOwners) <= 1) {
+            throw new IllegalStateException("租户必须至少保留一个启用 owner");
+        }
+        member.changeRole(roleCode);
+        memberMapper.updateById(member);
+        bumpMemberSessionVersion(member);
+        writeTenantAuditLog(tenantId, actorUserId, "member.owner_role_changed",
+                "成员 " + memberId + " owner 角色变更为 " + roleCode);
+        return tenantMemberRow(member);
+    }
+
+    /**
+     * 原子转移 owner：先提升目标成员，再降级当前 owner，事务和行锁保证并发转移不丢失 owner。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> transferTenantOwner(Long tenantId, Long actorUserId,
+                                                   Long targetMemberId, Map<String, Object> body) {
+        String previousOwnerRole = normalizeRegularTenantRole(body == null ? null : body.get("previousOwnerRole"));
+        TenantMemberMapper memberMapper = requireTenantMemberMapper();
+        TenantMember actor = lockAndRequireActiveOwner(memberMapper, tenantId, actorUserId).stream()
+                .filter(owner -> actorUserId.equals(owner.getUserId()))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("仅当前启用 owner 可执行所有者治理"));
+        TenantMember target = loadTenantMemberForUpdate(memberMapper, tenantId, targetMemberId);
+        if (actor.getId().equals(target.getId())) {
+            throw new IllegalArgumentException("owner 不能转移给自己");
+        }
+        if (!"active".equals(target.getStatus())) {
+            throw new IllegalStateException("owner 只能转移给启用成员");
+        }
+        target.changeRole("owner");
+        memberMapper.updateById(target);
+        actor.changeRole(previousOwnerRole);
+        memberMapper.updateById(actor);
+        bumpMemberSessionVersion(target);
+        bumpMemberSessionVersion(actor);
+        writeTenantAuditLog(tenantId, actorUserId, "member.owner_transferred",
+                "owner 转移至成员 " + targetMemberId + "，原 owner 角色变更为 " + previousOwnerRole);
+        return tenantMemberRow(target);
     }
 
     /**
@@ -183,6 +296,39 @@ public class TenantMemberService {
             throw new IllegalArgumentException("成员不存在或不属于当前企业");
         }
         return member;
+    }
+
+    /**
+     * 从数据库确认操作者是当前租户启用 owner，控制器传入的角色字符串不作为授权依据。
+     */
+    private List<TenantMember> lockAndRequireActiveOwner(TenantMemberMapper memberMapper,
+                                                          Long tenantId, Long actorUserId) {
+        List<TenantMember> owners = memberMapper.selectActiveOwnersForUpdate(tenantId);
+        if (owners != null) {
+            for (TenantMember owner : owners) {
+                if (owner != null && actorUserId.equals(owner.getUserId())
+                        && "owner".equals(owner.getRoleCode()) && "active".equals(owner.getStatus())) {
+                    return owners;
+                }
+            }
+        }
+        throw new IllegalStateException("仅当前启用 owner 可执行所有者治理");
+    }
+
+    /**
+     * 校验目标成员当前具有 owner 角色，避免专属状态流程被用于普通成员。
+     */
+    private void requireOwnerMember(TenantMember member) {
+        if (member == null || !"owner".equals(member.getRoleCode())) {
+            throw new IllegalArgumentException("目标成员不是 owner");
+        }
+    }
+
+    /**
+     * 统计锁定结果中的启用 owner 数量，空结果按零处理。
+     */
+    private int activeOwnerCount(List<TenantMember> owners) {
+        return owners == null ? 0 : owners.size();
     }
 
     /**
@@ -297,6 +443,17 @@ public class TenantMemberService {
             return roleCode;
         }
         throw new IllegalArgumentException("成员角色只能是 owner、admin 或 member");
+    }
+
+    /**
+     * 规范化普通成员角色，明确排除 owner，owner 只能走专属授权和转移流程。
+     */
+    private String normalizeRegularTenantRole(Object value) {
+        String roleCode = normalizeTenantRole(value);
+        if ("owner".equals(roleCode)) {
+            throw new IllegalArgumentException("owner 必须通过所有者专属流程授予");
+        }
+        return roleCode;
     }
 
     /**

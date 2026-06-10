@@ -75,4 +75,35 @@ public class TenantDataScopeService {
         }
         return sharedObjectIds(tenantId, currentUserId, objectType).contains(objectId);
     }
+
+    /**
+     * 判断当前用户是否可修改指定对象，负责人范围直接放行，共享对象仅接受跟进或编辑权限。
+     */
+    public boolean canWriteObject(Long tenantId, Long currentUserId, String roleCode,
+                                  String objectType, Long objectId, Long ownerUserId) {
+        if (dataScopeResolver.canReadOwner(ownerUserId, tenantId, currentUserId, roleCode)) {
+            return true;
+        }
+        List<ObjectSharing> sharings = objectSharingMapper.selectList(new QueryWrapper<ObjectSharing>()
+                .eq("tenant_id", tenantId)
+                .eq("shared_user_id", currentUserId)
+                .eq("object_type", objectType)
+                .eq("object_id", objectId)
+                .eq("status", "active"));
+        if (sharings == null) {
+            return false;
+        }
+        for (ObjectSharing sharing : sharings) {
+            // Mapper 条件之外再次核对对象身份，防止异常返回或测试替身混入其他共享记录。
+            if (sharing != null
+                    && tenantId.equals(sharing.getTenantId())
+                    && currentUserId.equals(sharing.getSharedUserId())
+                    && objectType.equals(sharing.getObjectType())
+                    && objectId.equals(sharing.getObjectId())
+                    && ("follow".equals(sharing.getPermission()) || "edit".equals(sharing.getPermission()))) {
+                return true;
+            }
+        }
+        return false;
+    }
 }

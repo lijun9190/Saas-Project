@@ -887,52 +887,6 @@ class TenantConsoleControllerTest {
     }
 
     /**
-     * 验证模拟支付成功直接调用租户计费服务，订阅激活闭环不再由旧门面承载。
-     */
-    @Test
-    void shouldMarkBillingOrderPaidFromDedicatedBillingService() {
-        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
-        TenantProfileService tenantProfileService = mock(TenantProfileService.class);
-        TenantBillingService billingService = mock(TenantBillingService.class);
-        Map<String, Object> body = map("paidAt", "2026-05-28T00:00:00");
-        Map<String, Object> order = map("orderNo", "SO-001", "status", "paid");
-        when(billingService.markTenantOrderPaid(88L, 10L, "SO-001", body)).thenReturn(order);
-        TenantConsoleController controller = new TenantConsoleController(rbacPermissionService,
-                mock(SecurityUsers.class), tenantProfileService, mock(TenantMemberService.class),
-                mock(TenantCrmSettingsService.class), mock(PlatformPlanQueryService.class), billingService);
-
-        ApiResponse<Map<String, Object>> response = controller.payOrderSuccess(tenantAuthentication(), "SO-001", body);
-
-        assertEquals(order, response.getData());
-        verify(rbacPermissionService).requirePermission("tenant", "tenant_admin", "billing.manage");
-        verify(tenantProfileService).ensureTenantActive(88L);
-        verify(billingService).markTenantOrderPaid(88L, 10L, "SO-001", body);
-    }
-
-    /**
-     * 验证模拟支付失败直接调用租户计费服务，失败原因记录集中在计费领域维护。
-     */
-    @Test
-    void shouldMarkBillingOrderFailedFromDedicatedBillingService() {
-        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
-        TenantProfileService tenantProfileService = mock(TenantProfileService.class);
-        TenantBillingService billingService = mock(TenantBillingService.class);
-        Map<String, Object> body = map("reason", "余额不足");
-        Map<String, Object> order = map("orderNo", "SO-001", "status", "failed");
-        when(billingService.markTenantOrderFailed(88L, 10L, "SO-001", body)).thenReturn(order);
-        TenantConsoleController controller = new TenantConsoleController(rbacPermissionService,
-                mock(SecurityUsers.class), tenantProfileService, mock(TenantMemberService.class),
-                mock(TenantCrmSettingsService.class), mock(PlatformPlanQueryService.class), billingService);
-
-        ApiResponse<Map<String, Object>> response = controller.payOrderFailed(tenantAuthentication(), "SO-001", body);
-
-        assertEquals(order, response.getData());
-        verify(rbacPermissionService).requirePermission("tenant", "tenant_admin", "billing.manage");
-        verify(tenantProfileService).ensureTenantActive(88L);
-        verify(billingService).markTenantOrderFailed(88L, 10L, "SO-001", body);
-    }
-
-    /**
      * 验证线索列表直接调用租户线索服务，普通成员的数据权限参数仍来自服务端登录态。
      */
     @Test
@@ -1569,7 +1523,8 @@ class TenantConsoleControllerTest {
         TenantCustomerContactCommandService contactCommandService = mock(TenantCustomerContactCommandService.class);
         Map<String, Object> body = map("name", "王经理", "phone", "13800138000");
         Map<String, Object> created = map("id", 601L, "name", "王经理");
-        when(contactCommandService.createTenantCustomerContact(88L, 10L, 501L, body)).thenReturn(created);
+        when(contactCommandService.createTenantCustomerContact(88L, 10L, "tenant_admin", 501L, body))
+                .thenReturn(created);
         TenantConsoleController controller = tenantCustomerContactCommandController(rbacPermissionService,
                 tenantProfileService, contactCommandService);
 
@@ -1578,7 +1533,7 @@ class TenantConsoleControllerTest {
         assertEquals(created, response.getData());
         verify(rbacPermissionService).requirePermission("tenant", "tenant_admin", "contact.manage");
         verify(tenantProfileService).ensureTenantActive(88L);
-        verify(contactCommandService).createTenantCustomerContact(88L, 10L, 501L, body);
+        verify(contactCommandService).createTenantCustomerContact(88L, 10L, "tenant_admin", 501L, body);
     }
 
     /**
@@ -1591,7 +1546,8 @@ class TenantConsoleControllerTest {
         TenantCustomerContactCommandService contactCommandService = mock(TenantCustomerContactCommandService.class);
         Map<String, Object> body = map("name", "王经理", "email", "wang@example.com");
         Map<String, Object> updated = map("id", 601L, "email", "wang@example.com");
-        when(contactCommandService.updateTenantCustomerContact(88L, 10L, 501L, 601L, body)).thenReturn(updated);
+        when(contactCommandService.updateTenantCustomerContact(88L, 10L, "tenant_admin", 501L, 601L, body))
+                .thenReturn(updated);
         TenantConsoleController controller = tenantCustomerContactCommandController(rbacPermissionService,
                 tenantProfileService, contactCommandService);
 
@@ -1601,7 +1557,7 @@ class TenantConsoleControllerTest {
         assertEquals(updated, response.getData());
         verify(rbacPermissionService).requirePermission("tenant", "tenant_admin", "contact.manage");
         verify(tenantProfileService).ensureTenantActive(88L);
-        verify(contactCommandService).updateTenantCustomerContact(88L, 10L, 501L, 601L, body);
+        verify(contactCommandService).updateTenantCustomerContact(88L, 10L, "tenant_admin", 501L, 601L, body);
     }
 
     /**
@@ -1613,7 +1569,8 @@ class TenantConsoleControllerTest {
         TenantProfileService tenantProfileService = mock(TenantProfileService.class);
         TenantCustomerContactCommandService contactCommandService = mock(TenantCustomerContactCommandService.class);
         Map<String, Object> deleted = map("contactId", 601L, "deleted", true);
-        when(contactCommandService.deleteTenantCustomerContact(88L, 10L, 501L, 601L)).thenReturn(deleted);
+        when(contactCommandService.deleteTenantCustomerContact(88L, 10L, "tenant_admin", 501L, 601L))
+                .thenReturn(deleted);
         TenantConsoleController controller = tenantCustomerContactCommandController(rbacPermissionService,
                 tenantProfileService, contactCommandService);
 
@@ -1622,7 +1579,7 @@ class TenantConsoleControllerTest {
         assertEquals(deleted, response.getData());
         verify(rbacPermissionService).requirePermission("tenant", "tenant_admin", "contact.manage");
         verify(tenantProfileService).ensureTenantActive(88L);
-        verify(contactCommandService).deleteTenantCustomerContact(88L, 10L, 501L, 601L);
+        verify(contactCommandService).deleteTenantCustomerContact(88L, 10L, "tenant_admin", 501L, 601L);
     }
 
     /**

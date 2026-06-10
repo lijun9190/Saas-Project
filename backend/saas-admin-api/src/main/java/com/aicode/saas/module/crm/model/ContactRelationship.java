@@ -57,6 +57,16 @@ public class ContactRelationship {
         this.toContactId = targetContactId;
     }
 
+    /**
+     * 更新决策链关系两端和业务说明，租户与客户归属保持不变。
+     */
+    public void updateRelationship(Long fromContactId, Long toContactId, String relationType, String remark) {
+        this.fromContactId = fromContactId;
+        this.toContactId = toContactId;
+        this.relationType = relationType;
+        this.remark = remark;
+    }
+
     public Long getId() { return id; }
     public Long getTenantId() { return tenantId; }
     public Long getCustomerId() { return customerId; }

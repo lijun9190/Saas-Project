@@ -551,7 +551,11 @@ class DatabaseSchemaTest {
                         Pattern.CASE_INSENSITIVE)
                 .matcher(callbackDefinition)
                 .find());
-        assertTrue(Pattern.compile("INDEX\\s+idx_callback_key\\s+\\(callback_key\\)", Pattern.CASE_INSENSITIVE)
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_callback_key\\s+\\(callback_key\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(callbackDefinition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_payment_provider_trade\\s+\\(channel,\\s*provider_trade_no\\)",
+                        Pattern.CASE_INSENSITIVE)
                 .matcher(callbackDefinition)
                 .find());
         assertTrue(Pattern.compile("INDEX\\s+idx_reconciliation_status\\s+\\(reconciliation_status,\\s*created_at\\)",
@@ -593,6 +597,24 @@ class DatabaseSchemaTest {
                 .find());
         assertTrue(Pattern.compile("remark\\s+VARCHAR\\(255\\)\\s+NULL\\s+COMMENT\\s+'联系人备注'", Pattern.CASE_INSENSITIVE)
                 .matcher(contactDefinition)
+                .find());
+    }
+
+    /**
+     * 验证旧库支付安全补丁只增加回调唯一约束，不删除或清空历史支付记录。
+     */
+    @Test
+    void shouldPatchPaymentCallbackUniqueConstraintsWithoutDataLoss() throws IOException {
+        String patchSql = resourceSql("db/payment_security_schema_patch.sql");
+        String normalized = normalizedSql(patchSql);
+
+        assertTrue(patchSql.contains("'uk_callback_key'"));
+        assertTrue(patchSql.contains("'uk_payment_provider_trade'"));
+        assertTrue(normalized.contains("UNIQUE INDEX uk_callback_key (callback_key)"));
+        assertTrue(normalized.contains("UNIQUE INDEX uk_payment_provider_trade (channel, provider_trade_no)"));
+        assertFalse(Pattern.compile("\\b(delete\\s+from|truncate\\s+table|drop\\s+table)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(normalized)
                 .find());
     }
 

@@ -6,7 +6,9 @@ import com.aicode.saas.module.crm.mapper.TicketMapper;
 import com.aicode.saas.module.crm.mapper.TicketRecordMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Ticket;
+import com.aicode.saas.module.crm.model.TicketRecord;
 import com.aicode.saas.service.TenantNumberingRuleService;
+import com.aicode.saas.service.TenantDataScopeService;
 import com.aicode.saas.service.TenantTicketService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
@@ -19,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
@@ -68,13 +71,20 @@ class TenantTicketServiceTest {
     @Test
     @SuppressWarnings("unchecked")
     void shouldMoveTicketStatusWithinTenant() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
         TicketMapper ticketMapper = mock(TicketMapper.class);
         TicketRecordMapper recordMapper = mock(TicketRecordMapper.class);
+        when(ticketMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Ticket(900L, 88L, 501L, null, "交付延期咨询", "delivery", "high", "open", 10L,
+                        LocalDateTime.now().plusHours(2), "manual", 10L));
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Customer(501L, 88L, "售后客户", 10L, null, "陈总"));
         when(ticketMapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
-        TenantTicketService service = new TenantTicketService(missingProvider(), provider(ticketMapper),
+        TenantTicketService service = new TenantTicketService(provider(customerMapper), provider(ticketMapper),
                 provider(recordMapper), missingProvider());
 
-        Map<String, Object> row = service.updateTicketStatus(88L, 10L, 900L, "waiting_customer", "等待客户确认");
+        Map<String, Object> row = service.updateTicketStatus(88L, 10L, "member", 900L,
+                "waiting_customer", "等待客户确认");
 
         assertEquals("waiting_customer", row.get("ticketStatus"));
         verify(recordMapper).insert(any());
@@ -86,20 +96,96 @@ class TenantTicketServiceTest {
     @Test
     @SuppressWarnings("unchecked")
     void shouldListCustomerTicketsWithinTenant() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
         TicketMapper ticketMapper = mock(TicketMapper.class);
+        TenantDataScopeService dataScopeService = mock(TenantDataScopeService.class);
+        Customer customer = new Customer(501L, 88L, "售后客户", 30L, null, "陈总");
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(customer);
+        when(dataScopeService.canReadObject(88L, 10L, "member", "customer", 501L, 30L)).thenReturn(true);
         when(ticketMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
                 new Ticket(900L, 88L, 501L, null, "交付延期咨询", "delivery", "high", "open", 20L,
                         LocalDateTime.now().plusHours(2), "manual", 10L),
                 new Ticket(901L, 99L, 501L, null, "外部工单", "delivery", "high", "open", 20L,
                         LocalDateTime.now().plusHours(2), "manual", 10L)
         ));
-        TenantTicketService service = new TenantTicketService(missingProvider(), provider(ticketMapper),
+        TenantTicketService service = new TenantTicketService(provider(customerMapper), provider(ticketMapper),
                 missingProvider(), missingProvider());
+        service.setTenantDataScopeService(dataScopeService);
 
-        List<Map<String, Object>> rows = service.customerTickets(88L, 501L);
+        List<Map<String, Object>> rows = service.customerTickets(88L, 10L, "member", 501L);
 
         assertEquals(1, rows.size());
         assertEquals("交付延期咨询", rows.get(0).get("title"));
+    }
+
+    /**
+     * 验证普通成员不能借用同租户其他客户编号创建工单。
+     */
+    @Test
+    void shouldRejectCreatingTicketForUnreadableCustomer() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TenantDataScopeService dataScopeService = mock(TenantDataScopeService.class);
+        Customer customer = new Customer(501L, 88L, "其他客户", 30L, null, "陈总");
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(customer);
+        when(dataScopeService.canWriteObject(88L, 10L, "member", "customer", 501L, 30L)).thenReturn(false);
+        TenantTicketService service = new TenantTicketService(provider(customerMapper), missingProvider(),
+                missingProvider(), missingProvider());
+        service.setTenantDataScopeService(dataScopeService);
+
+        assertThrows(IllegalArgumentException.class, () -> service.createTicket(88L, 10L, "member",
+                map("customerId", 501L, "title", "越权工单")));
+    }
+
+    /**
+     * 验证状态变更必须按工单真实客户校验写范围，不能仅凭工单编号更新。
+     */
+    @Test
+    void shouldRejectStatusChangeForTicketOutsideCustomerWriteScope() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TicketMapper ticketMapper = mock(TicketMapper.class);
+        TenantDataScopeService dataScopeService = mock(TenantDataScopeService.class);
+        Ticket ticket = new Ticket(900L, 88L, 501L, null, "其他工单", "delivery", "high", "open", 30L,
+                LocalDateTime.now().plusHours(2), "manual", 30L);
+        when(ticketMapper.selectOne(any(QueryWrapper.class))).thenReturn(ticket);
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "其他客户", 30L, null, "陈总"));
+        when(dataScopeService.canWriteObject(88L, 10L, "member", "customer", 501L, 30L)).thenReturn(false);
+        TenantTicketService service = new TenantTicketService(provider(customerMapper), provider(ticketMapper),
+                missingProvider(), missingProvider());
+        service.setTenantDataScopeService(dataScopeService);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.updateTicketStatus(88L, 10L, "member", 900L, "closed", "伪造编号"));
+    }
+
+    /**
+     * 验证工单详情和处理记录都通过工单真实客户执行读取范围校验。
+     */
+    @Test
+    void shouldReadTicketDetailAndRecordsWithinCustomerScope() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TicketMapper ticketMapper = mock(TicketMapper.class);
+        TicketRecordMapper recordMapper = mock(TicketRecordMapper.class);
+        TenantDataScopeService dataScopeService = mock(TenantDataScopeService.class);
+        Ticket ticket = new Ticket(900L, 88L, 501L, null, "授权工单", "delivery", "high", "open", 30L,
+                LocalDateTime.now().plusHours(2), "manual", 30L);
+        when(ticketMapper.selectOne(any(QueryWrapper.class))).thenReturn(ticket);
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "共享客户", 30L, null, "陈总"));
+        when(dataScopeService.canReadObject(88L, 10L, "member", "customer", 501L, 30L)).thenReturn(true);
+        when(recordMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new TicketRecord(1L, 88L, 900L, 30L, "create", null, "open", "创建工单")
+        ));
+        TenantTicketService service = new TenantTicketService(provider(customerMapper), provider(ticketMapper),
+                provider(recordMapper), missingProvider());
+        service.setTenantDataScopeService(dataScopeService);
+
+        Map<String, Object> detail = service.ticketDetail(88L, 10L, "member", 900L);
+        List<Map<String, Object>> records = service.ticketRecords(88L, 10L, "member", 900L);
+
+        assertEquals("授权工单", detail.get("title"));
+        assertEquals(1, records.size());
+        assertEquals("create", records.get(0).get("actionType"));
     }
 
     private void setId(Object target, Long value) throws Exception {

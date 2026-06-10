@@ -1033,7 +1033,7 @@ class SaasApiSecurityTest {
     void shouldRejectContactMutationWithoutContactManageButtonPermission() throws Exception {
         String token = tenantToken("customer_editor");
         stubTenantRolePermissions("customer_editor", "crm.customer.manage");
-        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "客户", 1L, null, "李总"));
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "客户", 10L, null, "李总"));
         when(contactMapper.selectOne(any())).thenReturn(new Contact(3012L, 1L, 901L, "旧联系人", "采购", null, null, false));
 
         mockMvc.perform(post("/api/tenant/crm/customers/901/contacts")
@@ -1128,7 +1128,7 @@ class SaasApiSecurityTest {
     void shouldAllowContactManageButtonPermissionToCreateContact() throws Exception {
         String token = tenantToken("contact_operator");
         stubTenantRolePermissions("contact_operator", "contact.manage");
-        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "客户", 1L, null, "李总"));
+        when(customerMapper.selectOne(any())).thenReturn(new Customer(901L, 1L, "客户", 10L, null, "李总"));
         doAnswer(invocation -> {
             Contact contact = invocation.getArgument(0);
             ReflectionTestUtils.setField(contact, "id", 3013L);
@@ -4394,20 +4394,25 @@ class SaasApiSecurityTest {
     @Test
     void shouldAllowTenantMemberToReadOwnCustomerDetail() throws Exception {
         String token = tenantToken("member");
-        when(customerMapper.selectOne(argThat(wrapper -> {
-            QueryWrapper<Customer> queryWrapper = (QueryWrapper<Customer>) wrapper;
-            String sqlSegment = queryWrapper.getSqlSegment();
-            return sqlSegment.contains("tenant_id")
-                    && sqlSegment.contains("id")
-                    && sqlSegment.contains("owner_user_id")
-                    && queryWrapper.getParamNameValuePairs().containsValue(10L);
-        }))).thenReturn(new Customer(901L, 1L, "本人客户", 10L, null, "陈总"));
+        when(customerMapper.selectOne(any()))
+                .thenReturn(new Customer(901L, 1L, "本人客户", 10L, null, "陈总"));
 
         mockMvc.perform(get("/api/tenant/crm/customers/901")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.ownerUserId").value(10));
+        verify(customerMapper, atLeastOnce()).selectOne(argThat(wrapper -> {
+            if (!(wrapper instanceof QueryWrapper)) {
+                return false;
+            }
+            QueryWrapper<Customer> queryWrapper = (QueryWrapper<Customer>) wrapper;
+            String sqlSegment = queryWrapper.getSqlSegment();
+            return sqlSegment.contains("tenant_id")
+                    && sqlSegment.contains("id")
+                    && sqlSegment.contains("owner_user_id")
+                    && queryWrapper.getParamNameValuePairs().containsValue(10L);
+        }));
     }
 
     /**
@@ -5712,8 +5717,7 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.status").value("pending"))
                 .andExpect(jsonPath("$.data.renewal").value(true))
                 .andExpect(jsonPath("$.data.paymentExpiresAt", not(blankOrNullString())))
-                .andExpect(jsonPath("$.data.paymentMock.paymentNo", not(blankOrNullString())))
-                .andExpect(jsonPath("$.data.paymentMock.realCharge").value(false))
+                .andExpect(jsonPath("$.data.paymentMock").doesNotExist())
                 .andExpect(jsonPath("$.data.renewalPreview.renewDays").value(30))
                 .andExpect(jsonPath("$.data.callbackSignature").doesNotExist())
                 .andExpect(jsonPath("$.data.paymentSecret").doesNotExist());
@@ -5728,7 +5732,7 @@ class SaasApiSecurityTest {
     }
 
     /**
-     * 验证租户只能读取当前企业的账单订单详情，并拿到 mock 支付页所需字段。
+     * 验证租户只能读取当前企业的账单订单详情，且响应不包含模拟支付操作信息。
      */
     @Test
     void shouldAllowTenantUserToViewOwnBillingOrderDetail() throws Exception {
@@ -5746,7 +5750,7 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.orderNo").value("SO-RENEW-DETAIL"))
                 .andExpect(jsonPath("$.data.orderType").value("renewal"))
                 .andExpect(jsonPath("$.data.status").value("pending"))
-                .andExpect(jsonPath("$.data.paymentMock.realCharge").value(false))
+                .andExpect(jsonPath("$.data.paymentMock").doesNotExist())
                 .andExpect(jsonPath("$.data.renewalPreview.expectedExpiresAt", not(blankOrNullString())))
                 .andExpect(jsonPath("$.data.callbackSignature").doesNotExist())
                 .andExpect(jsonPath("$.data.paymentSecret").doesNotExist());
@@ -5756,160 +5760,91 @@ class SaasApiSecurityTest {
      * 验证租户模拟支付成功后会更新订单状态，并激活对应套餐订阅。
      */
     @Test
-    void shouldMarkBillingOrderPaidAndActivateSubscription() throws Exception {
+    void shouldRejectRemovedTenantPaySuccessEndpoint() throws Exception {
         String token = login("tenant-admin@example.com");
-        Order order = new Order(501L, 1L, "SO-REAL-001", "professional", "wechat", 29900);
-        when(orderMapper.selectOne(any())).thenReturn(order);
-        when(subscriptionMapper.selectOne(any())).thenReturn(null);
-        doAnswer(invocation -> 1).when(orderMapper).updateById(any(Order.class));
-        doAnswer(invocation -> 1).when(subscriptionMapper).insert(any(Subscription.class));
 
         mockMvc.perform(post("/api/tenant/billing/orders/SO-REAL-001/pay-success")
                         .header("Authorization", "Bearer " + token)
                         .contentType("application/json")
                         .content("{\"providerTradeNo\":\"wx-test-001\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(0))
-                .andExpect(jsonPath("$.data.orderNo").value("SO-REAL-001"))
-                .andExpect(jsonPath("$.data.status").value("paid"))
-                .andExpect(jsonPath("$.data.providerTradeNo").value("wx-test-001"))
-                .andExpect(jsonPath("$.data.subscription.planCode").value("professional"))
-                .andExpect(jsonPath("$.data.subscription.status").value("active"));
+                .andExpect(status().isNotFound());
 
-        verify(orderMapper).updateById(any(Order.class));
-        verify(subscriptionMapper).insert(any(Subscription.class));
+        verify(orderMapper, never()).updateById(any(Order.class));
+        verify(subscriptionMapper, never()).insert(any(Subscription.class));
     }
 
     /**
      * 验证租户模拟支付成功后会写入支付成功审计日志，便于平台追踪订单到账与订阅开通链路。
      */
     @Test
-    void shouldWriteAuditLogAfterMarkingBillingOrderPaid() throws Exception {
+    void shouldNotAuditRemovedTenantPaySuccessEndpoint() throws Exception {
         String token = login("tenant-admin@example.com");
-        Order order = new Order(501L, 1L, "SO-REAL-001", "professional", "wechat", 29900);
-        when(orderMapper.selectOne(any())).thenReturn(order);
-        when(subscriptionMapper.selectOne(any())).thenReturn(null);
-        doAnswer(invocation -> 1).when(orderMapper).updateById(any(Order.class));
-        doAnswer(invocation -> 1).when(subscriptionMapper).insert(any(Subscription.class));
 
         mockMvc.perform(post("/api/tenant/billing/orders/SO-REAL-001/pay-success")
                         .header("Authorization", "Bearer " + token)
                         .contentType("application/json")
                         .content("{\"providerTradeNo\":\"wx-test-001\"}"))
-                .andExpect(status().isOk());
-
-        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
-        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
-        List<AuditLog> logs = auditLogCaptor.getAllValues();
-        AuditLog auditLog = logs.get(logs.size() - 1);
-        Assertions.assertEquals(1L, auditLog.getTenantId());
-        Assertions.assertEquals(1L, auditLog.getActorUserId());
-        Assertions.assertEquals("payment.succeeded", auditLog.getAction());
-        Assertions.assertEquals("订单 SO-REAL-001 支付成功，开通套餐 professional", auditLog.getDetail());
+                .andExpect(status().isNotFound());
     }
 
     /**
      * 验证租户模拟支付失败后会更新订单状态，并返回失败原因摘要。
      */
     @Test
-    void shouldMarkBillingOrderFailed() throws Exception {
+    void shouldRejectRemovedTenantPayFailedEndpoint() throws Exception {
         String token = login("tenant-admin@example.com");
-        Order order = new Order(503L, 1L, "SO-FAIL-001", "basic", "wechat", 9900);
-        when(orderMapper.selectOne(any())).thenReturn(order);
-        doAnswer(invocation -> 1).when(orderMapper).updateById(any(Order.class));
 
         mockMvc.perform(post("/api/tenant/billing/orders/SO-FAIL-001/pay-failed")
                         .header("Authorization", "Bearer " + token)
                         .contentType("application/json")
                         .content("{\"providerTradeNo\":\"wx-fail-001\",\"reason\":\"余额不足\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(0))
-                .andExpect(jsonPath("$.data.orderNo").value("SO-FAIL-001"))
-                .andExpect(jsonPath("$.data.status").value("failed"))
-                .andExpect(jsonPath("$.data.providerTradeNo").value("wx-fail-001"))
-                .andExpect(jsonPath("$.data.failureReason").value("余额不足"));
+                .andExpect(status().isNotFound());
 
-        verify(orderMapper).updateById(any(Order.class));
+        verify(orderMapper, never()).updateById(any(Order.class));
     }
 
     /**
      * 验证租户模拟支付失败后会写入失败支付审计日志，便于平台追踪异常订单。
      */
     @Test
-    void shouldWriteAuditLogAfterMarkingBillingOrderFailed() throws Exception {
+    void shouldNotAuditRemovedTenantPayFailedEndpoint() throws Exception {
         String token = login("tenant-admin@example.com");
-        Order order = new Order(503L, 1L, "SO-FAIL-001", "basic", "wechat", 9900);
-        when(orderMapper.selectOne(any())).thenReturn(order);
-        doAnswer(invocation -> 1).when(orderMapper).updateById(any(Order.class));
 
         mockMvc.perform(post("/api/tenant/billing/orders/SO-FAIL-001/pay-failed")
                         .header("Authorization", "Bearer " + token)
                         .contentType("application/json")
                         .content("{\"providerTradeNo\":\"wx-fail-001\",\"reason\":\"余额不足\"}"))
-                .andExpect(status().isOk());
-
-        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
-        verify(auditLogMapper, atLeastOnce()).insert(auditLogCaptor.capture());
-        List<AuditLog> logs = auditLogCaptor.getAllValues();
-        AuditLog auditLog = logs.get(logs.size() - 1);
-        Assertions.assertEquals(1L, auditLog.getTenantId());
-        Assertions.assertEquals(1L, auditLog.getActorUserId());
-        Assertions.assertEquals("payment.failed", auditLog.getAction());
-        Assertions.assertEquals("订单 SO-FAIL-001 支付失败，原因=余额不足", auditLog.getDetail());
+                .andExpect(status().isNotFound());
     }
 
     /**
      * 验证已支付订单后续收到失败回调时保持 paid 主状态，但会写入被拒绝的回调记录留痕。
      */
     @Test
-    void shouldPreservePaidOrderWhenFailureCallbackArrivesLater() throws Exception {
+    void shouldRejectRemovedTenantFailureCallbackForPaidOrder() throws Exception {
         String token = login("tenant-admin@example.com");
-        Order order = new Order(504L, 1L, "SO-PAID-FAIL", "professional", "wechat", 29900);
-        order.markPaid("wx-paid-004");
-        when(orderMapper.selectOne(any())).thenReturn(order);
 
         mockMvc.perform(post("/api/tenant/billing/orders/SO-PAID-FAIL/pay-failed")
                         .header("Authorization", "Bearer " + token)
                         .contentType("application/json")
                         .content("{\"providerTradeNo\":\"wx-fail-late\",\"reason\":\"支付超时\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(0))
-                .andExpect(jsonPath("$.data.status").value("paid"))
-                .andExpect(jsonPath("$.data.providerTradeNo").value("wx-paid-004"))
-                .andExpect(jsonPath("$.data.handledResult").value("rejected_paid_terminal"));
+                .andExpect(status().isNotFound());
 
         verify(orderMapper, never()).updateById(any(Order.class));
-        verify(auditLogMapper, never()).insert(any(AuditLog.class));
-        org.mockito.ArgumentCaptor<PaymentCallbackRecord> callbackCaptor = org.mockito.ArgumentCaptor.forClass(PaymentCallbackRecord.class);
-        verify(paymentCallbackRecordMapper).insert(callbackCaptor.capture());
-        PaymentCallbackRecord callbackRecord = callbackCaptor.getValue();
-        Assertions.assertEquals("failed", callbackRecord.getCallbackStatus());
-        Assertions.assertEquals("rejected_paid_terminal", callbackRecord.getHandledResult());
     }
 
     /**
      * 验证重复支付成功回调具备幂等性，已支付订单不会重复更新订单或订阅。
      */
     @Test
-    void shouldIgnoreDuplicatePaidOrderCallback() throws Exception {
+    void shouldRejectRemovedTenantDuplicatePaidCallback() throws Exception {
         String token = login("tenant-admin@example.com");
-        Order order = new Order(502L, 1L, "SO-PAID-001", "professional", "wechat", 29900);
-        order.markPaid("wx-paid-001");
-        Subscription subscription = new Subscription(601L, 1L, "professional", "payment");
-        when(orderMapper.selectOne(any())).thenReturn(order);
-        when(subscriptionMapper.selectOne(any())).thenReturn(subscription);
 
         mockMvc.perform(post("/api/tenant/billing/orders/SO-PAID-001/pay-success")
                         .header("Authorization", "Bearer " + token)
                         .contentType("application/json")
                         .content("{\"providerTradeNo\":\"wx-duplicate-001\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(0))
-                .andExpect(jsonPath("$.data.orderNo").value("SO-PAID-001"))
-                .andExpect(jsonPath("$.data.status").value("paid"))
-                .andExpect(jsonPath("$.data.providerTradeNo").value("wx-paid-001"))
-                .andExpect(jsonPath("$.data.subscription.planCode").value("professional"))
-                .andExpect(jsonPath("$.data.subscription.status").value("active"));
+                .andExpect(status().isNotFound());
 
         verify(orderMapper, never()).updateById(any(Order.class));
         verify(subscriptionMapper, never()).insert(any(Subscription.class));

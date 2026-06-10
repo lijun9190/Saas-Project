@@ -202,7 +202,7 @@ public class TenantCustomerController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "contact.manage");
         return ApiResponse.success(tenantCustomerContactCommandService.createTenantCustomerContact(
-                context.getTenantId(), context.getUserId(), customerId, body));
+                context.getTenantId(), context.getUserId(), context.getRoleCode(), customerId, body));
     }
 
     /**
@@ -216,7 +216,7 @@ public class TenantCustomerController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "contact.manage");
         return ApiResponse.success(tenantCustomerContactCommandService.updateTenantCustomerContact(
-                context.getTenantId(), context.getUserId(), customerId, contactId, body));
+                context.getTenantId(), context.getUserId(), context.getRoleCode(), customerId, contactId, body));
     }
 
     /**
@@ -229,7 +229,7 @@ public class TenantCustomerController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "contact.manage");
         return ApiResponse.success(tenantCustomerContactCommandService.deleteTenantCustomerContact(
-                context.getTenantId(), context.getUserId(), customerId, contactId));
+                context.getTenantId(), context.getUserId(), context.getRoleCode(), customerId, contactId));
     }
 
     /**

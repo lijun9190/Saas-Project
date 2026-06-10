@@ -1860,7 +1860,8 @@ CREATE TABLE billing_payment_callback (
   reconciliation_status VARCHAR(32) NOT NULL DEFAULT 'pending' COMMENT '对账状态：matched匹配，duplicate重复，conflict冲突，pending待核对',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   INDEX idx_order_status (order_no, callback_status),
-  INDEX idx_callback_key (callback_key),
+  UNIQUE KEY uk_callback_key (callback_key),
+  UNIQUE KEY uk_payment_provider_trade (channel, provider_trade_no),
   INDEX idx_reconciliation_status (reconciliation_status, created_at)
 ) COMMENT='支付回调记录表';
 

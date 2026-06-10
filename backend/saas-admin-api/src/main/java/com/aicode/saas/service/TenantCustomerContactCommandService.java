@@ -30,6 +30,7 @@ public class TenantCustomerContactCommandService {
     private final ObjectProvider<ContactMapper> contactMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private ContactMapper contactMapper;
+    private TenantDataScopeService tenantDataScopeService;
 
     /**
      * 注入客户联系人命令所需 Mapper，联系人写操作必须在服务端租户和路径客户边界内完成。
@@ -60,13 +61,22 @@ public class TenantCustomerContactCommandService {
     }
 
     /**
+     * 注入客户数据范围服务，联系人决策字段写入必须继承所属客户的写权限。
+     */
+    @Autowired(required = false)
+    public void setTenantDataScopeService(TenantDataScopeService tenantDataScopeService) {
+        this.tenantDataScopeService = tenantDataScopeService;
+    }
+
+    /**
      * 新增当前租户客户联系人，客户归属必须在当前租户内校验通过，前端 tenantId 和 customerId 不参与归属判断。
      */
     @Transactional
     public Map<String, Object> createTenantCustomerContact(Long tenantId, Long actorUserId,
-                                                           Long customerId, Map<String, Object> body) {
+                                                           String roleCode, Long customerId,
+                                                           Map<String, Object> body) {
         CustomerMapper customerMapper = requireCustomerMapper();
-        loadTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
+        loadTenantCustomerForWrite(customerMapper, tenantId, customerId, actorUserId, roleCode);
         String name = stringValue(body.get("name"), "联系人姓名不能为空");
         String title = optionalString(body.get("title"));
         String phone = optionalString(body.get("phone"));
@@ -90,10 +100,10 @@ public class TenantCustomerContactCommandService {
      */
     @Transactional
     public Map<String, Object> updateTenantCustomerContact(Long tenantId, Long actorUserId,
-                                                           Long customerId, Long contactId,
+                                                           String roleCode, Long customerId, Long contactId,
                                                            Map<String, Object> body) {
         CustomerMapper customerMapper = requireCustomerMapper();
-        loadTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
+        loadTenantCustomerForWrite(customerMapper, tenantId, customerId, actorUserId, roleCode);
         ContactMapper mapper = requireContactMapper();
         Contact contact = loadTenantCustomerContactWithinTenant(mapper, tenantId, customerId, contactId);
         String name = stringValue(body.get("name"), "联系人姓名不能为空");
@@ -118,9 +128,9 @@ public class TenantCustomerContactCommandService {
      */
     @Transactional
     public Map<String, Object> deleteTenantCustomerContact(Long tenantId, Long actorUserId,
-                                                           Long customerId, Long contactId) {
+                                                           String roleCode, Long customerId, Long contactId) {
         CustomerMapper customerMapper = requireCustomerMapper();
-        loadTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
+        loadTenantCustomerForWrite(customerMapper, tenantId, customerId, actorUserId, roleCode);
         ContactMapper mapper = requireContactMapper();
         Contact contact = loadTenantCustomerContactWithinTenant(mapper, tenantId, customerId, contactId);
         int deleted = mapper.delete(contactIdentityQuery(tenantId, customerId, contactId));
@@ -147,6 +157,30 @@ public class TenantCustomerContactCommandService {
             throw new IllegalArgumentException("客户不存在或不属于当前企业");
         }
         return customer;
+    }
+
+    /**
+     * 加载路径客户并校验写权限，防止伪造 customerId 修改其他负责人客户的联系人和决策字段。
+     */
+    private Customer loadTenantCustomerForWrite(CustomerMapper customerMapper, Long tenantId, Long customerId,
+                                                 Long actorUserId, String roleCode) {
+        Customer customer = loadTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
+        boolean allowed = tenantDataScopeService != null
+                ? tenantDataScopeService.canWriteObject(tenantId, actorUserId, roleCode, "customer",
+                customerId, customer.getOwnerUserId())
+                : fallbackWriteAccess(actorUserId, roleCode, customer.getOwnerUserId());
+        if (!allowed) {
+            throw new IllegalArgumentException("无权修改该 CRM 数据");
+        }
+        return customer;
+    }
+
+    /**
+     * 数据范围服务缺失时仅允许管理员或客户负责人，避免兼容路径意外扩大权限。
+     */
+    private boolean fallbackWriteAccess(Long actorUserId, String roleCode, Long ownerUserId) {
+        return "owner".equals(roleCode) || "admin".equals(roleCode) || "tenant_admin".equals(roleCode)
+                || (actorUserId != null && actorUserId.equals(ownerUserId));
     }
 
     /**

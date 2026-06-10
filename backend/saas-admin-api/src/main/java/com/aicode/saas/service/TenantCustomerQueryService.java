@@ -200,7 +200,7 @@ public class TenantCustomerQueryService {
         List<Map<String, Object>> attachments = customer360Attachments(tenantId, customerId);
         List<Map<String, Object>> tags = customer360Tags(tenantId, customerId);
         List<Map<String, Object>> contracts = customer360Contracts(tenantId, customerId);
-        List<Map<String, Object>> tickets = customer360Tickets(tenantId, customerId);
+        List<Map<String, Object>> tickets = customer360Tickets(tenantId, currentUserId, roleCode, customerId);
         List<Map<String, Object>> successVisits = customer360SuccessVisits(tenantId, customerId);
         Map<String, Object> satisfactionTrend = customer360SatisfactionTrend(tenantId, customerId);
         detail.put("contacts", contacts);
@@ -548,9 +548,11 @@ public class TenantCustomerQueryService {
     /**
      * 聚合客户工单记录，组件缺失时返回空列表以兼容旧部署。
      */
-    private List<Map<String, Object>> customer360Tickets(Long tenantId, Long customerId) {
+    private List<Map<String, Object>> customer360Tickets(Long tenantId, Long currentUserId,
+                                                         String roleCode, Long customerId) {
         TenantTicketService service = tenantTicketServiceProvider == null ? null : tenantTicketServiceProvider.getIfAvailable();
-        return service == null ? new ArrayList<Map<String, Object>>() : service.customerTickets(tenantId, customerId);
+        return service == null ? new ArrayList<Map<String, Object>>()
+                : service.customerTickets(tenantId, currentUserId, roleCode, customerId);
     }
 
     /**

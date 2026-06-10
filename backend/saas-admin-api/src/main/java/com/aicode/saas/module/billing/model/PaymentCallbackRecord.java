@@ -74,6 +74,14 @@ public class PaymentCallbackRecord {
         return "pending";
     }
 
+    /**
+     * 完成可信回调处理并刷新对账状态，回调原始签名和载荷不进入数据库。
+     */
+    public void completeHandling(String handledResult) {
+        this.handledResult = handledResult;
+        this.reconciliationStatus = reconciliationStatusForHandledResult(handledResult);
+    }
+
     public Long getId() { return id; }
     public Long getTenantId() { return tenantId; }
     public String getOrderNo() { return orderNo; }

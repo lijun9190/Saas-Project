@@ -59,40 +59,26 @@ test('创建续费订单调用租户续费订单接口且只提交支付渠道',
   ])
 })
 
-test('租户订单支付页调用当前租户订单详情和 mock 支付成功接口', () => {
+test('租户订单支付页只保留当前租户订单详情接口', () => {
   const calls = []
   const api = loadTenantApi({
     get(url, options) {
       calls.push({ method: 'get', url, options })
       return Promise.resolve({ data: { data: { orderNo: 'SO-RENEW-001' } } })
-    },
-    post(url, data) {
-      calls.push({ method: 'post', url, data })
-      return Promise.resolve({ data: { data: { status: 'paid' } } })
     }
   })
 
   api.fetchTenantBillingOrder('SO/RENEW 001')
-  api.markTenantOrderPaid('SO/RENEW 001', { providerTradeNo: 'mock-pay-SO-RENEW-001' })
-  api.markTenantOrderFailed('SO/RENEW 001', { failReason: '用户取消' })
 
   assert.deepStrictEqual(calls, [
     {
       method: 'get',
       url: '/api/tenant/billing/orders/SO%2FRENEW%20001',
       options: undefined
-    },
-    {
-      method: 'post',
-      url: '/api/tenant/billing/orders/SO%2FRENEW%20001/pay-success',
-      data: { providerTradeNo: 'mock-pay-SO-RENEW-001' }
-    },
-    {
-      method: 'post',
-      url: '/api/tenant/billing/orders/SO%2FRENEW%20001/pay-failed',
-      data: { failReason: '用户取消' }
     }
   ])
+  assert.strictEqual(api.markTenantOrderPaid, undefined)
+  assert.strictEqual(api.markTenantOrderFailed, undefined)
 })
 
 test('平台异常订单处理接口编码订单号 path segment', () => {
@@ -122,27 +108,19 @@ test('租户套餐中心创建续费订单后跳转订单支付页', () => {
   assert(source.includes('params: { orderNo: this.renewalOrder.orderNo }'))
 })
 
-test('租户订单支付页展示确认支付和取消支付的 mock 支付流程', () => {
+test('租户订单支付页只读展示订单状态和支付能力关闭提示', () => {
   const source = fs.readFileSync(path.resolve(__dirname, '../src/views/TenantBillingOrderPayment.vue'), 'utf8')
   const routerSource = fs.readFileSync(path.resolve(__dirname, '../src/router/index.js'), 'utf8')
 
   assert(routerSource.includes("name: 'TenantBillingOrderPayment'"))
   assert(routerSource.includes("path: '/tenant/billing/orders/:orderNo'"))
-  assert(source.includes('确认支付'))
-  assert(source.includes('取消支付'))
   assert(source.includes('支付有效期'))
-  assert(source.includes('不会真实扣款'))
-  assert(source.includes('markTenantOrderPaid'))
+  assert(source.includes('支付能力暂未开放'))
   assert(source.includes('fetchTenantBillingOrder'))
-  assert(source.includes('订单保持待支付，可在有效期内继续支付'))
-})
-
-test('租户订单支付成功后不能再取消支付', () => {
-  const source = fs.readFileSync(path.resolve(__dirname, '../src/views/TenantBillingOrderPayment.vue'), 'utf8')
-
-  assert(source.includes(':disabled="paying || order.status === \'paid\'"'))
-  assert(source.includes("if (!this.order || this.order.status === 'paid') {"))
-  assert(source.includes("this.$message.info('订单已支付，不能再取消支付')"))
+  assert(!source.includes('markTenantOrderPaid'))
+  assert(!source.includes('markTenantOrderFailed'))
+  assert(!source.includes('确认支付'))
+  assert(!source.includes('取消支付'))
 })
 
 test('平台订单页展示订单类型文案', () => {

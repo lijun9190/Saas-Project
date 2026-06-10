@@ -36,6 +36,114 @@ import static org.mockito.Mockito.when;
 class TenantMemberServiceTest {
 
     /**
+     * 验证普通成员邀请入口拒绝 owner，防止 member.manage 被用于创建最高权限成员。
+     */
+    @Test
+    void shouldRejectOwnerRoleFromRegularInvitationFlow() {
+        TenantMemberService service = new TenantMemberService(provider(mock(TenantMemberMapper.class)),
+                provider(mock(UserAccountMapper.class)), missingProvider(), missingProvider());
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> service.inviteTenantMember(88L, 20L, map(
+                        "email", "owner-candidate@example.com",
+                        "roleCode", "owner"
+                )));
+
+        assertEquals("owner 必须通过所有者专属流程授予", error.getMessage());
+    }
+
+    /**
+     * 验证普通角色修改入口不能把 admin 或自己提升为 owner。
+     */
+    @Test
+    void shouldRejectOwnerRoleFromRegularRoleChangeFlow() {
+        TenantMemberService service = new TenantMemberService(provider(mock(TenantMemberMapper.class)),
+                provider(mock(UserAccountMapper.class)), missingProvider(), missingProvider());
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> service.updateTenantMemberRole(88L, 20L, 701L, map("roleCode", "owner")));
+
+        assertEquals("owner 必须通过所有者专属流程授予", error.getMessage());
+    }
+
+    /**
+     * 验证 owner 专属流程仍会从数据库确认操作者是当前启用 owner。
+     */
+    @Test
+    void shouldRejectOwnerGrantWhenActorIsActiveAdmin() {
+        TenantMemberMapper memberMapper = mock(TenantMemberMapper.class);
+        when(memberMapper.selectActiveOwnersForUpdate(88L))
+                .thenReturn(java.util.Collections.singletonList(new TenantMember(700L, 88L, 10L, "owner")));
+        TenantMemberService service = new TenantMemberService(provider(memberMapper),
+                provider(mock(UserAccountMapper.class)), missingProvider(), missingProvider());
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.updateTenantOwnerRole(88L, 20L, 701L, map("roleCode", "owner")));
+
+        assertEquals("仅当前启用 owner 可执行所有者治理", error.getMessage());
+    }
+
+    /**
+     * 验证最后一个启用 owner 不能被停用。
+     */
+    @Test
+    void shouldRejectDisablingLastActiveOwner() {
+        TenantMemberMapper memberMapper = mock(TenantMemberMapper.class);
+        TenantMember owner = new TenantMember(701L, 88L, 10L, "owner");
+        when(memberMapper.selectOne(any(QueryWrapper.class))).thenReturn(owner);
+        when(memberMapper.selectActiveOwnersForUpdate(88L)).thenReturn(java.util.Collections.singletonList(owner));
+        TenantMemberService service = new TenantMemberService(provider(memberMapper),
+                provider(mock(UserAccountMapper.class)), missingProvider(), missingProvider());
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.updateTenantOwnerStatus(88L, 10L, 701L, map("status", "inactive")));
+
+        assertEquals("租户必须至少保留一个启用 owner", error.getMessage());
+    }
+
+    /**
+     * 验证最后一个启用 owner 不能通过 owner 专属角色流程自降级。
+     */
+    @Test
+    void shouldRejectDowngradingLastActiveOwner() {
+        TenantMemberMapper memberMapper = mock(TenantMemberMapper.class);
+        TenantMember owner = new TenantMember(701L, 88L, 10L, "owner");
+        when(memberMapper.selectActiveOwnersForUpdate(88L)).thenReturn(java.util.Collections.singletonList(owner));
+        when(memberMapper.selectOne(any(QueryWrapper.class))).thenReturn(owner);
+        TenantMemberService service = new TenantMemberService(provider(memberMapper),
+                provider(mock(UserAccountMapper.class)), missingProvider(), missingProvider());
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.updateTenantOwnerRole(88L, 10L, 701L, map("roleCode", "admin")));
+
+        assertEquals("租户必须至少保留一个启用 owner", error.getMessage());
+    }
+
+    /**
+     * 验证 owner 转移在同一服务事务中先提升目标成员，再降级原 owner。
+     */
+    @Test
+    void shouldTransferOwnerAndDowngradePreviousOwnerAtomically() {
+        TenantMemberMapper memberMapper = mock(TenantMemberMapper.class);
+        TenantMember currentOwner = new TenantMember(701L, 88L, 10L, "owner");
+        TenantMember target = new TenantMember(702L, 88L, 20L, "admin");
+        when(memberMapper.selectActiveOwnersForUpdate(88L))
+                .thenReturn(java.util.Collections.singletonList(currentOwner));
+        when(memberMapper.selectOne(any(QueryWrapper.class))).thenReturn(target);
+        TenantMemberService service = new TenantMemberService(provider(memberMapper),
+                provider(mock(UserAccountMapper.class)), missingProvider(), missingProvider());
+
+        Map<String, Object> result = service.transferTenantOwner(88L, 10L, 702L,
+                map("previousOwnerRole", "admin"));
+
+        assertEquals("owner", result.get("roleCode"));
+        assertEquals("owner", target.getRoleCode());
+        assertEquals("admin", currentOwner.getRoleCode());
+        verify(memberMapper).updateById(target);
+        verify(memberMapper).updateById(currentOwner);
+    }
+
+    /**
      * 验证成员列表按当前租户读取真实成员关系，并补齐用户基础信息。
      */
     @Test

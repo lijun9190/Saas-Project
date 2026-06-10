@@ -7,6 +7,7 @@ import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.model.Contact;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.service.TenantCustomerContactCommandService;
+import com.aicode.saas.service.TenantDataScopeService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.junit.jupiter.api.Test;
@@ -41,12 +42,15 @@ class TenantCustomerContactCommandServiceTest {
         CustomerMapper customerMapper = mock(CustomerMapper.class);
         ContactMapper contactMapper = mock(ContactMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantDataScopeService dataScopeService = mock(TenantDataScopeService.class);
         when(customerMapper.selectOne(any(QueryWrapper.class)))
                 .thenReturn(new Customer(501L, 88L, "未来客户", 20L, null, "陈总"));
+        when(dataScopeService.canWriteObject(88L, 10L, "member", "customer", 501L, 20L)).thenReturn(true);
         TenantCustomerContactCommandService service = new TenantCustomerContactCommandService(
                 provider(customerMapper), provider(contactMapper), provider(auditLogMapper));
+        service.setTenantDataScopeService(dataScopeService);
 
-        Map<String, Object> result = service.createTenantCustomerContact(88L, 10L, 501L, map(
+        Map<String, Object> result = service.createTenantCustomerContact(88L, 10L, "member", 501L, map(
                 "tenantId", 999L,
                 "customerId", 999L,
                 "name", "王经理",
@@ -102,8 +106,10 @@ class TenantCustomerContactCommandServiceTest {
     void shouldUpdateTenantCustomerContactWithinCurrentTenantAndMaskPrimaryConflict() {
         CustomerMapper customerMapper = mock(CustomerMapper.class);
         ContactMapper contactMapper = mock(ContactMapper.class);
+        TenantDataScopeService dataScopeService = mock(TenantDataScopeService.class);
         when(customerMapper.selectOne(any(QueryWrapper.class)))
                 .thenReturn(new Customer(501L, 88L, "未来客户", 20L, null, "陈总"));
+        when(dataScopeService.canWriteObject(88L, 10L, "member", "customer", 501L, 20L)).thenReturn(true);
         Contact contact = new Contact(601L, 88L, 501L, "陈总", "采购负责人",
                 "13800000001", "chen@example.com", false);
         when(contactMapper.selectOne(any(QueryWrapper.class))).thenReturn(contact);
@@ -111,9 +117,10 @@ class TenantCustomerContactCommandServiceTest {
                 .thenThrow(new DataIntegrityViolationException("idx_contact_primary"));
         TenantCustomerContactCommandService service = new TenantCustomerContactCommandService(
                 provider(customerMapper), provider(contactMapper), missingProvider());
+        service.setTenantDataScopeService(dataScopeService);
 
         IllegalStateException exception = assertThrows(IllegalStateException.class,
-                () -> service.updateTenantCustomerContact(88L, 10L, 501L, 601L, map(
+                () -> service.updateTenantCustomerContact(88L, 10L, "member", 501L, 601L, map(
                         "name", "陈总",
                         "title", "采购总监",
                         "phone", "13800000002",
@@ -149,16 +156,19 @@ class TenantCustomerContactCommandServiceTest {
         CustomerMapper customerMapper = mock(CustomerMapper.class);
         ContactMapper contactMapper = mock(ContactMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantDataScopeService dataScopeService = mock(TenantDataScopeService.class);
         when(customerMapper.selectOne(any(QueryWrapper.class)))
                 .thenReturn(new Customer(501L, 88L, "未来客户", 20L, null, "陈总"));
+        when(dataScopeService.canWriteObject(88L, 10L, "member", "customer", 501L, 20L)).thenReturn(true);
         when(contactMapper.selectOne(any(QueryWrapper.class)))
                 .thenReturn(new Contact(601L, 88L, 501L, "王经理", "采购总监",
                         "13800000001", "wang@example.com", true));
         when(contactMapper.delete(any(QueryWrapper.class))).thenReturn(1);
         TenantCustomerContactCommandService service = new TenantCustomerContactCommandService(
                 provider(customerMapper), provider(contactMapper), provider(auditLogMapper));
+        service.setTenantDataScopeService(dataScopeService);
 
-        Map<String, Object> result = service.deleteTenantCustomerContact(88L, 10L, 501L, 601L);
+        Map<String, Object> result = service.deleteTenantCustomerContact(88L, 10L, "member", 501L, 601L);
 
         assertEquals(601L, result.get("contactId"));
         assertEquals(true, result.get("deleted"));
@@ -173,6 +183,32 @@ class TenantCustomerContactCommandServiceTest {
         assertTrue(wrapperCaptor.getValue().getParamNameValuePairs().containsValue(601L));
         verify(contactMapper, never()).deleteById(anyLong());
         verify(auditLogMapper).insert(any(AuditLog.class));
+    }
+
+    /**
+     * 验证普通成员不能通过伪造路径客户编号修改其他负责人客户下的联系人。
+     */
+    @Test
+    void shouldRejectContactChangesOutsideCustomerWriteScope() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ContactMapper contactMapper = mock(ContactMapper.class);
+        TenantDataScopeService dataScopeService = mock(TenantDataScopeService.class);
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "其他客户", 30L, null, "陈总"));
+        when(dataScopeService.canWriteObject(88L, 10L, "member", "customer", 501L, 30L)).thenReturn(false);
+        TenantCustomerContactCommandService service = new TenantCustomerContactCommandService(
+                provider(customerMapper), provider(contactMapper), missingProvider());
+        service.setTenantDataScopeService(dataScopeService);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.createTenantCustomerContact(88L, 10L, "member", 501L,
+                        map("name", "越权联系人")));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.updateTenantCustomerContact(88L, 10L, "member", 501L, 601L,
+                        map("name", "越权联系人")));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.deleteTenantCustomerContact(88L, 10L, "member", 501L, 601L));
+        verify(contactMapper, never()).insert(any(Contact.class));
     }
 
     @SuppressWarnings("unchecked")

@@ -76,4 +76,24 @@ class TenantDataScopeServiceTest {
         assertEquals(true, service.canReadObject(88L, 20L, "member", "customer", 501L, 99L));
         assertEquals(false, service.canReadObject(88L, 20L, "member", "customer", 502L, 99L));
     }
+
+    /**
+     * 验证只读共享不能修改对象，跟进和编辑共享可以进入写流程。
+     */
+    @Test
+    void shouldRequireWritableSharingPermissionForObjectChanges() {
+        CrmDataScopeResolver resolver = mock(CrmDataScopeResolver.class);
+        ObjectSharingMapper sharingMapper = mock(ObjectSharingMapper.class);
+        when(resolver.canReadOwner(99L, 88L, 20L, "member")).thenReturn(false);
+        when(sharingMapper.selectList(any())).thenReturn(Arrays.asList(
+                new ObjectSharing(1L, 88L, "customer", 501L, 20L, "read", 10L),
+                new ObjectSharing(2L, 88L, "customer", 502L, 20L, "follow", 10L),
+                new ObjectSharing(3L, 88L, "customer", 503L, 20L, "edit", 10L)
+        ));
+        TenantDataScopeService service = new TenantDataScopeService(resolver, sharingMapper);
+
+        assertEquals(false, service.canWriteObject(88L, 20L, "member", "customer", 501L, 99L));
+        assertEquals(true, service.canWriteObject(88L, 20L, "member", "customer", 502L, 99L));
+        assertEquals(true, service.canWriteObject(88L, 20L, "member", "customer", 503L, 99L));
+    }
 }

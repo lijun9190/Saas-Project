@@ -18,6 +18,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -69,9 +73,47 @@ class RealMysqlPaymentCallbackIdempotencyIntegrationTest {
             assertEquals("paid", selectString(connection, "billing_order", "status", "order_no", orderNo));
             assertEquals(providerTradeNo, selectString(connection, "billing_order", "provider_trade_no", "order_no", orderNo));
             assertEquals(1, countActiveSubscriptions(connection, tenantId));
-            assertEquals(2, countPaymentCallbacks(connection, orderNo));
+            assertEquals(1, countPaymentCallbacks(connection, orderNo));
             assertEquals(1, countPaymentCallbacksByResult(connection, orderNo, "state_changed"));
-            assertEquals(1, countPaymentCallbacksByResult(connection, orderNo, "idempotent_ignored"));
+            assertEquals(0, countPaymentCallbacksByResult(connection, orderNo, "idempotent_ignored"));
+        }
+    }
+
+    /**
+     * 验证同一可信支付回调并发到达时，数据库唯一键和订单条件更新只允许一次订阅续期。
+     */
+    @Test
+    void shouldProcessConcurrentPaidCallbackOnlyOnce() throws Exception {
+        initializeSchema();
+        String unique = uniqueSuffix();
+        long tenantId = nextTenantId();
+        String orderNo = "PAY-CONCURRENT-" + unique;
+        String providerTradeNo = "wx-concurrent-" + unique;
+        try (Connection connection = openConnection()) {
+            insertOrder(connection, tenantId, orderNo, "professional", "wechat", "pending", null, null);
+        }
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Future<Boolean> first = executor.submit(() -> {
+                start.await();
+                return processPaidCallbackTransactionally(orderNo, providerTradeNo);
+            });
+            Future<Boolean> second = executor.submit(() -> {
+                start.await();
+                return processPaidCallbackTransactionally(orderNo, providerTradeNo);
+            });
+            start.countDown();
+
+            assertTrue(first.get() ^ second.get());
+            try (Connection connection = openConnection()) {
+                assertEquals("paid", selectString(connection, "billing_order", "status", "order_no", orderNo));
+                assertEquals(1, countActiveSubscriptions(connection, tenantId));
+                assertEquals(1, countPaymentCallbacks(connection, orderNo));
+            }
+        } finally {
+            executor.shutdownNow();
         }
     }
 
@@ -154,8 +196,14 @@ class RealMysqlPaymentCallbackIdempotencyIntegrationTest {
                     "ALTER TABLE billing_payment_callback "
                             + "ADD COLUMN reconciliation_status VARCHAR(32) NOT NULL DEFAULT 'pending' COMMENT '对账状态：matched匹配，duplicate重复，conflict冲突，pending待核对'");
         }
-        if (!indexExists(connection, "billing_payment_callback", "idx_callback_key")) {
-            executeSchemaPatch(connection, "ALTER TABLE billing_payment_callback ADD INDEX idx_callback_key (callback_key)");
+        if (!indexExists(connection, "billing_payment_callback", "uk_callback_key")) {
+            executeSchemaPatch(connection,
+                    "ALTER TABLE billing_payment_callback ADD UNIQUE INDEX uk_callback_key (callback_key)");
+        }
+        if (!indexExists(connection, "billing_payment_callback", "uk_payment_provider_trade")) {
+            executeSchemaPatch(connection,
+                    "ALTER TABLE billing_payment_callback "
+                            + "ADD UNIQUE INDEX uk_payment_provider_trade (channel, provider_trade_no)");
         }
         if (!indexExists(connection, "billing_payment_callback", "idx_reconciliation_status")) {
             executeSchemaPatch(connection,
@@ -223,19 +271,50 @@ class RealMysqlPaymentCallbackIdempotencyIntegrationTest {
     }
 
     /**
+     * 在独立事务中处理支付回调，返回本请求是否取得回调唯一键和订单处理权。
+     */
+    private boolean processPaidCallbackTransactionally(String orderNo, String providerTradeNo) throws Exception {
+        try (Connection connection = openConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                PaymentOrderSnapshot order = selectPaymentOrder(connection, orderNo);
+                int inserted = insertPaymentCallback(connection, order.tenantId, orderNo, order.channel, "paid",
+                        providerTradeNo, null, "trusted_callback", "processing");
+                if (inserted != 1) {
+                    connection.rollback();
+                    return false;
+                }
+                if (markOrderPaid(connection, orderNo, providerTradeNo) != 1) {
+                    connection.rollback();
+                    return false;
+                }
+                upsertActiveSubscription(connection, order.tenantId, order.planCode);
+                updateCallbackHandledResult(connection, orderNo, "paid", providerTradeNo, "state_changed");
+                connection.commit();
+                return true;
+            } catch (Exception ex) {
+                connection.rollback();
+                throw ex;
+            }
+        }
+    }
+
+    /**
      * 处理支付成功回调，外部伪造租户只作为入参噪声，写入时必须使用订单真实 tenant_id。
      */
     private void processPaidCallback(Connection connection, String orderNo, String providerTradeNo, Long forgedTenantId)
             throws SQLException {
         PaymentOrderSnapshot order = selectPaymentOrder(connection, orderNo);
         String handledResult = "paid".equals(order.status) ? "idempotent_ignored" : "state_changed";
-        insertPaymentCallback(connection, order.tenantId, orderNo, order.channel, "paid", providerTradeNo,
-                null, forgedTenantId == null ? "tenant_mock_success" : "tenant_mock_success_forged", handledResult);
-        if ("paid".equals(order.status)) {
+        int inserted = insertPaymentCallback(connection, order.tenantId, orderNo, order.channel, "paid",
+                providerTradeNo, null, forgedTenantId == null ? "trusted_callback" : "trusted_callback_forged",
+                handledResult);
+        if (inserted != 1 || "paid".equals(order.status)) {
             return;
         }
-        markOrderPaid(connection, orderNo, providerTradeNo);
-        upsertActiveSubscription(connection, order.tenantId, order.planCode);
+        if (markOrderPaid(connection, orderNo, providerTradeNo) == 1) {
+            upsertActiveSubscription(connection, order.tenantId, order.planCode);
+        }
     }
 
     /**
@@ -246,9 +325,9 @@ class RealMysqlPaymentCallbackIdempotencyIntegrationTest {
         PaymentOrderSnapshot order = selectPaymentOrder(connection, orderNo);
         String handledResult = "paid".equals(order.status) ? "rejected_paid_terminal"
                 : ("failed".equals(order.status) ? "idempotent_ignored" : "state_changed");
-        insertPaymentCallback(connection, order.tenantId, orderNo, order.channel, "failed", providerTradeNo,
-                failureReason, "tenant_mock_failed", handledResult);
-        if ("paid".equals(order.status) || "failed".equals(order.status)) {
+        int inserted = insertPaymentCallback(connection, order.tenantId, orderNo, order.channel, "failed",
+                providerTradeNo, failureReason, "trusted_callback", handledResult);
+        if (inserted != 1 || "paid".equals(order.status) || "failed".equals(order.status)) {
             return;
         }
         markOrderFailed(connection, orderNo, providerTradeNo, failureReason);
@@ -274,11 +353,11 @@ class RealMysqlPaymentCallbackIdempotencyIntegrationTest {
     /**
      * 写入支付回调留痕，tenant_id 统一使用订单租户，防止前端或渠道入参决定数据边界。
      */
-    private void insertPaymentCallback(Connection connection, long tenantId, String orderNo, String channel,
-                                       String callbackStatus, String providerTradeNo, String failureReason,
-                                       String rawSource, String handledResult) throws SQLException {
+    private int insertPaymentCallback(Connection connection, long tenantId, String orderNo, String channel,
+                                      String callbackStatus, String providerTradeNo, String failureReason,
+                                      String rawSource, String handledResult) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(
-                "INSERT INTO billing_payment_callback (tenant_id, order_no, channel, callback_status, provider_trade_no, failure_reason, raw_source, handled_result, callback_key, reconciliation_status) "
+                "INSERT IGNORE INTO billing_payment_callback (tenant_id, order_no, channel, callback_status, provider_trade_no, failure_reason, raw_source, handled_result, callback_key, reconciliation_status) "
                         + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
             statement.setLong(1, tenantId);
             statement.setString(2, orderNo);
@@ -290,7 +369,7 @@ class RealMysqlPaymentCallbackIdempotencyIntegrationTest {
             statement.setString(8, handledResult);
             statement.setString(9, buildCallbackKey(orderNo, callbackStatus, providerTradeNo));
             statement.setString(10, reconciliationStatusForHandledResult(handledResult));
-            statement.executeUpdate();
+            return statement.executeUpdate();
         }
     }
 
@@ -319,15 +398,31 @@ class RealMysqlPaymentCallbackIdempotencyIntegrationTest {
     }
 
     /**
+     * 写回回调最终处理结果，真实并发测试先抢占再完成状态，和生产服务事务顺序一致。
+     */
+    private void updateCallbackHandledResult(Connection connection, String orderNo, String callbackStatus,
+                                             String providerTradeNo, String handledResult) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "UPDATE billing_payment_callback SET handled_result = ?, reconciliation_status = ? "
+                        + "WHERE callback_key = ?")) {
+            statement.setString(1, handledResult);
+            statement.setString(2, reconciliationStatusForHandledResult(handledResult));
+            statement.setString(3, buildCallbackKey(orderNo, callbackStatus, providerTradeNo));
+            statement.executeUpdate();
+        }
+    }
+
+    /**
      * 将订单标记为支付成功，记录渠道流水号和真实支付完成时间。
      */
-    private void markOrderPaid(Connection connection, String orderNo, String providerTradeNo) throws SQLException {
+    private int markOrderPaid(Connection connection, String orderNo, String providerTradeNo) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(
-                "UPDATE billing_order SET status = 'paid', provider_trade_no = ?, failure_reason = NULL, paid_at = ? WHERE order_no = ?")) {
+                "UPDATE billing_order SET status = 'paid', provider_trade_no = ?, failure_reason = NULL, paid_at = ? "
+                        + "WHERE order_no = ? AND status = 'pending'")) {
             statement.setString(1, providerTradeNo);
             statement.setObject(2, LocalDateTime.now());
             statement.setString(3, orderNo);
-            statement.executeUpdate();
+            return statement.executeUpdate();
         }
     }
 
@@ -337,7 +432,8 @@ class RealMysqlPaymentCallbackIdempotencyIntegrationTest {
     private void markOrderFailed(Connection connection, String orderNo, String providerTradeNo, String failureReason)
             throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(
-                "UPDATE billing_order SET status = 'failed', provider_trade_no = ?, failure_reason = ? WHERE order_no = ?")) {
+                "UPDATE billing_order SET status = 'failed', provider_trade_no = ?, failure_reason = ? "
+                        + "WHERE order_no = ? AND status = 'pending'")) {
             statement.setString(1, providerTradeNo);
             statement.setString(2, failureReason);
             statement.setString(3, orderNo);

@@ -5,6 +5,8 @@ import com.aicode.saas.service.PlanEntitlementService;
 import com.aicode.saas.service.PlatformOrderCommandService;
 import com.aicode.saas.service.RbacPermissionService;
 import com.aicode.saas.service.TenantBillingService;
+import com.aicode.saas.service.TrustedPaymentResult;
+import com.aicode.saas.service.TrustedPaymentResultService;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -26,8 +28,7 @@ class ProductionReviewRegressionTest {
     @Test
     void shouldMarkCoreMultiTableWritesTransactional() throws Exception {
         List<Method> methods = Arrays.asList(
-                TenantBillingService.class.getMethod("markTenantOrderPaid", Long.class, Long.class, String.class, java.util.Map.class),
-                TenantBillingService.class.getMethod("markTenantOrderFailed", Long.class, Long.class, String.class, java.util.Map.class),
+                TrustedPaymentResultService.class.getMethod("process", TrustedPaymentResult.class),
                 TenantBillingService.class.getMethod("manualAdjustTenantSubscription", Long.class, Long.class, java.util.Map.class),
                 TenantBillingService.class.getMethod("createPlatformTenantUpgradeOrder", Long.class, Long.class, java.util.Map.class),
                 RbacPermissionService.class.getMethod("updateRolePermissions", Long.class, String.class, String.class, List.class),

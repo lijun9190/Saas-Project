@@ -5,7 +5,6 @@
         <p class="eyebrow">套餐订阅</p>
         <h1>商业化闭环</h1>
       </div>
-      <el-button type="primary" :loading="submitting" @click="simulatePaymentFailure">模拟支付失败</el-button>
     </div>
 
     <div class="billing-layout">
@@ -65,34 +64,22 @@
         />
       </el-card>
 
-      <el-card shadow="never" class="billing-card">
-        <div slot="header" class="card-head">
-          <strong>异常订单演练</strong>
-          <span>本轮用于验证失败支付状态、失败原因和异常订单审计链路。</span>
-        </div>
-        <div class="failure-box" v-if="lastFailure">
-          <el-tag type="danger" size="small">支付失败</el-tag>
-          <p><strong>订单号：</strong>{{ lastFailure.orderNo }}</p>
-          <p><strong>套餐：</strong>{{ lastFailure.planCode }}</p>
-          <p><strong>状态：</strong>{{ lastFailure.status }}</p>
-          <p><strong>流水号：</strong>{{ lastFailure.providerTradeNo }}</p>
-          <p><strong>失败原因：</strong>{{ lastFailure.failureReason }}</p>
-        </div>
-        <div v-else class="empty-state">
-          暂无失败支付结果，点击右上角按钮可创建一笔订单并模拟支付失败。
-        </div>
-      </el-card>
+      <el-alert
+        class="billing-alert"
+        type="warning"
+        title="支付能力暂未开放：可创建并查看订单，但租户端不能确认支付成功或失败。"
+        :closable="false"
+        show-icon
+      />
     </div>
   </section>
 </template>
 
 <script>
 import {
-  createTenantOrder,
   createTenantRenewalOrder,
   fetchTenantCurrent,
-  fetchTenantPlans,
-  markTenantOrderFailed
+  fetchTenantPlans
 } from '../api/tenant'
 
 export default {
@@ -102,13 +89,11 @@ export default {
       plans: [],
       loading: false,
       loadError: '',
-      submitting: false,
       renewSubmitting: false,
       tenantSummary: {},
       renewalOrder: null,
       renewalError: '',
-      renewalChannel: 'wechat',
-      lastFailure: null
+      renewalChannel: 'wechat'
     }
   },
   async created() {
@@ -161,30 +146,6 @@ export default {
         this.$message.error(this.renewalError)
       } finally {
         this.renewSubmitting = false
-      }
-    },
-    // 创建一笔订单并立即模拟支付失败，用于验证失败状态和失败原因展示闭环。
-    async simulatePaymentFailure() {
-      const targetPlan = this.plans.find(item => item.code !== 'free') || this.plans[0]
-      if (!targetPlan) {
-        this.$message.warning('当前没有可用套餐')
-        return
-      }
-      this.submitting = true
-      try {
-        const orderResponse = await createTenantOrder({
-          planCode: targetPlan.code,
-          channel: 'wechat'
-        })
-        const orderNo = orderResponse.data.data.orderNo
-        const failResponse = await markTenantOrderFailed(orderNo, {
-          providerTradeNo: `wx-fail-${orderNo}`,
-          reason: '余额不足'
-        })
-        this.lastFailure = failResponse.data.data
-        this.$message.success('已模拟订单支付失败')
-      } finally {
-        this.submitting = false
       }
     },
     // 统一提取后端业务错误，避免页面只显示网络异常。

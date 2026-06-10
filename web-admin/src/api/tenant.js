@@ -447,6 +447,11 @@ export function createTenantContactRelationship(customerId, data) {
   return request.post(`/api/tenant/crm/customers/${customerId}/contact-relationships`, data)
 }
 
+// 修改当前客户联系人决策链关系，关系对象和两端联系人由后端校验。
+export function updateTenantContactRelationship(customerId, relationshipId, data) {
+  return request.patch(`/api/tenant/crm/customers/${customerId}/contact-relationships/${relationshipId}`, data)
+}
+
 // 查询当前租户内客户时间线，客户可见范围和事件聚合由后端登录态控制。
 export function fetchTenantCustomerTimeline(customerId) {
   return request.get(`/api/tenant/crm/customers/${customerId}/timeline`)
@@ -725,6 +730,16 @@ export function withdrawTenantApproval(approvalId, data = {}) {
 // 查询当前客户工单列表，后端按登录态租户和客户编号限定范围。
 export function fetchTenantCustomerTickets(customerId) {
   return request.get(`/api/tenant/crm/customers/${customerId}/tickets`)
+}
+
+// 查询工单详情，后端按工单真实客户重新校验当前登录用户的数据范围。
+export function fetchTenantTicketDetail(ticketId) {
+  return request.get(`/api/tenant/crm/tickets/${ticketId}`)
+}
+
+// 查询工单处理记录，前端不传客户编号以避免路径参数与工单真实归属不一致。
+export function fetchTenantTicketRecords(ticketId) {
+  return request.get(`/api/tenant/crm/tickets/${ticketId}/records`)
 }
 
 // 创建当前租户客户工单，前端不提交租户编号，避免绕过服务端隔离。
@@ -1586,16 +1601,6 @@ export function createTenantRenewalOrder(data) {
 // 查询当前租户内的账单订单详情，订单号必须归属于登录态租户。
 export function fetchTenantBillingOrder(orderNo) {
   return request.get(`/api/tenant/billing/orders/${pathSegment(orderNo)}`)
-}
-
-// 确认 mock 支付成功，真实走后端订单 paid、订阅续期和回调留痕链路。
-export function markTenantOrderPaid(orderNo, data) {
-  return request.post(`/api/tenant/billing/orders/${pathSegment(orderNo)}/pay-success`, data)
-}
-
-// 模拟当前租户套餐订单支付失败。
-export function markTenantOrderFailed(orderNo, data) {
-  return request.post(`/api/tenant/billing/orders/${pathSegment(orderNo)}/pay-failed`, data)
 }
 
 // 邀请已存在账号加入当前租户，租户边界、成员容量和审计由后端统一处理。

@@ -76,16 +76,13 @@ class TenantBillingServiceTest {
     }
 
     /**
-     * 验证模拟支付成功会写支付回调、更新订单状态、续期当前订阅并写租户审计。
+     * 验证租户订单详情只返回只读状态和续费预览，不再下发模拟支付信息。
      */
     @Test
-    @SuppressWarnings("unchecked")
-    void shouldMarkTenantOrderPaidAndRenewSubscription() {
+    void shouldReturnReadOnlyTenantBillingOrderDetail() {
         OrderMapper orderMapper = mock(OrderMapper.class);
         SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
         PlanMapper planMapper = mock(PlanMapper.class);
-        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
-        PaymentCallbackRecordMapper paymentCallbackRecordMapper = mock(PaymentCallbackRecordMapper.class);
         Order order = new Order(801L, 88L, "SO-RENEW-PAID", "professional", "renewal", "wechat", 29900);
         Subscription subscription = new Subscription(901L, 88L, "professional", "payment");
         ReflectionTestUtils.setField(subscription, "expiresAt", LocalDateTime.now().plusDays(5));
@@ -94,24 +91,15 @@ class TenantBillingServiceTest {
         when(planMapper.selectById("professional")).thenReturn(new Plan("professional", "专业版",
                 29900, 100, 5000, true, true));
         TenantBillingService service = tenantBillingService(provider(orderMapper), provider(subscriptionMapper),
-                provider(planMapper), missingProvider(), provider(auditLogMapper), paymentCallbackRecordMapper);
+                provider(planMapper), missingProvider(), missingProvider(), null);
 
-        Map<String, Object> result = service.markTenantOrderPaid(88L, 10L, "SO-RENEW-PAID", map(
-                "providerTradeNo", "wx-renew-paid"
-        ));
+        Map<String, Object> result = service.tenantBillingOrderDetail(88L, "SO-RENEW-PAID");
 
-        assertEquals("paid", result.get("status"));
-        assertEquals("state_changed", result.get("handledResult"));
-        verify(orderMapper).updateById(order);
-        verify(subscriptionMapper).updateById(subscription);
-        org.mockito.ArgumentCaptor<PaymentCallbackRecord> callbackCaptor =
-                org.mockito.ArgumentCaptor.forClass(PaymentCallbackRecord.class);
-        verify(paymentCallbackRecordMapper).insert(callbackCaptor.capture());
-        assertEquals("SO-RENEW-PAID|paid|wx-renew-paid", callbackCaptor.getValue().getCallbackKey());
-        org.mockito.ArgumentCaptor<AuditLog> auditLogCaptor = org.mockito.ArgumentCaptor.forClass(AuditLog.class);
-        verify(auditLogMapper).insert(auditLogCaptor.capture());
-        assertEquals(88L, auditLogCaptor.getValue().getTenantId());
-        assertEquals("payment.succeeded", auditLogCaptor.getValue().getAction());
+        assertEquals("pending", result.get("status"));
+        assertEquals(true, result.get("renewal"));
+        assertTrue(result.containsKey("paymentExpiresAt"));
+        assertTrue(result.containsKey("renewalPreview"));
+        assertTrue(!result.containsKey("paymentMock"));
     }
 
     /**

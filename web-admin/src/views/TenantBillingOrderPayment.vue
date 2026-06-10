@@ -16,10 +16,10 @@
       show-icon
     />
 
-    <div v-loading="loading" class="payment-layout" v-if="order">
+    <div v-if="order" v-loading="loading" class="payment-layout">
       <el-card shadow="never" class="payment-card">
         <div slot="header" class="card-head">
-          <strong>续费订单确认</strong>
+          <strong>订单详情</strong>
           <el-tag :type="orderStatusTagType(order.status)" size="small">{{ orderStatusLabel(order.status) }}</el-tag>
         </div>
         <el-descriptions :column="1" border>
@@ -31,7 +31,7 @@
           <el-descriptions-item label="支付有效期">{{ formatTime(order.paymentExpiresAt) }}</el-descriptions-item>
         </el-descriptions>
 
-        <div class="preview-panel" v-if="order.renewalPreview">
+        <div v-if="order.renewalPreview" class="preview-panel">
           <div class="panel-title">预计续期结果</div>
           <p>当前到期：{{ formatTime(order.renewalPreview.currentExpiresAt) }}</p>
           <p>续期天数：{{ order.renewalPreview.renewDays }} 天</p>
@@ -42,34 +42,16 @@
 
       <el-card shadow="never" class="payment-card">
         <div slot="header" class="card-head">
-          <strong>Mock 支付</strong>
-          <span>不会真实扣款，确认支付只触发本系统 mock 成功回调。</span>
+          <strong>支付状态</strong>
+          <span>正式支付渠道接入后，将在此展示可信支付结果。</span>
         </div>
-        <div class="mock-pay-box" v-if="order.paymentMock">
-          <div class="mock-qr">{{ order.paymentMock.mockQrText }}</div>
-          <p><strong>模拟支付单号：</strong>{{ order.paymentMock.paymentNo }}</p>
-          <p><strong>收款方：</strong>{{ order.paymentMock.payeeName }}</p>
-          <p><strong>付款备注：</strong>{{ order.paymentMock.paymentRemark }}</p>
-          <p class="mock-hint">{{ order.paymentMock.nextAction }}</p>
-        </div>
-
         <el-alert
-          v-if="paymentResult"
           class="payment-alert"
-          type="success"
-          :title="`支付成功，订阅已续期至 ${formatTime(paymentResult.subscription && paymentResult.subscription.expiresAt)}`"
+          type="warning"
+          title="支付能力暂未开放，当前页面仅展示订单状态，不会修改订单或订阅。"
           show-icon
+          :closable="false"
         />
-
-        <div class="payment-actions">
-          <el-button
-            type="primary"
-            :disabled="order.status === 'paid'"
-            :loading="paying"
-            @click="confirmPayment"
-          >确认支付</el-button>
-          <el-button :disabled="paying || order.status === 'paid'" @click="cancelPayment">取消支付</el-button>
-        </div>
       </el-card>
     </div>
 
@@ -78,10 +60,7 @@
 </template>
 
 <script>
-import {
-  fetchTenantBillingOrder,
-  markTenantOrderPaid
-} from '../api/tenant'
+import { fetchTenantBillingOrder } from '../api/tenant'
 
 export default {
   name: 'TenantBillingOrderPayment',
@@ -89,16 +68,14 @@ export default {
     return {
       order: null,
       loading: false,
-      paying: false,
-      loadError: '',
-      paymentResult: null
+      loadError: ''
     }
   },
   async created() {
     await this.loadOrder()
   },
   methods: {
-    // 加载当前租户订单详情，后端会用登录态租户和订单号共同限定读取范围。
+    // 加载当前租户订单详情，页面只读展示服务端状态，不提供任何支付结果写入口。
     async loadOrder() {
       this.loading = true
       this.loadError = ''
@@ -111,38 +88,7 @@ export default {
         this.loading = false
       }
     },
-    // 确认支付只发送 mock 流水号，真正的订单状态和订阅续期由后端支付成功链路完成。
-    async confirmPayment() {
-      if (!this.order || this.order.status === 'paid') {
-        return
-      }
-      this.paying = true
-      try {
-        const paymentNo = this.order.paymentMock && this.order.paymentMock.paymentNo
-          ? this.order.paymentMock.paymentNo
-          : `mock-pay-${this.order.orderNo}`
-        const response = await markTenantOrderPaid(this.order.orderNo, {
-          providerTradeNo: paymentNo
-        })
-        this.paymentResult = response.data.data
-        this.order = Object.assign({}, this.order, this.paymentResult)
-        this.$message.success('Mock 支付成功，订阅已续期')
-      } catch (error) {
-        this.$message.error(this.extractErrorMessage(error, '支付确认失败'))
-      } finally {
-        this.paying = false
-      }
-    },
-    // 取消支付不修改订单状态，保持 pending，后续可在有效期内继续支付。
-    cancelPayment() {
-      if (!this.order || this.order.status === 'paid') {
-        this.$message.info('订单已支付，不能再取消支付')
-        return
-      }
-      this.$message.info('订单保持待支付，可在有效期内继续支付')
-      this.backToBilling()
-    },
-    // 返回套餐页，保留订单真实状态不变。
+    // 返回套餐页，订单状态保持不变。
     backToBilling() {
       this.$router.push('/tenant/billing')
     },
@@ -174,7 +120,7 @@ export default {
       }
       return '新购'
     },
-    // 支付渠道文案只用于当前 mock 支付确认页展示。
+    // 支付渠道文案用于只读展示订单创建时选择的渠道。
     channelLabel(channel) {
       if (channel === 'wechat') {
         return '微信支付'
@@ -192,6 +138,9 @@ export default {
       if (status === 'failed') {
         return '支付失败'
       }
+      if (status === 'closed') {
+        return '已关单'
+      }
       return '待支付'
     },
     // 订单状态标签样式。
@@ -201,6 +150,9 @@ export default {
       }
       if (status === 'failed') {
         return 'danger'
+      }
+      if (status === 'closed') {
+        return 'info'
       }
       return 'warning'
     }
@@ -236,8 +188,7 @@ export default {
   color: #334155;
 }
 
-.preview-panel p,
-.mock-pay-box p {
+.preview-panel p {
   margin: 10px 0 0;
 }
 
@@ -247,30 +198,8 @@ export default {
   color: #0f172a;
 }
 
-.mock-qr {
-  min-height: 116px;
-  padding: 16px;
-  border: 1px dashed #94a3b8;
-  background: #f8fafc;
-  color: #0f172a;
-  font-family: Consolas, Monaco, monospace;
-  line-height: 1.5;
-  word-break: break-all;
-}
-
-.mock-hint {
-  color: #64748b;
-}
-
 .payment-alert {
   margin: 0 0 16px;
-}
-
-.payment-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 18px;
 }
 
 @media (max-width: 960px) {

@@ -31,6 +31,7 @@ public class TenantTicketService {
     private final ObjectProvider<TicketRecordMapper> ticketRecordMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private TenantNumberingRuleService tenantNumberingRuleService;
+    private TenantDataScopeService tenantDataScopeService;
 
     /**
      * 注入工单服务依赖，所有工单写入都先校验客户租户边界。
@@ -55,16 +56,19 @@ public class TenantTicketService {
     }
 
     /**
+     * 注入客户数据范围服务，工单读写必须继承所属客户的可读和可写边界。
+     */
+    @Autowired(required = false)
+    public void setTenantDataScopeService(TenantDataScopeService tenantDataScopeService) {
+        this.tenantDataScopeService = tenantDataScopeService;
+    }
+
+    /**
      * 创建当前租户客户工单，默认进入 open 状态并写入创建记录。
      */
     public Map<String, Object> createTicket(Long tenantId, Long actorUserId, String roleCode, Map<String, Object> body) {
         Long customerId = requiredLong(body.get("customerId"), "客户ID不能为空");
-        Customer customer = requireCustomerMapper().selectOne(new QueryWrapper<Customer>()
-                .eq("tenant_id", tenantId)
-                .eq("id", customerId));
-        if (customer == null || ("member".equals(roleCode) && !actorUserId.equals(customer.getOwnerUserId()))) {
-            throw new IllegalArgumentException("客户不存在或不属于当前企业");
-        }
+        Customer customer = loadCustomerForAccess(tenantId, actorUserId, roleCode, customerId, true);
         Long ownerUserId = optionalLong(body.get("ownerUserId"));
         if (ownerUserId == null) {
             ownerUserId = customer.getOwnerUserId() == null ? actorUserId : customer.getOwnerUserId();
@@ -89,13 +93,21 @@ public class TenantTicketService {
     /**
      * 更新工单状态，状态变化会追加处理记录并写入审计。
      */
-    public Map<String, Object> updateTicketStatus(Long tenantId, Long actorUserId, Long ticketId,
+    public Map<String, Object> updateTicketStatus(Long tenantId, Long actorUserId, String roleCode, Long ticketId,
                                                   String status, String content) {
         String normalized = normalizeStatus(status);
+        Ticket ticket = requireTicketMapper().selectOne(new QueryWrapper<Ticket>()
+                .eq("tenant_id", tenantId)
+                .eq("id", ticketId));
+        if (ticket == null || ticket.getCustomerId() == null) {
+            throw new IllegalArgumentException("工单不存在或不属于当前企业");
+        }
+        loadCustomerForAccess(tenantId, actorUserId, roleCode, ticket.getCustomerId(), true);
         int updated = requireTicketMapper().update(null, new UpdateWrapper<Ticket>()
                 .set("ticket_status", normalized)
                 .eq("tenant_id", tenantId)
-                .eq("id", ticketId));
+                .eq("id", ticketId)
+                .eq("customer_id", ticket.getCustomerId()));
         if (updated <= 0) {
             throw new IllegalArgumentException("工单不存在或不属于当前企业");
         }
@@ -108,7 +120,9 @@ public class TenantTicketService {
     /**
      * 查询客户工单列表，客户 360 使用当前租户和客户编号双重过滤。
      */
-    public List<Map<String, Object>> customerTickets(Long tenantId, Long customerId) {
+    public List<Map<String, Object>> customerTickets(Long tenantId, Long currentUserId,
+                                                     String roleCode, Long customerId) {
+        loadCustomerForAccess(tenantId, currentUserId, roleCode, customerId, false);
         List<Ticket> tickets = requireTicketMapper().selectList(new QueryWrapper<Ticket>()
                 .eq("tenant_id", tenantId)
                 .eq("customer_id", customerId)
@@ -123,6 +137,92 @@ public class TenantTicketService {
             }
         }
         return rows;
+    }
+
+    /**
+     * 查询工单详情，先按租户加载工单，再以工单真实客户校验读取范围。
+     */
+    public Map<String, Object> ticketDetail(Long tenantId, Long currentUserId, String roleCode, Long ticketId) {
+        return ticketRow(loadTicketForRead(tenantId, currentUserId, roleCode, ticketId));
+    }
+
+    /**
+     * 查询工单处理记录，记录查询必须建立在已授权工单之上并绑定租户与工单编号。
+     */
+    public List<Map<String, Object>> ticketRecords(Long tenantId, Long currentUserId,
+                                                   String roleCode, Long ticketId) {
+        loadTicketForRead(tenantId, currentUserId, roleCode, ticketId);
+        List<TicketRecord> records = requireTicketRecordMapper().selectList(new QueryWrapper<TicketRecord>()
+                .eq("tenant_id", tenantId)
+                .eq("ticket_id", ticketId)
+                .orderByAsc("created_at"));
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (records == null) {
+            return rows;
+        }
+        for (TicketRecord record : records) {
+            if (record != null && tenantId.equals(record.getTenantId()) && ticketId.equals(record.getTicketId())) {
+                rows.add(recordRow(record));
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 加载可读工单并按其真实客户执行权限校验，防止伪造 ticketId 横向读取。
+     */
+    private Ticket loadTicketForRead(Long tenantId, Long currentUserId, String roleCode, Long ticketId) {
+        Ticket ticket = requireTicketMapper().selectOne(new QueryWrapper<Ticket>()
+                .eq("tenant_id", tenantId)
+                .eq("id", ticketId));
+        if (ticket == null || ticket.getCustomerId() == null || !tenantId.equals(ticket.getTenantId())) {
+            throw new IllegalArgumentException("工单不存在或不属于当前企业");
+        }
+        loadCustomerForAccess(tenantId, currentUserId, roleCode, ticket.getCustomerId(), false);
+        return ticket;
+    }
+
+    /**
+     * 将处理记录转换为接口字段，避免直接暴露持久化模型。
+     */
+    private Map<String, Object> recordRow(TicketRecord record) {
+        return row("id", record.getId(), "tenantId", record.getTenantId(), "ticketId", record.getTicketId(),
+                "actorUserId", record.getActorUserId(), "actionType", record.getActionType(),
+                "fromStatus", record.getFromStatus(), "toStatus", record.getToStatus(),
+                "content", record.getContent(), "createdAt", record.getCreatedAt());
+    }
+
+    /**
+     * 加载工单所属客户并执行数据范围校验，写操作只接受负责人范围或可写共享权限。
+     */
+    private Customer loadCustomerForAccess(Long tenantId, Long currentUserId, String roleCode,
+                                           Long customerId, boolean writeRequired) {
+        Customer customer = requireCustomerMapper().selectOne(new QueryWrapper<Customer>()
+                .eq("tenant_id", tenantId)
+                .eq("id", customerId));
+        if (customer == null || !tenantId.equals(customer.getTenantId())) {
+            throw new IllegalArgumentException("客户不存在或不属于当前企业");
+        }
+        TenantDataScopeService scopeService = tenantDataScopeService;
+        boolean allowed = scopeService != null
+                ? (writeRequired
+                ? scopeService.canWriteObject(tenantId, currentUserId, roleCode, "customer",
+                customerId, customer.getOwnerUserId())
+                : scopeService.canReadObject(tenantId, currentUserId, roleCode, "customer",
+                customerId, customer.getOwnerUserId()))
+                : fallbackAccess(currentUserId, roleCode, customer.getOwnerUserId());
+        if (!allowed) {
+            throw new IllegalArgumentException(writeRequired ? "无权修改该 CRM 数据" : "无权读取该 CRM 数据");
+        }
+        return customer;
+    }
+
+    /**
+     * 数据范围组件缺失时仅允许管理员或客户负责人，避免测试和降级场景扩大权限。
+     */
+    private boolean fallbackAccess(Long currentUserId, String roleCode, Long ownerUserId) {
+        return "owner".equals(roleCode) || "admin".equals(roleCode) || "tenant_admin".equals(roleCode)
+                || (currentUserId != null && currentUserId.equals(ownerUserId));
     }
 
     private Map<String, Object> ticketRow(Ticket ticket) {
@@ -207,6 +307,18 @@ public class TenantTicketService {
         TicketMapper mapper = ticketMapperProvider == null ? null : ticketMapperProvider.getIfAvailable();
         if (mapper == null) {
             throw new IllegalStateException("工单组件不可用");
+        }
+        return mapper;
+    }
+
+    /**
+     * 获取工单处理记录 Mapper，详情记录入口不可在组件缺失时静默返回未授权空数据。
+     */
+    private TicketRecordMapper requireTicketRecordMapper() {
+        TicketRecordMapper mapper = ticketRecordMapperProvider == null
+                ? null : ticketRecordMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("工单处理记录组件不可用");
         }
         return mapper;
     }

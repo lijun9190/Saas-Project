@@ -1979,6 +1979,37 @@ public class TenantConsoleController {
     }
 
     /**
+     * 邀请 owner，服务层会再次确认操作者是数据库中的当前启用 owner。
+     */
+    private Map<String, Object> inviteTenantOwner(Long tenantId, Long actorUserId, Map<String, Object> body) {
+        return tenantMemberService.inviteTenantOwner(tenantId, actorUserId, body);
+    }
+
+    /**
+     * 调整 owner 状态，服务层通过事务行锁保护最后一个启用 owner。
+     */
+    private Map<String, Object> updateTenantOwnerStatus(Long tenantId, Long actorUserId,
+                                                        Long memberId, Map<String, Object> body) {
+        return tenantMemberService.updateTenantOwnerStatus(tenantId, actorUserId, memberId, body);
+    }
+
+    /**
+     * 调整 owner 角色，普通成员角色接口不能授予或降级 owner。
+     */
+    private Map<String, Object> updateTenantOwnerRole(Long tenantId, Long actorUserId,
+                                                      Long memberId, Map<String, Object> body) {
+        return tenantMemberService.updateTenantOwnerRole(tenantId, actorUserId, memberId, body);
+    }
+
+    /**
+     * 原子转移 owner，目标提升和原 owner 降级在同一事务中完成。
+     */
+    private Map<String, Object> transferTenantOwner(Long tenantId, Long actorUserId,
+                                                    Long memberId, Map<String, Object> body) {
+        return tenantMemberService.transferTenantOwner(tenantId, actorUserId, memberId, body);
+    }
+
+    /**
      * 查询租户部门列表，生产路径走组织服务按当前租户限定。
      */
     private List<Map<String, Object>> tenantDepartments(Long tenantId) {
@@ -2073,22 +2104,6 @@ public class TenantConsoleController {
      */
     private Map<String, Object> tenantBillingOrderDetail(Long tenantId, String orderNo) {
         return tenantBillingService.tenantBillingOrderDetail(tenantId, orderNo);
-    }
-
-    /**
-     * 标记租户订单支付成功，生产路径走租户计费服务完成订阅激活闭环。
-     */
-    private Map<String, Object> markTenantOrderPaid(Long tenantId, Long actorUserId,
-                                                    String orderNo, Map<String, Object> body) {
-        return tenantBillingService.markTenantOrderPaid(tenantId, actorUserId, orderNo, body);
-    }
-
-    /**
-     * 标记租户订单支付失败，生产路径走租户计费服务完成失败订单审计。
-     */
-    private Map<String, Object> markTenantOrderFailed(Long tenantId, Long actorUserId,
-                                                      String orderNo, Map<String, Object> body) {
-        return tenantBillingService.markTenantOrderFailed(tenantId, actorUserId, orderNo, body);
     }
 
     /**
@@ -2529,27 +2544,29 @@ public class TenantConsoleController {
      * 新增客户联系人，生产路径走联系人命令服务集中校验客户归属和联系人字段。
      */
     private Map<String, Object> createTenantCustomerContact(Long tenantId, Long actorUserId,
-                                                            Long customerId, Map<String, Object> body) {
-        return tenantCustomerContactCommandService.createTenantCustomerContact(tenantId, actorUserId, customerId, body);
+                                                            String roleCode, Long customerId,
+                                                            Map<String, Object> body) {
+        return tenantCustomerContactCommandService.createTenantCustomerContact(
+                tenantId, actorUserId, roleCode, customerId, body);
     }
 
     /**
      * 编辑客户联系人，生产路径走联系人命令服务统一维护租户、客户和联系人边界。
      */
     private Map<String, Object> updateTenantCustomerContact(Long tenantId, Long actorUserId,
-                                                            Long customerId, Long contactId,
+                                                            String roleCode, Long customerId, Long contactId,
                                                             Map<String, Object> body) {
         return tenantCustomerContactCommandService.updateTenantCustomerContact(tenantId, actorUserId,
-                customerId, contactId, body);
+                roleCode, customerId, contactId, body);
     }
 
     /**
      * 删除客户联系人，生产路径走联系人命令服务保证删除范围只落在当前租户客户下。
      */
     private Map<String, Object> deleteTenantCustomerContact(Long tenantId, Long actorUserId,
-                                                            Long customerId, Long contactId) {
+                                                            String roleCode, Long customerId, Long contactId) {
         return tenantCustomerContactCommandService.deleteTenantCustomerContact(tenantId, actorUserId,
-                customerId, contactId);
+                roleCode, customerId, contactId);
     }
 
     /**
@@ -2770,8 +2787,8 @@ public class TenantConsoleController {
      * 更新工单状态，处理说明只作为站内记录保存。
      */
     private Map<String, Object> updateTenantTicketStatus(Long tenantId, Long actorUserId,
-                                                         Long ticketId, Map<String, Object> body) {
-        return tenantTicketService.updateTicketStatus(tenantId, actorUserId, ticketId,
+                                                         String roleCode, Long ticketId, Map<String, Object> body) {
+        return tenantTicketService.updateTicketStatus(tenantId, actorUserId, roleCode, ticketId,
                 body == null ? null : String.valueOf(body.get("status")),
                 body == null ? null : String.valueOf(body.get("content")));
     }
@@ -2779,8 +2796,9 @@ public class TenantConsoleController {
     /**
      * 查询客户工单，客户详情页通过该接口展示最近工单。
      */
-    private List<Map<String, Object>> tenantCustomerTickets(Long tenantId, Long customerId) {
-        return tenantTicketService.customerTickets(tenantId, customerId);
+    private List<Map<String, Object>> tenantCustomerTickets(Long tenantId, Long currentUserId,
+                                                            String roleCode, Long customerId) {
+        return tenantTicketService.customerTickets(tenantId, currentUserId, roleCode, customerId);
     }
 
     /**
@@ -3462,6 +3480,56 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "member.manage");
         return ApiResponse.success(updateTenantMemberRole(context.getTenantId(),
+                context.getUserId(), memberId, body));
+    }
+
+    /**
+     * 邀请新的 owner，接口独立于普通成员邀请且最终授权由服务层当前 owner 身份决定。
+     */
+    @PostMapping("/members/owners")
+    public ApiResponse<Map<String, Object>> inviteOwner(Authentication authentication,
+                                                        @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "member.manage");
+        return ApiResponse.success(inviteTenantOwner(context.getTenantId(), context.getUserId(), body));
+    }
+
+    /**
+     * 启停 owner，普通成员状态接口禁止修改 owner。
+     */
+    @PatchMapping("/members/{memberId}/owner-status")
+    public ApiResponse<Map<String, Object>> updateOwnerStatus(Authentication authentication,
+                                                              @PathVariable Long memberId,
+                                                              @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "member.manage");
+        return ApiResponse.success(updateTenantOwnerStatus(context.getTenantId(),
+                context.getUserId(), memberId, body));
+    }
+
+    /**
+     * 授予或降级 owner，服务层校验当前启用 owner 并保护最后一个 owner。
+     */
+    @PatchMapping("/members/{memberId}/owner-role")
+    public ApiResponse<Map<String, Object>> updateOwnerRole(Authentication authentication,
+                                                            @PathVariable Long memberId,
+                                                            @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "member.manage");
+        return ApiResponse.success(updateTenantOwnerRole(context.getTenantId(),
+                context.getUserId(), memberId, body));
+    }
+
+    /**
+     * 原子转移 owner，避免先降级后提升导致租户短暂无 owner。
+     */
+    @PostMapping("/members/{memberId}/owner-transfer")
+    public ApiResponse<Map<String, Object>> transferOwner(Authentication authentication,
+                                                          @PathVariable Long memberId,
+                                                          @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "member.manage");
+        return ApiResponse.success(transferTenantOwner(context.getTenantId(),
                 context.getUserId(), memberId, body));
     }
 
@@ -4601,7 +4669,30 @@ public class TenantConsoleController {
                                                                @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.follow.manage");
-        return ApiResponse.success(updateTenantTicketStatus(context.getTenantId(), context.getUserId(), ticketId, body));
+        return ApiResponse.success(updateTenantTicketStatus(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), ticketId, body));
+    }
+
+    /**
+     * 查询当前租户工单详情，服务层按工单真实客户执行读取范围校验。
+     */
+    @GetMapping("/crm/tickets/{ticketId}")
+    public ApiResponse<Map<String, Object>> ticketDetail(Authentication authentication,
+                                                         @PathVariable Long ticketId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantTicketService.ticketDetail(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), ticketId));
+    }
+
+    /**
+     * 查询当前租户工单处理记录，未授权工单不会返回任何历史。
+     */
+    @GetMapping("/crm/tickets/{ticketId}/records")
+    public ApiResponse<List<Map<String, Object>>> ticketRecords(Authentication authentication,
+                                                                @PathVariable Long ticketId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantTicketService.ticketRecords(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), ticketId));
     }
 
     /**
@@ -4611,7 +4702,8 @@ public class TenantConsoleController {
     public ApiResponse<List<Map<String, Object>>> customerTickets(Authentication authentication,
                                                                   @PathVariable Long customerId) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(tenantCustomerTickets(context.getTenantId(), customerId));
+        return ApiResponse.success(tenantCustomerTickets(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), customerId));
     }
 
     /**
@@ -5845,7 +5937,8 @@ public class TenantConsoleController {
     public ApiResponse<List<Map<String, Object>>> contactRelationships(Authentication authentication,
                                                                       @PathVariable Long customerId) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(tenantContactRelationshipService.relationships(context.getTenantId(), customerId));
+        return ApiResponse.success(tenantContactRelationshipService.relationships(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), customerId));
     }
 
     /**
@@ -5858,7 +5951,21 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "contact.manage");
         return ApiResponse.success(tenantContactRelationshipService.createRelationship(context.getTenantId(),
-                context.getUserId(), customerId, body));
+                context.getUserId(), context.getRoleCode(), customerId, body));
+    }
+
+    /**
+     * 修改联系人决策链关系，关系和两端联系人都由服务层按路径客户校验。
+     */
+    @PatchMapping("/crm/customers/{customerId}/contact-relationships/{relationshipId}")
+    public ApiResponse<Map<String, Object>> updateContactRelationship(Authentication authentication,
+                                                                     @PathVariable Long customerId,
+                                                                     @PathVariable Long relationshipId,
+                                                                     @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "contact.manage");
+        return ApiResponse.success(tenantContactRelationshipService.updateRelationship(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), customerId, relationshipId, body));
     }
 
     /**
@@ -5895,7 +6002,7 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "contact.manage");
         return ApiResponse.success(createTenantCustomerContact(context.getTenantId(),
-                context.getUserId(), customerId, body));
+                context.getUserId(), context.getRoleCode(), customerId, body));
     }
 
     /**
@@ -5908,7 +6015,7 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "contact.manage");
         return ApiResponse.success(updateTenantCustomerContact(context.getTenantId(),
-                context.getUserId(), customerId, contactId, body));
+                context.getUserId(), context.getRoleCode(), customerId, contactId, body));
     }
 
     /**
@@ -5920,7 +6027,7 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "contact.manage");
         return ApiResponse.success(deleteTenantCustomerContact(context.getTenantId(),
-                context.getUserId(), customerId, contactId));
+                context.getUserId(), context.getRoleCode(), customerId, contactId));
     }
 
     /**
@@ -6065,32 +6172,6 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "billing.manage");
         return ApiResponse.success(tenantBillingOrderDetail(context.getTenantId(), orderNo));
-    }
-
-    /**
-     * 模拟订单支付成功，真实更新订单状态并激活当前租户订阅。
-     */
-    @PostMapping("/billing/orders/{orderNo}/pay-success")
-    public ApiResponse<Map<String, Object>> payOrderSuccess(Authentication authentication,
-                                                            @PathVariable String orderNo,
-                                                            @RequestBody Map<String, Object> body) {
-        TenantContext context = tenantContext(authentication);
-        requireTenantPermission(context, "billing.manage");
-        return ApiResponse.success(markTenantOrderPaid(context.getTenantId(),
-                context.getUserId(), orderNo, body));
-    }
-
-    /**
-     * 模拟订单支付失败，真实更新订单失败状态并保留失败原因摘要。
-     */
-    @PostMapping("/billing/orders/{orderNo}/pay-failed")
-    public ApiResponse<Map<String, Object>> payOrderFailed(Authentication authentication,
-                                                           @PathVariable String orderNo,
-                                                           @RequestBody Map<String, Object> body) {
-        TenantContext context = tenantContext(authentication);
-        requireTenantPermission(context, "billing.manage");
-        return ApiResponse.success(markTenantOrderFailed(context.getTenantId(),
-                context.getUserId(), orderNo, body));
     }
 
     /**

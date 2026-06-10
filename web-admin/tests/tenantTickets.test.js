@@ -16,10 +16,12 @@ function test(name, fn) {
   }
 }
 
-test('租户工单 API 覆盖创建流转和客户工单查询', () => {
+test('租户工单 API 覆盖创建流转、详情、处理记录和客户工单查询', () => {
   const source = readProjectFile('src/api/tenant.js')
 
   assert(source.includes("request.get(`/api/tenant/crm/customers/${customerId}/tickets`)"))
+  assert(source.includes("request.get(`/api/tenant/crm/tickets/${ticketId}`)"))
+  assert(source.includes("request.get(`/api/tenant/crm/tickets/${ticketId}/records`)"))
   assert(source.includes("request.post('/api/tenant/crm/tickets'"))
   assert(source.includes("request.patch(`/api/tenant/crm/tickets/${ticketId}/status`"))
   assert(source.includes('uploadTenantAttachment'))

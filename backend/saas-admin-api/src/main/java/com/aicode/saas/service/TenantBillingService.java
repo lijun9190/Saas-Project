@@ -28,7 +28,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * 租户账单服务，负责订阅调整、套餐订单、模拟支付回调和待支付订单自动关单。
+ * 租户账单服务，负责订阅调整、套餐订单只读展示和待支付订单自动关单。
  */
 @Service
 public class TenantBillingService {
@@ -279,114 +279,15 @@ public class TenantBillingService {
     }
 
     /**
-     * 模拟订单支付成功，更新订单状态并激活当前租户订阅，作为接入真实支付前的业务闭环。
-     */
-    @Transactional(rollbackFor = Exception.class)
-    public Map<String, Object> markTenantOrderPaid(Long tenantId, Long actorUserId, String orderNo, Map<String, Object> body) {
-        OrderMapper orderMapper = requireOrderMapper();
-        SubscriptionMapper subscriptionMapper = requireSubscriptionMapper();
-        Order order = orderMapper.selectOne(tenantScope(tenantId).orderQuery()
-                .eq("order_no", orderNo));
-        if (order == null) {
-            throw new IllegalArgumentException("订单不存在");
-        }
-        String providerTradeNo = String.valueOf(body.getOrDefault("providerTradeNo", "manual-" + orderNo));
-        String handledResult = resolvePaymentCallbackHandledResult(order.getStatus(), "paid");
-        writePaymentCallbackRecord(order, "paid", providerTradeNo, null,
-                "tenant_mock_success", handledResult);
-        if ("paid".equals(order.getStatus())) {
-            // 支付平台可能重复回调，已支付订单只返回当前订阅，避免重复写账务状态。
-            Subscription subscription = loadSubscriptionForPaymentResult(subscriptionMapper, order.getTenantId());
-            Map<String, Object> data = platformOrderQueryService.orderRow(order);
-            data.put("providerTradeNo", order.getProviderTradeNo());
-            data.put("subscription", subscriptionRow(subscription));
-            data.put("handledResult", handledResult);
-            return data;
-        }
-        order.markPaid(providerTradeNo);
-        orderMapper.updateById(order);
-        Subscription subscription = activateSubscription(subscriptionMapper, order.getTenantId(), order.getPlanCode());
-        writeTenantAuditLog(tenantId, actorUserId, "payment.succeeded",
-                "订单 " + orderNo + " 支付成功，开通套餐 " + order.getPlanCode());
-        Map<String, Object> data = platformOrderQueryService.orderRow(order);
-        data.put("providerTradeNo", order.getProviderTradeNo());
-        data.put("subscription", subscriptionRow(subscription));
-        data.put("handledResult", handledResult);
-        return data;
-    }
-
-    /**
-     * 模拟订单支付失败，更新订单失败状态并写入失败支付审计，作为异常订单处理的轻量闭环。
-     */
-    @Transactional(rollbackFor = Exception.class)
-    public Map<String, Object> markTenantOrderFailed(Long tenantId, Long actorUserId, String orderNo, Map<String, Object> body) {
-        OrderMapper orderMapper = requireOrderMapper();
-        Order order = orderMapper.selectOne(tenantScope(tenantId).orderQuery()
-                .eq("order_no", orderNo));
-        if (order == null) {
-            throw new IllegalArgumentException("订单不存在");
-        }
-        String providerTradeNo = String.valueOf(body.getOrDefault("providerTradeNo", "failed-" + orderNo));
-        String failureReason = optionalString(body.get("reason"));
-        if (failureReason == null) {
-            failureReason = "支付失败";
-        }
-        String handledResult = resolvePaymentCallbackHandledResult(order.getStatus(), "failed");
-        writePaymentCallbackRecord(order, "failed", providerTradeNo, failureReason,
-                "tenant_mock_failed", handledResult);
-        if ("paid".equals(order.getStatus()) || "failed".equals(order.getStatus())) {
-            // 已支付订单不能被失败回调回滚；已失败订单重复失败回调保持幂等。
-            Map<String, Object> data = platformOrderQueryService.orderRow(order);
-            data.put("handledResult", handledResult);
-            return data;
-        }
-        order.markFailed(providerTradeNo, failureReason);
-        orderMapper.updateById(order);
-        writeTenantAuditLog(tenantId, actorUserId, "payment.failed",
-                "订单 " + orderNo + " 支付失败，原因=" + failureReason);
-        Map<String, Object> data = platformOrderQueryService.orderRow(order);
-        data.put("handledResult", handledResult);
-        return data;
-    }
-
-    /**
-     * 为租户支付页补充支付有效期、mock 支付单和续费预览；这些字段不落库，真实状态仍以订单和订阅表为准。
+     * 为租户支付页补充支付有效期和续费预览；未接真实渠道时页面保持只读。
      */
     private void enrichTenantPaymentOrder(Map<String, Object> data, Order order, Subscription subscription, Plan plan) {
         data.put("paymentExpiresAt", paymentExpiresAt(order));
-        data.put("paymentMock", paymentMock(order));
         data.put("subscription", subscriptionRow(subscription));
         if ("renewal".equals(order.getOrderType())) {
             data.put("renewal", true);
             data.put("renewalPreview", renewalPreview(order, subscription, plan));
         }
-    }
-
-    /**
-     * 支付成功后续费租户订阅，已有订阅按当前到期时间或当前时间延长 30 天，暂无订阅则创建新记录。
-     */
-    private Subscription activateSubscription(SubscriptionMapper subscriptionMapper, Long tenantId, String planCode) {
-        Subscription subscription = subscriptionMapper.selectOne(tenantScope(tenantId).subscriptionQuery());
-        if (subscription == null) {
-            subscription = new Subscription(null, tenantId, planCode, "payment");
-            subscriptionMapper.insert(subscription);
-            return subscription;
-        }
-        // 支付成功只在订单首次进入 paid 时调用；重复 paid 回调会走只读路径，避免幂等场景重复续期。
-        subscription.renewByPayment(planCode);
-        subscriptionMapper.updateById(subscription);
-        return subscription;
-    }
-
-    /**
-     * 读取支付结果对应订阅，重复回调只查询不写入，避免破坏支付幂等性。
-     */
-    private Subscription loadSubscriptionForPaymentResult(SubscriptionMapper subscriptionMapper, Long tenantId) {
-        Subscription subscription = subscriptionMapper.selectOne(tenantScope(tenantId).subscriptionQuery());
-        if (subscription == null) {
-            throw new IllegalStateException("已支付订单缺少订阅记录");
-        }
-        return subscription;
     }
 
     /**
@@ -471,23 +372,6 @@ public class TenantBillingService {
     }
 
     /**
-     * 构造支付页展示用的 mock 支付信息，不包含真实网关密钥、签名或 Token。
-     */
-    private Map<String, Object> paymentMock(Order order) {
-        String paymentNo = "MOCK-PAY-" + order.getOrderNo();
-        return row(
-                "provider", order.getChannel() + "_mock",
-                "channel", order.getChannel(),
-                "paymentNo", paymentNo,
-                "payeeName", "CRM SaaS 模拟收款方",
-                "paymentRemark", "续费订单 " + order.getOrderNo(),
-                "mockQrText", "MOCK_QR|" + order.getOrderNo() + "|" + order.getChannel() + "|" + order.getAmountCent(),
-                "realCharge", false,
-                "nextAction", "确认支付会走 mock 成功回调，不会真实扣款"
-        );
-    }
-
-    /**
      * 计算续费支付完成后的预计到期时间，未过期订阅顺延，过期或历史空字段从当前时间重算。
      */
     private Map<String, Object> renewalPreview(Order order, Subscription subscription, Plan plan) {
@@ -513,34 +397,6 @@ public class TenantBillingService {
         }
         LocalDateTime expiresAt = order.getCreatedAt().plusMinutes(MOCK_PAYMENT_EXPIRE_MINUTES);
         return !expiresAt.isAfter(now);
-    }
-
-    /**
-     * 统一判定本次支付回调对订单主状态的处理结果，便于成功和失败回调共用同一套状态机规则。
-     */
-    private String resolvePaymentCallbackHandledResult(String currentStatus, String callbackStatus) {
-        if ("paid".equals(callbackStatus)) {
-            return "paid".equals(currentStatus) ? "idempotent_ignored" : "state_changed";
-        }
-        if ("paid".equals(currentStatus)) {
-            return "rejected_paid_terminal";
-        }
-        if ("failed".equals(currentStatus)) {
-            return "idempotent_ignored";
-        }
-        return "state_changed";
-    }
-
-    /**
-     * 写入支付回调记录，保留每次成功、失败、幂等忽略和终态拒绝的处理留痕。
-     */
-    private void writePaymentCallbackRecord(Order order, String callbackStatus, String providerTradeNo,
-                                            String failureReason, String rawSource, String handledResult) {
-        if (paymentCallbackRecordMapper == null) {
-            return;
-        }
-        paymentCallbackRecordMapper.insert(new PaymentCallbackRecord(null, order.getTenantId(), order.getOrderNo(),
-                order.getChannel(), callbackStatus, providerTradeNo, failureReason, rawSource, handledResult));
     }
 
     /**

@@ -15,6 +15,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -107,6 +111,52 @@ class RealMysqlMemberIsolationIntegrationTest {
 
             assertEquals(1, countMembersByTenantAndUser(connection, 9101L, userId));
             assertEquals(1, countMembersByTenantAndUser(connection, 9102L, userId));
+        }
+    }
+
+    /**
+     * 验证同一 owner 的并发转移会被行锁串行化，最多一个请求能在操作者仍是 owner 时完成。
+     */
+    @Test
+    void shouldSerializeConcurrentOwnerTransfersAndKeepActiveOwnerFromMysql() throws Exception {
+        initializeSchema();
+        String unique = uniqueSuffix();
+        long tenantId = Math.abs(UUID.randomUUID().getMostSignificantBits() % 100000000L) + 100000L;
+        long actorUserId;
+        long firstTargetMemberId;
+        long secondTargetMemberId;
+        try (Connection connection = openConnection()) {
+            actorUserId = insertUser(connection, "并发转移owner-" + unique,
+                    "owner-transfer-" + unique + "@example.test");
+            long firstTargetUserId = insertUser(connection, "目标成员A-" + unique,
+                    "owner-target-a-" + unique + "@example.test");
+            long secondTargetUserId = insertUser(connection, "目标成员B-" + unique,
+                    "owner-target-b-" + unique + "@example.test");
+            insertTenantMember(connection, tenantId, actorUserId, "owner", "active");
+            firstTargetMemberId = insertTenantMember(connection, tenantId, firstTargetUserId, "admin", "active");
+            secondTargetMemberId = insertTenantMember(connection, tenantId, secondTargetUserId, "admin", "active");
+        }
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Future<Boolean> first = executor.submit(() -> {
+                start.await();
+                return transferOwnerInTransaction(tenantId, actorUserId, firstTargetMemberId);
+            });
+            Future<Boolean> second = executor.submit(() -> {
+                start.await();
+                return transferOwnerInTransaction(tenantId, actorUserId, secondTargetMemberId);
+            });
+            start.countDown();
+
+            int successCount = (first.get() ? 1 : 0) + (second.get() ? 1 : 0);
+            assertEquals(1, successCount);
+            try (Connection connection = openConnection()) {
+                assertEquals(1, countActiveOwners(connection, tenantId));
+            }
+        } finally {
+            executor.shutdownNow();
         }
     }
 
@@ -246,6 +296,65 @@ class RealMysqlMemberIsolationIntegrationTest {
                 "SELECT COUNT(*) FROM tenant_member WHERE tenant_id = ? AND user_id = ?")) {
             statement.setLong(1, tenantId);
             statement.setLong(2, userId);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                resultSet.next();
+                return resultSet.getInt(1);
+            }
+        }
+    }
+
+    /**
+     * 在独立事务中锁定启用 owner 并执行转移，锁后再次确认操作者身份避免陈旧授权。
+     */
+    private boolean transferOwnerInTransaction(long tenantId, long actorUserId, long targetMemberId) throws Exception {
+        try (Connection connection = openConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                boolean actorIsOwner = false;
+                try (PreparedStatement statement = connection.prepareStatement(
+                        "SELECT user_id FROM tenant_member WHERE tenant_id = ? AND role_code = 'owner' "
+                                + "AND status = 'active' ORDER BY id FOR UPDATE")) {
+                    statement.setLong(1, tenantId);
+                    try (ResultSet resultSet = statement.executeQuery()) {
+                        while (resultSet.next()) {
+                            if (resultSet.getLong("user_id") == actorUserId) {
+                                actorIsOwner = true;
+                            }
+                        }
+                    }
+                }
+                if (!actorIsOwner) {
+                    connection.rollback();
+                    return false;
+                }
+                updateMemberRole(connection, tenantId, targetMemberId, "owner");
+                try (PreparedStatement statement = connection.prepareStatement(
+                        "UPDATE tenant_member SET role_code = 'admin' "
+                                + "WHERE tenant_id = ? AND user_id = ? AND role_code = 'owner' AND status = 'active'")) {
+                    statement.setLong(1, tenantId);
+                    statement.setLong(2, actorUserId);
+                    if (statement.executeUpdate() != 1) {
+                        connection.rollback();
+                        return false;
+                    }
+                }
+                connection.commit();
+                return true;
+            } catch (Exception ex) {
+                connection.rollback();
+                throw ex;
+            }
+        }
+    }
+
+    /**
+     * 统计租户启用 owner 数量，验证并发转移后仍保留明确唯一的 owner。
+     */
+    private int countActiveOwners(Connection connection, long tenantId) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT COUNT(*) FROM tenant_member "
+                        + "WHERE tenant_id = ? AND role_code = 'owner' AND status = 'active'")) {
+            statement.setLong(1, tenantId);
             try (ResultSet resultSet = statement.executeQuery()) {
                 resultSet.next();
                 return resultSet.getInt(1);

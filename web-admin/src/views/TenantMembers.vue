@@ -159,7 +159,6 @@
             :disabled="roleDialog.loading"
             class="member-role-select"
           >
-            <el-option label="企业所有者" value="owner" />
             <el-option label="管理员" value="admin" />
             <el-option label="普通成员" value="member" />
           </el-select>

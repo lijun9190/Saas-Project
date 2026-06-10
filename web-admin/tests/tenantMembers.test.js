@@ -128,6 +128,7 @@ test('成员管理页面接入邀请弹窗、成员启停和角色调整动作',
   assert(source.includes('handoverPreview'))
   assert(source.includes('{{ roleName(row.roleCode) }}'))
   assert(source.includes("owner: '企业所有者'"))
+  assert(!source.includes('<el-option label="企业所有者" value="owner" />'))
   assert(source.includes("admin: '管理员'"))
   assert(source.includes("member: '普通成员'"))
   assert(!source.includes('prop="roleCode" label="角色"'))
