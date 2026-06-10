@@ -2,8 +2,10 @@ package com.aicode.saas;
 
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.crm.mapper.CampaignMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
+import com.aicode.saas.module.crm.model.Campaign;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.service.PlanEntitlementService;
@@ -101,6 +103,70 @@ class TenantLeadCommandServiceTest {
         assertEquals("spring_sale", leadCaptor.getValue().getUtmCampaign());
         assertEquals("banner_a", leadCaptor.getValue().getUtmContent());
         assertEquals("crm系统", leadCaptor.getValue().getUtmTerm());
+    }
+
+    /**
+     * 验证新增线索会保存结构化 Campaign 和培育字段，并用 Campaign 名称回填旧文本字段保持兼容。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSaveCampaignNurtureFieldsWhenCreatingLead() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        CampaignMapper campaignMapper = mock(CampaignMapper.class);
+        Campaign campaign = new Campaign(501L, 88L, "CMP-SPRING", "春季投放", 10L);
+        campaign.changeStatus("active");
+        when(campaignMapper.selectOne(any(QueryWrapper.class))).thenReturn(campaign);
+        TenantLeadCommandService service = new TenantLeadCommandService(provider(leadMapper),
+                missingProvider(), missingProvider());
+        service.setCampaignMapper(campaignMapper);
+
+        Map<String, Object> result = service.createTenantLead(88L, 10L, map(
+                "name", "广告线索",
+                "source", "官网表单",
+                "campaignId", 501L,
+                "campaign", "前端提交的文本不可信",
+                "nurtureStage", "nurturing",
+                "leadScore", 72,
+                "slaDeadlineAt", "2026-06-11T09:30:00",
+                "firstResponseAt", "2026-06-10T10:00:00"
+        ));
+
+        assertEquals(501L, result.get("campaignId"));
+        assertEquals("春季投放", result.get("campaign"));
+        assertEquals("nurturing", result.get("nurtureStage"));
+        assertEquals(72, result.get("leadScore"));
+        assertEquals("2026-06-11T09:30", String.valueOf(result.get("slaDeadlineAt")));
+        ArgumentCaptor<Lead> leadCaptor = ArgumentCaptor.forClass(Lead.class);
+        verify(leadMapper).insert(leadCaptor.capture());
+        assertEquals(501L, leadCaptor.getValue().getCampaignId());
+        assertEquals("春季投放", leadCaptor.getValue().getCampaign());
+        assertEquals("nurturing", leadCaptor.getValue().getNurtureStage());
+        assertEquals(72, leadCaptor.getValue().getLeadScore());
+        assertNotNull(leadCaptor.getValue().getSlaDeadlineAt());
+        assertNotNull(leadCaptor.getValue().getFirstResponseAt());
+    }
+
+    /**
+     * 验证线索关联 Campaign 时必须属于当前租户且处于启用状态，避免前端提交跨租户或停用活动。
+     */
+    @Test
+    void shouldRejectUnavailableCampaignWhenCreatingLead() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        CampaignMapper campaignMapper = mock(CampaignMapper.class);
+        when(campaignMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        TenantLeadCommandService service = new TenantLeadCommandService(provider(leadMapper),
+                missingProvider(), missingProvider());
+        service.setCampaignMapper(campaignMapper);
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> service.createTenantLead(88L, 10L, map(
+                        "name", "广告线索",
+                        "source", "官网表单",
+                        "campaignId", 999L
+                )));
+
+        assertEquals("Campaign 不存在或不可用于当前企业线索", error.getMessage());
+        verify(leadMapper, never()).insert(any(Lead.class));
     }
 
     /**
@@ -229,6 +295,76 @@ class TenantLeadCommandServiceTest {
                 .anyMatch(log -> "follow_task.created".equals(log.getAction())));
         assertTrue(auditCaptor.getAllValues().stream()
                 .anyMatch(log -> "lead.updated".equals(log.getAction())));
+    }
+
+    /**
+     * 验证编辑线索时可维护结构化 Campaign、培育阶段、评分、SLA 和无效原因，且 Campaign 文本来自后端校验结果。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUpdateCampaignNurtureFieldsWhenUpdatingLead() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        CampaignMapper campaignMapper = mock(CampaignMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        Lead lead = new Lead(301L, 88L, "未来科技", "官网", 20L);
+        Campaign campaign = new Campaign(501L, 88L, "CMP-SPRING", "春季投放", 10L);
+        campaign.changeStatus("active");
+        when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(lead);
+        when(campaignMapper.selectOne(any(QueryWrapper.class))).thenReturn(campaign);
+        TenantLeadCommandService service = new TenantLeadCommandService(provider(leadMapper),
+                provider(auditLogMapper), missingProvider());
+        service.setCampaignMapper(campaignMapper);
+
+        Map<String, Object> result = service.updateTenantLead(88L, 10L, 301L, map(
+                "name", "未来科技华东",
+                "source", "展会",
+                "campaignId", 501L,
+                "campaign", "忽略前端文本",
+                "nurtureStage", "invalid",
+                "leadScore", 0,
+                "invalidReason", "无预算",
+                "slaDeadlineAt", "2026-06-11T09:30:00",
+                "firstResponseAt", "2026-06-10T10:00:00"
+        ));
+
+        assertEquals(501L, result.get("campaignId"));
+        assertEquals("春季投放", result.get("campaign"));
+        assertEquals("invalid", result.get("nurtureStage"));
+        assertEquals("无预算", result.get("invalidReason"));
+        ArgumentCaptor<Lead> leadCaptor = ArgumentCaptor.forClass(Lead.class);
+        verify(leadMapper).update(leadCaptor.capture(), any(QueryWrapper.class));
+        assertEquals(501L, leadCaptor.getValue().getCampaignId());
+        assertEquals("春季投放", leadCaptor.getValue().getCampaign());
+        assertEquals("invalid", leadCaptor.getValue().getNurtureStage());
+        assertEquals("无预算", leadCaptor.getValue().getInvalidReason());
+    }
+
+    /**
+     * 验证线索评分和培育阶段必须走白名单校验，避免普通编辑写入任意阶段或异常分值。
+     */
+    @Test
+    void shouldRejectInvalidNurtureStageAndScoreWhenUpdatingLead() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Lead(301L, 88L, "未来科技", "官网", 20L));
+        TenantLeadCommandService service = new TenantLeadCommandService(provider(leadMapper),
+                missingProvider(), missingProvider());
+
+        IllegalArgumentException stageError = assertThrows(IllegalArgumentException.class,
+                () -> service.updateTenantLead(88L, 10L, 301L, map(
+                        "name", "未来科技华东",
+                        "source", "展会",
+                        "nurtureStage", "converted"
+                )));
+        IllegalArgumentException scoreError = assertThrows(IllegalArgumentException.class,
+                () -> service.updateTenantLead(88L, 10L, 301L, map(
+                        "name", "未来科技华东",
+                        "source", "展会",
+                        "leadScore", 101
+                )));
+
+        assertEquals("线索培育阶段只能是 new、nurturing、qualified 或 invalid", stageError.getMessage());
+        assertEquals("线索评分必须在 0 到 100 之间", scoreError.getMessage());
+        verify(leadMapper, never()).update(any(Lead.class), any(QueryWrapper.class));
     }
 
     /**

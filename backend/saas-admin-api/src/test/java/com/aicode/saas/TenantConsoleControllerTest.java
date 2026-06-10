@@ -9,6 +9,7 @@ import com.aicode.saas.service.PlatformPlanQueryService;
 import com.aicode.saas.service.RbacPermissionService;
 import com.aicode.saas.service.TenantBillingService;
 import com.aicode.saas.service.TenantBossDashboardQueryService;
+import com.aicode.saas.service.TenantCampaignService;
 import com.aicode.saas.service.TenantCrmSettingsService;
 import com.aicode.saas.service.TenantCrmSelectorService;
 import com.aicode.saas.service.TenantCustomerContactCommandService;
@@ -321,6 +322,49 @@ class TenantConsoleControllerTest {
                         Pattern.CASE_INSENSITIVE)
                 .matcher(source)
                 .find());
+    }
+
+    /**
+     * 验证 Campaign 管理入口直接调用 Campaign 服务，并由控制器保留租户状态和线索管理权限校验。
+     */
+    @Test
+    void shouldManageCampaignsFromDedicatedService() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        TenantProfileService tenantProfileService = mock(TenantProfileService.class);
+        TenantCampaignService campaignService = mock(TenantCampaignService.class);
+        TenantConsoleController controller = new TenantConsoleController(rbacPermissionService,
+                mock(SecurityUsers.class), tenantProfileService);
+        controller.setTenantCampaignService(campaignService);
+        List<Map<String, Object>> campaigns = Collections.singletonList(map("campaignCode", "CAMP-001"));
+        List<Map<String, Object>> options = Collections.singletonList(map("campaignName", "官网试用"));
+        Map<String, Object> detail = map("id", 101L, "campaignCode", "CAMP-001");
+        Map<String, Object> body = map("campaignCode", "CAMP-001", "campaignName", "官网试用");
+        Map<String, Object> statusBody = map("status", "active");
+        when(campaignService.campaigns(88L, 10L, "tenant_admin", "官网", "active", 20L,
+                "官网表单", "web", null, null)).thenReturn(campaigns);
+        when(campaignService.campaignOptions(88L, 10L, "tenant_admin", "官网")).thenReturn(options);
+        when(campaignService.campaignDetail(88L, 10L, "tenant_admin", 101L)).thenReturn(detail);
+        when(campaignService.createCampaign(88L, 10L, body)).thenReturn(detail);
+        when(campaignService.updateCampaign(88L, 10L, 101L, body)).thenReturn(detail);
+        when(campaignService.changeCampaignStatus(88L, 10L, 101L, "active")).thenReturn(detail);
+
+        assertEquals(campaigns, controller.campaigns(tenantAuthentication(), "官网", "active", 20L,
+                "官网表单", "web", null, null).getData());
+        assertEquals(options, controller.campaignOptions(tenantAuthentication(), "官网").getData());
+        assertEquals(detail, controller.campaignDetail(tenantAuthentication(), 101L).getData());
+        assertEquals(detail, controller.createCampaign(tenantAuthentication(), body).getData());
+        assertEquals(detail, controller.updateCampaign(tenantAuthentication(), 101L, body).getData());
+        assertEquals(detail, controller.changeCampaignStatus(tenantAuthentication(), 101L, statusBody).getData());
+
+        verify(tenantProfileService, times(6)).ensureTenantActive(88L);
+        verify(rbacPermissionService, times(3)).requirePermission("tenant", "tenant_admin", "crm.lead.manage");
+        verify(campaignService).campaigns(88L, 10L, "tenant_admin", "官网", "active", 20L,
+                "官网表单", "web", null, null);
+        verify(campaignService).campaignOptions(88L, 10L, "tenant_admin", "官网");
+        verify(campaignService).campaignDetail(88L, 10L, "tenant_admin", 101L);
+        verify(campaignService).createCampaign(88L, 10L, body);
+        verify(campaignService).updateCampaign(88L, 10L, 101L, body);
+        verify(campaignService).changeCampaignStatus(88L, 10L, 101L, "active");
     }
 
     /**

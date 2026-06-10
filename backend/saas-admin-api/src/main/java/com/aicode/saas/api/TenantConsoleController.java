@@ -10,6 +10,7 @@ import com.aicode.saas.service.TenantBossDashboardQueryService;
 import com.aicode.saas.service.TenantBillingService;
 import com.aicode.saas.service.TenantAutomationService;
 import com.aicode.saas.service.TenantBulkOperationService;
+import com.aicode.saas.service.TenantCampaignService;
 import com.aicode.saas.service.TenantCrmSettingsService;
 import com.aicode.saas.service.TenantDataQualityService;
 import com.aicode.saas.service.TenantCustomerContactCommandService;
@@ -236,6 +237,7 @@ public class TenantConsoleController {
     private TenantObjectSharingService tenantObjectSharingService;
     private TenantHandoverService tenantHandoverService;
     private TenantLeadFormService tenantLeadFormService;
+    private TenantCampaignService tenantCampaignService;
     private TenantCrmSelectorService tenantCrmSelectorService;
     private PilotFeedbackService pilotFeedbackService;
     private ButtonPermissionService buttonPermissionService;
@@ -1138,6 +1140,14 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantLeadFormService(TenantLeadFormService tenantLeadFormService) {
         this.tenantLeadFormService = tenantLeadFormService;
+    }
+
+    /**
+     * 注入 Campaign 服务，站内营销活动入口不改动历史构造器参数列表。
+     */
+    @Autowired(required = false)
+    public void setTenantCampaignService(TenantCampaignService tenantCampaignService) {
+        this.tenantCampaignService = tenantCampaignService;
     }
 
     /**
@@ -2177,6 +2187,16 @@ public class TenantConsoleController {
             throw new IllegalStateException("公开表单组件不可用");
         }
         return tenantLeadFormService;
+    }
+
+    /**
+     * 获取 Campaign 服务，缺失时显式报错，避免营销活动入口静默返回空数据。
+     */
+    private TenantCampaignService requireTenantCampaignService() {
+        if (tenantCampaignService == null) {
+            throw new IllegalStateException("Campaign 组件不可用");
+        }
+        return tenantCampaignService;
     }
 
     /**
@@ -4029,6 +4049,84 @@ public class TenantConsoleController {
         requireTenantPermission(context, "crm.lead.manage");
         return ApiResponse.success(importTenantLeads(context.getTenantId(),
                 context.getUserId(), body));
+    }
+
+    /**
+     * 查询当前租户 Campaign 列表，租户、角色和负责人范围均来自服务端登录态。
+     */
+    @GetMapping("/crm/campaigns")
+    public ApiResponse<List<Map<String, Object>>> campaigns(Authentication authentication,
+                                                            @RequestParam(required = false) String keyword,
+                                                            @RequestParam(required = false) String status,
+                                                            @RequestParam(required = false) Long ownerUserId,
+                                                            @RequestParam(required = false) String source,
+                                                            @RequestParam(required = false) String channel,
+                                                            @RequestParam(required = false) String startAt,
+                                                            @RequestParam(required = false) String endAt) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(requireTenantCampaignService().campaigns(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), keyword, status, ownerUserId, source, channel,
+                startAt, endAt));
+    }
+
+    /**
+     * 查询当前租户可选 Campaign，下拉数据仍由服务端按登录态租户和负责人范围过滤。
+     */
+    @GetMapping("/crm/campaigns/options")
+    public ApiResponse<List<Map<String, Object>>> campaignOptions(Authentication authentication,
+                                                                  @RequestParam(required = false) String keyword) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(requireTenantCampaignService().campaignOptions(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), keyword));
+    }
+
+    /**
+     * 查询当前租户 Campaign 详情，服务层会对负责人范围做二次防御。
+     */
+    @GetMapping("/crm/campaigns/{campaignId}")
+    public ApiResponse<Map<String, Object>> campaignDetail(Authentication authentication,
+                                                          @PathVariable Long campaignId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(requireTenantCampaignService().campaignDetail(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), campaignId));
+    }
+
+    /**
+     * 创建当前租户 Campaign，租户编号和创建人均来自登录态，前端提交的 tenantId 会被忽略。
+     */
+    @PostMapping("/crm/campaigns")
+    public ApiResponse<Map<String, Object>> createCampaign(Authentication authentication,
+                                                          @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.lead.manage");
+        return ApiResponse.success(requireTenantCampaignService().createCampaign(context.getTenantId(),
+                context.getUserId(), body));
+    }
+
+    /**
+     * 编辑当前租户 Campaign，服务端按租户和活动编号联合定位，避免跨租户修改。
+     */
+    @PutMapping("/crm/campaigns/{campaignId}")
+    public ApiResponse<Map<String, Object>> updateCampaign(Authentication authentication,
+                                                          @PathVariable Long campaignId,
+                                                          @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.lead.manage");
+        return ApiResponse.success(requireTenantCampaignService().updateCampaign(context.getTenantId(),
+                context.getUserId(), campaignId, body));
+    }
+
+    /**
+     * 启用或停用当前租户 Campaign，状态变更由服务端白名单校验并写入审计。
+     */
+    @PatchMapping("/crm/campaigns/{campaignId}/status")
+    public ApiResponse<Map<String, Object>> changeCampaignStatus(Authentication authentication,
+                                                                @PathVariable Long campaignId,
+                                                                @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.lead.manage");
+        return ApiResponse.success(requireTenantCampaignService().changeCampaignStatus(context.getTenantId(),
+                context.getUserId(), campaignId, optionalString(requiredBody(body).get("status"))));
     }
 
     /**

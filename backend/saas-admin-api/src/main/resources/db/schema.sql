@@ -367,6 +367,31 @@ CREATE TABLE sys_role_permission (
   UNIQUE KEY uk_role_permission (role_scope, role_code, permission_code)
 ) COMMENT='角色权限关系表';
 
+CREATE TABLE crm_campaign (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '活动ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  campaign_code VARCHAR(64) NOT NULL COMMENT '活动编码',
+  campaign_name VARCHAR(128) NOT NULL COMMENT '活动名称',
+  source VARCHAR(64) NULL COMMENT '来源分类',
+  channel VARCHAR(64) NULL COMMENT '获客渠道',
+  batch_code VARCHAR(64) NULL COMMENT '活动批次编码',
+  owner_user_id BIGINT NULL COMMENT '负责人用户ID',
+  budget_cent BIGINT NOT NULL DEFAULT 0 COMMENT '预算金额(分)',
+  budget_type VARCHAR(32) NOT NULL DEFAULT 'manual' COMMENT '预算口径',
+  status VARCHAR(32) NOT NULL DEFAULT 'draft' COMMENT '状态',
+  start_at DATETIME NULL COMMENT '开始时间',
+  end_at DATETIME NULL COMMENT '结束时间',
+  remark VARCHAR(500) NULL COMMENT '活动备注',
+  created_by_user_id BIGINT NOT NULL COMMENT '创建人用户ID',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_campaign_tenant_code (tenant_id, campaign_code),
+  INDEX idx_campaign_tenant_status (tenant_id, status, start_at),
+  INDEX idx_campaign_tenant_owner (tenant_id, owner_user_id, status),
+  INDEX idx_campaign_tenant_batch (tenant_id, batch_code, status),
+  INDEX idx_campaign_tenant_channel (tenant_id, channel, status)
+) COMMENT='CRM营销活动表';
+
 CREATE TABLE crm_lead (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '线索ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
@@ -378,6 +403,7 @@ CREATE TABLE crm_lead (
   remark VARCHAR(500) NULL COMMENT '线索备注',
   channel VARCHAR(64) NULL COMMENT '获客渠道',
   campaign VARCHAR(128) NULL COMMENT '营销活动',
+  campaign_id BIGINT NULL COMMENT '关联Campaign ID',
   utm_source VARCHAR(128) NULL COMMENT 'UTM来源',
   utm_medium VARCHAR(128) NULL COMMENT 'UTM媒介',
   utm_campaign VARCHAR(128) NULL COMMENT 'UTM活动',
@@ -385,10 +411,17 @@ CREATE TABLE crm_lead (
   utm_term VARCHAR(128) NULL COMMENT 'UTM关键词',
   owner_user_id BIGINT NULL COMMENT '负责人用户ID',
   status VARCHAR(32) NOT NULL DEFAULT 'new' COMMENT '状态',
+  nurture_stage VARCHAR(32) NOT NULL DEFAULT 'new' COMMENT '培育阶段：new新线索，nurturing培育中，qualified已合格，invalid无效',
+  lead_score INT NOT NULL DEFAULT 0 COMMENT '线索评分',
+  sla_deadline_at DATETIME NULL COMMENT '首次响应SLA截止时间',
+  first_response_at DATETIME NULL COMMENT '首次响应时间',
+  invalid_reason VARCHAR(255) NULL COMMENT '无效原因',
   converted_customer_id BIGINT NULL COMMENT '转化客户ID',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   INDEX idx_tenant_owner (tenant_id, owner_user_id),
   INDEX idx_tenant_channel (tenant_id, channel),
+  INDEX idx_tenant_campaign (tenant_id, campaign_id),
+  INDEX idx_tenant_nurture_stage (tenant_id, nurture_stage, sla_deadline_at),
   INDEX idx_tenant_phone (tenant_id, phone),
   INDEX idx_tenant_email (tenant_id, email)
 ) COMMENT='CRM线索表';

@@ -2257,6 +2257,96 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证站内 Campaign 对象具备租户隔离、负责人、预算、状态和时间窗口字段，为线索归因对象化提供基础。
+     */
+    @Test
+    void shouldPersistCrmCampaignTableWithTenantOwnerAndStatusIndexes() throws IOException {
+        String definition = tableDefinition("crm_campaign", "CRM营销活动表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("campaign_code\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'活动编码'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("campaign_name\\s+VARCHAR\\(128\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'活动名称'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("source\\s+VARCHAR\\(64\\)\\s+NULL\\s+COMMENT\\s+'来源分类'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("channel\\s+VARCHAR\\(64\\)\\s+NULL\\s+COMMENT\\s+'获客渠道'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("batch_code\\s+VARCHAR\\(64\\)\\s+NULL\\s+COMMENT\\s+'活动批次编码'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("owner_user_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'负责人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("budget_cent\\s+BIGINT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'预算金额\\(分\\)'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("budget_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'manual'\\s+COMMENT\\s+'预算口径'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'draft'\\s+COMMENT\\s+'状态'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("start_at\\s+DATETIME\\s+NULL\\s+COMMENT\\s+'开始时间'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("end_at\\s+DATETIME\\s+NULL\\s+COMMENT\\s+'结束时间'", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_campaign_tenant_code\\s+\\(tenant_id,\\s*campaign_code\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_campaign_tenant_status\\s+\\(tenant_id,\\s*status,\\s*start_at\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_campaign_tenant_owner\\s+\\(tenant_id,\\s*owner_user_id,\\s*status\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_campaign_tenant_batch\\s+\\(tenant_id,\\s*batch_code,\\s*status\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(definition).find());
+
+        String patchSql = resourceSql("db/crm_campaign_schema_patch.sql");
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS crm_campaign"));
+        assertTrue(patchSql.contains("uk_campaign_tenant_code"));
+        assertTrue(patchSql.contains("idx_campaign_tenant_owner"));
+        assertTrue(patchSql.contains("idx_campaign_tenant_batch"));
+    }
+
+    /**
+     * 验证线索表保存结构化 Campaign 关联和培育字段，保留旧文本 Campaign 的同时支撑评分、SLA 和无效原因。
+     */
+    @Test
+    void shouldPersistLeadCampaignNurtureFieldsAndIndexes() throws IOException {
+        String leadDefinition = tableDefinition("crm_lead", "CRM线索表");
+
+        assertTrue(Pattern.compile("campaign_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'关联Campaign ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition).find());
+        assertTrue(Pattern.compile("nurture_stage\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'new'\\s+COMMENT\\s+'培育阶段：new新线索，nurturing培育中，qualified已合格，invalid无效'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition).find());
+        assertTrue(Pattern.compile("lead_score\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'线索评分'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition).find());
+        assertTrue(Pattern.compile("sla_deadline_at\\s+DATETIME\\s+NULL\\s+COMMENT\\s+'首次响应SLA截止时间'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition).find());
+        assertTrue(Pattern.compile("first_response_at\\s+DATETIME\\s+NULL\\s+COMMENT\\s+'首次响应时间'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition).find());
+        assertTrue(Pattern.compile("invalid_reason\\s+VARCHAR\\(255\\)\\s+NULL\\s+COMMENT\\s+'无效原因'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition).find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_campaign\\s+\\(tenant_id,\\s*campaign_id\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition).find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_nurture_stage\\s+\\(tenant_id,\\s*nurture_stage,\\s*sla_deadline_at\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition).find());
+    }
+
+    /**
+     * 验证线索培育补丁为幂等结构补丁且不包含清空或删除业务数据的高风险语句。
+     */
+    @Test
+    void shouldKeepLeadCampaignNurtureSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/crm_lead_campaign_nurture_schema_patch.sql");
+        String normalizedSql = normalizedSql(sql);
+
+        assertTrue(sql.contains("CALL add_column_if_missing('crm_lead', 'campaign_id'"));
+        assertTrue(normalizedSql.contains("nurture_stage VARCHAR(32) NOT NULL DEFAULT 'new' COMMENT '培育阶段"));
+        assertTrue(sql.contains("CALL add_index_if_missing('crm_lead', 'idx_tenant_campaign'"));
+        assertTrue(sql.contains("CALL add_index_if_missing('crm_lead', 'idx_tenant_nurture_stage'"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
      * 验证线索和客户负责人允许为空，为未分配线索池和客户池提供数据库结构基础。
      */
     @Test

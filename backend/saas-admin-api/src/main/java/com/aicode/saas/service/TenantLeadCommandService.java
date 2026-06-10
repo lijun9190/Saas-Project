@@ -2,9 +2,11 @@ package com.aicode.saas.service;
 
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.crm.mapper.CampaignMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadFollowRecordMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
+import com.aicode.saas.module.crm.model.Campaign;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
@@ -17,6 +19,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -33,6 +36,7 @@ public class TenantLeadCommandService {
     private final ObjectProvider<PlanEntitlementService> planEntitlementServiceProvider;
     private LeadFollowRecordMapper leadFollowRecordMapper;
     private FollowTaskMapper followTaskMapper;
+    private CampaignMapper campaignMapper;
     private TenantAutomationExecutionService automationExecutionService;
     private TenantFieldRuleService tenantFieldRuleService;
 
@@ -61,6 +65,14 @@ public class TenantLeadCommandService {
     @Autowired(required = false)
     public void setFollowTaskMapper(FollowTaskMapper followTaskMapper) {
         this.followTaskMapper = followTaskMapper;
+    }
+
+    /**
+     * 注入 Campaign Mapper，用于线索关联活动时按当前租户校验活动可用性。
+     */
+    @Autowired(required = false)
+    public void setCampaignMapper(CampaignMapper campaignMapper) {
+        this.campaignMapper = campaignMapper;
     }
 
     /**
@@ -101,11 +113,20 @@ public class TenantLeadCommandService {
         String utmCampaign = optionalString(body.get("utmCampaign"));
         String utmContent = optionalString(body.get("utmContent"));
         String utmTerm = optionalString(body.get("utmTerm"));
+        Campaign campaignObject = usableCampaignOrNull(tenantId, optionalLong(body.get("campaignId")));
+        String campaignName = campaignObject == null ? campaign : campaignObject.getCampaignName();
+        String nurtureStage = normalizeNurtureStage(body.get("nurtureStage"), "new");
+        Integer leadScore = normalizeLeadScore(body.get("leadScore"), 0);
+        LocalDateTime slaDeadlineAt = optionalDateTime(body.get("slaDeadlineAt"), "线索SLA截止时间格式必须是 yyyy-MM-ddTHH:mm:ss");
+        LocalDateTime firstResponseAt = optionalDateTime(body.get("firstResponseAt"), "线索首次响应时间格式必须是 yyyy-MM-ddTHH:mm:ss");
+        String invalidReason = optionalString(body.get("invalidReason"));
         validateFieldRules(tenantId, "new", roleCode, body);
         ensureLeadCapacity(tenantId, 1);
         Lead lead = new Lead(null, tenantId, name, source, actorUserId);
         lead.updateContactInfo(phone, email);
-        lead.updateAttribution(channel, campaign, utmSource, utmMedium, utmCampaign, utmContent, utmTerm);
+        lead.updateAttribution(channel, campaignName, utmSource, utmMedium, utmCampaign, utmContent, utmTerm);
+        lead.updateCampaignNurture(campaignObject == null ? null : campaignObject.getId(), campaignName,
+                nurtureStage, leadScore, slaDeadlineAt, firstResponseAt, invalidReason);
         LeadMapper leadMapper = leadMapperProvider.getIfAvailable();
         if (leadMapper != null) {
             leadMapper.insert(lead);
@@ -138,12 +159,28 @@ public class TenantLeadCommandService {
         String phone = normalizeLeadPhone(body.get("phone"));
         String email = normalizeLeadEmail(body.get("email"));
         String status = normalizeEditableLeadStatus(body.get("status"));
+        Long campaignId = optionalLong(body.get("campaignId"));
+        String requestedCampaign = optionalString(body.get("campaign"));
+        LocalDateTime slaDeadlineAt = optionalDateTime(body.get("slaDeadlineAt"), "线索SLA截止时间格式必须是 yyyy-MM-ddTHH:mm:ss");
+        LocalDateTime firstResponseAt = optionalDateTime(body.get("firstResponseAt"), "线索首次响应时间格式必须是 yyyy-MM-ddTHH:mm:ss");
+        String invalidReason = optionalString(body.get("invalidReason"));
         validateFieldRules(tenantId, status == null ? "new" : status, null, body);
         LeadMapper leadMapper = requireLeadMapper();
         Lead lead = loadTenantLeadForUpdate(leadMapper, tenantId, leadId);
         String oldStatus = lead.getStatus();
         lead.updateBasicInfo(name, source);
         lead.updateContactInfo(phone, email);
+        Campaign campaignObject = usableCampaignOrNull(tenantId, campaignId);
+        String campaignName = campaignObject == null ? requestedCampaign : campaignObject.getCampaignName();
+        String nurtureStage = normalizeNurtureStage(body.get("nurtureStage"),
+                lead.getNurtureStage() == null ? "new" : lead.getNurtureStage());
+        Integer leadScore = normalizeLeadScore(body.get("leadScore"),
+                lead.getLeadScore() == null ? 0 : lead.getLeadScore());
+        LocalDateTime effectiveSlaDeadlineAt = body.containsKey("slaDeadlineAt") ? slaDeadlineAt : lead.getSlaDeadlineAt();
+        LocalDateTime effectiveFirstResponseAt = body.containsKey("firstResponseAt") ? firstResponseAt : lead.getFirstResponseAt();
+        String effectiveInvalidReason = body.containsKey("invalidReason") ? invalidReason : lead.getInvalidReason();
+        lead.updateCampaignNurture(campaignObject == null ? campaignId : campaignObject.getId(), campaignName,
+                nurtureStage, leadScore, effectiveSlaDeadlineAt, effectiveFirstResponseAt, effectiveInvalidReason);
         if (status != null && !status.equals(oldStatus)) {
             lead.changeStatus(status);
             createLeadStatusFollowTaskIfNeeded(lead, actorUserId, oldStatus, status);
@@ -246,6 +283,12 @@ public class TenantLeadCommandService {
                 "utmCampaign", lead.getUtmCampaign(),
                 "utmContent", lead.getUtmContent(),
                 "utmTerm", lead.getUtmTerm(),
+                "campaignId", lead.getCampaignId(),
+                "nurtureStage", lead.getNurtureStage(),
+                "leadScore", lead.getLeadScore(),
+                "slaDeadlineAt", lead.getSlaDeadlineAt(),
+                "firstResponseAt", lead.getFirstResponseAt(),
+                "invalidReason", lead.getInvalidReason(),
                 "ownerUserId", lead.getOwnerUserId(),
                 "status", lead.getStatus(),
                 "convertedCustomerId", lead.getConvertedCustomerId(),
@@ -407,6 +450,85 @@ public class TenantLeadCommandService {
             return status;
         }
         throw new IllegalArgumentException("线索编辑状态只能是 new 或 following，转客户请使用转化接口");
+    }
+
+    /**
+     * 校验线索培育阶段白名单，普通编辑不得写入转客户等跨流程状态。
+     */
+    private String normalizeNurtureStage(Object value, String defaultValue) {
+        String stage = optionalString(value);
+        if (stage == null) {
+            return defaultValue;
+        }
+        if ("new".equals(stage) || "nurturing".equals(stage) || "qualified".equals(stage) || "invalid".equals(stage)) {
+            return stage;
+        }
+        throw new IllegalArgumentException("线索培育阶段只能是 new、nurturing、qualified 或 invalid");
+    }
+
+    /**
+     * 校验线索评分范围，评分用于站内优先级排序，不接受异常负数或超过百分制的值。
+     */
+    private Integer normalizeLeadScore(Object value, Integer defaultValue) {
+        Long parsed = optionalLong(value);
+        if (parsed == null) {
+            return defaultValue;
+        }
+        if (parsed < 0 || parsed > 100) {
+            throw new IllegalArgumentException("线索评分必须在 0 到 100 之间");
+        }
+        return parsed.intValue();
+    }
+
+    /**
+     * 按当前租户读取可用 Campaign，线索只能关联启用活动，避免跨租户或停用活动被前端强行写入。
+     */
+    private Campaign usableCampaignOrNull(Long tenantId, Long campaignId) {
+        if (campaignId == null) {
+            return null;
+        }
+        CampaignMapper mapper = requireCampaignMapper();
+        Campaign campaign = mapper.selectOne(new QueryWrapper<Campaign>()
+                .eq("tenant_id", tenantId)
+                .eq("id", campaignId)
+                .eq("status", "active"));
+        if (campaign == null || !tenantId.equals(campaign.getTenantId()) || !"active".equals(campaign.getStatus())) {
+            throw new IllegalArgumentException("Campaign 不存在或不可用于当前企业线索");
+        }
+        return campaign;
+    }
+
+    /**
+     * 获取 Campaign Mapper，线索提交 campaignId 时必须真实校验活动归属和状态。
+     */
+    private CampaignMapper requireCampaignMapper() {
+        if (campaignMapper == null) {
+            throw new IllegalStateException("Campaign 组件不可用");
+        }
+        return campaignMapper;
+    }
+
+    /**
+     * 读取可选时间，入参为空时返回空，格式错误时返回稳定业务提示。
+     */
+    private LocalDateTime optionalDateTime(Object value, String message) {
+        String text = optionalString(value);
+        if (text == null) {
+            return null;
+        }
+        try {
+            return LocalDateTime.parse(text);
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+
+    /**
+     * 读取可选长整数，空白值返回空，供 Campaign 编号和评分等结构化字段复用。
+     */
+    private Long optionalLong(Object value) {
+        String text = optionalString(value);
+        return text == null ? null : Long.valueOf(text);
     }
 
     /**

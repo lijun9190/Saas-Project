@@ -57,6 +57,10 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
       calls.push({ method: 'post', url, data })
       return Promise.resolve({ data: { data } })
     },
+    put(url, data) {
+      calls.push({ method: 'put', url, data })
+      return Promise.resolve({ data: { data } })
+    },
     patch(url, data) {
       calls.push({ method: 'patch', url, data })
       return Promise.resolve({ data: { data } })
@@ -95,7 +99,29 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
     phone: '13800000001',
     email: 'lead@example.com',
     tenantId: 99,
-    ownerUserId: 88
+    ownerUserId: 88,
+    campaignId: 501,
+    campaign: '春季投放',
+    nurtureStage: 'nurturing',
+    leadScore: 72,
+    slaDeadlineAt: '2026-06-11T09:30:00',
+    firstResponseAt: '2026-06-10T10:00:00',
+    invalidReason: '无预算'
+  })
+  api.updateTenantLead(301, {
+    name: '官网线索',
+    source: '官网表单',
+    phone: '13800000001',
+    email: 'lead@example.com',
+    status: 'following',
+    tenantId: 99,
+    ownerUserId: 88,
+    campaignId: 501,
+    campaign: '春季投放',
+    nurtureStage: 'qualified',
+    leadScore: 88,
+    slaDeadlineAt: '2026-06-11T09:30:00',
+    firstResponseAt: '2026-06-10T10:00:00'
   })
   api.assignTenantLead(301, { ownerUserId: 20, tenantId: 99 })
   api.batchAssignTenantLeads({ leadIds: [301, 302], ownerUserId: 20, tenantId: 99 })
@@ -159,7 +185,31 @@ test('租户线索 API 封装新增、分配和转客户接口', () => {
         name: '官网线索',
         source: '官网表单',
         phone: '13800000001',
-        email: 'lead@example.com'
+        email: 'lead@example.com',
+        campaignId: 501,
+        campaign: '春季投放',
+        nurtureStage: 'nurturing',
+        leadScore: 72,
+        slaDeadlineAt: '2026-06-11T09:30:00',
+        firstResponseAt: '2026-06-10T10:00:00',
+        invalidReason: '无预算'
+      }
+    },
+    {
+      method: 'put',
+      url: '/api/tenant/crm/leads/301',
+      data: {
+        name: '官网线索',
+        source: '官网表单',
+        phone: '13800000001',
+        email: 'lead@example.com',
+        status: 'following',
+        campaignId: 501,
+        campaign: '春季投放',
+        nurtureStage: 'qualified',
+        leadScore: 88,
+        slaDeadlineAt: '2026-06-11T09:30:00',
+        firstResponseAt: '2026-06-10T10:00:00'
       }
     },
     {

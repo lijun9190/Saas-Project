@@ -36,7 +36,12 @@ class TenantLeadServiceTest {
         ObjectProvider<LeadMapper> leadMapperProvider = provider(leadMapper);
         Page<Lead> pageResult = new Page<>(2, 10);
         pageResult.setTotal(18);
-        pageResult.setRecords(Arrays.asList(new Lead(301L, 88L, "未来线索", "官网表单", 10L)));
+        Lead lead = new Lead(301L, 88L, "未来线索", "官网表单", 10L);
+        lead.updateAttribution("sem", "春季投放", "baidu", "cpc", "spring_sale", "banner_a", "crm");
+        lead.updateCampaignNurture(501L, "春季投放", "nurturing", 72,
+                java.time.LocalDateTime.parse("2026-06-11T09:30:00"),
+                java.time.LocalDateTime.parse("2026-06-10T10:00:00"), null);
+        pageResult.setRecords(Arrays.asList(lead));
         when(leadMapper.selectPage(any(Page.class), any(QueryWrapper.class))).thenReturn(pageResult);
         TenantLeadService service = new TenantLeadService(leadMapperProvider);
 
@@ -49,6 +54,13 @@ class TenantLeadServiceTest {
         List<Map<String, Object>> records = (List<Map<String, Object>>) result.get("records");
         assertEquals(1, records.size());
         assertEquals(301L, records.get(0).get("id"));
+        assertEquals("sem", records.get(0).get("channel"));
+        assertEquals("春季投放", records.get(0).get("campaign"));
+        assertEquals(501L, records.get(0).get("campaignId"));
+        assertEquals("nurturing", records.get(0).get("nurtureStage"));
+        assertEquals(72, records.get(0).get("leadScore"));
+        assertEquals(java.time.LocalDateTime.parse("2026-06-11T09:30:00"), records.get(0).get("slaDeadlineAt"));
+        assertEquals(java.time.LocalDateTime.parse("2026-06-10T10:00:00"), records.get(0).get("firstResponseAt"));
         ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
         verify(leadMapper).selectPage(any(Page.class), queryCaptor.capture());
         String sqlSegment = queryCaptor.getValue().getSqlSegment();
@@ -136,6 +148,12 @@ class TenantLeadServiceTest {
         assertEquals("13800000001", leads.get(0).get("phone"));
         assertEquals("same@example.com", leads.get(0).get("email"));
         assertTrue(leads.get(0).containsKey("createdAt"));
+        assertTrue(leads.get(0).containsKey("campaignId"));
+        assertTrue(leads.get(0).containsKey("nurtureStage"));
+        assertTrue(leads.get(0).containsKey("leadScore"));
+        assertTrue(leads.get(0).containsKey("slaDeadlineAt"));
+        assertTrue(leads.get(0).containsKey("firstResponseAt"));
+        assertTrue(leads.get(0).containsKey("invalidReason"));
         assertTrue(leads.get(0).containsKey("lastFollowAt"));
         assertTrue(leads.get(0).containsKey("unfollowedDays"));
         ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);

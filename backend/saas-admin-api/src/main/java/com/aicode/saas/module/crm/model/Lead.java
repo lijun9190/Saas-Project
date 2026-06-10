@@ -21,6 +21,7 @@ public class Lead {
     private String remark;
     private String channel;
     private String campaign;
+    private Long campaignId;
     private String utmSource;
     private String utmMedium;
     private String utmCampaign;
@@ -28,6 +29,11 @@ public class Lead {
     private String utmTerm;
     private Long ownerUserId;
     private String status;
+    private String nurtureStage;
+    private Integer leadScore;
+    private LocalDateTime slaDeadlineAt;
+    private LocalDateTime firstResponseAt;
+    private String invalidReason;
     private Long convertedCustomerId;
     private LocalDateTime createdAt;
 
@@ -47,6 +53,8 @@ public class Lead {
         this.source = source;
         this.ownerUserId = ownerUserId;
         this.status = "new";
+        this.nurtureStage = "new";
+        this.leadScore = 0;
         this.createdAt = LocalDateTime.now();
     }
 
@@ -97,6 +105,23 @@ public class Lead {
     }
 
     /**
+     * 更新结构化 Campaign 和培育字段，Campaign 文本由后端校验后的活动名称写入以兼容旧页面展示。
+     */
+    public void updateCampaignNurture(Long campaignId, String campaignName, String nurtureStage, Integer leadScore,
+                                      LocalDateTime slaDeadlineAt, LocalDateTime firstResponseAt,
+                                      String invalidReason) {
+        this.campaignId = campaignId;
+        if (campaignName != null) {
+            this.campaign = campaignName;
+        }
+        this.nurtureStage = nurtureStage;
+        this.leadScore = leadScore;
+        this.slaDeadlineAt = slaDeadlineAt;
+        this.firstResponseAt = firstResponseAt;
+        this.invalidReason = invalidReason;
+    }
+
+    /**
      * 更新线索状态，普通编辑只允许在未转化状态间流转，转客户必须走独立转化接口保留审计链路。
      */
     public void changeStatus(String status) {
@@ -120,6 +145,7 @@ public class Lead {
     public String getRemark() { return remark; }
     public String getChannel() { return channel; }
     public String getCampaign() { return campaign; }
+    public Long getCampaignId() { return campaignId; }
     public String getUtmSource() { return utmSource; }
     public String getUtmMedium() { return utmMedium; }
     public String getUtmCampaign() { return utmCampaign; }
@@ -127,6 +153,11 @@ public class Lead {
     public String getUtmTerm() { return utmTerm; }
     public Long getOwnerUserId() { return ownerUserId; }
     public String getStatus() { return status; }
+    public String getNurtureStage() { return nurtureStage; }
+    public Integer getLeadScore() { return leadScore; }
+    public LocalDateTime getSlaDeadlineAt() { return slaDeadlineAt; }
+    public LocalDateTime getFirstResponseAt() { return firstResponseAt; }
+    public String getInvalidReason() { return invalidReason; }
     public Long getConvertedCustomerId() { return convertedCustomerId; }
     public LocalDateTime getCreatedAt() { return createdAt; }
 }

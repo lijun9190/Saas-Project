@@ -134,31 +134,110 @@ export function fetchTenantLeadOwnerLoads() {
   return request.get('/api/tenant/crm/leads/owner-loads', { params: {} })
 }
 
+// 查询当前租户 Campaign 列表，租户、角色和负责人范围由后端登录态控制。
+export function fetchTenantCampaigns(params = {}) {
+  return request.get('/api/tenant/crm/campaigns', {
+    params: {
+      keyword: params.keyword || undefined,
+      status: params.status || undefined,
+      ownerUserId: params.ownerUserId || undefined,
+      source: params.source || undefined,
+      channel: params.channel || undefined,
+      startAt: params.startAt || undefined,
+      endAt: params.endAt || undefined
+    }
+  })
+}
+
+// 查询当前租户可选 Campaign，下拉结果只返回后端确认可见的启用活动。
+export function fetchTenantCampaignOptions(params = {}) {
+  return request.get('/api/tenant/crm/campaigns/options', {
+    params: {
+      keyword: params.keyword || undefined
+    }
+  })
+}
+
+// 查询当前租户 Campaign 详情，后端按租户和负责人范围二次校验。
+export function fetchTenantCampaignDetail(campaignId) {
+  return request.get(`/api/tenant/crm/campaigns/${campaignId}`)
+}
+
+// 创建当前租户 Campaign，租户和创建人均由后端登录态写入。
+export function createTenantCampaign(data) {
+  return request.post('/api/tenant/crm/campaigns', campaignPayload(data))
+}
+
+// 更新当前租户 Campaign，前端只提交业务字段，不提交租户编号。
+export function updateTenantCampaign(campaignId, data) {
+  return request.put(`/api/tenant/crm/campaigns/${campaignId}`, campaignPayload(data))
+}
+
+// 启用或停用当前租户 Campaign，状态白名单由后端校验。
+export function updateTenantCampaignStatus(campaignId, data) {
+  return request.patch(`/api/tenant/crm/campaigns/${campaignId}/status`, {
+    status: data.status
+  })
+}
+
+// 构造 Campaign 写入载荷，显式排除 tenantId，避免前端成为租户边界来源。
+function campaignPayload(data = {}) {
+  return {
+    campaignCode: data.campaignCode,
+    campaignName: data.campaignName,
+    source: data.source || null,
+    channel: data.channel || null,
+    batchCode: data.batchCode || null,
+    ownerUserId: data.ownerUserId || null,
+    budgetCent: data.budgetCent || 0,
+    budgetType: data.budgetType || 'manual',
+    startAt: data.startAt || null,
+    endAt: data.endAt || null,
+    remark: data.remark || null
+  }
+}
+
 // 新增当前租户线索，租户和负责人由后端登录态决定，前端只提交线索业务字段。
 export function createTenantLead(data) {
+  return request.post('/api/tenant/crm/leads', leadPayload(data))
+}
+
+// 更新当前租户线索基础信息和未转化状态，租户归属与可见范围由后端校验。
+export function updateTenantLead(leadId, data) {
+  return request.put(`/api/tenant/crm/leads/${leadId}`, leadPayload(data, true))
+}
+
+// 构造线索写入载荷，结构化 Campaign 和培育字段允许提交，但租户与负责人永远由后端登录态决定。
+function leadPayload(data = {}, includeStatus = false) {
   const payload = {
     name: data.name,
     source: data.source,
     phone: data.phone || null,
     email: data.email || null
   }
-  ;['channel', 'campaign', 'utmSource', 'utmMedium', 'utmCampaign', 'utmContent', 'utmTerm'].forEach((key) => {
-    if (data[key]) {
+  if (includeStatus) {
+    payload.status = data.status || undefined
+  }
+  ;[
+    'channel',
+    'campaign',
+    'utmSource',
+    'utmMedium',
+    'utmCampaign',
+    'utmContent',
+    'utmTerm',
+    'campaignId',
+    'nurtureStage',
+    'leadScore',
+    'slaDeadlineAt',
+    'firstResponseAt',
+    'invalidReason'
+  ].forEach((key) => {
+    if (data[key] !== undefined && data[key] !== null && data[key] !== '') {
       payload[key] = data[key]
     }
   })
-  return request.post('/api/tenant/crm/leads', payload)
-}
-
-// 更新当前租户线索基础信息和未转化状态，租户归属与可见范围由后端校验。
-export function updateTenantLead(leadId, data) {
-  return request.put(`/api/tenant/crm/leads/${leadId}`, {
-    name: data.name,
-    source: data.source,
-    phone: data.phone || null,
-    email: data.email || null,
-    status: data.status || undefined
-  })
+  return payload
 }
 
 // 分配当前租户线索负责人，后端会校验负责人必须属于当前租户且处于可用状态。
