@@ -36,6 +36,7 @@ import java.util.Map;
 @Service
 public class TenantLeadAssignmentService {
     private static final Logger LOGGER = LoggerFactory.getLogger(TenantLeadAssignmentService.class);
+    private static final int DEFAULT_LEAD_CLAIM_LIMIT = 20;
 
     private final ObjectProvider<LeadMapper> leadMapperProvider;
     private final ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
@@ -45,6 +46,7 @@ public class TenantLeadAssignmentService {
     private LeadFollowRecordMapper leadFollowRecordMapper;
     private FollowTaskMapper followTaskMapper;
     private TenantNotificationService tenantNotificationService;
+    private TenantAssignmentRuleService tenantAssignmentRuleService;
 
     /**
      * 注入线索分配所需 Mapper，所有负责人变更都必须在服务端租户边界内完成。
@@ -92,6 +94,14 @@ public class TenantLeadAssignmentService {
     }
 
     /**
+     * 注入分配规则服务，自动分配和队列领取可基于区域、队列和容量候选人执行。
+     */
+    @Autowired(required = false)
+    public void setTenantAssignmentRuleService(TenantAssignmentRuleService tenantAssignmentRuleService) {
+        this.tenantAssignmentRuleService = tenantAssignmentRuleService;
+    }
+
+    /**
      * 分配当前租户线索负责人，负责人必须是当前企业内可用成员。
      */
     public Map<String, Object> assignTenantLead(Long tenantId, Long actorUserId, Long leadId, Map<String, Object> body) {
@@ -110,6 +120,10 @@ public class TenantLeadAssignmentService {
         LeadMapper leadMapper = requireLeadMapper();
         Lead lead = loadUnassignedTenantLeadForUpdate(leadMapper, tenantId, leadId);
         ensureAssignableTenantMember(tenantId, actorUserId);
+        Map<String, Object> ruleResult = queueRuleResult(tenantId, lead);
+        ensureQueueClaimLimitAvailable(leadMapper, tenantId, actorUserId, lead, ruleResult);
+        ensureQueueMemberCandidateAvailable(actorUserId, lead, ruleResult);
+        markQueueAssignedIfNeeded(lead, lead.getQueueId());
         assignTenantLeadOwner(leadMapper, tenantId, actorUserId, lead, actorUserId);
         return leadRow(lead);
     }
@@ -143,6 +157,9 @@ public class TenantLeadAssignmentService {
     @Transactional
     public Map<String, Object> autoAssignTenantLeads(Long tenantId, Long actorUserId, Map<String, Object> body) {
         List<Long> leadIds = leadIdsValue(body.get("leadIds"));
+        if (tenantAssignmentRuleService != null) {
+            return autoAssignTenantLeadsByRule(tenantId, actorUserId, body, leadIds);
+        }
         List<Long> memberUserIds = assignableTenantMemberUserIds(tenantId);
         if (memberUserIds.isEmpty()) {
             throw new IllegalStateException("当前企业没有可分配成员");
@@ -162,6 +179,38 @@ public class TenantLeadAssignmentService {
         return row(
                 "tenantId", tenantId,
                 "assignedCount", assignments.size(),
+                "assignments", assignments
+        );
+    }
+
+    /**
+     * 按区域队列候选服务执行自动分配，候选为空时拒绝写入，避免静默落回错误负责人。
+     */
+    private Map<String, Object> autoAssignTenantLeadsByRule(Long tenantId, Long actorUserId,
+                                                            Map<String, Object> body, List<Long> leadIds) {
+        LeadMapper leadMapper = requireLeadMapper();
+        List<Map<String, Object>> assignments = new ArrayList<>();
+        for (Long leadId : leadIds) {
+            Lead lead = loadTenantLeadForUpdate(leadMapper, tenantId, leadId);
+            Map<String, Object> candidate = firstRuleCandidate(tenantId, body, lead);
+            Long ownerUserId = longValue(candidate.get("memberUserId"), "候选负责人无效");
+            Long queueId = optionalLongValue(candidate.get("queueId"));
+            ensureAssignableTenantMember(tenantId, ownerUserId);
+            markQueueAssignedIfNeeded(lead, queueId == null ? lead.getQueueId() : queueId);
+            assignTenantLeadOwner(leadMapper, tenantId, actorUserId, lead, ownerUserId);
+            assignments.add(row(
+                    "leadId", leadId,
+                    "ownerUserId", ownerUserId,
+                    "queueId", lead.getQueueId(),
+                    "queueName", candidate.get("queueName")
+            ));
+        }
+        writeTenantAuditLog(tenantId, actorUserId, "lead.auto_assigned",
+                "按规则自动分配线索 " + leadIds.size() + " 条");
+        return row(
+                "tenantId", tenantId,
+                "assignedCount", assignments.size(),
+                "queueStatus", "assigned",
                 "assignments", assignments
         );
     }
@@ -234,6 +283,125 @@ public class TenantLeadAssignmentService {
         requireFollowTaskMapper().insert(task);
         writeTenantAuditLog(tenantId, actorUserId, "follow_task.created",
                 "线索 " + lead.getId() + " 分配后自动生成首次跟进任务，负责人=" + ownerUserId);
+    }
+
+    /**
+     * 从分配规则服务读取首个可用候选，候选为空时带上首条排除原因方便页面解释。
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> firstRuleCandidate(Long tenantId, Map<String, Object> body, Lead lead) {
+        Map<String, Object> request = assignmentRuleRequest(body, lead);
+        Map<String, Object> result = tenantAssignmentRuleService.calculateTenantAssignmentCandidates(tenantId, request);
+        List<Map<String, Object>> candidates = listRows(result.get("candidates"));
+        if (!candidates.isEmpty()) {
+            return candidates.get(0);
+        }
+        List<Map<String, Object>> excluded = listRows(result.get("excludedCandidates"));
+        String reason = excluded.isEmpty() ? "无可用候选" : String.valueOf(excluded.get(0).get("excludeReason"));
+        throw new IllegalStateException("当前队列没有可用分配候选：" + reason);
+    }
+
+    /**
+     * 构造候选计算请求，租户编号不接受前端传入，队列编号优先使用请求体，其次使用线索当前队列。
+     */
+    private Map<String, Object> assignmentRuleRequest(Map<String, Object> body, Lead lead) {
+        Long queueId = optionalLongValue(body == null ? null : body.get("queueId"));
+        if (queueId == null) {
+            queueId = lead.getQueueId();
+        }
+        return row(
+                "objectScope", "lead",
+                "queueId", queueId,
+                "source", lead.getSource(),
+                "leadStatus", lead.getStatus()
+        );
+    }
+
+    /**
+     * 校验队列领取上限，只有进入队列的线索走上限保护，旧未入队领取保持兼容。
+     */
+    private void ensureQueueClaimLimitAvailable(LeadMapper leadMapper, Long tenantId, Long actorUserId, Lead lead,
+                                                Map<String, Object> ruleResult) {
+        if (ruleResult == null || lead.getQueueId() == null) {
+            return;
+        }
+        int claimLimit = claimLimitForActor(ruleResult, actorUserId);
+        Long ownedCount = leadMapper.selectCount(tenantScope(tenantId).leadQuery()
+                .eq("owner_user_id", actorUserId)
+                .eq("queue_id", lead.getQueueId()));
+        long count = ownedCount == null ? 0L : ownedCount;
+        if (count >= claimLimit) {
+            throw new IllegalStateException("当前成员已达到线索领取上限");
+        }
+    }
+
+    /**
+     * 校验手动领取人必须仍是队列可用候选，容量满或成员停用时禁止绕过规则领取。
+     */
+    private void ensureQueueMemberCandidateAvailable(Long actorUserId, Lead lead, Map<String, Object> ruleResult) {
+        if (ruleResult == null || lead.getQueueId() == null) {
+            return;
+        }
+        for (Map<String, Object> candidate : listRows(ruleResult.get("candidates"))) {
+            if (actorUserId.equals(optionalLongValue(candidate.get("memberUserId")))) {
+                return;
+            }
+        }
+        String reason = "无可用候选";
+        for (Map<String, Object> excluded : listRows(ruleResult.get("excludedCandidates"))) {
+            if (actorUserId.equals(optionalLongValue(excluded.get("memberUserId")))) {
+                reason = String.valueOf(excluded.get("excludeReason"));
+                break;
+            }
+        }
+        throw new IllegalStateException("当前成员在队列中不可领取：" + reason);
+    }
+
+    /**
+     * 读取当前线索队列的候选快照，未配置规则服务或未入队时返回空，保持旧领取流程兼容。
+     */
+    private Map<String, Object> queueRuleResult(Long tenantId, Lead lead) {
+        if (tenantAssignmentRuleService == null || lead.getQueueId() == null) {
+            return null;
+        }
+        return tenantAssignmentRuleService.calculateTenantAssignmentCandidates(tenantId, assignmentRuleRequest(null, lead));
+    }
+
+    /**
+     * 读取当前领取人的队列领取上限，候选结果缺失时回退到安全默认值。
+     */
+    private int claimLimitForActor(Map<String, Object> ruleResult, Long actorUserId) {
+        for (Map<String, Object> candidate : listRows(ruleResult.get("candidates"))) {
+            if (actorUserId.equals(optionalLongValue(candidate.get("memberUserId")))) {
+                return intValue(candidate.get("claimLimit"), DEFAULT_LEAD_CLAIM_LIMIT);
+            }
+        }
+        for (Map<String, Object> excluded : listRows(ruleResult.get("excludedCandidates"))) {
+            if (actorUserId.equals(optionalLongValue(excluded.get("memberUserId")))) {
+                return intValue(excluded.get("claimLimit"), DEFAULT_LEAD_CLAIM_LIMIT);
+            }
+        }
+        return DEFAULT_LEAD_CLAIM_LIMIT;
+    }
+
+    /**
+     * 标记队列线索已分配，未入队线索不强制写队列状态，避免影响旧数据。
+     */
+    private void markQueueAssignedIfNeeded(Lead lead, Long queueId) {
+        if (queueId != null) {
+            lead.markQueueAssigned(queueId);
+        }
+    }
+
+    /**
+     * 读取候选服务返回的列表结构，非列表按空集合处理，避免异常响应误触发写入。
+     */
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> listRows(Object value) {
+        if (!(value instanceof List)) {
+            return new ArrayList<>();
+        }
+        return (List<Map<String, Object>>) value;
     }
 
     /**
@@ -365,6 +533,12 @@ public class TenantLeadAssignmentService {
                 "email", lead.getEmail(),
                 "remark", lead.getRemark(),
                 "ownerUserId", lead.getOwnerUserId(),
+                "queueId", lead.getQueueId(),
+                "queueStatus", lead.getQueueStatus(),
+                "assignmentReviewStatus", lead.getAssignmentReviewStatus(),
+                "assignmentReviewedByUserId", lead.getAssignmentReviewedByUserId(),
+                "assignmentReviewedAt", lead.getAssignmentReviewedAt(),
+                "assignmentReviewRemark", lead.getAssignmentReviewRemark(),
                 "status", lead.getStatus(),
                 "convertedCustomerId", lead.getConvertedCustomerId(),
                 "createdAt", lead.getCreatedAt(),
@@ -450,6 +624,34 @@ public class TenantLeadAssignmentService {
             return Long.valueOf(String.valueOf(value).trim());
         } catch (NumberFormatException ex) {
             throw new IllegalArgumentException(message);
+        }
+    }
+
+    /**
+     * 读取可选数字参数，队列编号等为空时由调用方按未配置处理。
+     */
+    private Long optionalLongValue(Object value) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return null;
+        }
+        try {
+            return Long.valueOf(String.valueOf(value).trim());
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("数字参数格式无效");
+        }
+    }
+
+    /**
+     * 读取整数参数，队列领取上限缺失或格式异常时回退到安全默认值。
+     */
+    private int intValue(Object value, int defaultValue) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return defaultValue;
+        }
+        try {
+            return Integer.parseInt(String.valueOf(value).trim());
+        } catch (NumberFormatException ex) {
+            return defaultValue;
         }
     }
 

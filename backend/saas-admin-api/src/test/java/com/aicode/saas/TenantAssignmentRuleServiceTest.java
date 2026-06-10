@@ -81,6 +81,7 @@ class TenantAssignmentRuleServiceTest {
         assertEquals(2, candidates.get(0).get("currentLoad"));
         assertEquals(3, candidates.get(0).get("roundRobinWeight"));
         assertEquals(10, candidates.get(0).get("queuePriority"));
+        assertEquals(20, candidates.get(0).get("claimLimit"));
         assertEquals("eligible", candidates.get(0).get("assignmentStatus"));
         assertTrue(((List<Map<String, Object>>) result.get("excludedCandidates")).isEmpty());
         Map<String, Object> conditions = (Map<String, Object>) result.get("conditions");
@@ -181,6 +182,48 @@ class TenantAssignmentRuleServiceTest {
         assertEquals(1, excluded.size());
         assertEquals(21L, excluded.get(0).get("memberUserId"));
         assertEquals("适用对象不匹配", excluded.get(0).get("excludeReason"));
+    }
+
+    /**
+     * 验证指定队列编号时只返回该队列候选，其他队列成员保留排除说明。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldFilterCandidatesByRequestedQueueId() {
+        SalesRegionMapper regionMapper = mock(SalesRegionMapper.class);
+        LeadQueueMapper queueMapper = mock(LeadQueueMapper.class);
+        QueueMemberMapper queueMemberMapper = mock(QueueMemberMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        when(regionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new SalesRegion(1L, 88L, "east", "华东区", 10L, 7L)
+        ));
+        when(queueMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                queue(41L, 88L, "inbound", "官网线索", 1L, "lead", 10),
+                queue(42L, 88L, "event", "展会线索", 1L, "lead", 20)
+        ));
+        when(queueMemberMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                member(401L, 88L, 41L, 20L, 10, 1, 1, "active"),
+                member(402L, 88L, 42L, 21L, 10, 1, 1, "active")
+        ));
+        when(tenantMemberMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                new TenantMember(1L, 88L, 20L, "member"),
+                new TenantMember(2L, 88L, 21L, "member")
+        ));
+        TenantAssignmentRuleService service = new TenantAssignmentRuleService(provider(regionMapper),
+                provider(queueMapper), provider(queueMemberMapper), provider(tenantMemberMapper));
+
+        Map<String, Object> result = service.calculateTenantAssignmentCandidates(88L, map(
+                "objectScope", "lead",
+                "queueId", 41L
+        ));
+
+        List<Map<String, Object>> candidates = (List<Map<String, Object>>) result.get("candidates");
+        assertEquals(1, candidates.size());
+        assertEquals(20L, candidates.get(0).get("memberUserId"));
+        List<Map<String, Object>> excluded = (List<Map<String, Object>>) result.get("excludedCandidates");
+        assertEquals(1, excluded.size());
+        assertEquals(21L, excluded.get(0).get("memberUserId"));
+        assertEquals("请求队列不匹配", excluded.get(0).get("excludeReason"));
     }
 
     /**

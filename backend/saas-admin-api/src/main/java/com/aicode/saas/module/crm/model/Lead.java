@@ -27,6 +27,8 @@ public class Lead {
     private String utmCampaign;
     private String utmContent;
     private String utmTerm;
+    private Long queueId;
+    private String queueStatus;
     private Long ownerUserId;
     private String status;
     private String nurtureStage;
@@ -34,6 +36,10 @@ public class Lead {
     private LocalDateTime slaDeadlineAt;
     private LocalDateTime firstResponseAt;
     private String invalidReason;
+    private String assignmentReviewStatus;
+    private Long assignmentReviewedByUserId;
+    private LocalDateTime assignmentReviewedAt;
+    private String assignmentReviewRemark;
     private Long convertedCustomerId;
     private LocalDateTime createdAt;
 
@@ -55,6 +61,8 @@ public class Lead {
         this.status = "new";
         this.nurtureStage = "new";
         this.leadScore = 0;
+        this.queueStatus = "unqueued";
+        this.assignmentReviewStatus = "none";
         this.createdAt = LocalDateTime.now();
     }
 
@@ -105,6 +113,46 @@ public class Lead {
     }
 
     /**
+     * 将线索放入指定队列，后续自动分配或手动领取会基于该队列计算候选负责人。
+     */
+    public void enterQueue(Long queueId) {
+        this.queueId = queueId;
+        this.queueStatus = "queued";
+        this.assignmentReviewStatus = "none";
+    }
+
+    /**
+     * 标记线索已完成队列分配，保留队列编号用于后续审计解释。
+     */
+    public void markQueueAssigned(Long queueId) {
+        this.queueId = queueId;
+        this.queueStatus = "assigned";
+    }
+
+    /**
+     * 标记分配结果需要经理复核，第一版只保留站内状态，不调用外部审批系统。
+     */
+    public void markAssignmentReviewPending(Long queueId, String remark) {
+        this.queueId = queueId;
+        this.queueStatus = "review_pending";
+        this.assignmentReviewStatus = "pending";
+        this.assignmentReviewRemark = remark;
+    }
+
+    /**
+     * 记录经理复核结果，服务层负责校验复核人权限和线索租户边界。
+     */
+    public void reviewAssignment(String reviewStatus, Long reviewerUserId, String remark) {
+        this.assignmentReviewStatus = reviewStatus;
+        this.assignmentReviewedByUserId = reviewerUserId;
+        this.assignmentReviewedAt = LocalDateTime.now();
+        this.assignmentReviewRemark = remark;
+        if ("approved".equals(reviewStatus)) {
+            this.queueStatus = "assigned";
+        }
+    }
+
+    /**
      * 更新结构化 Campaign 和培育字段，Campaign 文本由后端校验后的活动名称写入以兼容旧页面展示。
      */
     public void updateCampaignNurture(Long campaignId, String campaignName, String nurtureStage, Integer leadScore,
@@ -151,6 +199,8 @@ public class Lead {
     public String getUtmCampaign() { return utmCampaign; }
     public String getUtmContent() { return utmContent; }
     public String getUtmTerm() { return utmTerm; }
+    public Long getQueueId() { return queueId; }
+    public String getQueueStatus() { return queueStatus; }
     public Long getOwnerUserId() { return ownerUserId; }
     public String getStatus() { return status; }
     public String getNurtureStage() { return nurtureStage; }
@@ -158,6 +208,10 @@ public class Lead {
     public LocalDateTime getSlaDeadlineAt() { return slaDeadlineAt; }
     public LocalDateTime getFirstResponseAt() { return firstResponseAt; }
     public String getInvalidReason() { return invalidReason; }
+    public String getAssignmentReviewStatus() { return assignmentReviewStatus; }
+    public Long getAssignmentReviewedByUserId() { return assignmentReviewedByUserId; }
+    public LocalDateTime getAssignmentReviewedAt() { return assignmentReviewedAt; }
+    public String getAssignmentReviewRemark() { return assignmentReviewRemark; }
     public Long getConvertedCustomerId() { return convertedCustomerId; }
     public LocalDateTime getCreatedAt() { return createdAt; }
 }

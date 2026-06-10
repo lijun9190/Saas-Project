@@ -2429,6 +2429,50 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证线索表具备队列归属、队列状态和经理复核字段，为后续分配与领取流程留痕。
+     */
+    @Test
+    void shouldPersistLeadQueueAssignmentAndReviewFields() throws IOException {
+        String leadDefinition = tableDefinition("crm_lead", "CRM线索表");
+
+        assertTrue(Pattern.compile("queue_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'所属线索队列ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition).find());
+        assertTrue(Pattern.compile("queue_status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'unqueued'\\s+COMMENT\\s+'队列状态：unqueued未入队，queued排队中，assigned已分配，review_pending待复核'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition).find());
+        assertTrue(Pattern.compile("assignment_review_status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'none'\\s+COMMENT\\s+'分配复核状态：none无需复核，pending待复核，approved已通过，rejected已退回'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition).find());
+        assertTrue(Pattern.compile("assignment_reviewed_by_user_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'分配复核人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition).find());
+        assertTrue(Pattern.compile("assignment_reviewed_at\\s+DATETIME\\s+NULL\\s+COMMENT\\s+'分配复核时间'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition).find());
+        assertTrue(Pattern.compile("assignment_review_remark\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'分配复核备注'", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition).find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_queue_status\\s+\\(tenant_id,\\s*queue_id,\\s*queue_status\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition).find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_assignment_review\\s+\\(tenant_id,\\s*assignment_review_status\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(leadDefinition).find());
+    }
+
+    /**
+     * 验证线索队列分配补丁为幂等结构补丁，不清空或删除现有线索数据。
+     */
+    @Test
+    void shouldKeepLeadQueueAssignmentSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/crm_lead_assignment_queue_schema_patch.sql");
+        String normalizedSql = normalizedSql(sql);
+
+        assertTrue(sql.contains("CALL add_column_if_missing('crm_lead', 'queue_id'"));
+        assertTrue(sql.contains("CALL add_column_if_missing('crm_lead', 'queue_status'"));
+        assertTrue(sql.contains("CALL add_column_if_missing('crm_lead', 'assignment_review_status'"));
+        assertTrue(sql.contains("CALL add_index_if_missing('crm_lead', 'idx_tenant_queue_status'"));
+        assertTrue(normalizedSql.contains("assignment_review_remark VARCHAR(500) NULL COMMENT '分配复核备注'"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
      * 验证线索和客户负责人允许为空，为未分配线索池和客户池提供数据库结构基础。
      */
     @Test

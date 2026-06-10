@@ -48,6 +48,7 @@ public class TenantAssignmentRuleService {
      */
     public Map<String, Object> calculateTenantAssignmentCandidates(Long tenantId, Map<String, Object> body) {
         String objectScope = stringValue(body, "objectScope", DEFAULT_OBJECT_SCOPE);
+        Long requestedQueueId = optionalLongValue(body == null ? null : body.get("queueId"));
         Map<Long, SalesRegion> regions = salesRegionMap(tenantId);
         Map<Long, LeadQueue> queues = leadQueueMap(tenantId);
         List<QueueMember> queueMembers = queueMembers(tenantId);
@@ -58,7 +59,7 @@ public class TenantAssignmentRuleService {
         for (QueueMember queueMember : queueMembers) {
             LeadQueue queue = queues.get(queueMember.getQueueId());
             SalesRegion region = queue == null || queue.getRegionId() == null ? null : regions.get(queue.getRegionId());
-            String excludeReason = excludeReason(objectScope, queue, region, queueMember, activeMembers);
+            String excludeReason = excludeReason(objectScope, requestedQueueId, queue, region, queueMember, activeMembers);
             Map<String, Object> row = candidateRow(queue, region, queueMember, excludeReason);
             if (excludeReason == null) {
                 candidates.add(row);
@@ -71,6 +72,7 @@ public class TenantAssignmentRuleService {
         return row(
                 "tenantId", tenantId,
                 "objectScope", objectScope,
+                "queueId", requestedQueueId,
                 "conditions", conditionRow(body, objectScope),
                 "candidates", candidates,
                 "excludedCandidates", excludedCandidates
@@ -80,10 +82,13 @@ public class TenantAssignmentRuleService {
     /**
      * 生成候选排除原因，判断顺序按规则对象到成员可用性逐层收敛，便于前端解释。
      */
-    private String excludeReason(String objectScope, LeadQueue queue, SalesRegion region, QueueMember queueMember,
-                                 Map<Long, TenantMember> activeMembers) {
+    private String excludeReason(String objectScope, Long requestedQueueId, LeadQueue queue, SalesRegion region,
+                                 QueueMember queueMember, Map<Long, TenantMember> activeMembers) {
         if (queue == null) {
             return "队列不存在";
+        }
+        if (requestedQueueId != null && !requestedQueueId.equals(queue.getId())) {
+            return "请求队列不匹配";
         }
         if (!sameText(objectScope, queue.getObjectScope())) {
             return "适用对象不匹配";
@@ -127,6 +132,7 @@ public class TenantAssignmentRuleService {
             data.put("queueCode", queue.getQueueCode());
             data.put("queueName", queue.getQueueName());
             data.put("queuePriority", priority(queue));
+            data.put("claimLimit", queue.getClaimLimit() == null ? 20 : queue.getClaimLimit());
             data.put("objectScope", queue.getObjectScope());
             data.put("regionId", queue.getRegionId());
         }
@@ -299,6 +305,20 @@ public class TenantAssignmentRuleService {
             return defaultValue;
         }
         return String.valueOf(body.get(key)).trim();
+    }
+
+    /**
+     * 读取可选数字参数，队列过滤为空时表示不限制具体队列。
+     */
+    private Long optionalLongValue(Object value) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return null;
+        }
+        try {
+            return Long.valueOf(String.valueOf(value).trim());
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("队列编号格式无效");
+        }
     }
 
     /**

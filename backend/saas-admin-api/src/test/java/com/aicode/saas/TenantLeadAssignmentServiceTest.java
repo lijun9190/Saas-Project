@@ -12,6 +12,7 @@ import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
+import com.aicode.saas.service.TenantAssignmentRuleService;
 import com.aicode.saas.service.TenantLeadAssignmentService;
 import com.aicode.saas.service.TenantNotificationService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -25,8 +26,10 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -189,6 +192,168 @@ class TenantLeadAssignmentServiceTest {
         assertEquals(21L, assignments.get(1).get("ownerUserId"));
         verify(historyMapper, times(2)).insert(any(LeadAssignmentHistory.class));
         verify(followTaskMapper, times(2)).insert(any(FollowTask.class));
+    }
+
+    /**
+     * 验证自动分配接入规则候选服务时，优先使用候选服务返回的可用负责人和队列信息。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldAutoAssignTenantLeadByRuleCandidateAndMarkQueueAssigned() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        LeadAssignmentHistoryMapper historyMapper = mock(LeadAssignmentHistoryMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        TenantAssignmentRuleService ruleService = mock(TenantAssignmentRuleService.class);
+        Lead lead = new Lead(301L, 88L, "官网线索", "官网", null);
+        lead.enterQueue(11L);
+        when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(lead);
+        when(ruleService.calculateTenantAssignmentCandidates(eq(88L), any(Map.class))).thenReturn(map(
+                "candidates", Arrays.asList(map(
+                        "memberUserId", 21L,
+                        "queueId", 11L,
+                        "queueName", "官网队列",
+                        "capacity", 10,
+                        "currentLoad", 2
+                ))
+        ));
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantMember(2L, 88L, 21L, "member"));
+        when(userAccountMapper.selectById(21L)).thenReturn(new UserAccount(21L, "销售C", "sales-c@example.com", "hash"));
+        TenantLeadAssignmentService service = new TenantLeadAssignmentService(provider(leadMapper),
+                provider(tenantMemberMapper), provider(userAccountMapper), missingProvider());
+        service.setLeadAssignmentHistoryMapper(historyMapper);
+        service.setFollowTaskMapper(followTaskMapper);
+        service.setTenantAssignmentRuleService(ruleService);
+
+        Map<String, Object> result = service.autoAssignTenantLeads(88L, 10L,
+                map("leadIds", Arrays.asList(301L), "queueId", 11L));
+
+        assertEquals(1, result.get("assignedCount"));
+        List<Map<String, Object>> assignments = (List<Map<String, Object>>) result.get("assignments");
+        assertEquals(21L, assignments.get(0).get("ownerUserId"));
+        assertEquals(11L, assignments.get(0).get("queueId"));
+        assertEquals("assigned", result.get("queueStatus"));
+        assertEquals("assigned", lead.getQueueStatus());
+        assertEquals(11L, lead.getQueueId());
+        verify(ruleService).calculateTenantAssignmentCandidates(eq(88L), any(Map.class));
+        verify(historyMapper).insert(any(LeadAssignmentHistory.class));
+        verify(followTaskMapper).insert(any(FollowTask.class));
+    }
+
+    /**
+     * 验证规则候选服务没有可用成员时，自动分配拒绝写入，避免把线索静默分配给错误负责人。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectAutoAssignWhenRuleCandidateUnavailable() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        LeadAssignmentHistoryMapper historyMapper = mock(LeadAssignmentHistoryMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        TenantAssignmentRuleService ruleService = mock(TenantAssignmentRuleService.class);
+        Lead lead = new Lead(301L, 88L, "官网线索", "官网", null);
+        lead.enterQueue(11L);
+        when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(lead);
+        when(ruleService.calculateTenantAssignmentCandidates(eq(88L), any(Map.class))).thenReturn(map(
+                "candidates", java.util.Collections.emptyList(),
+                "excludedCandidates", Arrays.asList(map("memberUserId", 21L, "excludeReason", "成员容量已满"))
+        ));
+        TenantLeadAssignmentService service = new TenantLeadAssignmentService(provider(leadMapper),
+                provider(tenantMemberMapper), provider(userAccountMapper), missingProvider());
+        service.setLeadAssignmentHistoryMapper(historyMapper);
+        service.setFollowTaskMapper(followTaskMapper);
+        service.setTenantAssignmentRuleService(ruleService);
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.autoAssignTenantLeads(88L, 10L, map("leadIds", Arrays.asList(301L), "queueId", 11L)));
+
+        assertEquals("当前队列没有可用分配候选：成员容量已满", error.getMessage());
+        verify(leadMapper, org.mockito.Mockito.never()).update(any(Lead.class), any(QueryWrapper.class));
+        verify(historyMapper, org.mockito.Mockito.never()).insert(any(LeadAssignmentHistory.class));
+        verify(followTaskMapper, org.mockito.Mockito.never()).insert(any(FollowTask.class));
+    }
+
+    /**
+     * 验证手动领取进入队列的线索时会校验领取上限，超限成员不能继续占用队列线索。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectClaimWhenQueueClaimLimitReached() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        LeadAssignmentHistoryMapper historyMapper = mock(LeadAssignmentHistoryMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        TenantAssignmentRuleService ruleService = mock(TenantAssignmentRuleService.class);
+        Lead lead = new Lead(301L, 88L, "池中线索", "官网", null);
+        lead.enterQueue(11L);
+        when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(lead);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantMember(1L, 88L, 20L, "member"));
+        when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售B", "sales-b@example.com", "hash"));
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(2L);
+        when(ruleService.calculateTenantAssignmentCandidates(eq(88L), any(Map.class))).thenReturn(map(
+                "candidates", Arrays.asList(map(
+                        "memberUserId", 20L,
+                        "queueId", 11L,
+                        "claimLimit", 2
+                ))
+        ));
+        TenantLeadAssignmentService service = new TenantLeadAssignmentService(provider(leadMapper),
+                provider(tenantMemberMapper), provider(userAccountMapper), missingProvider());
+        service.setLeadAssignmentHistoryMapper(historyMapper);
+        service.setFollowTaskMapper(followTaskMapper);
+        service.setTenantAssignmentRuleService(ruleService);
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.claimUnassignedTenantLead(88L, 20L, 301L));
+
+        assertEquals("当前成员已达到线索领取上限", error.getMessage());
+        verify(leadMapper, org.mockito.Mockito.never()).update(any(Lead.class), any(QueryWrapper.class));
+        verify(historyMapper, org.mockito.Mockito.never()).insert(any(LeadAssignmentHistory.class));
+        verify(followTaskMapper, org.mockito.Mockito.never()).insert(any(FollowTask.class));
+    }
+
+    /**
+     * 验证手动领取进入队列的线索时会校验队列成员容量，容量已满不能绕过规则候选直接领取。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectClaimWhenQueueMemberCapacityFull() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
+        LeadAssignmentHistoryMapper historyMapper = mock(LeadAssignmentHistoryMapper.class);
+        FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
+        TenantAssignmentRuleService ruleService = mock(TenantAssignmentRuleService.class);
+        Lead lead = new Lead(301L, 88L, "池中线索", "官网", null);
+        lead.enterQueue(11L);
+        when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(lead);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantMember(1L, 88L, 20L, "member"));
+        when(userAccountMapper.selectById(20L)).thenReturn(new UserAccount(20L, "销售B", "sales-b@example.com", "hash"));
+        when(leadMapper.selectCount(any(QueryWrapper.class))).thenReturn(1L);
+        when(ruleService.calculateTenantAssignmentCandidates(eq(88L), any(Map.class))).thenReturn(map(
+                "candidates", java.util.Collections.emptyList(),
+                "excludedCandidates", Arrays.asList(map(
+                        "memberUserId", 20L,
+                        "queueId", 11L,
+                        "excludeReason", "成员容量已满"
+                ))
+        ));
+        TenantLeadAssignmentService service = new TenantLeadAssignmentService(provider(leadMapper),
+                provider(tenantMemberMapper), provider(userAccountMapper), missingProvider());
+        service.setLeadAssignmentHistoryMapper(historyMapper);
+        service.setFollowTaskMapper(followTaskMapper);
+        service.setTenantAssignmentRuleService(ruleService);
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.claimUnassignedTenantLead(88L, 20L, 301L));
+
+        assertEquals("当前成员在队列中不可领取：成员容量已满", error.getMessage());
+        verify(leadMapper, org.mockito.Mockito.never()).update(any(Lead.class), any(QueryWrapper.class));
+        verify(historyMapper, org.mockito.Mockito.never()).insert(any(LeadAssignmentHistory.class));
+        verify(followTaskMapper, org.mockito.Mockito.never()).insert(any(FollowTask.class));
     }
 
     /**
