@@ -1,11 +1,17 @@
 package com.aicode.saas;
 
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.crm.mapper.CustomerOwnerHistoryMapper;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.mapper.HandoverBatchMapper;
+import com.aicode.saas.module.crm.mapper.LeadAssignmentHistoryMapper;
+import com.aicode.saas.module.crm.model.CustomerOwnerHistory;
 import com.aicode.saas.module.crm.model.HandoverBatch;
+import com.aicode.saas.module.crm.model.LeadAssignmentHistory;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
@@ -44,6 +50,9 @@ class TenantHandoverServiceTest {
         OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
         FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
         HandoverBatchMapper handoverBatchMapper = mock(HandoverBatchMapper.class);
+        LeadAssignmentHistoryMapper leadHistoryMapper = mock(LeadAssignmentHistoryMapper.class);
+        CustomerOwnerHistoryMapper customerHistoryMapper = mock(CustomerOwnerHistoryMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
         TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
         UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
         when(tenantMemberMapper.selectOne(any(QueryWrapper.class))).thenReturn(
@@ -58,6 +67,9 @@ class TenantHandoverServiceTest {
         TenantHandoverService service = new TenantHandoverService(provider(leadMapper), provider(customerMapper),
                 provider(opportunityMapper), provider(followTaskMapper), provider(handoverBatchMapper),
                 provider(tenantMemberMapper), provider(userAccountMapper));
+        service.setLeadAssignmentHistoryMapper(leadHistoryMapper);
+        service.setCustomerOwnerHistoryMapper(customerHistoryMapper);
+        service.setAuditLogMapper(auditLogMapper);
 
         Map<String, Object> result = service.handoverMemberCrmData(88L, 99L, map(
                 "fromOwnerUserId", 10L,
@@ -69,16 +81,39 @@ class TenantHandoverServiceTest {
         assertEquals(3L, result.get("customerCount"));
         assertEquals(4L, result.get("opportunityCount"));
         assertEquals(5L, result.get("taskCount"));
-        verify(leadMapper).update(any(), any(UpdateWrapper.class));
-        verify(customerMapper).update(any(), any(UpdateWrapper.class));
+        ArgumentCaptor<UpdateWrapper> leadUpdateCaptor = ArgumentCaptor.forClass(UpdateWrapper.class);
+        ArgumentCaptor<UpdateWrapper> customerUpdateCaptor = ArgumentCaptor.forClass(UpdateWrapper.class);
+        verify(leadMapper).update(any(), leadUpdateCaptor.capture());
+        verify(customerMapper).update(any(), customerUpdateCaptor.capture());
         verify(opportunityMapper).update(any(), any(UpdateWrapper.class));
         verify(followTaskMapper).update(any(), any(UpdateWrapper.class));
+        assertTrue(leadUpdateCaptor.getValue().getSqlSegment().contains("tenant_id"));
+        assertTrue(leadUpdateCaptor.getValue().getSqlSegment().contains("owner_user_id"));
+        assertTrue(customerUpdateCaptor.getValue().getSqlSegment().contains("tenant_id"));
+        assertTrue(customerUpdateCaptor.getValue().getSqlSegment().contains("owner_user_id"));
         ArgumentCaptor<HandoverBatch> batchCaptor = ArgumentCaptor.forClass(HandoverBatch.class);
         verify(handoverBatchMapper).insert(batchCaptor.capture());
         assertEquals(88L, batchCaptor.getValue().getTenantId());
         assertEquals(10L, batchCaptor.getValue().getFromOwnerUserId());
         assertEquals(20L, batchCaptor.getValue().getToOwnerUserId());
         assertEquals("成员停用交接", batchCaptor.getValue().getReason());
+        ArgumentCaptor<LeadAssignmentHistory> leadHistoryCaptor = ArgumentCaptor.forClass(LeadAssignmentHistory.class);
+        verify(leadHistoryMapper).insert(leadHistoryCaptor.capture());
+        assertEquals(88L, leadHistoryCaptor.getValue().getTenantId());
+        assertEquals(10L, leadHistoryCaptor.getValue().getFromOwnerUserId());
+        assertEquals(20L, leadHistoryCaptor.getValue().getToOwnerUserId());
+        assertEquals(99L, leadHistoryCaptor.getValue().getActorUserId());
+        ArgumentCaptor<CustomerOwnerHistory> customerHistoryCaptor = ArgumentCaptor.forClass(CustomerOwnerHistory.class);
+        verify(customerHistoryMapper).insert(customerHistoryCaptor.capture());
+        assertEquals(88L, customerHistoryCaptor.getValue().getTenantId());
+        assertEquals(10L, customerHistoryCaptor.getValue().getFromOwnerUserId());
+        assertEquals(20L, customerHistoryCaptor.getValue().getToOwnerUserId());
+        assertEquals("成员停用交接", customerHistoryCaptor.getValue().getTransferReason());
+        ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper).insert(auditCaptor.capture());
+        assertEquals("crm.handover.created", auditCaptor.getValue().getAction());
+        assertEquals("handover", auditCaptor.getValue().getObjectType());
+        assertEquals("high", auditCaptor.getValue().getRiskLevel());
         verify(tenantMemberMapper, times(2)).selectOne(any(QueryWrapper.class));
     }
 

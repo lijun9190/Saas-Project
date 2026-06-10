@@ -267,6 +267,16 @@ export function fetchTenantLeadAssignmentHistory(leadId) {
   return request.get(`/api/tenant/crm/leads/${leadId}/assignment-history`)
 }
 
+// 查询当前租户区域、队列和分配规则影响总览，租户边界由后端登录态决定。
+export function fetchTenantAssignmentConfigOverview(params = {}) {
+  return request.get('/api/tenant/crm/assignment-config/overview', {
+    params: {
+      objectScope: params.objectScope || undefined,
+      queueId: params.queueId || undefined
+    }
+  })
+}
+
 // 将当前租户线索转为客户，客户名称继承线索名称，前端只补充联系人信息。
 export function convertTenantLead(leadId, data) {
   return request.post(`/api/tenant/crm/leads/${leadId}/convert`, {

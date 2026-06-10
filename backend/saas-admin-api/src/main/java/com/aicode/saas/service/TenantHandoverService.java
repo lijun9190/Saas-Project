@@ -1,14 +1,20 @@
 package com.aicode.saas.service;
 
+import com.aicode.saas.module.audit.mapper.AuditLogMapper;
+import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.crm.mapper.CustomerOwnerHistoryMapper;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
 import com.aicode.saas.module.crm.mapper.HandoverBatchMapper;
+import com.aicode.saas.module.crm.mapper.LeadAssignmentHistoryMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
+import com.aicode.saas.module.crm.model.CustomerOwnerHistory;
 import com.aicode.saas.module.crm.model.HandoverBatch;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
+import com.aicode.saas.module.crm.model.LeadAssignmentHistory;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
@@ -17,6 +23,7 @@ import com.aicode.saas.module.system.model.UserAccount;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,6 +43,9 @@ public class TenantHandoverService {
     private final ObjectProvider<HandoverBatchMapper> handoverBatchMapperProvider;
     private final ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
     private final ObjectProvider<UserAccountMapper> userAccountMapperProvider;
+    private LeadAssignmentHistoryMapper leadAssignmentHistoryMapper;
+    private CustomerOwnerHistoryMapper customerOwnerHistoryMapper;
+    private AuditLogMapper auditLogMapper;
 
     /**
      * 注入交接所需 Mapper，所有批量更新都必须绑定当前租户和旧负责人条件。
@@ -54,6 +64,30 @@ public class TenantHandoverService {
         this.handoverBatchMapperProvider = handoverBatchMapperProvider;
         this.tenantMemberMapperProvider = tenantMemberMapperProvider;
         this.userAccountMapperProvider = userAccountMapperProvider;
+    }
+
+    /**
+     * 注入线索负责人历史 Mapper，交接动作需要保留线索负责人变更的审计链路。
+     */
+    @Autowired(required = false)
+    public void setLeadAssignmentHistoryMapper(LeadAssignmentHistoryMapper leadAssignmentHistoryMapper) {
+        this.leadAssignmentHistoryMapper = leadAssignmentHistoryMapper;
+    }
+
+    /**
+     * 注入客户负责人历史 Mapper，客户交接必须进入客户时间线便于后续追溯。
+     */
+    @Autowired(required = false)
+    public void setCustomerOwnerHistoryMapper(CustomerOwnerHistoryMapper customerOwnerHistoryMapper) {
+        this.customerOwnerHistoryMapper = customerOwnerHistoryMapper;
+    }
+
+    /**
+     * 注入租户审计 Mapper，交接属于高风险批量负责人变更，需要记录审计摘要。
+     */
+    @Autowired(required = false)
+    public void setAuditLogMapper(AuditLogMapper auditLogMapper) {
+        this.auditLogMapper = auditLogMapper;
     }
 
     /**
@@ -87,6 +121,8 @@ public class TenantHandoverService {
         HandoverBatch batch = new HandoverBatch(null, tenantId, fromOwnerUserId, toOwnerUserId,
                 actorUserId, reason, leadCount, customerCount, opportunityCount, taskCount);
         requireHandoverBatchMapper().insert(batch);
+        writeHandoverHistories(tenantId, actorUserId, fromOwnerUserId, toOwnerUserId, reason);
+        writeHandoverAudit(tenantId, actorUserId, batch, reason);
         return row("tenantId", tenantId, "handoverId", batch.getId(), "fromOwnerUserId", fromOwnerUserId,
                 "toOwnerUserId", toOwnerUserId, "actorUserId", actorUserId,
                 "reason", reason, "leadCount", (long) leadCount, "customerCount", (long) customerCount,
@@ -299,6 +335,40 @@ public class TenantHandoverService {
     private UserAccount loadUserAccount(Long userId) {
         UserAccountMapper mapper = userAccountMapperProvider.getIfAvailable();
         return mapper == null ? null : mapper.selectById(userId);
+    }
+
+    /**
+     * 写入交接负责人历史摘要，批量交接当前只记录批次级历史，真实更新范围由租户和旧负责人条件限定。
+     */
+    private void writeHandoverHistories(Long tenantId, Long actorUserId, Long fromOwnerUserId,
+                                        Long toOwnerUserId, String reason) {
+        if (leadAssignmentHistoryMapper != null) {
+            leadAssignmentHistoryMapper.insert(new LeadAssignmentHistory(null, tenantId, null,
+                    fromOwnerUserId, toOwnerUserId, actorUserId));
+        }
+        if (customerOwnerHistoryMapper != null) {
+            customerOwnerHistoryMapper.insert(new CustomerOwnerHistory(null, tenantId, null,
+                    fromOwnerUserId, toOwnerUserId, actorUserId, reason));
+        }
+    }
+
+    /**
+     * 写入交接高风险审计，详情只包含批次数量和负责人编号，不记录客户或线索敏感明细。
+     */
+    private void writeHandoverAudit(Long tenantId, Long actorUserId, HandoverBatch batch, String reason) {
+        if (auditLogMapper == null) {
+            return;
+        }
+        AuditLog auditLog = new AuditLog(null, tenantId, actorUserId, "crm.handover.created",
+                "创建 CRM 负责人交接：from=" + batch.getFromOwnerUserId()
+                        + ", to=" + batch.getToOwnerUserId()
+                        + ", leads=" + batch.getLeadCount()
+                        + ", customers=" + batch.getCustomerCount()
+                        + ", opportunities=" + batch.getOpportunityCount()
+                        + ", tasks=" + batch.getTaskCount()
+                        + ", reason=" + reason);
+        auditLog.markObject("handover", batch.getId(), "high");
+        auditLogMapper.insert(auditLog);
     }
 
     private TenantScopedQueryFactory tenantScope(Long tenantId) {
