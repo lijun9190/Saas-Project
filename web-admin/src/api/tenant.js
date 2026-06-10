@@ -218,7 +218,7 @@ function leadPayload(data = {}, includeStatus = false) {
   if (includeStatus) {
     payload.status = data.status || undefined
   }
-  ;[
+  [
     'channel',
     'campaign',
     'utmSource',

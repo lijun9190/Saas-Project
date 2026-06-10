@@ -137,6 +137,7 @@ export default {
         { path: '/tenant/crm/business-goals', label: '经营目标', permission: 'crm.opportunity.manage', entitlement: 'report.export' },
         { path: '/tenant/crm/forecast-commit', label: '预测提交', permission: 'crm.opportunity.manage', entitlement: 'report.export' },
         { path: '/tenant/crm/reports', label: '报表配置', permission: 'crm.opportunity.manage', entitlement: 'report.export' },
+        { path: '/tenant/crm/campaigns', label: 'Campaign 管理', permission: 'crm.lead.manage' },
         { path: '/tenant/crm/leads', label: '线索管理', permission: 'crm.lead.manage' },
         { path: '/tenant/crm/lead-forms', label: '公开表单', permission: 'crm.lead.manage' },
         { path: '/tenant/crm/customers', label: '客户管理', permission: 'crm.customer.manage' },

@@ -3,9 +3,12 @@ package com.aicode.saas.service;
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.crm.mapper.CampaignMapper;
+import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.model.Campaign;
+import com.aicode.saas.module.crm.model.Lead;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -22,6 +25,7 @@ import java.util.Map;
 public class TenantCampaignService {
     private final ObjectProvider<CampaignMapper> campaignMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private LeadMapper leadMapper;
 
     /**
      * 注入 Campaign 持久化和审计依赖，所有写入都由服务端登录态租户兜底。
@@ -30,6 +34,14 @@ public class TenantCampaignService {
                                  ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
         this.campaignMapperProvider = campaignMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
+    }
+
+    /**
+     * 注入线索 Mapper，用于 Campaign 详情按服务端租户范围汇总关联线索和转化结果。
+     */
+    @Autowired(required = false)
+    public void setLeadMapper(LeadMapper leadMapper) {
+        this.leadMapper = leadMapper;
     }
 
     /**
@@ -74,7 +86,9 @@ public class TenantCampaignService {
         if (!canReadOwner(campaign, currentUserId, roleCode)) {
             throw new IllegalArgumentException("Campaign 不存在或无权访问");
         }
-        return campaignRow(campaign);
+        Map<String, Object> row = campaignRow(campaign);
+        row.putAll(campaignLeadStats(tenantId, campaignId));
+        return row;
     }
 
     /**
@@ -217,6 +231,34 @@ public class TenantCampaignService {
                 "status", campaign.getStatus(), "startAt", campaign.getStartAt(), "endAt", campaign.getEndAt(),
                 "remark", campaign.getRemark(), "createdByUserId", campaign.getCreatedByUserId(),
                 "createdAt", campaign.getCreatedAt(), "updatedAt", campaign.getUpdatedAt());
+    }
+
+    /**
+     * 汇总当前租户当前 Campaign 的线索和转化结果，统计口径在后端绑定租户与活动编号。
+     */
+    private Map<String, Object> campaignLeadStats(Long tenantId, Long campaignId) {
+        if (leadMapper == null) {
+            return row("leadCount", 0, "convertedLeadCount", 0, "conversionRatePercent", 0, "totalLeadScore", 0);
+        }
+        List<Lead> leads = leadMapper.selectList(new QueryWrapper<Lead>()
+                .eq("tenant_id", tenantId)
+                .eq("campaign_id", campaignId));
+        int leadCount = 0;
+        int convertedLeadCount = 0;
+        int totalLeadScore = 0;
+        for (Lead lead : leads == null ? new ArrayList<Lead>() : leads) {
+            if (lead == null || !tenantId.equals(lead.getTenantId()) || !campaignId.equals(lead.getCampaignId())) {
+                continue;
+            }
+            leadCount++;
+            if ("converted".equals(lead.getStatus()) || lead.getConvertedCustomerId() != null) {
+                convertedLeadCount++;
+            }
+            totalLeadScore += lead.getLeadScore() == null ? 0 : lead.getLeadScore();
+        }
+        int conversionRatePercent = leadCount == 0 ? 0 : Math.round((convertedLeadCount * 100.0f) / leadCount);
+        return row("leadCount", leadCount, "convertedLeadCount", convertedLeadCount,
+                "conversionRatePercent", conversionRatePercent, "totalLeadScore", totalLeadScore);
     }
 
     /**

@@ -3,7 +3,9 @@ package com.aicode.saas;
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.crm.mapper.CampaignMapper;
+import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.model.Campaign;
+import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.service.TenantCampaignService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -112,6 +114,39 @@ class TenantCampaignServiceTest {
         ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
         verify(auditLogMapper).insert(auditCaptor.capture());
         assertEquals("campaign.status_changed", auditCaptor.getValue().getAction());
+    }
+
+    /**
+     * 验证 Campaign 详情包含受控线索统计和转化结果，前端页面不自行扩大统计口径。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldAttachLeadStatsWhenReadingCampaignDetail() {
+        CampaignMapper campaignMapper = mock(CampaignMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        when(campaignMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                campaign(101L, 88L, "CAMP-001", "官网试用", 20L, "active"));
+        Lead newLead = new Lead(301L, 88L, "官网线索", "官网表单", 20L);
+        newLead.updateCampaignNurture(101L, "官网试用", "nurturing", 60, null, null, null);
+        Lead convertedLead = new Lead(302L, 88L, "转化线索", "官网表单", 20L);
+        convertedLead.updateCampaignNurture(101L, "官网试用", "qualified", 90, null, null, null);
+        convertedLead.markConverted(401L);
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(newLead, convertedLead,
+                new Lead(303L, 99L, "外部线索", "官网表单", 20L)));
+        TenantCampaignService service = new TenantCampaignService(provider(campaignMapper), missingProvider());
+        service.setLeadMapper(leadMapper);
+
+        Map<String, Object> detail = service.campaignDetail(88L, 20L, "tenant_admin", 101L);
+
+        assertEquals(2, detail.get("leadCount"));
+        assertEquals(1, detail.get("convertedLeadCount"));
+        assertEquals(50, detail.get("conversionRatePercent"));
+        assertEquals(150, detail.get("totalLeadScore"));
+        ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(leadMapper).selectList(queryCaptor.capture());
+        String sql = queryCaptor.getValue().getTargetSql();
+        assertTrue(sql.contains("tenant_id"));
+        assertTrue(sql.contains("campaign_id"));
     }
 
     /**

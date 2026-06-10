@@ -34,6 +34,7 @@ const router = new Router({
     { path: '/tenant/crm/reports', component: view('TenantReports'), meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/reports/revenue', component: view('TenantRevenueReports'), meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/reports/team', component: view('TenantTeamReports'), meta: { requiresAuth: true, space: 'tenant' } },
+    { path: '/tenant/crm/campaigns', component: view('TenantCampaigns'), meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/leads', component: view('TenantLeads'), meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/lead-forms', component: view('TenantLeadForms'), meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/customers', component: view('TenantCustomers'), meta: { requiresAuth: true, space: 'tenant' } },
