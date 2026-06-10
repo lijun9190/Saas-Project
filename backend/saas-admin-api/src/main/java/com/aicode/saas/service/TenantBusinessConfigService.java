@@ -165,6 +165,9 @@ public class TenantBusinessConfigService {
         if ("business_rule".equals(category)) {
             rows.add(new TenantBusinessConfig(1L, null, "business_rule", "renewal_reminder_days", "30", true, 1, "platform"));
             rows.add(new TenantBusinessConfig(2L, null, "business_rule", "public_pool_recycle_days", "15", true, 1, "platform"));
+            rows.add(new TenantBusinessConfig(4L, null, "business_rule", "public_pool_retain_days", "7", true, 1, "platform"));
+            rows.add(new TenantBusinessConfig(5L, null, "business_rule", "public_pool_claim_limit", "50", true, 1, "platform"));
+            rows.add(new TenantBusinessConfig(6L, null, "business_rule", "public_pool_owner_protect_days", "30", true, 1, "platform"));
         }
         if ("integration".equals(category)) {
             rows.add(new TenantBusinessConfig(3L, null, "integration", "api_enabled", "false", true, 1, "platform"));

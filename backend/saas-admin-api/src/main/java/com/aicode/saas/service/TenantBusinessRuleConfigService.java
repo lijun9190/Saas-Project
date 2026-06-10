@@ -172,6 +172,12 @@ public class TenantBusinessRuleConfigService {
     private void registerDefaults() {
         register(new RuleDefinition("public_pool_recycle_days", "15", "1", "365",
                 "公海回收天数，影响后续自动标记待回收客户", true));
+        register(new RuleDefinition("public_pool_retain_days", "7", "1", "90",
+                "公海保留天数，影响客户进入公海后的到期提醒时间", true));
+        register(new RuleDefinition("public_pool_claim_limit", "50", "1", "500",
+                "公海领取上限，限制单个成员可持有的客户数量", true));
+        register(new RuleDefinition("public_pool_owner_protect_days", "30", "0", "365",
+                "公海历史负责人保护天数，保护期内原负责人重新领取需复核", true));
         register(new RuleDefinition("renewal_reminder_days", "30", "1", "180",
                 "续约提醒提前天数，影响后续续约风险窗口", true));
         register(new RuleDefinition("customer_sleep_days", "60", "7", "365",

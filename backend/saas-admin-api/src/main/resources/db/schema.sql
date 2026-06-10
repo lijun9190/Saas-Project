@@ -468,12 +468,22 @@ CREATE TABLE crm_customer (
   latitude VARCHAR(32) NULL COMMENT '纬度',
   last_deal_at DATETIME NULL COMMENT '最近成交时间',
   health_status VARCHAR(32) NULL COMMENT '客户健康状态',
+  public_pool_status VARCHAR(32) NOT NULL DEFAULT 'owned' COMMENT '公海状态：owned已分配，public_pool公海中，pending_recycle待回收，review_pending待复核',
+  public_pool_reason VARCHAR(255) NULL COMMENT '公海回收原因',
+  public_pool_retain_until DATETIME NULL COMMENT '公海保留截止时间',
+  public_pool_due_at DATETIME NULL COMMENT '公海到期提醒时间',
+  public_pool_review_status VARCHAR(32) NOT NULL DEFAULT 'none' COMMENT '公海复核状态：none无需复核，pending待复核，approved已通过，rejected已退回',
+  public_pool_reviewed_by_user_id BIGINT NULL COMMENT '公海复核人用户ID',
+  public_pool_reviewed_at DATETIME NULL COMMENT '公海复核时间',
+  public_pool_review_remark VARCHAR(500) NULL COMMENT '公海复核备注',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   UNIQUE KEY uk_tenant_customer_no (tenant_id, customer_no),
   INDEX idx_tenant_owner (tenant_id, owner_user_id),
   INDEX idx_tenant_parent_customer (tenant_id, parent_customer_id),
   INDEX idx_tenant_priority (tenant_id, priority),
-  INDEX idx_tenant_lifecycle (tenant_id, lifecycle_stage)
+  INDEX idx_tenant_lifecycle (tenant_id, lifecycle_stage),
+  INDEX idx_tenant_public_pool_status (tenant_id, public_pool_status, public_pool_due_at),
+  INDEX idx_tenant_public_pool_review (tenant_id, public_pool_review_status)
 ) COMMENT='CRM客户表';
 
 CREATE TABLE crm_customer_relationship (
@@ -645,7 +655,7 @@ CREATE TABLE crm_customer_owner_history (
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
   customer_id BIGINT NOT NULL COMMENT '客户ID',
   from_owner_user_id BIGINT NULL COMMENT '原负责人用户ID',
-  to_owner_user_id BIGINT NOT NULL COMMENT '新负责人用户ID',
+  to_owner_user_id BIGINT NULL COMMENT '新负责人用户ID',
   actor_user_id BIGINT NOT NULL COMMENT '操作人用户ID',
   transfer_reason VARCHAR(255) NULL COMMENT '转移原因',
   changed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '变更时间',
@@ -1366,7 +1376,7 @@ CREATE TABLE crm_lead_assignment_history (
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
   lead_id BIGINT NOT NULL COMMENT '线索ID',
   from_owner_user_id BIGINT NULL COMMENT '原负责人用户ID',
-  to_owner_user_id BIGINT NOT NULL COMMENT '新负责人用户ID',
+  to_owner_user_id BIGINT NULL COMMENT '新负责人用户ID',
   actor_user_id BIGINT NOT NULL COMMENT '操作人用户ID',
   assigned_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '分配时间',
   INDEX idx_tenant_lead_assigned (tenant_id, lead_id, assigned_at),

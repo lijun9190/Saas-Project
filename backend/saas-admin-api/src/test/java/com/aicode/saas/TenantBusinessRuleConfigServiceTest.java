@@ -50,6 +50,16 @@ class TenantBusinessRuleConfigServiceTest {
         assertEquals("1", renewal.get("minValue"));
         assertEquals("180", renewal.get("maxValue"));
         assertTrue(String.valueOf(renewal.get("description")).contains("续约"));
+        Map<String, Object> claimLimit = rules.stream()
+                .filter(rule -> "public_pool_claim_limit".equals(rule.get("ruleKey")))
+                .findFirst()
+                .orElseThrow(AssertionError::new);
+        assertEquals("50", claimLimit.get("defaultValue"));
+        assertEquals("1", claimLimit.get("minValue"));
+        assertEquals("500", claimLimit.get("maxValue"));
+        assertTrue(String.valueOf(claimLimit.get("description")).contains("领取上限"));
+        assertTrue(rules.stream().anyMatch(rule -> "public_pool_retain_days".equals(rule.get("ruleKey"))));
+        assertTrue(rules.stream().anyMatch(rule -> "public_pool_owner_protect_days".equals(rule.get("ruleKey"))));
     }
 
     /**

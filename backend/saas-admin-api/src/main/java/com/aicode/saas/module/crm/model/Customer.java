@@ -31,6 +31,14 @@ public class Customer {
     private String latitude;
     private LocalDateTime lastDealAt;
     private String healthStatus;
+    private String publicPoolStatus;
+    private String publicPoolReason;
+    private LocalDateTime publicPoolRetainUntil;
+    private LocalDateTime publicPoolDueAt;
+    private String publicPoolReviewStatus;
+    private Long publicPoolReviewedByUserId;
+    private LocalDateTime publicPoolReviewedAt;
+    private String publicPoolReviewRemark;
     private LocalDateTime createdAt;
 
     /**
@@ -59,6 +67,8 @@ public class Customer {
         this.sourceLeadId = sourceLeadId;
         this.contactName = contactName;
         this.priority = "normal";
+        this.publicPoolStatus = ownerUserId == null ? "public_pool" : "owned";
+        this.publicPoolReviewStatus = "none";
         this.createdAt = LocalDateTime.now();
     }
 
@@ -117,6 +127,69 @@ public class Customer {
     }
 
     /**
+     * 将客户放入公海，保留结构化原因、保留截止和复核默认状态，方便后续公海列表筛选。
+     */
+    public void enterPublicPool(String reason, LocalDateTime retainUntil) {
+        this.ownerUserId = null;
+        this.publicPoolStatus = "public_pool";
+        this.publicPoolReason = reason;
+        this.publicPoolRetainUntil = retainUntil;
+        this.publicPoolDueAt = retainUntil;
+        this.publicPoolReviewStatus = "none";
+        this.publicPoolReviewedByUserId = null;
+        this.publicPoolReviewedAt = null;
+        this.publicPoolReviewRemark = null;
+    }
+
+    /**
+     * 从公海领取客户，清理公海保留和复核字段，恢复为已分配客户状态。
+     */
+    public void claimPublicPool(Long ownerUserId) {
+        this.ownerUserId = ownerUserId;
+        this.publicPoolStatus = "owned";
+        this.publicPoolReason = null;
+        this.publicPoolRetainUntil = null;
+        this.publicPoolDueAt = null;
+        this.publicPoolReviewStatus = "none";
+        this.publicPoolReviewedByUserId = null;
+        this.publicPoolReviewedAt = null;
+        this.publicPoolReviewRemark = null;
+    }
+
+    /**
+     * 标记客户待回收，先保留原负责人并写入到期提醒，后续人工确认后再进入公海。
+     */
+    public void markPublicPoolPendingRecycle(String reason, LocalDateTime dueAt) {
+        this.lifecycleStage = "risk";
+        this.publicPoolStatus = "pending_recycle";
+        this.publicPoolReason = reason;
+        this.publicPoolDueAt = dueAt;
+        this.publicPoolReviewStatus = "none";
+        this.publicPoolReviewRemark = null;
+    }
+
+    /**
+     * 将领取动作转入经理复核占位，第一版只做站内状态留痕，不调用外部审批流。
+     */
+    public void markPublicPoolReviewPending(String reason, String remark) {
+        this.publicPoolStatus = "review_pending";
+        this.publicPoolReason = reason;
+        this.publicPoolReviewStatus = "pending";
+        this.publicPoolReviewRemark = remark;
+        this.publicPoolDueAt = LocalDateTime.now();
+    }
+
+    /**
+     * 记录公海经理复核结果，复核人权限由服务层在调用前完成校验。
+     */
+    public void reviewPublicPool(String reviewStatus, Long reviewerUserId, String remark) {
+        this.publicPoolReviewStatus = reviewStatus;
+        this.publicPoolReviewedByUserId = reviewerUserId;
+        this.publicPoolReviewedAt = LocalDateTime.now();
+        this.publicPoolReviewRemark = remark;
+    }
+
+    /**
      * 调整客户上级客户，用于表达母子公司或集团客户层级。
      */
     public void assignParentCustomer(Long parentCustomerId) {
@@ -143,5 +216,13 @@ public class Customer {
     public String getLatitude() { return latitude; }
     public LocalDateTime getLastDealAt() { return lastDealAt; }
     public String getHealthStatus() { return healthStatus; }
+    public String getPublicPoolStatus() { return publicPoolStatus; }
+    public String getPublicPoolReason() { return publicPoolReason; }
+    public LocalDateTime getPublicPoolRetainUntil() { return publicPoolRetainUntil; }
+    public LocalDateTime getPublicPoolDueAt() { return publicPoolDueAt; }
+    public String getPublicPoolReviewStatus() { return publicPoolReviewStatus; }
+    public Long getPublicPoolReviewedByUserId() { return publicPoolReviewedByUserId; }
+    public LocalDateTime getPublicPoolReviewedAt() { return publicPoolReviewedAt; }
+    public String getPublicPoolReviewRemark() { return publicPoolReviewRemark; }
     public LocalDateTime getCreatedAt() { return createdAt; }
 }

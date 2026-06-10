@@ -66,6 +66,10 @@ class TenantInitializationTemplateServiceTest {
                 .anyMatch(rule -> "customer".equals(rule.get("objectType")) && "CUST".equals(rule.get("prefix"))));
         assertTrue(((List<Map<String, Object>>) platformTemplate.get("businessRules")).stream()
                 .anyMatch(rule -> "renewal_reminder_days".equals(rule.get("ruleKey"))));
+        assertTrue(((List<Map<String, Object>>) platformTemplate.get("businessRules")).stream()
+                .anyMatch(rule -> "public_pool_claim_limit".equals(rule.get("ruleKey"))));
+        assertTrue(((List<Map<String, Object>>) platformTemplate.get("businessRules")).stream()
+                .anyMatch(rule -> "public_pool_owner_protect_days".equals(rule.get("ruleKey"))));
         assertTrue(((List<Map<String, Object>>) platformTemplate.get("reportViews")).stream()
                 .anyMatch(view -> "sales".equals(view.get("reportType")) && Boolean.TRUE.equals(view.get("shared"))));
     }

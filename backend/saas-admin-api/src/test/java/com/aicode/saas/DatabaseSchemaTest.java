@@ -1454,7 +1454,7 @@ class DatabaseSchemaTest {
         assertTrue(Pattern.compile("from_owner_user_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'原负责人用户ID'", Pattern.CASE_INSENSITIVE)
                 .matcher(historyDefinition)
                 .find());
-        assertTrue(Pattern.compile("to_owner_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'新负责人用户ID'", Pattern.CASE_INSENSITIVE)
+        assertTrue(Pattern.compile("to_owner_user_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'新负责人用户ID'", Pattern.CASE_INSENSITIVE)
                 .matcher(historyDefinition)
                 .find());
         assertTrue(Pattern.compile("actor_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'操作人用户ID'", Pattern.CASE_INSENSITIVE)
@@ -2489,6 +2489,64 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证客户表具备公海规则结构字段，回收、保留、到期提醒和经理复核都能被站内查询。
+     */
+    @Test
+    void shouldPersistCustomerPublicPoolRuleFields() throws IOException {
+        String customerDefinition = tableDefinition("crm_customer", "CRM客户表");
+
+        assertTrue(Pattern.compile("public_pool_status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'owned'\\s+COMMENT\\s+'公海状态：owned已分配，public_pool公海中，pending_recycle待回收，review_pending待复核'", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
+        assertTrue(Pattern.compile("public_pool_reason\\s+VARCHAR\\(255\\)\\s+NULL\\s+COMMENT\\s+'公海回收原因'", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
+        assertTrue(Pattern.compile("public_pool_retain_until\\s+DATETIME\\s+NULL\\s+COMMENT\\s+'公海保留截止时间'", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
+        assertTrue(Pattern.compile("public_pool_due_at\\s+DATETIME\\s+NULL\\s+COMMENT\\s+'公海到期提醒时间'", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
+        assertTrue(Pattern.compile("public_pool_review_status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'none'\\s+COMMENT\\s+'公海复核状态：none无需复核，pending待复核，approved已通过，rejected已退回'", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
+        assertTrue(Pattern.compile("public_pool_reviewed_by_user_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'公海复核人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
+        assertTrue(Pattern.compile("public_pool_reviewed_at\\s+DATETIME\\s+NULL\\s+COMMENT\\s+'公海复核时间'", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
+        assertTrue(Pattern.compile("public_pool_review_remark\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'公海复核备注'", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_public_pool_status\\s+\\(tenant_id,\\s*public_pool_status,\\s*public_pool_due_at\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_public_pool_review\\s+\\(tenant_id,\\s*public_pool_review_status\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(customerDefinition)
+                .find());
+    }
+
+    /**
+     * 验证客户公海规则补丁保持幂等，只补结构字段和索引，不清空现有客户数据。
+     */
+    @Test
+    void shouldKeepCustomerPublicPoolRuleSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/crm_customer_public_pool_rule_schema_patch.sql");
+        String normalizedSql = normalizedSql(sql);
+
+        assertTrue(sql.contains("CALL add_column_if_missing('crm_customer', 'public_pool_status'"));
+        assertTrue(sql.contains("CALL add_column_if_missing('crm_customer', 'public_pool_reason'"));
+        assertTrue(sql.contains("CALL add_column_if_missing('crm_customer', 'public_pool_review_status'"));
+        assertTrue(sql.contains("CALL add_index_if_missing('crm_customer', 'idx_tenant_public_pool_status'"));
+        assertTrue(normalizedSql.contains("public_pool_review_remark VARCHAR(500) NULL COMMENT '公海复核备注'"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
      * 验证客户表具备优先级字段和租户内优先级索引，便于销售识别重点客户。
      */
     @Test
@@ -2697,7 +2755,7 @@ class DatabaseSchemaTest {
         assertTrue(Pattern.compile("from_owner_user_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'原负责人用户ID'", Pattern.CASE_INSENSITIVE)
                 .matcher(historyDefinition)
                 .find());
-        assertTrue(Pattern.compile("to_owner_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'新负责人用户ID'", Pattern.CASE_INSENSITIVE)
+        assertTrue(Pattern.compile("to_owner_user_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'新负责人用户ID'", Pattern.CASE_INSENSITIVE)
                 .matcher(historyDefinition)
                 .find());
         assertTrue(Pattern.compile("actor_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'操作人用户ID'", Pattern.CASE_INSENSITIVE)

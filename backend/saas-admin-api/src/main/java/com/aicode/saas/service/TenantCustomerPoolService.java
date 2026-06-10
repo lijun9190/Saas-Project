@@ -9,6 +9,7 @@ import com.aicode.saas.module.crm.model.CustomerOwnerHistory;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -25,6 +26,8 @@ import java.util.Map;
 public class TenantCustomerPoolService {
     private static final int DEFAULT_CLAIM_LIMIT = 50;
     private static final int DEFAULT_PUBLIC_POOL_RECYCLE_DAYS = 15;
+    private static final int DEFAULT_PUBLIC_POOL_RETAIN_DAYS = 7;
+    private static final int DEFAULT_PUBLIC_POOL_OWNER_PROTECT_DAYS = 30;
 
     private final CustomerMapper customerMapper;
     private final TenantMemberMapper tenantMemberMapper;
@@ -60,16 +63,20 @@ public class TenantCustomerPoolService {
         ensureActiveTenantMember(tenantId, actorUserId);
         Customer customer = loadTenantCustomer(tenantId, customerId);
         Long previousOwnerUserId = customer.getOwnerUserId();
+        String normalizedReason = safeReason(reason);
         if (previousOwnerUserId == null) {
-            return row("changedCount", 0, "customerId", customerId, "poolStatus", "public_pool");
+            return row("changedCount", 0, "customerId", customerId, "poolStatus", "public_pool",
+                    "poolReason", normalizedReason);
         }
-        customer.assignOwner(null);
+        LocalDateTime retainUntil = LocalDateTime.now().plusDays(publicPoolRetainDays(tenantId));
+        customer.enterPublicPool(normalizedReason, retainUntil);
         updateTenantCustomer(tenantId, customer);
         customerOwnerHistoryMapper.insert(new CustomerOwnerHistory(null, tenantId, customerId,
-                previousOwnerUserId, null, actorUserId, publicPoolReason(reason)));
+                previousOwnerUserId, null, actorUserId, publicPoolReason(normalizedReason)));
         writeAuditLog(tenantId, actorUserId, "customer.public_pool_entered", customerId,
-                "客户 " + customerId + " 已进入公海，原因=" + safeReason(reason));
+                "客户 " + customerId + " 已进入公海，原因=" + normalizedReason);
         return row("changedCount", 1, "customerId", customerId, "poolStatus", "public_pool",
+                "poolReason", normalizedReason, "retainUntil", retainUntil,
                 "previousOwnerUserId", previousOwnerUserId);
     }
 
@@ -80,7 +87,16 @@ public class TenantCustomerPoolService {
         ensureActiveTenantMember(tenantId, actorUserId);
         ensureClaimLimitAvailable(tenantId, actorUserId);
         Customer customer = loadPublicCustomer(tenantId, customerId);
-        customer.assignOwner(actorUserId);
+        if (isProtectedHistoricalOwner(tenantId, customerId, actorUserId)) {
+            String reviewRemark = "历史负责人保护期内重新领取，需经理复核";
+            customer.markPublicPoolReviewPending("历史负责人保护", reviewRemark);
+            updateTenantCustomer(tenantId, customer);
+            writeAuditLog(tenantId, actorUserId, "customer.public_pool_claim_review_pending", customerId,
+                    "客户 " + customerId + " 触发历史负责人保护，领取人=" + actorUserId);
+            return row("changedCount", 0, "customerId", customerId, "poolStatus", "review_pending",
+                    "reviewStatus", "pending", "reviewRequired", true, "ownerUserId", null);
+        }
+        customer.claimPublicPool(actorUserId);
         updateTenantCustomer(tenantId, customer);
         customerOwnerHistoryMapper.insert(new CustomerOwnerHistory(null, tenantId, customerId,
                 null, actorUserId, actorUserId, "客户公海领取"));
@@ -107,12 +123,14 @@ public class TenantCustomerPoolService {
             if (!shouldMarkPendingRecycle(customer, threshold)) {
                 continue;
             }
-            customer.updateLifecycleStage("risk");
+            String recycleReason = "长期未跟进 " + staleDays + " 天";
+            LocalDateTime dueAt = LocalDateTime.now().plusDays(publicPoolRetainDays(tenantId));
+            customer.markPublicPoolPendingRecycle(recycleReason, dueAt);
             updateTenantCustomer(tenantId, customer);
             writeAuditLog(tenantId, actorUserId, "customer.recycle_pending_marked", customer.getId(),
                     "客户 " + customer.getId() + " 超过 " + staleDays + " 天未跟进，已标记待回收");
             markedCustomers.add(row("customerId", customer.getId(), "ownerUserId", customer.getOwnerUserId(),
-                    "recycleStatus", "pending_recycle"));
+                    "recycleStatus", "pending_recycle", "poolReason", recycleReason, "dueAt", dueAt));
         }
         return row("markedCount", markedCustomers.size(), "staleDays", staleDays, "customers", markedCustomers);
     }
@@ -128,10 +146,38 @@ public class TenantCustomerPoolService {
      * 读取公海回收天数，规则服务缺失时回退平台默认值。
      */
     private int publicPoolRecycleDays(Long tenantId) {
+        return intRule(tenantId, "public_pool_recycle_days", DEFAULT_PUBLIC_POOL_RECYCLE_DAYS);
+    }
+
+    /**
+     * 读取公海保留天数，决定进入公海和待回收后的站内到期提醒时间。
+     */
+    private int publicPoolRetainDays(Long tenantId) {
+        return intRule(tenantId, "public_pool_retain_days", DEFAULT_PUBLIC_POOL_RETAIN_DAYS);
+    }
+
+    /**
+     * 读取公海领取上限，规则服务缺失时回退平台默认值。
+     */
+    private int publicPoolClaimLimit(Long tenantId) {
+        return intRule(tenantId, "public_pool_claim_limit", DEFAULT_CLAIM_LIMIT);
+    }
+
+    /**
+     * 读取历史负责人保护期，保护期内原负责人重新领取必须转经理复核。
+     */
+    private int publicPoolOwnerProtectDays(Long tenantId) {
+        return intRule(tenantId, "public_pool_owner_protect_days", DEFAULT_PUBLIC_POOL_OWNER_PROTECT_DAYS);
+    }
+
+    /**
+     * 统一读取数值型租户规则，避免客户池规则散落在多个默认常量分支中。
+     */
+    private int intRule(Long tenantId, String ruleKey, int defaultValue) {
         if (tenantBusinessRuleConfigService == null) {
-            return DEFAULT_PUBLIC_POOL_RECYCLE_DAYS;
+            return defaultValue;
         }
-        return tenantBusinessRuleConfigService.intValue(tenantId, "public_pool_recycle_days");
+        return tenantBusinessRuleConfigService.intValue(tenantId, ruleKey);
     }
 
     /**
@@ -157,7 +203,7 @@ public class TenantCustomerPoolService {
                 .customerQuery()
                 .eq("owner_user_id", actorUserId));
         long count = ownedCount == null ? 0L : ownedCount;
-        if (count >= DEFAULT_CLAIM_LIMIT) {
+        if (count >= publicPoolClaimLimit(tenantId)) {
             throw new IllegalStateException("当前成员已达到客户领取上限");
         }
     }
@@ -193,9 +239,19 @@ public class TenantCustomerPoolService {
      * 以租户和客户双条件更新客户，防止前置读取后写入退化为跨租户主键更新。
      */
     private void updateTenantCustomer(Long tenantId, Customer customer) {
-        customerMapper.update(customer, TenantScopedQueryFactory.forTenant(tenantId)
-                .customerQuery()
-                .eq("id", customer.getId()));
+        customerMapper.update(null, new UpdateWrapper<Customer>()
+                .eq("tenant_id", tenantId)
+                .eq("id", customer.getId())
+                .set("owner_user_id", customer.getOwnerUserId())
+                .set("lifecycle_stage", customer.getLifecycleStage())
+                .set("public_pool_status", customer.getPublicPoolStatus())
+                .set("public_pool_reason", customer.getPublicPoolReason())
+                .set("public_pool_retain_until", customer.getPublicPoolRetainUntil())
+                .set("public_pool_due_at", customer.getPublicPoolDueAt())
+                .set("public_pool_review_status", customer.getPublicPoolReviewStatus())
+                .set("public_pool_reviewed_by_user_id", customer.getPublicPoolReviewedByUserId())
+                .set("public_pool_reviewed_at", customer.getPublicPoolReviewedAt())
+                .set("public_pool_review_remark", customer.getPublicPoolReviewRemark()));
     }
 
     /**
@@ -207,6 +263,30 @@ public class TenantCustomerPoolService {
         }
         LocalDateTime lastActivityAt = customer.getLastDealAt() == null ? customer.getCreatedAt() : customer.getLastDealAt();
         return lastActivityAt == null || lastActivityAt.isBefore(threshold);
+    }
+
+    /**
+     * 判断领取人是否仍处于历史负责人保护期，防止客户刚入公海又被原负责人绕回。
+     */
+    private boolean isProtectedHistoricalOwner(Long tenantId, Long customerId, Long actorUserId) {
+        int protectDays = publicPoolOwnerProtectDays(tenantId);
+        if (protectDays <= 0) {
+            return false;
+        }
+        LocalDateTime threshold = LocalDateTime.now().minusDays(protectDays);
+        List<CustomerOwnerHistory> histories = customerOwnerHistoryMapper.selectList(
+                TenantScopedQueryFactory.forTenant(tenantId)
+                        .customerOwnerHistoryQuery(customerId)
+                        .eq("from_owner_user_id", actorUserId));
+        if (histories == null) {
+            return false;
+        }
+        for (CustomerOwnerHistory history : histories) {
+            if (history != null && history.getChangedAt() != null && history.getChangedAt().isAfter(threshold)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -222,7 +302,7 @@ public class TenantCustomerPoolService {
      * 规范化进入公海原因，空原因也保留稳定文案。
      */
     private String publicPoolReason(String reason) {
-        return "客户进入公海：" + safeReason(reason);
+        return "客户进入公海：" + reason;
     }
 
     /**

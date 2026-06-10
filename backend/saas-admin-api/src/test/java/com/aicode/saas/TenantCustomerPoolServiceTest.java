@@ -10,6 +10,7 @@ import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.service.TenantBusinessRuleConfigService;
 import com.aicode.saas.service.TenantCustomerPoolService;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -17,6 +18,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -25,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -47,8 +50,8 @@ class TenantCustomerPoolServiceTest {
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
         when(tenantMemberMapper.selectOne(any(QueryWrapper.class)))
                 .thenReturn(new TenantMember(201L, 88L, 10L, "owner"));
-        when(customerMapper.selectOne(any(QueryWrapper.class)))
-                .thenReturn(new Customer(501L, 88L, "待回收客户", 20L, null, "陈总"));
+        Customer customer = new Customer(501L, 88L, "待回收客户", 20L, null, "陈总");
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(customer);
         TenantCustomerPoolService service = new TenantCustomerPoolService(customerMapper, tenantMemberMapper,
                 ownerHistoryMapper, auditLogMapper);
 
@@ -56,10 +59,16 @@ class TenantCustomerPoolServiceTest {
 
         assertEquals(1, result.get("changedCount"));
         assertEquals("public_pool", result.get("poolStatus"));
-        ArgumentCaptor<Customer> customerCaptor = ArgumentCaptor.forClass(Customer.class);
-        ArgumentCaptor<QueryWrapper> updateWrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
-        verify(customerMapper).update(customerCaptor.capture(), updateWrapperCaptor.capture());
-        assertNull(customerCaptor.getValue().getOwnerUserId());
+        assertEquals("离职交接", result.get("poolReason"));
+        assertTrue(result.get("retainUntil") instanceof LocalDateTime);
+        ArgumentCaptor<Wrapper> updateWrapperCaptor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(customerMapper).update((Customer) isNull(), updateWrapperCaptor.capture());
+        assertNull(customer.getOwnerUserId());
+        assertEquals("public_pool", customer.getPublicPoolStatus());
+        assertEquals("离职交接", customer.getPublicPoolReason());
+        assertEquals("none", customer.getPublicPoolReviewStatus());
+        assertTrue(customer.getPublicPoolRetainUntil().isAfter(LocalDateTime.now()));
+        assertEquals(customer.getPublicPoolRetainUntil(), customer.getPublicPoolDueAt());
         assertTrue(updateWrapperCaptor.getValue().getSqlSegment().contains("tenant_id"));
         assertTrue(updateWrapperCaptor.getValue().getSqlSegment().contains("id"));
         ArgumentCaptor<CustomerOwnerHistory> historyCaptor = ArgumentCaptor.forClass(CustomerOwnerHistory.class);
@@ -86,8 +95,8 @@ class TenantCustomerPoolServiceTest {
         when(tenantMemberMapper.selectOne(any(QueryWrapper.class)))
                 .thenReturn(new TenantMember(202L, 88L, 21L, "member"));
         when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(12L);
-        when(customerMapper.selectOne(any(QueryWrapper.class)))
-                .thenReturn(new Customer(502L, 88L, "公海客户", null, null, "王总"));
+        Customer customer = new Customer(502L, 88L, "公海客户", null, null, "王总");
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(customer);
         TenantCustomerPoolService service = new TenantCustomerPoolService(customerMapper, tenantMemberMapper,
                 ownerHistoryMapper, auditLogMapper);
 
@@ -98,6 +107,12 @@ class TenantCustomerPoolServiceTest {
         ArgumentCaptor<QueryWrapper> loadCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
         verify(customerMapper).selectOne(loadCaptor.capture());
         assertTrue(loadCaptor.getValue().getSqlSegment().contains("owner_user_id IS NULL"));
+        verify(customerMapper).update((Customer) isNull(), any(Wrapper.class));
+        assertEquals("owned", customer.getPublicPoolStatus());
+        assertNull(customer.getPublicPoolReason());
+        assertNull(customer.getPublicPoolRetainUntil());
+        assertNull(customer.getPublicPoolDueAt());
+        assertEquals("none", customer.getPublicPoolReviewStatus());
         ArgumentCaptor<CustomerOwnerHistory> historyCaptor = ArgumentCaptor.forClass(CustomerOwnerHistory.class);
         verify(ownerHistoryMapper).insert(historyCaptor.capture());
         assertNull(historyCaptor.getValue().getFromOwnerUserId());
@@ -106,27 +121,71 @@ class TenantCustomerPoolServiceTest {
     }
 
     /**
-     * 验证领取上限会阻断继续领取，避免单个成员一次性占用公海客户。
+     * 验证租户动态领取上限会阻断继续领取，避免单个成员一次性占用公海客户。
      */
     @Test
     @SuppressWarnings("unchecked")
-    void shouldRejectClaimWhenMemberReachClaimLimit() {
+    void shouldRejectClaimWhenMemberReachTenantClaimLimit() {
         CustomerMapper customerMapper = mock(CustomerMapper.class);
         TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
         CustomerOwnerHistoryMapper ownerHistoryMapper = mock(CustomerOwnerHistoryMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantBusinessRuleConfigService ruleConfigService = mock(TenantBusinessRuleConfigService.class);
+        when(ruleConfigService.intValue(88L, "public_pool_claim_limit")).thenReturn(3);
         when(tenantMemberMapper.selectOne(any(QueryWrapper.class)))
                 .thenReturn(new TenantMember(202L, 88L, 21L, "member"));
-        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(50L);
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(3L);
         TenantCustomerPoolService service = new TenantCustomerPoolService(customerMapper, tenantMemberMapper,
                 ownerHistoryMapper, auditLogMapper);
+        service.setTenantBusinessRuleConfigService(ruleConfigService);
 
         IllegalStateException exception = assertThrows(IllegalStateException.class,
                 () -> service.claimPublicCustomer(88L, 21L, 502L));
 
         assertEquals("当前成员已达到客户领取上限", exception.getMessage());
-        verify(customerMapper, never()).update(any(Customer.class), any(QueryWrapper.class));
+        verify(ruleConfigService).intValue(88L, "public_pool_claim_limit");
+        verify(customerMapper, never()).update(any(Customer.class), any(Wrapper.class));
         verify(ownerHistoryMapper, never()).insert(any(CustomerOwnerHistory.class));
+    }
+
+    /**
+     * 验证近期历史负责人不能直接重新领取客户，需要先进入经理复核占位状态。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRouteRecentHistoricalOwnerClaimToManagerReview() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        CustomerOwnerHistoryMapper ownerHistoryMapper = mock(CustomerOwnerHistoryMapper.class);
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantBusinessRuleConfigService ruleConfigService = mock(TenantBusinessRuleConfigService.class);
+        when(ruleConfigService.intValue(88L, "public_pool_claim_limit")).thenReturn(50);
+        when(ruleConfigService.intValue(88L, "public_pool_owner_protect_days")).thenReturn(30);
+        when(tenantMemberMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new TenantMember(202L, 88L, 21L, "member"));
+        when(customerMapper.selectCount(any(QueryWrapper.class))).thenReturn(2L);
+        Customer customer = new Customer(502L, 88L, "公海客户", null, null, "王总");
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(customer);
+        CustomerOwnerHistory recentOwner = new CustomerOwnerHistory(null, 88L, 502L,
+                21L, null, 10L, "客户进入公海：超期回收");
+        when(ownerHistoryMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(recentOwner));
+        TenantCustomerPoolService service = new TenantCustomerPoolService(customerMapper, tenantMemberMapper,
+                ownerHistoryMapper, auditLogMapper);
+        service.setTenantBusinessRuleConfigService(ruleConfigService);
+
+        Map<String, Object> result = service.claimPublicCustomer(88L, 21L, 502L);
+
+        assertEquals(0, result.get("changedCount"));
+        assertEquals(Boolean.TRUE, result.get("reviewRequired"));
+        assertEquals("review_pending", result.get("poolStatus"));
+        assertEquals("pending", result.get("reviewStatus"));
+        verify(customerMapper).update((Customer) isNull(), any(Wrapper.class));
+        assertNull(customer.getOwnerUserId());
+        assertEquals("review_pending", customer.getPublicPoolStatus());
+        assertEquals("pending", customer.getPublicPoolReviewStatus());
+        assertTrue(customer.getPublicPoolReviewRemark().contains("历史负责人保护期"));
+        verify(ownerHistoryMapper, never()).insert(any(CustomerOwnerHistory.class));
+        verify(auditLogMapper).insert(any(AuditLog.class));
     }
 
     /**
@@ -156,10 +215,12 @@ class TenantCustomerPoolServiceTest {
         Map<String, Object> result = service.markStaleCustomersPendingRecycle(88L, 10L, 30);
 
         assertEquals(1, result.get("markedCount"));
-        ArgumentCaptor<Customer> customerCaptor = ArgumentCaptor.forClass(Customer.class);
-        verify(customerMapper).update(customerCaptor.capture(), any(QueryWrapper.class));
-        assertEquals(503L, customerCaptor.getValue().getId());
-        assertEquals("risk", customerCaptor.getValue().getLifecycleStage());
+        verify(customerMapper).update((Customer) isNull(), any(Wrapper.class));
+        assertEquals("risk", staleCustomer.getLifecycleStage());
+        assertEquals("pending_recycle", staleCustomer.getPublicPoolStatus());
+        assertEquals("长期未跟进 30 天", staleCustomer.getPublicPoolReason());
+        assertEquals("none", staleCustomer.getPublicPoolReviewStatus());
+        assertTrue(staleCustomer.getPublicPoolDueAt().isAfter(LocalDateTime.now()));
         verify(auditLogMapper).insert(any(AuditLog.class));
         verify(ownerHistoryMapper, never()).insert(any(CustomerOwnerHistory.class));
     }

@@ -312,6 +312,9 @@ public class TenantInitializationTemplateService {
     private List<Map<String, Object>> businessRuleRows() {
         List<Map<String, Object>> rows = new ArrayList<>();
         rows.add(row("ruleKey", "public_pool_recycle_days", "defaultValue", "15", "description", "公海回收天数"));
+        rows.add(row("ruleKey", "public_pool_retain_days", "defaultValue", "7", "description", "公海保留天数"));
+        rows.add(row("ruleKey", "public_pool_claim_limit", "defaultValue", "50", "description", "公海领取上限"));
+        rows.add(row("ruleKey", "public_pool_owner_protect_days", "defaultValue", "30", "description", "历史负责人保护天数"));
         rows.add(row("ruleKey", "renewal_reminder_days", "defaultValue", "30", "description", "续约提醒提前天数"));
         rows.add(row("ruleKey", "customer_sleep_days", "defaultValue", "60", "description", "客户沉睡天数"));
         rows.add(row("ruleKey", "single_file_limit_mb", "defaultValue", "10", "description", "单文件上传限制"));
