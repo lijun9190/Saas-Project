@@ -128,6 +128,11 @@ class TenantReportCenterServiceTest {
         assertEquals("contract_receivable", contractDetail.get("detailType"));
         assertEquals("contract", contractDetail.get("objectType"));
         assertEquals("/tenant/crm/customers", contractDetail.get("path"));
+        assertEquals("crm.metrics.amount.view", contractDetail.get("amountPermissionCode"));
+        List<Map<String, Object>> contractDistribution = (List<Map<String, Object>>) contractReport.get("distributionRows");
+        assertEquals(2, contractDistribution.size());
+        assertEquals(100000L, contractDistribution.get(0).get("amountCent"));
+        assertEquals(200000L, contractDistribution.get(1).get("amountCent"));
 
         Map<String, Object> ticketReport = service.queryReport(88L, 20L, "member", "ticket", map());
         Map<String, Object> ticketCard = ((List<Map<String, Object>>) ticketReport.get("metricCards")).get(0);
@@ -176,6 +181,11 @@ class TenantReportCenterServiceTest {
         Map<String, Object> contractCard = ((List<Map<String, Object>>) contractReport.get("metricCards")).get(0);
         assertEquals(1, contractCard.get("count"));
         assertEquals(100000L, contractCard.get("amountCent"));
+        List<Map<String, Object>> contractDistribution = (List<Map<String, Object>>) contractReport.get("distributionRows");
+        assertEquals(1, contractDistribution.size());
+        assertEquals("active", contractDistribution.get(0).get("contractStatus"));
+        assertEquals(100000L, contractDistribution.get(0).get("amountCent"));
+        assertEquals(1, ((List<Map<String, Object>>) contractReport.get("detailRows")).size());
 
         Map<String, Object> ticketReport = service.queryReport(88L, 20L, "member", "ticket",
                 map("ticketStatus", "open"));

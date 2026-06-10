@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -66,7 +67,7 @@ class TenantImportErrorReportServiceTest {
     }
 
     /**
-     * 验证失败导入任务可创建重试任务和批次，返回值和审计都保留源任务关联。
+     * 验证失败导入任务可创建重试任务和批次，源任务结果不被覆盖且审计保留关联。
      */
     @Test
     @SuppressWarnings("unchecked")
@@ -113,12 +114,8 @@ class TenantImportErrorReportServiceTest {
         assertEquals("pending_preview", retryJobCaptor.getValue().getStatus());
         assertEquals(78L, retryBatchCaptor.getValue().getJobId());
         assertEquals("lead", retryBatchCaptor.getValue().getObjectType());
-        ArgumentCaptor<TenantImportJob> sourceJobCaptor = ArgumentCaptor.forClass(TenantImportJob.class);
-        ArgumentCaptor<TenantImportBatch> sourceBatchCaptor = ArgumentCaptor.forClass(TenantImportBatch.class);
-        verify(jobMapper).updateById(sourceJobCaptor.capture());
-        verify(batchMapper).updateById(sourceBatchCaptor.capture());
-        assertEquals("retry_created", sourceJobCaptor.getValue().getStatus());
-        assertEquals("retry_created", sourceBatchCaptor.getValue().getStatus());
+        verify(jobMapper, never()).updateById(sourceJob);
+        verify(batchMapper, never()).updateById(any(TenantImportBatch.class));
         verify(auditService).recordImportRetry(88L, 10L, 77L, 78L, "lead");
     }
 

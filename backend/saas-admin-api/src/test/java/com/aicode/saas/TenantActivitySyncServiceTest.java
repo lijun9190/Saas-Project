@@ -6,11 +6,13 @@ import com.aicode.saas.module.crm.model.CrmActivity;
 import com.aicode.saas.module.crm.model.CrmActivityRelation;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.CustomerCommunication;
+import com.aicode.saas.module.crm.model.Contract;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.OpportunityStageHistory;
+import com.aicode.saas.module.crm.model.Quote;
 import com.aicode.saas.module.crm.model.VisitCheckin;
 import com.aicode.saas.module.crm.model.VisitPlan;
 import com.aicode.saas.module.crm.model.VisitResult;
@@ -172,6 +174,79 @@ class TenantActivitySyncServiceTest {
                 && Long.valueOf(901L).equals(relation.getObjectId())));
         assertTrue(relations.stream().anyMatch(relation -> "customer".equals(relation.getObjectType())
                 && Long.valueOf(501L).equals(relation.getObjectId())));
+    }
+
+    /**
+     * 验证报价创建、修订或审批动作会同时进入报价、商机和客户时间线。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSyncQuoteActivityWithQuoteOpportunityAndCustomerRelations() {
+        CrmActivityMapper activityMapper = mock(CrmActivityMapper.class);
+        CrmActivityRelationMapper relationMapper = mock(CrmActivityRelationMapper.class);
+        when(activityMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        when(relationMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        setInsertedActivityId(activityMapper, 1008L);
+        TenantActivitySyncService service = new TenantActivitySyncService(provider(activityMapper), provider(relationMapper));
+        Opportunity opportunity = new Opportunity(901L, 88L, 501L, "专业版采购", 20L,
+                128000, "proposal", LocalDate.of(2026, 6, 20), null);
+        Quote quote = new Quote(701L, 88L, 901L, "Q-001", "年度报价", "submitted", 128000L, 10L,
+                2, 700L, "2026-08-01", "渠道折扣");
+
+        service.syncQuoteActivity(opportunity, quote, "submitted", 10L, "报价提交触发审批");
+
+        ArgumentCaptor<CrmActivity> activityCaptor = ArgumentCaptor.forClass(CrmActivity.class);
+        verify(activityMapper).insert(activityCaptor.capture());
+        assertEquals("quote_action", activityCaptor.getValue().getActivityType());
+        assertEquals("quote", activityCaptor.getValue().getPrimaryObjectType());
+        assertEquals(701L, activityCaptor.getValue().getPrimaryObjectId());
+        assertEquals(901L, activityCaptor.getValue().getOpportunityId());
+        assertEquals(501L, activityCaptor.getValue().getCustomerId());
+        assertEquals("quote:701:submitted", activityCaptor.getValue().getSourceEventKey());
+        ArgumentCaptor<CrmActivityRelation> relationCaptor = ArgumentCaptor.forClass(CrmActivityRelation.class);
+        verify(relationMapper, org.mockito.Mockito.times(3)).insert(relationCaptor.capture());
+        assertTrue(relationCaptor.getAllValues().stream()
+                .anyMatch(relation -> "quote".equals(relation.getObjectType()) && Long.valueOf(701L).equals(relation.getObjectId())));
+        assertTrue(relationCaptor.getAllValues().stream()
+                .anyMatch(relation -> "opportunity".equals(relation.getObjectType()) && Long.valueOf(901L).equals(relation.getObjectId())));
+        assertTrue(relationCaptor.getAllValues().stream()
+                .anyMatch(relation -> "customer".equals(relation.getObjectType()) && Long.valueOf(501L).equals(relation.getObjectId())));
+    }
+
+    /**
+     * 验证合同生成、变更和续签动作会同时进入合同、商机和客户时间线。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSyncContractActivityWithContractOpportunityAndCustomerRelations() {
+        CrmActivityMapper activityMapper = mock(CrmActivityMapper.class);
+        CrmActivityRelationMapper relationMapper = mock(CrmActivityRelationMapper.class);
+        when(activityMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        when(relationMapper.selectOne(any(QueryWrapper.class))).thenReturn(null);
+        setInsertedActivityId(activityMapper, 1009L);
+        TenantActivitySyncService service = new TenantActivitySyncService(provider(activityMapper), provider(relationMapper));
+        Contract contract = new Contract(801L, 88L, 501L, 901L, 701L, "HT-1", "年度合同",
+                128000L, LocalDate.now(), LocalDate.now(), LocalDate.now().plusYears(1), "active", 10L,
+                2, 800L, "renewal", "年度续签", null, "approved", "standard_contract");
+
+        service.syncContractActivity(contract, "renewal", 10L, "合同续签：年度续签");
+
+        ArgumentCaptor<CrmActivity> activityCaptor = ArgumentCaptor.forClass(CrmActivity.class);
+        verify(activityMapper).insert(activityCaptor.capture());
+        assertEquals("contract_action", activityCaptor.getValue().getActivityType());
+        assertEquals("contract", activityCaptor.getValue().getPrimaryObjectType());
+        assertEquals(801L, activityCaptor.getValue().getPrimaryObjectId());
+        assertEquals(901L, activityCaptor.getValue().getOpportunityId());
+        assertEquals(501L, activityCaptor.getValue().getCustomerId());
+        assertEquals("contract:801:renewal", activityCaptor.getValue().getSourceEventKey());
+        ArgumentCaptor<CrmActivityRelation> relationCaptor = ArgumentCaptor.forClass(CrmActivityRelation.class);
+        verify(relationMapper, org.mockito.Mockito.times(3)).insert(relationCaptor.capture());
+        assertTrue(relationCaptor.getAllValues().stream()
+                .anyMatch(relation -> "contract".equals(relation.getObjectType()) && Long.valueOf(801L).equals(relation.getObjectId())));
+        assertTrue(relationCaptor.getAllValues().stream()
+                .anyMatch(relation -> "opportunity".equals(relation.getObjectType()) && Long.valueOf(901L).equals(relation.getObjectId())));
+        assertTrue(relationCaptor.getAllValues().stream()
+                .anyMatch(relation -> "customer".equals(relation.getObjectType()) && Long.valueOf(501L).equals(relation.getObjectId())));
     }
 
     /**

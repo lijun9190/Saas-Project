@@ -4,6 +4,7 @@ import com.aicode.saas.module.crm.mapper.CrmActivityMapper;
 import com.aicode.saas.module.crm.mapper.CrmActivityRelationMapper;
 import com.aicode.saas.module.crm.model.CrmActivity;
 import com.aicode.saas.module.crm.model.CrmActivityRelation;
+import com.aicode.saas.module.crm.model.Contract;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.CustomerCommunication;
 import com.aicode.saas.module.crm.model.FollowTask;
@@ -11,6 +12,7 @@ import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.OpportunityStageHistory;
+import com.aicode.saas.module.crm.model.Quote;
 import com.aicode.saas.module.crm.model.VisitCheckin;
 import com.aicode.saas.module.crm.model.VisitPlan;
 import com.aicode.saas.module.crm.model.VisitResult;
@@ -125,6 +127,56 @@ public class TenantActivitySyncService {
                 "completed", "normal", "opportunity_stage_history", sourceId,
                 "opportunity_stage_history:" + sourceId, history.getActorUserId(), history.getActorUserId());
         upsertActivity(activity, relation("opportunity", opportunityId, "primary"),
+                relation("customer", customerId, "customer"));
+    }
+
+    /**
+     * 同步报价动作，报价创建、修订、审批和确认会同时挂接报价、商机和客户时间线。
+     */
+    public void syncQuoteActivity(Opportunity opportunity, Quote quote, String actionType,
+                                  Long actorUserId, String detail) {
+        requireNotNull(opportunity, "商机不能为空");
+        requireNotNull(quote, "报价不能为空");
+        Long quoteId = requiredId(quote.getId(), "报价编号不能为空");
+        Long opportunityId = requiredId(quote.getOpportunityId(), "报价商机编号不能为空");
+        Long customerId = requiredId(opportunity.getCustomerId(), "报价客户编号不能为空");
+        String normalizedAction = firstText(actionType, quote.getQuoteStatus(), "updated");
+        CrmActivity activity = new CrmActivity(null, quote.getTenantId(), "quote_action", null,
+                limitedText("报价" + quoteActionText(normalizedAction) + "：" + firstText(quote.getQuoteName(), quote.getQuoteNo()), 128),
+                limitedText(firstText(detail, "报价状态=" + firstText(quote.getQuoteStatus(), normalizedAction))
+                        + "，版本=V" + (quote.getVersionNo() == null ? 1 : quote.getVersionNo()), 1000),
+                null, "quote", quoteId, customerId, null, opportunityId,
+                firstLong(opportunity.getOwnerUserId(), quote.getCreatedByUserId()),
+                firstLong(actorUserId, quote.getCreatedByUserId()), LocalDateTime.now(), null,
+                "completed", "normal", "quote", quoteId,
+                "quote:" + quoteId + ":" + normalizedAction,
+                firstLong(actorUserId, quote.getCreatedByUserId()), firstLong(actorUserId, quote.getCreatedByUserId()));
+        upsertActivity(activity, relation("quote", quoteId, "primary"),
+                relation("opportunity", opportunityId, "opportunity"),
+                relation("customer", customerId, "customer"));
+    }
+
+    /**
+     * 同步合同动作，合同生成、变更、续签、终止和作废会同时挂接合同、商机和客户时间线。
+     */
+    public void syncContractActivity(Contract contract, String actionType, Long actorUserId, String detail) {
+        requireNotNull(contract, "合同不能为空");
+        Long contractId = requiredId(contract.getId(), "合同编号不能为空");
+        Long customerId = requiredId(contract.getCustomerId(), "合同客户编号不能为空");
+        Long opportunityId = requiredId(contract.getOpportunityId(), "合同商机编号不能为空");
+        String normalizedAction = firstText(actionType, contract.getContractStatus(), "updated");
+        CrmActivity activity = new CrmActivity(null, contract.getTenantId(), "contract_action", null,
+                limitedText("合同" + contractActionText(normalizedAction) + "：" + firstText(contract.getContractName(), contract.getContractNo()), 128),
+                limitedText(firstText(detail, "合同状态=" + firstText(contract.getContractStatus(), normalizedAction))
+                        + "，版本=V" + (contract.getVersionNo() == null ? 1 : contract.getVersionNo()), 1000),
+                null, "contract", contractId, customerId, null, opportunityId,
+                firstLong(contract.getOwnerUserId(), contract.getCreatedByUserId()),
+                firstLong(actorUserId, contract.getCreatedByUserId()), LocalDateTime.now(), null,
+                "completed", "normal", "contract", contractId,
+                "contract:" + contractId + ":" + normalizedAction,
+                firstLong(actorUserId, contract.getCreatedByUserId()), firstLong(actorUserId, contract.getCreatedByUserId()));
+        upsertActivity(activity, relation("contract", contractId, "primary"),
+                relation("opportunity", opportunityId, "opportunity"),
                 relation("customer", customerId, "customer"));
     }
 
@@ -356,6 +408,41 @@ public class TenantActivitySyncService {
             return null;
         }
         return relation(primaryObjectType, sourceId, "primary");
+    }
+
+    private String quoteActionText(String actionType) {
+        if ("created".equals(actionType)) {
+            return "创建";
+        }
+        if ("revised".equals(actionType)) {
+            return "修订";
+        }
+        if ("submitted".equals(actionType)) {
+            return "提交";
+        }
+        if ("confirmed".equals(actionType)) {
+            return "确认";
+        }
+        return "更新";
+    }
+
+    private String contractActionText(String actionType) {
+        if ("created".equals(actionType) || "new".equals(actionType)) {
+            return "生成";
+        }
+        if ("change".equals(actionType)) {
+            return "变更";
+        }
+        if ("renewal".equals(actionType)) {
+            return "续签";
+        }
+        if ("terminated".equals(actionType)) {
+            return "终止";
+        }
+        if ("voided".equals(actionType)) {
+            return "作废";
+        }
+        return "更新";
     }
 
     /**

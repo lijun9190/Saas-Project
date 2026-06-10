@@ -1612,15 +1612,30 @@ class DatabaseSchemaTest {
     @Test
     void shouldPersistProductQuoteAndContractTables() throws IOException {
         String product = tableDefinition("crm_product", "CRM产品服务目录表");
+        String productVersion = tableDefinition("crm_product_price_version", "CRM产品价格版本表");
+        String productBundle = tableDefinition("crm_product_bundle_item", "CRM产品组合明细表");
+        String productStatusHistory = tableDefinition("crm_product_status_history", "CRM产品启停历史表");
         String lineItem = tableDefinition("crm_opportunity_line_item", "商机产品明细表");
         String quote = tableDefinition("crm_quote", "CRM报价单表");
         String quoteLine = tableDefinition("crm_quote_line_item", "报价单明细表");
+        String quoteStatusHistory = tableDefinition("crm_quote_status_history", "CRM报价状态历史表");
         String contract = tableDefinition("crm_contract", "CRM合同记录表");
+        String contractStatusHistory = tableDefinition("crm_contract_status_history", "CRM合同状态历史表");
 
         assertTrue(Pattern.compile("product_code\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'产品编码'", Pattern.CASE_INSENSITIVE)
                 .matcher(product).find());
         assertTrue(Pattern.compile("standard_price_cent\\s+BIGINT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'标准价分'", Pattern.CASE_INSENSITIVE)
                 .matcher(product).find());
+        assertTrue(Pattern.compile("version_no\\s+INT\\s+NOT\\s+NULL\\s+COMMENT\\s+'价格版本号'", Pattern.CASE_INSENSITIVE)
+                .matcher(productVersion).find());
+        assertTrue(Pattern.compile("effective_date\\s+DATE\\s+NULL\\s+COMMENT\\s+'生效日期'", Pattern.CASE_INSENSITIVE)
+                .matcher(productVersion).find());
+        assertTrue(Pattern.compile("component_product_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'组合成员产品ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(productBundle).find());
+        assertTrue(Pattern.compile("from_status\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'变更前状态'", Pattern.CASE_INSENSITIVE)
+                .matcher(productStatusHistory).find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_product_version\\s+\\(tenant_id,\\s*product_id,\\s*version_no\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(productVersion).find());
         assertTrue(Pattern.compile("opportunity_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'商机ID'", Pattern.CASE_INSENSITIVE)
                 .matcher(lineItem).find());
         assertTrue(Pattern.compile("amount_cent\\s+BIGINT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'明细金额分'", Pattern.CASE_INSENSITIVE)
@@ -1629,12 +1644,40 @@ class DatabaseSchemaTest {
                 .matcher(quote).find());
         assertTrue(Pattern.compile("quote_status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'报价状态'", Pattern.CASE_INSENSITIVE)
                 .matcher(quote).find());
+        assertTrue(Pattern.compile("version_no\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+1\\s+COMMENT\\s+'报价版本号'", Pattern.CASE_INSENSITIVE)
+                .matcher(quote).find());
+        assertTrue(Pattern.compile("source_quote_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'来源报价ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(quote).find());
+        assertTrue(Pattern.compile("valid_until\\s+DATE\\s+NULL\\s+COMMENT\\s+'报价有效期'", Pattern.CASE_INSENSITIVE)
+                .matcher(quote).find());
+        assertTrue(Pattern.compile("discount_reason\\s+VARCHAR\\(500\\)\\s+NULL\\s+COMMENT\\s+'折扣原因'", Pattern.CASE_INSENSITIVE)
+                .matcher(quote).find());
         assertTrue(Pattern.compile("quote_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'报价单ID'", Pattern.CASE_INSENSITIVE)
                 .matcher(quoteLine).find());
+        assertTrue(Pattern.compile("source_line_item_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'来源报价明细ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(quoteLine).find());
+        assertTrue(Pattern.compile("from_status\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'变更前状态'", Pattern.CASE_INSENSITIVE)
+                .matcher(quoteStatusHistory).find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_quote_status_history\\s+\\(tenant_id,\\s*quote_id,\\s*created_at\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(quoteStatusHistory).find());
         assertTrue(Pattern.compile("contract_no\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'合同编号'", Pattern.CASE_INSENSITIVE)
                 .matcher(contract).find());
         assertTrue(Pattern.compile("expire_date\\s+DATE\\s+NULL\\s+COMMENT\\s+'到期日期'", Pattern.CASE_INSENSITIVE)
                 .matcher(contract).find());
+        assertTrue(Pattern.compile("version_no\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+1\\s+COMMENT\\s+'合同版本号'", Pattern.CASE_INSENSITIVE)
+                .matcher(contract).find());
+        assertTrue(Pattern.compile("source_contract_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'来源合同ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(contract).find());
+        assertTrue(Pattern.compile("change_type\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'合同版本类型：new新签，change变更，renewal续签'", Pattern.CASE_INSENSITIVE)
+                .matcher(contract).find());
+        assertTrue(Pattern.compile("approval_status\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'合同审批状态'", Pattern.CASE_INSENSITIVE)
+                .matcher(contract).find());
+        assertTrue(Pattern.compile("attachment_template_code\\s+VARCHAR\\(64\\)\\s+NULL\\s+COMMENT\\s+'合同附件模板编码'", Pattern.CASE_INSENSITIVE)
+                .matcher(contract).find());
+        assertTrue(Pattern.compile("from_status\\s+VARCHAR\\(32\\)\\s+NULL\\s+COMMENT\\s+'变更前状态'", Pattern.CASE_INSENSITIVE)
+                .matcher(contractStatusHistory).find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_tenant_contract_status_history\\s+\\(tenant_id,\\s*contract_id,\\s*created_at\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(contractStatusHistory).find());
     }
 
     /**

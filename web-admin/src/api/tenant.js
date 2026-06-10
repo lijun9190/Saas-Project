@@ -644,7 +644,10 @@ export function createTenantProduct(data) {
     productType: data.productType || 'service',
     standardPriceCent: data.standardPriceCent || 0,
     unit: data.unit || null,
-    description: data.description || null
+    description: data.description || null,
+    effectiveDate: data.effectiveDate || null,
+    priceChangeReason: data.priceChangeReason || null,
+    bundleItems: data.bundleItems || []
   })
 }
 
@@ -677,6 +680,11 @@ export function createTenantQuoteFromOpportunity(opportunityId, data = {}) {
   return request.post(`/api/tenant/crm/opportunities/${opportunityId}/quotes`, data)
 }
 
+// 基于当前租户已有报价复制修订，新版本保留来源明细快照。
+export function reviseTenantQuote(quoteId, data = {}) {
+  return request.post(`/api/tenant/crm/quotes/${quoteId}/revisions`, data)
+}
+
 // 更新当前租户报价单状态。
 export function updateTenantQuoteStatus(quoteId, data) {
   return request.patch(`/api/tenant/crm/quotes/${quoteId}/status`, {
@@ -694,10 +702,19 @@ export function createTenantContractFromOpportunity(opportunityId, data = {}) {
   return request.post(`/api/tenant/crm/opportunities/${opportunityId}/contracts`, data)
 }
 
+// 基于当前租户合同创建变更或续签版本。
+export function createTenantContractVersion(contractId, data = {}) {
+  return request.post(`/api/tenant/crm/contracts/${contractId}/versions`, data)
+}
+
 // 更新当前租户合同状态。
 export function updateTenantContractStatus(contractId, data) {
+  const body = typeof data === 'string' ? { status: data } : (data || {})
   return request.patch(`/api/tenant/crm/contracts/${contractId}/status`, {
-    status: typeof data === 'string' ? data : data.status
+    status: body.status,
+    voidReason: body.voidReason,
+    terminateReason: body.terminateReason,
+    changeReason: body.changeReason
   })
 }
 

@@ -84,7 +84,6 @@ public class TenantImportErrorReportService {
         requireAction(tenantId, actorUserId, roleCode, "import.retry", sourceJobId);
         TenantImportJob sourceJob = loadJob(tenantId, sourceJobId);
         ensureRetryable(sourceJob);
-        TenantImportStatus.requireTransition(sourceJob.getStatus(), TenantImportJobService.STATUS_RETRY_CREATED);
         String fileName = sanitizeFileName(optionalString(body == null ? null : body.get("fileName")) == null
                 ? sourceJob.getFileName() : String.valueOf(body.get("fileName")));
         Long fileSize = nonNegativeLong(body == null ? null : body.get("fileSize"), sourceJob.getFileSize());
@@ -98,9 +97,6 @@ public class TenantImportErrorReportService {
                 sourceJob.getObjectType(), fileName, fileSize, fileDigest,
                 TenantImportJobService.STATUS_PENDING_PREVIEW, actorUserId);
         requireBatchMapper().insert(batch);
-        sourceJob.markStatus(TenantImportJobService.STATUS_RETRY_CREATED);
-        requireJobMapper().updateById(sourceJob);
-        syncSourceBatches(tenantId, sourceJobId, TenantImportJobService.STATUS_RETRY_CREATED);
         requireImportAuditService().recordImportRetry(tenantId, actorUserId, sourceJobId, retryJob.getId(),
                 sourceJob.getObjectType());
         return row("tenantId", tenantId,
@@ -123,24 +119,6 @@ public class TenantImportErrorReportService {
             throw new IllegalArgumentException("导入任务不存在");
         }
         return job;
-    }
-
-    /**
-     * 同步源任务批次状态，创建重试后源批次不再展示为仍待处理的失败批次。
-     */
-    private void syncSourceBatches(Long tenantId, Long sourceJobId, String status) {
-        List<TenantImportBatch> batches = requireBatchMapper().selectList(new QueryWrapper<TenantImportBatch>()
-                .eq("tenant_id", tenantId)
-                .eq("job_id", sourceJobId));
-        if (batches == null) {
-            return;
-        }
-        for (TenantImportBatch batch : batches) {
-            if (batch != null && tenantId.equals(batch.getTenantId()) && sourceJobId.equals(batch.getJobId())) {
-                batch.markStatus(status);
-                requireBatchMapper().updateById(batch);
-            }
-        }
     }
 
     /**

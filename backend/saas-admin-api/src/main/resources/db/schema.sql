@@ -745,6 +745,44 @@ CREATE TABLE crm_product (
   INDEX idx_tenant_product_status (tenant_id, status)
 ) COMMENT='CRM产品服务目录表';
 
+CREATE TABLE crm_product_price_version (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '价格版本ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  product_id BIGINT NOT NULL COMMENT '产品ID',
+  version_no INT NOT NULL COMMENT '价格版本号',
+  price_cent BIGINT NOT NULL DEFAULT 0 COMMENT '价格分',
+  effective_date DATE NULL COMMENT '生效日期',
+  expire_date DATE NULL COMMENT '失效日期',
+  change_reason VARCHAR(500) NULL COMMENT '价格变更原因',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  UNIQUE KEY uk_tenant_product_version (tenant_id, product_id, version_no),
+  INDEX idx_tenant_product_price_version (tenant_id, product_id, created_at)
+) COMMENT='CRM产品价格版本表';
+
+CREATE TABLE crm_product_bundle_item (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '组合明细ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  bundle_product_id BIGINT NOT NULL COMMENT '组合产品ID',
+  component_product_id BIGINT NOT NULL COMMENT '组合成员产品ID',
+  component_product_name VARCHAR(128) NOT NULL COMMENT '组合成员产品名称快照',
+  quantity INT NOT NULL DEFAULT 1 COMMENT '成员数量',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_tenant_bundle_product (tenant_id, bundle_product_id),
+  INDEX idx_tenant_bundle_component (tenant_id, component_product_id)
+) COMMENT='CRM产品组合明细表';
+
+CREATE TABLE crm_product_status_history (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '启停历史ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  product_id BIGINT NOT NULL COMMENT '产品ID',
+  from_status VARCHAR(32) NULL COMMENT '变更前状态',
+  to_status VARCHAR(32) NOT NULL COMMENT '变更后状态',
+  changed_by_user_id BIGINT NOT NULL COMMENT '操作人用户ID',
+  change_reason VARCHAR(500) NULL COMMENT '状态变更原因',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_tenant_product_status_history (tenant_id, product_id, created_at)
+) COMMENT='CRM产品启停历史表';
+
 CREATE TABLE crm_opportunity_line_item (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '明细ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
@@ -768,17 +806,23 @@ CREATE TABLE crm_quote (
   quote_name VARCHAR(128) NOT NULL COMMENT '报价单名称',
   quote_status VARCHAR(32) NOT NULL COMMENT '报价状态',
   total_amount_cent BIGINT NOT NULL DEFAULT 0 COMMENT '报价总金额分',
+  version_no INT NOT NULL DEFAULT 1 COMMENT '报价版本号',
+  source_quote_id BIGINT NULL COMMENT '来源报价ID',
+  valid_until DATE NULL COMMENT '报价有效期',
+  discount_reason VARCHAR(500) NULL COMMENT '折扣原因',
   created_by_user_id BIGINT NOT NULL COMMENT '创建人用户ID',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   UNIQUE KEY uk_tenant_quote_no (tenant_id, quote_no),
-  INDEX idx_tenant_opportunity_quote (tenant_id, opportunity_id, created_at)
+  INDEX idx_tenant_opportunity_quote (tenant_id, opportunity_id, created_at),
+  INDEX idx_tenant_quote_version (tenant_id, opportunity_id, version_no)
 ) COMMENT='CRM报价单表';
 
 CREATE TABLE crm_quote_line_item (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '报价明细ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
   quote_id BIGINT NOT NULL COMMENT '报价单ID',
+  source_line_item_id BIGINT NULL COMMENT '来源报价明细ID',
   product_id BIGINT NOT NULL COMMENT '产品ID',
   product_name VARCHAR(128) NOT NULL COMMENT '产品名称快照',
   quantity INT NOT NULL DEFAULT 1 COMMENT '数量',
@@ -788,6 +832,18 @@ CREATE TABLE crm_quote_line_item (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   INDEX idx_tenant_quote (tenant_id, quote_id)
 ) COMMENT='报价单明细表';
+
+CREATE TABLE crm_quote_status_history (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '报价状态历史ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  quote_id BIGINT NOT NULL COMMENT '报价单ID',
+  from_status VARCHAR(32) NULL COMMENT '变更前状态',
+  to_status VARCHAR(32) NOT NULL COMMENT '变更后状态',
+  changed_by_user_id BIGINT NOT NULL COMMENT '操作人用户ID',
+  change_reason VARCHAR(500) NULL COMMENT '状态变更原因',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_tenant_quote_status_history (tenant_id, quote_id, created_at)
+) COMMENT='CRM报价状态历史表';
 
 CREATE TABLE crm_contract (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '合同ID',
@@ -803,6 +859,14 @@ CREATE TABLE crm_contract (
   effective_date DATE NULL COMMENT '生效日期',
   expire_date DATE NULL COMMENT '到期日期',
   contract_status VARCHAR(32) NOT NULL COMMENT '合同状态',
+  version_no INT NOT NULL DEFAULT 1 COMMENT '合同版本号',
+  source_contract_id BIGINT NULL COMMENT '来源合同ID',
+  change_type VARCHAR(32) NULL COMMENT '合同版本类型：new新签，change变更，renewal续签',
+  change_reason VARCHAR(500) NULL COMMENT '合同变更或续签原因',
+  terminate_reason VARCHAR(500) NULL COMMENT '合同终止原因',
+  void_reason VARCHAR(500) NULL COMMENT '合同作废原因',
+  approval_status VARCHAR(32) NULL COMMENT '合同审批状态',
+  attachment_template_code VARCHAR(64) NULL COMMENT '合同附件模板编码',
   owner_user_id BIGINT NOT NULL COMMENT '负责人用户ID',
   remark VARCHAR(500) NULL COMMENT '合同备注',
   created_by_user_id BIGINT NOT NULL COMMENT '创建人用户ID',
@@ -810,8 +874,21 @@ CREATE TABLE crm_contract (
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   UNIQUE KEY uk_tenant_contract_no (tenant_id, contract_no),
   INDEX idx_tenant_customer_contract (tenant_id, customer_id, created_at),
-  INDEX idx_tenant_opportunity_contract (tenant_id, opportunity_id)
+  INDEX idx_tenant_opportunity_contract (tenant_id, opportunity_id),
+  INDEX idx_tenant_source_contract (tenant_id, source_contract_id, version_no)
 ) COMMENT='CRM合同记录表';
+
+CREATE TABLE crm_contract_status_history (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '合同状态历史ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  contract_id BIGINT NOT NULL COMMENT '合同ID',
+  from_status VARCHAR(32) NULL COMMENT '变更前状态',
+  to_status VARCHAR(32) NOT NULL COMMENT '变更后状态',
+  changed_by_user_id BIGINT NOT NULL COMMENT '操作人用户ID',
+  change_reason VARCHAR(500) NULL COMMENT '状态变更原因',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  INDEX idx_tenant_contract_status_history (tenant_id, contract_id, created_at)
+) COMMENT='CRM合同状态历史表';
 
 CREATE TABLE crm_approval_definition (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '审批定义ID',

@@ -14,6 +14,7 @@ public class QuoteLineItem {
     private Long id;
     private Long tenantId;
     private Long quoteId;
+    private Long sourceLineItemId;
     private Long productId;
     private String productName;
     private Integer quantity;
@@ -33,9 +34,18 @@ public class QuoteLineItem {
      */
     public QuoteLineItem(Long id, Long tenantId, Long quoteId, Long productId, String productName,
                          Integer quantity, Long unitPriceCent, Integer discountRate, Long amountCent) {
+        this(id, tenantId, quoteId, null, productId, productName, quantity, unitPriceCent, discountRate, amountCent);
+    }
+
+    /**
+     * 从来源报价明细复制生成新版本报价明细快照。
+     */
+    public QuoteLineItem(Long id, Long tenantId, Long quoteId, Long sourceLineItemId, Long productId, String productName,
+                         Integer quantity, Long unitPriceCent, Integer discountRate, Long amountCent) {
         this.id = id;
         this.tenantId = tenantId;
         this.quoteId = quoteId;
+        this.sourceLineItemId = sourceLineItemId;
         this.productId = productId;
         this.productName = productName;
         this.quantity = quantity;
@@ -48,6 +58,7 @@ public class QuoteLineItem {
     public Long getId() { return id; }
     public Long getTenantId() { return tenantId; }
     public Long getQuoteId() { return quoteId; }
+    public Long getSourceLineItemId() { return sourceLineItemId; }
     public Long getProductId() { return productId; }
     public String getProductName() { return productName; }
     public Integer getQuantity() { return quantity; }

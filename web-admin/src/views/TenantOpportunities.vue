@@ -316,6 +316,33 @@
         <el-button type="primary" :loading="quickFollowDialog.submitting" @click="submitQuickFollow">保存</el-button>
       </span>
     </el-dialog>
+
+    <el-dialog title="报价版本" :visible.sync="quoteDialog.visible" width="760px">
+      <el-table :data="quoteDialog.quotes" size="small" empty-text="暂无报价">
+        <el-table-column prop="quoteName" label="报价单" min-width="150" />
+        <el-table-column label="报价版本" width="90">
+          <template slot-scope="{ row }">V{{ row.versionNo || 1 }}</template>
+        </el-table-column>
+        <el-table-column label="金额" width="110">
+          <template slot-scope="{ row }">{{ formatMoney(row.totalAmountCent) }}</template>
+        </el-table-column>
+        <el-table-column prop="validUntil" label="有效期" width="110" />
+        <el-table-column prop="discountReason" label="折扣原因" min-width="140" />
+        <el-table-column label="审批状态" width="110">
+          <template slot-scope="{ row }">{{ approvalStatusText(row) }}</template>
+        </el-table-column>
+        <el-table-column label="触发原因" min-width="130">
+          <template slot-scope="{ row }">{{ approvalTriggerText(row) }}</template>
+        </el-table-column>
+        <el-table-column label="状态历史" min-width="120">
+          <template slot-scope="{ row }">{{ quoteStatusHistoryText(row) }}</template>
+        </el-table-column>
+      </el-table>
+      <span slot="footer">
+        <el-button @click="quoteDialog.visible = false">关闭</el-button>
+        <el-button type="primary" :loading="quoteDialog.loading" @click="reviseCurrentQuote">复制修订</el-button>
+      </span>
+    </el-dialog>
   </section>
 </template>
 
@@ -335,6 +362,7 @@ import {
   fetchTenantQuotes,
   fetchTenantSalesProcess,
   fetchTenantMembers,
+  reviseTenantQuote,
   saveTenantOpportunityLineItems,
   updateTenantOpportunity,
   updateTenantOpportunityStage,
@@ -366,6 +394,12 @@ export default {
       customers: [],
       tenantMembers: [],
       selectedOpportunities: [],
+      quoteDialog: {
+        visible: false,
+        loading: false,
+        opportunity: null,
+        quotes: []
+      },
       defaultPipelineCode: 'default',
       pipelines: [
         {
@@ -1071,17 +1105,58 @@ export default {
     async openQuotes(row) {
       try {
         const response = await fetchTenantQuotes(row.id)
-        const quotes = response.data.data || []
+        let quotes = response.data.data || []
         if (!quotes.length) {
-          await createTenantQuoteFromOpportunity(row.id, {
-            quoteName: `${row.name}报价单`
+          const created = await createTenantQuoteFromOpportunity(row.id, {
+            quoteName: `${row.name}报价单`,
+            validUntil: row.expectedCloseDate || null,
+            discountReason: '标准报价'
           })
+          quotes = [created.data.data || {}]
         } else if (quotes[0].quoteStatus === 'draft') {
-          await updateTenantQuoteStatus(quotes[0].id, 'submitted')
+          const submitResult = await updateTenantQuoteStatus(quotes[0].id, 'submitted')
+          quotes[0] = Object.assign({}, quotes[0], submitResult.data.data || {})
+        } else {
+          await reviseTenantQuote(quotes[0].id, {
+            quoteName: `${row.name}报价单 V${Number(quotes[0].versionNo || 1) + 1}`,
+            validUntil: row.expectedCloseDate || null,
+            discountReason: quotes[0].discountReason || '复制修订'
+          })
+          const latest = await fetchTenantQuotes(row.id)
+          quotes = latest.data.data || []
+        }
+        this.quoteDialog = {
+          visible: true,
+          loading: false,
+          opportunity: row,
+          quotes
         }
         this.$message.info('报价单已加载')
       } catch (error) {
         this.$message.error('报价单处理失败')
+      }
+    },
+    // 基于当前报价列表中最新报价复制修订，后端保留来源明细快照并递增版本号。
+    async reviseCurrentQuote() {
+      const quotes = this.quoteDialog.quotes || []
+      if (!quotes.length) {
+        return
+      }
+      this.quoteDialog.loading = true
+      try {
+        const latest = quotes[0]
+        await reviseTenantQuote(latest.id, {
+          quoteName: `${latest.quoteName || '报价单'} 修订`,
+          validUntil: latest.validUntil || null,
+          discountReason: latest.discountReason || '复制修订'
+        })
+        const response = await fetchTenantQuotes(this.quoteDialog.opportunity.id)
+        this.quoteDialog.quotes = response.data.data || []
+        this.$message.success('报价复制修订已创建')
+      } catch (error) {
+        this.$message.error('报价复制修订失败')
+      } finally {
+        this.quoteDialog.loading = false
       }
     },
     // 从赢单商机生成合同，合同编号先按商机编号派生，后端仍会校验赢单状态。
@@ -1089,7 +1164,9 @@ export default {
       try {
         await createTenantContractFromOpportunity(row.id, {
           contractNo: `HT-${row.id}`,
-          contractName: `${row.name}合同`
+          contractName: `${row.name}合同`,
+          changeReason: '赢单生成合同',
+          attachmentTemplateCode: 'standard_service_contract'
         })
         this.$message.success('合同已生成')
       } catch (error) {
@@ -1115,6 +1192,31 @@ export default {
         return '暂无'
       }
       return String(value).replace('T', ' ').slice(0, 16)
+    },
+    quoteStatusHistoryText(row) {
+      const history = row.statusHistory || []
+      return history.length ? `${history.length} 条` : (row.quoteStatus || 'draft')
+    },
+    // 审批状态来自后端提交结果，前端只负责展示，不能自行判定折扣是否通过。
+    approvalStatusText(row) {
+      const status = row.approvalStatus || ''
+      const labels = {
+        pending: '待审批',
+        approved: '已通过',
+        rejected: '已拒绝',
+        auto_approved: '自动通过'
+      }
+      return labels[status] || (row.quoteStatus === 'confirmed' ? '已确认' : '暂无')
+    },
+    // 展示后端规则触发原因，避免销售误以为前端折扣输入可绕过审批。
+    approvalTriggerText(row) {
+      const reason = row.approvalTriggerReason || ''
+      const labels = {
+        quote_discount_threshold: '折扣触发',
+        auto_approved: '未达阈值',
+        approval_rule_missing: '规则缺失'
+      }
+      return labels[reason] || '暂无'
     },
     // 选择第一个推进中阶段作为新建商机默认阶段，避免租户改名或改编码后仍写入旧硬编码阶段。
     defaultOpenStage(pipelineCode = this.defaultPipelineCode) {

@@ -25,6 +25,14 @@ public class Contract {
     private LocalDate effectiveDate;
     private LocalDate expireDate;
     private String contractStatus;
+    private Integer versionNo;
+    private Long sourceContractId;
+    private String changeType;
+    private String changeReason;
+    private String terminateReason;
+    private String voidReason;
+    private String approvalStatus;
+    private String attachmentTemplateCode;
     private Long ownerUserId;
     private String remark;
     private Long createdByUserId;
@@ -56,9 +64,30 @@ public class Contract {
         this.effectiveDate = effectiveDate;
         this.expireDate = expireDate;
         this.contractStatus = contractStatus;
+        this.versionNo = 1;
+        this.approvalStatus = "pending_approval".equals(contractStatus) ? "pending" : "approved";
         this.createdByUserId = createdByUserId;
         this.createdAt = LocalDateTime.now();
         this.updatedAt = this.createdAt;
+    }
+
+    /**
+     * 创建合同版本记录，变更、续签和模板字段只用于站内 CRM 追溯。
+     */
+    public Contract(Long id, Long tenantId, Long customerId, Long opportunityId, Long quoteId,
+                    String contractNo, String contractName, Long amountCent, LocalDate signedDate,
+                    LocalDate effectiveDate, LocalDate expireDate, String contractStatus, Long createdByUserId,
+                    Integer versionNo, Long sourceContractId, String changeType, String changeReason,
+                    String terminateReason, String approvalStatus, String attachmentTemplateCode) {
+        this(id, tenantId, customerId, opportunityId, quoteId, contractNo, contractName, amountCent,
+                signedDate, effectiveDate, expireDate, contractStatus, createdByUserId);
+        this.versionNo = versionNo == null ? 1 : versionNo;
+        this.sourceContractId = sourceContractId;
+        this.changeType = changeType;
+        this.changeReason = changeReason;
+        this.terminateReason = terminateReason;
+        this.approvalStatus = approvalStatus == null ? this.approvalStatus : approvalStatus;
+        this.attachmentTemplateCode = attachmentTemplateCode;
     }
 
     /**
@@ -84,6 +113,14 @@ public class Contract {
     public LocalDate getEffectiveDate() { return effectiveDate; }
     public LocalDate getExpireDate() { return expireDate; }
     public String getContractStatus() { return contractStatus; }
+    public Integer getVersionNo() { return versionNo; }
+    public Long getSourceContractId() { return sourceContractId; }
+    public String getChangeType() { return changeType; }
+    public String getChangeReason() { return changeReason; }
+    public String getTerminateReason() { return terminateReason; }
+    public String getVoidReason() { return voidReason; }
+    public String getApprovalStatus() { return approvalStatus; }
+    public String getAttachmentTemplateCode() { return attachmentTemplateCode; }
     public Long getOwnerUserId() { return ownerUserId; }
     public String getRemark() { return remark; }
     public Long getCreatedByUserId() { return createdByUserId; }

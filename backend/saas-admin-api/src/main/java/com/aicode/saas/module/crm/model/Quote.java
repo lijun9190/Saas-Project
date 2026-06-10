@@ -6,7 +6,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.LocalDateTime;
 
 /**
- * CRM 报价单模型，记录商机关联报价的编号、状态和总金额。
+ * CRM 报价单模型，记录商机关联报价的编号、版本、有效期、折扣原因、状态和总金额。
  */
 @TableName("crm_quote")
 public class Quote {
@@ -18,6 +18,10 @@ public class Quote {
     private String quoteName;
     private String quoteStatus;
     private Long totalAmountCent;
+    private Integer versionNo;
+    private Long sourceQuoteId;
+    private String validUntil;
+    private String discountReason;
     private Long createdByUserId;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
@@ -33,6 +37,16 @@ public class Quote {
      */
     public Quote(Long id, Long tenantId, Long opportunityId, String quoteNo, String quoteName,
                  String quoteStatus, Long totalAmountCent, Long createdByUserId) {
+        this(id, tenantId, opportunityId, quoteNo, quoteName, quoteStatus, totalAmountCent,
+                createdByUserId, 1, null, null, null);
+    }
+
+    /**
+     * 创建报价单版本，来源报价为空表示首版报价。
+     */
+    public Quote(Long id, Long tenantId, Long opportunityId, String quoteNo, String quoteName,
+                 String quoteStatus, Long totalAmountCent, Long createdByUserId,
+                 Integer versionNo, Long sourceQuoteId, String validUntil, String discountReason) {
         this.id = id;
         this.tenantId = tenantId;
         this.opportunityId = opportunityId;
@@ -40,6 +54,10 @@ public class Quote {
         this.quoteName = quoteName;
         this.quoteStatus = quoteStatus;
         this.totalAmountCent = totalAmountCent == null ? 0L : totalAmountCent;
+        this.versionNo = versionNo == null ? 1 : versionNo;
+        this.sourceQuoteId = sourceQuoteId;
+        this.validUntil = validUntil;
+        this.discountReason = discountReason;
         this.createdByUserId = createdByUserId;
         this.createdAt = LocalDateTime.now();
         this.updatedAt = this.createdAt;
@@ -52,6 +70,10 @@ public class Quote {
     public String getQuoteName() { return quoteName; }
     public String getQuoteStatus() { return quoteStatus; }
     public Long getTotalAmountCent() { return totalAmountCent; }
+    public Integer getVersionNo() { return versionNo; }
+    public Long getSourceQuoteId() { return sourceQuoteId; }
+    public String getValidUntil() { return validUntil; }
+    public String getDiscountReason() { return discountReason; }
     public Long getCreatedByUserId() { return createdByUserId; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }

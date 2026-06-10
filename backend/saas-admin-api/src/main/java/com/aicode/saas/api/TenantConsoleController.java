@@ -2711,8 +2711,15 @@ public class TenantConsoleController {
      */
     private Map<String, Object> updateTenantQuoteStatus(Long tenantId, Long actorUserId, String roleCode,
                                                         Long quoteId, Map<String, Object> body) {
-        String status = body == null ? null : String.valueOf(body.get("status"));
-        return tenantQuoteService.updateQuoteStatus(tenantId, actorUserId, roleCode, quoteId, status);
+        return tenantQuoteService.updateQuoteStatus(tenantId, actorUserId, roleCode, quoteId, body);
+    }
+
+    /**
+     * 复制修订报价单，服务层按来源报价校验租户和商机关联客户写权限。
+     */
+    private Map<String, Object> reviseTenantQuote(Long tenantId, Long actorUserId, String roleCode,
+                                                  Long quoteId, Map<String, Object> body) {
+        return tenantQuoteService.reviseQuote(tenantId, actorUserId, roleCode, quoteId, body);
     }
 
     /**
@@ -2738,8 +2745,15 @@ public class TenantConsoleController {
      */
     private Map<String, Object> updateTenantContractStatus(Long tenantId, Long actorUserId, String roleCode,
                                                            Long contractId, Map<String, Object> body) {
-        String status = body == null ? null : String.valueOf(body.get("status"));
-        return tenantContractService.updateContractStatus(tenantId, actorUserId, roleCode, contractId, status);
+        return tenantContractService.updateContractStatus(tenantId, actorUserId, roleCode, contractId, body);
+    }
+
+    /**
+     * 基于当前租户合同创建变更或续签版本，不触发真实收款、发票或税务。
+     */
+    private Map<String, Object> createTenantContractVersion(Long tenantId, Long actorUserId, String roleCode,
+                                                            Long contractId, Map<String, Object> body) {
+        return tenantContractService.createContractVersion(tenantId, actorUserId, roleCode, contractId, body);
     }
 
     /**
@@ -4542,6 +4556,19 @@ public class TenantConsoleController {
     }
 
     /**
+     * 复制修订报价，修订版本保留来源报价明细快照。
+     */
+    @PostMapping("/crm/quotes/{quoteId}/revisions")
+    public ApiResponse<Map<String, Object>> reviseQuote(Authentication authentication,
+                                                        @PathVariable Long quoteId,
+                                                        @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(reviseTenantQuote(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), quoteId, body));
+    }
+
+    /**
      * 查询客户合同记录，合同会反向进入客户 360 经营视图。
      */
     @GetMapping("/crm/customers/{customerId}/contracts")
@@ -4576,6 +4603,19 @@ public class TenantConsoleController {
         requireTenantPermission(context, "crm.opportunity.manage");
         return ApiResponse.success(updateTenantContractStatus(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), contractId, body));
+    }
+
+    /**
+     * 创建合同变更或续签版本，版本记录仅进入站内 CRM 合同链路。
+     */
+    @PostMapping("/crm/contracts/{contractId}/versions")
+    public ApiResponse<Map<String, Object>> createContractVersion(Authentication authentication,
+                                                                  @PathVariable Long contractId,
+                                                                  @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.opportunity.manage");
+        return ApiResponse.success(createTenantContractVersion(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), contractId, body));
     }
 
     /**

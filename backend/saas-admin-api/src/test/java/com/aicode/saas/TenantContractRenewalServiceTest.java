@@ -50,7 +50,12 @@ class TenantContractRenewalServiceTest {
                 200000L, null, null, LocalDate.now().plusDays(30), "active", 10L);
         Contract foreign = new Contract(303L, 99L, 503L, 903L, null, "HT-003", "其他租户",
                 300000L, null, null, LocalDate.now().plusDays(3), "active", 10L);
-        when(contractMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(dueSoon, farAway, foreign));
+        Contract terminated = new Contract(304L, 88L, 504L, 904L, null, "HT-004", "已终止合同",
+                400000L, null, null, LocalDate.now().plusDays(2), "terminated", 10L);
+        Contract voided = new Contract(305L, 88L, 505L, 905L, null, "HT-005", "已作废合同",
+                500000L, null, null, LocalDate.now().plusDays(2), "voided", 10L);
+        when(contractMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(dueSoon, farAway, foreign,
+                terminated, voided));
         TenantContractRenewalService service = new TenantContractRenewalService(provider(contractMapper),
                 provider(followTaskMapper), missingProvider(), provider(settingMapper), missingProvider());
 
@@ -61,6 +66,7 @@ class TenantContractRenewalServiceTest {
         verify(followTaskMapper).insert(captor.capture());
         assertEquals("contract", captor.getValue().getSourceType());
         assertEquals(301L, captor.getValue().getSourceId());
+        assertEquals(100000L, ((java.util.List<Map<String, Object>>) result.get("contracts")).get(0).get("amountCent"));
     }
 
     /**

@@ -3,10 +3,12 @@ package com.aicode.saas;
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.crm.mapper.ContractMapper;
+import com.aicode.saas.module.crm.mapper.ContractStatusHistoryMapper;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.mapper.QuoteMapper;
 import com.aicode.saas.module.crm.model.Contract;
+import com.aicode.saas.module.crm.model.ContractStatusHistory;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.Quote;
@@ -72,6 +74,7 @@ class TenantContractServiceTest {
         OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
         QuoteMapper quoteMapper = mock(QuoteMapper.class);
         ContractMapper contractMapper = mock(ContractMapper.class);
+        ContractStatusHistoryMapper statusHistoryMapper = mock(ContractStatusHistoryMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
         when(opportunityMapper.selectOne(any(QueryWrapper.class))).thenReturn(
                 new Opportunity(901L, 88L, 501L, "年度采购", 10L, 500000, "won", LocalDate.of(2026, 7, 1), null));
@@ -81,19 +84,116 @@ class TenantContractServiceTest {
         TenantApprovalService approvalService = mock(TenantApprovalService.class);
         when(approvalService.startApproval(88L, 10L, "contract", null, "合同审批"))
                 .thenReturn(map("id", 601L, "instanceStatus", "pending"));
-        TenantContractService service = new TenantContractService(provider(customerMapper), provider(opportunityMapper),
-                provider(quoteMapper), provider(contractMapper), provider(auditLogMapper), provider(approvalService));
+        TenantContractService service = service(customerMapper, opportunityMapper, quoteMapper, contractMapper,
+                auditLogMapper, approvalService, null, statusHistoryMapper);
 
         Map<String, Object> row = service.createContractFromOpportunity(88L, 10L, "tenant_admin", 901L,
                 map("quoteId", 701L, "contractNo", "HT-2026-001", "contractName", "年度服务合同",
-                        "signedDate", "2026-06-01", "effectiveDate", "2026-06-01", "expireDate", "2027-05-31"));
+                        "signedDate", "2026-06-01", "effectiveDate", "2026-06-01", "expireDate", "2027-05-31",
+                        "attachmentTemplateCode", "standard_service_contract"));
 
         assertEquals("HT-2026-001", row.get("contractNo"));
         assertEquals(500000L, row.get("amountCent"));
         assertEquals("pending_approval", row.get("contractStatus"));
+        assertEquals(1, row.get("versionNo"));
+        assertEquals("pending", row.get("approvalStatus"));
+        assertEquals("standard_service_contract", row.get("attachmentTemplateCode"));
         verify(contractMapper).insert(any(Contract.class));
+        verify(statusHistoryMapper).insert(any(ContractStatusHistory.class));
         verify(auditLogMapper).insert(any(AuditLog.class));
         verify(approvalService).startApproval(88L, 10L, "contract", null, "合同审批");
+    }
+
+    /**
+     * 合同变更会基于来源合同创建新版本，并保留变更原因、审批状态和附件模板。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCreateContractChangeVersionWithReasonAndTemplate() {
+        ContractMapper contractMapper = mock(ContractMapper.class);
+        ContractStatusHistoryMapper statusHistoryMapper = mock(ContractStatusHistoryMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        when(contractMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                contract(801L, 88L, 501L, 901L, "HT-1", "合同一", "active", 1, null, "approved"));
+        when(contractMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                contract(801L, 88L, 501L, 901L, "HT-1", "合同一", "active", 1, null, "approved"),
+                contract(802L, 88L, 501L, 901L, "HT-1-BG", "合同一变更", "voided", 2, 801L, "approved")
+        ));
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Customer(501L, 88L, "合同客户", 10L, null, "陈总"));
+        TenantContractService service = service(customerMapper, null, null, contractMapper,
+                mock(AuditLogMapper.class), null, null, statusHistoryMapper);
+
+        Map<String, Object> row = service.createContractVersion(88L, 10L, "tenant_admin", 801L,
+                map("changeType", "change", "contractNo", "HT-1-BG2", "contractName", "合同一变更二",
+                        "changeReason", "增加服务范围", "attachmentTemplateCode", "change_agreement"));
+
+        assertEquals(3, row.get("versionNo"));
+        assertEquals(801L, row.get("sourceContractId"));
+        assertEquals("change", row.get("changeType"));
+        assertEquals("增加服务范围", row.get("changeReason"));
+        assertEquals("change_agreement", row.get("attachmentTemplateCode"));
+        verify(contractMapper).insert(any(Contract.class));
+        verify(statusHistoryMapper).insert(any(ContractStatusHistory.class));
+    }
+
+    /**
+     * 合同续签会创建来源合同的新版本，续签原因和新周期只作为站内合同记录留痕。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCreateRenewalContractVersion() {
+        ContractMapper contractMapper = mock(ContractMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        when(contractMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                contract(801L, 88L, 501L, 901L, "HT-1", "合同一", "active", 1, null, "approved"));
+        when(contractMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
+                contract(801L, 88L, 501L, 901L, "HT-1", "合同一", "active", 1, null, "approved")
+        ));
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Customer(501L, 88L, "合同客户", 10L, null, "陈总"));
+        TenantContractService service = service(customerMapper, null, null, contractMapper,
+                mock(AuditLogMapper.class), null, null, mock(ContractStatusHistoryMapper.class));
+
+        Map<String, Object> row = service.createContractVersion(88L, 10L, "tenant_admin", 801L,
+                map("changeType", "renewal", "contractNo", "HT-1-R1", "contractName", "合同一续签",
+                        "changeReason", "年度续约", "effectiveDate", "2027-06-01", "expireDate", "2028-05-31"));
+
+        assertEquals("renewal", row.get("changeType"));
+        assertEquals(2, row.get("versionNo"));
+        assertEquals("年度续约", row.get("changeReason"));
+        assertEquals(LocalDate.parse("2027-06-01"), row.get("effectiveDate"));
+        assertEquals(LocalDate.parse("2028-05-31"), row.get("expireDate"));
+        verify(contractMapper).insert(any(Contract.class));
+    }
+
+    /**
+     * 终止和作废原因必须由后端写入状态历史，不能只改合同状态。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRecordTerminateAndVoidReasonsInStatusHistory() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ContractMapper contractMapper = mock(ContractMapper.class);
+        ContractStatusHistoryMapper statusHistoryMapper = mock(ContractStatusHistoryMapper.class);
+        when(contractMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                contract(801L, 88L, 501L, 901L, "HT-1", "合同一", "active", 1, null, "approved"));
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Customer(501L, 88L, "合同客户", 10L, null, "陈总"));
+        when(contractMapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
+        TenantContractService service = service(customerMapper, null, null, contractMapper,
+                mock(AuditLogMapper.class), null, null, statusHistoryMapper);
+
+        Map<String, Object> row = service.updateContractStatus(88L, 10L, "tenant_admin", 801L,
+                map("status", "terminated", "terminateReason", "客户主动终止"));
+
+        assertEquals("terminated", row.get("contractStatus"));
+        assertEquals("客户主动终止", row.get("terminateReason"));
+        org.mockito.ArgumentCaptor<ContractStatusHistory> captor =
+                org.mockito.ArgumentCaptor.forClass(ContractStatusHistory.class);
+        verify(statusHistoryMapper).insert(captor.capture());
+        assertEquals("terminated", captor.getValue().getToStatus());
+        org.junit.jupiter.api.Assertions.assertTrue(captor.getValue().getChangeReason().contains("客户主动终止"));
     }
 
     /**
@@ -188,8 +288,7 @@ class TenantContractServiceTest {
         ContractMapper contractMapper = mock(ContractMapper.class);
         when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Customer(501L, 88L, "合同客户", 10L, null, "陈总"));
         when(contractMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
-                new Contract(801L, 88L, 501L, 901L, null, "HT-1", "合同一", 1000L,
-                        LocalDate.now(), LocalDate.now(), LocalDate.now().plusYears(1), "active", 10L),
+                contract(801L, 88L, 501L, 901L, "HT-1", "合同一", "active", 1, null, "approved"),
                 new Contract(802L, 99L, 501L, 901L, null, "HT-2", "外部合同", 1000L,
                         LocalDate.now(), LocalDate.now(), LocalDate.now().plusYears(1), "active", 10L)
         ));
@@ -200,6 +299,8 @@ class TenantContractServiceTest {
 
         assertEquals(1, rows.size());
         assertEquals("HT-1", rows.get(0).get("contractNo"));
+        assertEquals(1, rows.get(0).get("versionNo"));
+        assertEquals("approved", rows.get(0).get("approvalStatus"));
     }
 
     /**
@@ -220,9 +321,11 @@ class TenantContractServiceTest {
         TenantContractService service = new TenantContractService(provider(customerMapper), missingProvider(),
                 missingProvider(), provider(contractMapper), provider(auditLogMapper));
 
-        Map<String, Object> row = service.updateContractStatus(88L, 10L, "tenant_admin", 801L, "voided");
+        Map<String, Object> row = service.updateContractStatus(88L, 10L, "tenant_admin", 801L,
+                map("status", "voided", "voidReason", "录入错误"));
 
         assertEquals("voided", row.get("contractStatus"));
+        assertEquals("录入错误", row.get("voidReason"));
         verify(contractMapper).update(isNull(), any(UpdateWrapper.class));
         verify(auditLogMapper).insert(any(AuditLog.class));
     }
@@ -243,12 +346,15 @@ class TenantContractServiceTest {
                 new Customer(501L, 88L, "合同客户", 10L, null, "陈总"));
         when(approvalService.submitHighRiskAction(88L, 10L, "contract_void", 801L, "合同作废审批"))
                 .thenReturn(map("id", 901L, "instanceStatus", "pending"));
-        TenantContractService service = new TenantContractService(provider(customerMapper), missingProvider(),
-                missingProvider(), provider(contractMapper), missingProvider(), provider(approvalService));
+        TenantContractService service = service(customerMapper, null, null, contractMapper,
+                null, approvalService, null, mock(ContractStatusHistoryMapper.class));
 
-        Map<String, Object> row = service.updateContractStatus(88L, 10L, "tenant_admin", 801L, "voided");
+        Map<String, Object> row = service.updateContractStatus(88L, 10L, "tenant_admin", 801L,
+                map("status", "voided", "voidReason", "合同主体信息错误"));
 
         assertEquals("pending_void_approval", row.get("contractStatus"));
+        assertEquals("pending", row.get("approvalStatus"));
+        assertEquals("合同主体信息错误", row.get("voidReason"));
         assertEquals(901L, row.get("approvalInstanceId"));
         verify(approvalService).submitHighRiskAction(88L, 10L, "contract_void", 801L, "合同作废审批");
     }
@@ -283,6 +389,34 @@ class TenantContractServiceTest {
         ObjectProvider<T> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(null);
         return provider;
+    }
+
+    private TenantContractService service(CustomerMapper customerMapper,
+                                          OpportunityMapper opportunityMapper,
+                                          QuoteMapper quoteMapper,
+                                          ContractMapper contractMapper,
+                                          AuditLogMapper auditLogMapper,
+                                          TenantApprovalService approvalService,
+                                          com.aicode.saas.service.TenantApprovalRuleService approvalRuleService,
+                                          ContractStatusHistoryMapper statusHistoryMapper) {
+        return new TenantContractService(
+                customerMapper == null ? missingProvider() : provider(customerMapper),
+                opportunityMapper == null ? missingProvider() : provider(opportunityMapper),
+                quoteMapper == null ? missingProvider() : provider(quoteMapper),
+                contractMapper == null ? missingProvider() : provider(contractMapper),
+                auditLogMapper == null ? missingProvider() : provider(auditLogMapper),
+                approvalService == null ? missingProvider() : provider(approvalService),
+                approvalRuleService == null ? missingProvider() : provider(approvalRuleService),
+                statusHistoryMapper == null ? missingProvider() : provider(statusHistoryMapper));
+    }
+
+    private Contract contract(Long id, Long tenantId, Long customerId, Long opportunityId, String contractNo,
+                              String contractName, String status, Integer versionNo, Long sourceContractId,
+                              String approvalStatus) {
+        Contract contract = new Contract(id, tenantId, customerId, opportunityId, null, contractNo, contractName,
+                1000L, LocalDate.now(), LocalDate.now(), LocalDate.now().plusYears(1), status, 10L,
+                versionNo, sourceContractId, null, null, null, approvalStatus, "standard_contract");
+        return contract;
     }
 
     private Map<String, Object> map(Object... values) {

@@ -20,10 +20,35 @@
         <el-table-column prop="name" label="产品名称" min-width="160" />
         <el-table-column prop="productCode" label="编码" width="140" />
         <el-table-column label="类型" width="100">
-          <template slot-scope="{ row }">{{ row.productType === 'goods' ? '商品' : '服务' }}</template>
+          <template slot-scope="{ row }">{{ productTypeLabel(row.productType) }}</template>
         </el-table-column>
         <el-table-column label="标准价" width="120">
           <template slot-scope="{ row }">{{ formatMoney(row.standardPriceCent) }}</template>
+        </el-table-column>
+        <el-table-column label="价格版本" width="120">
+          <template slot-scope="{ row }">
+            V{{ row.currentVersionNo || 1 }} / {{ row.priceVersionCount || 0 }}版
+          </template>
+        </el-table-column>
+        <el-table-column label="组合成员" min-width="180">
+          <template slot-scope="{ row }">
+            <span v-if="!row.bundleItems || !row.bundleItems.length">-</span>
+            <span v-else>
+              <el-tag
+                v-for="item in row.bundleItems"
+                :key="`${row.id}-${item.componentProductId}`"
+                size="mini"
+                class="bundle-tag"
+              >
+                {{ item.componentProductName }} x{{ item.quantity || 1 }}
+              </el-tag>
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="启停历史" width="120">
+          <template slot-scope="{ row }">
+            {{ row.statusHistory && row.statusHistory.length ? `${row.statusHistory.length} 次` : '无' }}
+          </template>
         </el-table-column>
         <el-table-column prop="unit" label="单位" width="90" />
         <el-table-column label="状态" width="100">
@@ -64,6 +89,7 @@
           <el-select v-model="productForm.productType" class="full-field">
             <el-option label="服务" value="service" />
             <el-option label="商品" value="goods" />
+            <el-option label="组合" value="bundle" />
           </el-select>
         </el-form-item>
         <el-form-item label="标准价">
@@ -74,6 +100,26 @@
         </el-form-item>
         <el-form-item label="说明">
           <el-input v-model.trim="productForm.description" type="textarea" maxlength="255" />
+        </el-form-item>
+        <el-form-item label="价格说明">
+          <el-input v-model.trim="productForm.priceChangeReason" maxlength="255" placeholder="如 初始价格、年度价格表" />
+        </el-form-item>
+        <el-form-item v-if="productForm.productType === 'bundle'" label="组合成员">
+          <div class="bundle-editor">
+            <div v-for="(item, index) in productForm.bundleItemDrafts" :key="index" class="bundle-editor__row">
+              <el-select v-model="item.productId" filterable placeholder="选择启用产品" class="bundle-editor__product">
+                <el-option
+                  v-for="product in activeBaseProducts"
+                  :key="product.id"
+                  :label="product.name"
+                  :value="product.id"
+                />
+              </el-select>
+              <el-input-number v-model="item.quantity" :min="1" :step="1" class="bundle-editor__quantity" />
+              <el-button icon="el-icon-delete" circle @click="removeBundleItem(index)" />
+            </div>
+            <el-button type="text" icon="el-icon-plus" @click="addBundleItem">添加成员</el-button>
+          </div>
         </el-form-item>
       </el-form>
       <span slot="footer">
@@ -109,7 +155,9 @@ export default {
         productType: 'service',
         standardPriceYuan: 0,
         unit: '套',
-        description: ''
+        description: '',
+        priceChangeReason: '初始价格',
+        bundleItemDrafts: []
       },
       rules: {
         name: [{ required: true, message: '请输入产品名称', trigger: 'blur' }],
@@ -145,7 +193,9 @@ export default {
         productType: 'service',
         standardPriceYuan: 0,
         unit: '套',
-        description: ''
+        description: '',
+        priceChangeReason: '初始价格',
+        bundleItemDrafts: []
       }
       this.productDialogVisible = true
       this.$nextTick(() => {
@@ -165,7 +215,9 @@ export default {
           productType: this.productForm.productType,
           standardPriceCent: Math.round(Number(this.productForm.standardPriceYuan || 0) * 100),
           unit: this.productForm.unit,
-          description: this.productForm.description
+          description: this.productForm.description,
+          priceChangeReason: this.productForm.priceChangeReason,
+          bundleItems: this.normalizedBundleItems()
         })
         this.productDialogVisible = false
         this.$message.success('产品已保存')
@@ -192,6 +244,33 @@ export default {
     formatMoney(amountCent) {
       const amount = Number(amountCent || 0) / 100
       return `${amount.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} 元`
+    },
+    productTypeLabel(type) {
+      if (type === 'goods') return '商品'
+      if (type === 'bundle') return '组合'
+      return '服务'
+    },
+    addBundleItem() {
+      this.productForm.bundleItemDrafts.push({ productId: null, quantity: 1 })
+    },
+    removeBundleItem(index) {
+      this.productForm.bundleItemDrafts.splice(index, 1)
+    },
+    normalizedBundleItems() {
+      if (this.productForm.productType !== 'bundle') {
+        return []
+      }
+      return this.productForm.bundleItemDrafts
+        .filter(item => item.productId)
+        .map(item => ({
+          productId: item.productId,
+          quantity: Number(item.quantity || 1)
+        }))
+    }
+  },
+  computed: {
+    activeBaseProducts() {
+      return this.products.filter(product => product.status === 'active' && product.productType !== 'bundle')
     }
   }
 }
@@ -220,5 +299,31 @@ export default {
 .empty-action-panel span {
   color: #64748b;
   font-size: 13px;
+}
+
+.bundle-tag {
+  margin-right: 6px;
+  margin-bottom: 4px;
+}
+
+.bundle-editor {
+  display: grid;
+  gap: 8px;
+}
+
+.bundle-editor__row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.bundle-editor__product {
+  flex: 1;
+  min-width: 0;
+}
+
+.bundle-editor__quantity {
+  width: 108px;
 }
 </style>
