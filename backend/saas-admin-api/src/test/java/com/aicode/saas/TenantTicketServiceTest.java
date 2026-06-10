@@ -22,6 +22,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
@@ -186,6 +187,121 @@ class TenantTicketServiceTest {
         assertEquals("授权工单", detail.get("title"));
         assertEquals(1, records.size());
         assertEquals("create", records.get(0).get("actionType"));
+    }
+
+    /**
+     * 验证创建工单时写入队列、首次响应期限、解决期限和 SLA 暂停状态。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCreateTicketWithQueueAndSlaFields() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TicketMapper ticketMapper = mock(TicketMapper.class);
+        TicketRecordMapper recordMapper = mock(TicketRecordMapper.class);
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Customer(501L, 88L, "售后客户", 10L, null, "陈总"));
+        when(ticketMapper.insert(any(Ticket.class))).thenAnswer(invocation -> {
+            setId(invocation.getArgument(0), 900L);
+            return 1;
+        });
+        TenantTicketService service = new TenantTicketService(provider(customerMapper), provider(ticketMapper),
+                provider(recordMapper), missingProvider());
+
+        Map<String, Object> row = service.createTicket(88L, 10L, "tenant_admin", map(
+                "customerId", 501L, "ticketNo", "TK-900", "title", "严重交付问题",
+                "priority", "urgent", "queueCode", "vip_support",
+                "firstResponseDueAt", "2026-06-05T18:00:00",
+                "resolveDueAt", "2026-06-08T17:00:00"));
+
+        assertEquals("vip_support", row.get("queueCode"));
+        assertEquals(LocalDateTime.parse("2026-06-05T18:00:00"), row.get("firstResponseDueAt"));
+        assertEquals(false, row.get("slaPaused"));
+        assertEquals(false, row.get("slaBreached"));
+    }
+
+    /**
+     * 验证关闭工单必须填写原因，关闭记录和审计都保留结构化关闭信息。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCloseTicketWithReasonAndRecord() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TicketMapper ticketMapper = mock(TicketMapper.class);
+        TicketRecordMapper recordMapper = mock(TicketRecordMapper.class);
+        when(ticketMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Ticket(900L, 88L, 501L, null, "交付延期咨询", "delivery", "high", "resolved", 10L,
+                        LocalDateTime.now().plusHours(2), "manual", 10L));
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Customer(501L, 88L, "售后客户", 10L, null, "陈总"));
+        when(ticketMapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
+        TenantTicketService service = new TenantTicketService(provider(customerMapper), provider(ticketMapper),
+                provider(recordMapper), missingProvider());
+
+        Map<String, Object> row = service.closeTicket(88L, 10L, "member", 900L,
+                "solution_confirmed", "客户确认解决");
+
+        assertEquals("closed", row.get("ticketStatus"));
+        assertEquals("solution_confirmed", row.get("closeReason"));
+        verify(recordMapper).insert(argThat(record -> "close".equals(record.getActionType())
+                && "solution_confirmed".equals(record.getContent())));
+    }
+
+    /**
+     * 验证复开工单会记录复开原因、增加复开次数并重新进入处理中。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldReopenTicketWithReasonAndCount() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TicketMapper ticketMapper = mock(TicketMapper.class);
+        TicketRecordMapper recordMapper = mock(TicketRecordMapper.class);
+        Ticket closed = new Ticket(900L, 88L, 501L, null, "交付延期咨询", "delivery", "high", "closed", 10L,
+                LocalDateTime.now().plusHours(2), "manual", 10L);
+        closed.closeWithReason("solution_confirmed");
+        when(ticketMapper.selectOne(any(QueryWrapper.class))).thenReturn(closed);
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Customer(501L, 88L, "售后客户", 10L, null, "陈总"));
+        when(ticketMapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
+        TenantTicketService service = new TenantTicketService(provider(customerMapper), provider(ticketMapper),
+                provider(recordMapper), missingProvider());
+
+        Map<String, Object> row = service.reopenTicket(88L, 10L, "member", 900L,
+                "issue_reappeared", "问题复现");
+
+        assertEquals("processing", row.get("ticketStatus"));
+        assertEquals("issue_reappeared", row.get("reopenReason"));
+        assertEquals(1, row.get("reopenCount"));
+        verify(recordMapper).insert(argThat(record -> "reopen".equals(record.getActionType())));
+    }
+
+    /**
+     * 验证升级和模板动作会写入工单处理记录，便于运营复盘。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldEscalateTicketAndApplyTemplateWithRecords() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        TicketMapper ticketMapper = mock(TicketMapper.class);
+        TicketRecordMapper recordMapper = mock(TicketRecordMapper.class);
+        when(ticketMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Ticket(900L, 88L, 501L, null, "交付延期咨询", "delivery", "urgent", "processing", 10L,
+                        LocalDateTime.now().minusHours(2), "manual", 10L));
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Customer(501L, 88L, "售后客户", 10L, null, "陈总"));
+        when(ticketMapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
+        TenantTicketService service = new TenantTicketService(provider(customerMapper), provider(ticketMapper),
+                provider(recordMapper), missingProvider());
+
+        Map<String, Object> escalated = service.escalateTicket(88L, 10L, "member", 900L,
+                "sla_overdue", "manager_review");
+        Map<String, Object> templated = service.applyHandlingTemplate(88L, 10L, "member", 900L,
+                "delivery_delay_reply");
+
+        assertEquals(1, escalated.get("escalationLevel"));
+        assertEquals("sla_overdue", escalated.get("escalationReason"));
+        assertEquals("delivery_delay_reply", templated.get("templateCode"));
+        verify(recordMapper).insert(argThat(record -> "escalate".equals(record.getActionType())));
+        verify(recordMapper).insert(argThat(record -> "template_applied".equals(record.getActionType())));
     }
 
     private void setId(Object target, Long value) throws Exception {

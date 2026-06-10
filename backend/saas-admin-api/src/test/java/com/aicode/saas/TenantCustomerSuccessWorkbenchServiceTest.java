@@ -124,6 +124,40 @@ class TenantCustomerSuccessWorkbenchServiceTest {
         assertEquals(1, ((List<?>) workbench.get("recentVisits")).size());
     }
 
+    /**
+     * 验证客户成功工作台按客成阶段、工单状态和队列继续收敛运营列表。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldFilterWorkbenchBySuccessStageTicketStatusAndQueue() {
+        TenantRenewalRiskService renewalRiskService = mock(TenantRenewalRiskService.class);
+        TicketMapper ticketMapper = mock(TicketMapper.class);
+        when(renewalRiskService.renewalRisks(eq(88L), eq(10L), eq("tenant_admin"), any())).thenReturn(Arrays.asList(
+                row("customerId", 501L, "ownerUserId", 20L, "riskLevel", "high", "lifecycleStage", "renewal_review"),
+                row("customerId", 502L, "ownerUserId", 20L, "riskLevel", "high", "lifecycleStage", "active")
+        ));
+        Ticket vip = new Ticket(901L, 88L, 501L, null, "VIP 工单", "bug", "high", "processing",
+                20L, null, "manual", 10L);
+        vip.configureOperations("vip_support", null, LocalDateTime.now().plusHours(2));
+        Ticket normal = new Ticket(902L, 88L, 502L, null, "默认工单", "bug", "high", "open",
+                20L, null, "manual", 10L);
+        normal.configureOperations("default", null, LocalDateTime.now().plusHours(2));
+        when(ticketMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(vip, normal));
+        TenantCustomerSuccessWorkbenchService service = new TenantCustomerSuccessWorkbenchService(
+                provider(renewalRiskService), missingProvider(), missingProvider(),
+                missingProvider(), provider(ticketMapper), missingProvider());
+
+        Map<String, Object> workbench = service.workbench(88L, 10L, "tenant_admin",
+                map("successStage", "renewal_review", "ticketStatus", "processing", "queueCode", "vip_support"));
+
+        List<Map<String, Object>> risks = (List<Map<String, Object>>) workbench.get("highRiskCustomers");
+        List<Map<String, Object>> tickets = (List<Map<String, Object>>) workbench.get("openTickets");
+        assertEquals(1, risks.size());
+        assertEquals(501L, risks.get(0).get("customerId"));
+        assertEquals(1, tickets.size());
+        assertEquals("vip_support", tickets.get(0).get("queueCode"));
+    }
+
     @SuppressWarnings("unchecked")
     private <T> ObjectProvider<T> provider(T value) {
         ObjectProvider<T> provider = mock(ObjectProvider.class);

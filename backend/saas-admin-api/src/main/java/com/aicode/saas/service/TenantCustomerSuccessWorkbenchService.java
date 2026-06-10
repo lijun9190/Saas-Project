@@ -53,6 +53,9 @@ public class TenantCustomerSuccessWorkbenchService {
     public Map<String, Object> workbench(Long tenantId, Long currentUserId, String roleCode, Map<String, Object> filters) {
         Long ownerScope = ownerScope(currentUserId, roleCode, optionalLong(filters, "ownerUserId"));
         Map<String, Object> serviceFilters = new LinkedHashMap<>();
+        if (filters != null) {
+            serviceFilters.putAll(filters);
+        }
         if (ownerScope != null) {
             serviceFilters.put("ownerUserId", ownerScope);
         }
@@ -60,7 +63,7 @@ public class TenantCustomerSuccessWorkbenchService {
         List<Map<String, Object>> expiringContracts = expiringContracts(tenantId, currentUserId, roleCode);
         List<Map<String, Object>> renewalOpportunitySuggestions = renewalOpportunitySuggestions(tenantId, currentUserId, roleCode, serviceFilters);
         List<Map<String, Object>> overdueFollowTasks = overdueFollowTasks(tenantId, ownerScope);
-        List<Map<String, Object>> openTickets = openTickets(tenantId, ownerScope);
+        List<Map<String, Object>> openTickets = openTickets(tenantId, ownerScope, filters);
         List<Map<String, Object>> recentVisits = recentVisits(tenantId, ownerScope);
         return row("summary", row("highRiskCustomerCount", highRiskCustomers.size(),
                         "expiringContractCount", expiringContracts.size(),
@@ -82,7 +85,8 @@ public class TenantCustomerSuccessWorkbenchService {
                 : service.renewalRisks(tenantId, currentUserId, roleCode, filters);
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Map<String, Object> risk : risks) {
-            if ("high".equals(String.valueOf(risk.get("riskLevel"))) && matchesOwner(risk.get("ownerUserId"), ownerScope)) {
+            if ("high".equals(String.valueOf(risk.get("riskLevel"))) && matchesOwner(risk.get("ownerUserId"), ownerScope)
+                    && matchesSuccessStage(risk, filters)) {
                 rows.add(risk);
             }
         }
@@ -120,7 +124,7 @@ public class TenantCustomerSuccessWorkbenchService {
         return rows;
     }
 
-    private List<Map<String, Object>> openTickets(Long tenantId, Long ownerScope) {
+    private List<Map<String, Object>> openTickets(Long tenantId, Long ownerScope, Map<String, Object> filters) {
         TicketMapper mapper = ticketMapperProvider == null ? null : ticketMapperProvider.getIfAvailable();
         if (mapper == null) {
             return new ArrayList<>();
@@ -128,10 +132,17 @@ public class TenantCustomerSuccessWorkbenchService {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Ticket ticket : safeList(mapper.selectList(new QueryWrapper<Ticket>().eq("tenant_id", tenantId)))) {
             if (ticket != null && tenantId.equals(ticket.getTenantId()) && matchesOwner(ticket.getOwnerUserId(), ownerScope)
-                    && !"closed".equals(ticket.getTicketStatus()) && !"resolved".equals(ticket.getTicketStatus())) {
+                    && !"closed".equals(ticket.getTicketStatus()) && !"resolved".equals(ticket.getTicketStatus())
+                    && matchesTicketOperations(ticket, filters)) {
                 rows.add(row("ticketId", ticket.getId(), "customerId", ticket.getCustomerId(),
                         "title", ticket.getTitle(), "priority", ticket.getPriority(),
-                        "ownerUserId", ticket.getOwnerUserId(), "resolveDueAt", ticket.getResolveDueAt()));
+                        "ticketStatus", ticket.getTicketStatus(), "ownerUserId", ticket.getOwnerUserId(),
+                        "queueCode", ticket.getQueueCode(), "firstResponseDueAt", ticket.getFirstResponseDueAt(),
+                        "resolveDueAt", ticket.getResolveDueAt(),
+                        "slaPaused", Boolean.TRUE.equals(ticket.getSlaPaused()),
+                        "slaBreached", Boolean.TRUE.equals(ticket.getSlaBreached()),
+                        "escalationLevel", ticket.getEscalationLevel(),
+                        "reopenCount", ticket.getReopenCount()));
             }
         }
         return rows;
@@ -162,11 +173,31 @@ public class TenantCustomerSuccessWorkbenchService {
         return ownerScope == null || (ownerUserId != null && ownerScope.equals(longValue(ownerUserId)));
     }
 
+    private boolean matchesSuccessStage(Map<String, Object> risk, Map<String, Object> filters) {
+        String successStage = optionalString(filters, "successStage");
+        return successStage == null || successStage.equals(risk.get("lifecycleStage")) || successStage.equals(risk.get("successStage"));
+    }
+
+    /**
+     * 按工单状态和队列收敛运营列表，筛选只会减少服务端已授权范围。
+     */
+    private boolean matchesTicketOperations(Ticket ticket, Map<String, Object> filters) {
+        String ticketStatus = optionalString(filters, "ticketStatus");
+        String queueCode = optionalString(filters, "queueCode");
+        return (ticketStatus == null || ticketStatus.equals(ticket.getTicketStatus()))
+                && (queueCode == null || queueCode.equals(ticket.getQueueCode()));
+    }
+
     private Long optionalLong(Map<String, Object> filters, String key) {
+        String value = optionalString(filters, key);
+        return value == null ? null : Long.valueOf(value);
+    }
+
+    private String optionalString(Map<String, Object> filters, String key) {
         if (filters == null || filters.get(key) == null || String.valueOf(filters.get(key)).trim().isEmpty()) {
             return null;
         }
-        return Long.valueOf(String.valueOf(filters.get(key)).trim());
+        return String.valueOf(filters.get(key)).trim();
     }
 
     private Long longValue(Object value) {

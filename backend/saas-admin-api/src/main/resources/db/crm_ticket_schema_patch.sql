@@ -8,7 +8,18 @@ CREATE TABLE IF NOT EXISTS crm_ticket (
   priority VARCHAR(32) NOT NULL COMMENT '工单优先级',
   ticket_status VARCHAR(32) NOT NULL COMMENT '工单状态',
   owner_user_id BIGINT NOT NULL COMMENT '负责人用户ID',
+  queue_code VARCHAR(64) NOT NULL DEFAULT 'default' COMMENT '工单队列编码',
+  first_response_due_at DATETIME NULL COMMENT '首次响应截止时间',
   resolve_due_at DATETIME NULL COMMENT '解决截止时间',
+  sla_paused TINYINT(1) NOT NULL DEFAULT 0 COMMENT 'SLA是否暂停',
+  sla_pause_reason VARCHAR(128) NULL COMMENT 'SLA暂停原因',
+  sla_breached TINYINT(1) NOT NULL DEFAULT 0 COMMENT 'SLA是否超时',
+  escalation_level INT NOT NULL DEFAULT 0 COMMENT '升级级别',
+  escalation_reason VARCHAR(128) NULL COMMENT '升级原因',
+  handling_template_code VARCHAR(64) NULL COMMENT '处理模板编码',
+  close_reason VARCHAR(128) NULL COMMENT '关闭原因',
+  reopen_reason VARCHAR(128) NULL COMMENT '最近复开原因',
+  reopen_count INT NOT NULL DEFAULT 0 COMMENT '复开次数',
   source VARCHAR(32) NOT NULL DEFAULT 'manual' COMMENT '工单来源',
   created_by_user_id BIGINT NOT NULL COMMENT '创建人用户ID',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
@@ -36,7 +47,28 @@ CREATE TABLE IF NOT EXISTS crm_ticket_sla_rule (
   priority VARCHAR(32) NOT NULL COMMENT '工单优先级',
   first_response_hours INT NOT NULL DEFAULT 4 COMMENT '首次响应时限小时',
   resolve_hours INT NOT NULL DEFAULT 48 COMMENT '解决时限小时',
+  business_calendar_code VARCHAR(64) NOT NULL DEFAULT 'natural_hours' COMMENT '业务时间日历编码',
+  business_start_hour INT NOT NULL DEFAULT 9 COMMENT '业务开始小时',
+  business_end_hour INT NOT NULL DEFAULT 18 COMMENT '业务结束小时',
+  include_weekend TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否包含周末',
   updated_by BIGINT NULL COMMENT '最后更新人用户ID',
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   UNIQUE KEY uk_tenant_ticket_priority (tenant_id, priority)
 ) COMMENT='CRM工单SLA规则表';
+
+ALTER TABLE crm_ticket ADD COLUMN IF NOT EXISTS ticket_no VARCHAR(64) NULL COMMENT '工单编号' AFTER tenant_id;
+ALTER TABLE crm_ticket ADD COLUMN IF NOT EXISTS queue_code VARCHAR(64) NOT NULL DEFAULT 'default' COMMENT '工单队列编码' AFTER owner_user_id;
+ALTER TABLE crm_ticket ADD COLUMN IF NOT EXISTS first_response_due_at DATETIME NULL COMMENT '首次响应截止时间' AFTER queue_code;
+ALTER TABLE crm_ticket ADD COLUMN IF NOT EXISTS sla_paused TINYINT(1) NOT NULL DEFAULT 0 COMMENT 'SLA是否暂停' AFTER resolve_due_at;
+ALTER TABLE crm_ticket ADD COLUMN IF NOT EXISTS sla_pause_reason VARCHAR(128) NULL COMMENT 'SLA暂停原因' AFTER sla_paused;
+ALTER TABLE crm_ticket ADD COLUMN IF NOT EXISTS sla_breached TINYINT(1) NOT NULL DEFAULT 0 COMMENT 'SLA是否超时' AFTER sla_pause_reason;
+ALTER TABLE crm_ticket ADD COLUMN IF NOT EXISTS escalation_level INT NOT NULL DEFAULT 0 COMMENT '升级级别' AFTER sla_breached;
+ALTER TABLE crm_ticket ADD COLUMN IF NOT EXISTS escalation_reason VARCHAR(128) NULL COMMENT '升级原因' AFTER escalation_level;
+ALTER TABLE crm_ticket ADD COLUMN IF NOT EXISTS handling_template_code VARCHAR(64) NULL COMMENT '处理模板编码' AFTER escalation_reason;
+ALTER TABLE crm_ticket ADD COLUMN IF NOT EXISTS close_reason VARCHAR(128) NULL COMMENT '关闭原因' AFTER handling_template_code;
+ALTER TABLE crm_ticket ADD COLUMN IF NOT EXISTS reopen_reason VARCHAR(128) NULL COMMENT '最近复开原因' AFTER close_reason;
+ALTER TABLE crm_ticket ADD COLUMN IF NOT EXISTS reopen_count INT NOT NULL DEFAULT 0 COMMENT '复开次数' AFTER reopen_reason;
+ALTER TABLE crm_ticket_sla_rule ADD COLUMN IF NOT EXISTS business_calendar_code VARCHAR(64) NOT NULL DEFAULT 'natural_hours' COMMENT '业务时间日历编码' AFTER resolve_hours;
+ALTER TABLE crm_ticket_sla_rule ADD COLUMN IF NOT EXISTS business_start_hour INT NOT NULL DEFAULT 9 COMMENT '业务开始小时' AFTER business_calendar_code;
+ALTER TABLE crm_ticket_sla_rule ADD COLUMN IF NOT EXISTS business_end_hour INT NOT NULL DEFAULT 18 COMMENT '业务结束小时' AFTER business_start_hour;
+ALTER TABLE crm_ticket_sla_rule ADD COLUMN IF NOT EXISTS include_weekend TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否包含周末' AFTER business_end_hour;

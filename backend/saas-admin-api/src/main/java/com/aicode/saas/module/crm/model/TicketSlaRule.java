@@ -16,6 +16,10 @@ public class TicketSlaRule {
     private String priority;
     private Integer firstResponseHours;
     private Integer resolveHours;
+    private String businessCalendarCode;
+    private Integer businessStartHour;
+    private Integer businessEndHour;
+    private Boolean includeWeekend;
     private Long updatedBy;
     private LocalDateTime updatedAt;
 
@@ -35,7 +39,23 @@ public class TicketSlaRule {
         this.priority = priority;
         this.firstResponseHours = firstResponseHours == null ? 4 : firstResponseHours;
         this.resolveHours = resolveHours == null ? 48 : resolveHours;
+        this.businessCalendarCode = "natural_hours";
+        this.businessStartHour = 9;
+        this.businessEndHour = 18;
+        this.includeWeekend = true;
         this.updatedBy = updatedBy;
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    /**
+     * 启用业务时间日历，SLA 计算只在指定工作时段内累计。
+     */
+    public void enableBusinessCalendar(String calendarCode, Integer startHour, Integer endHour, Boolean includeWeekend) {
+        this.businessCalendarCode = calendarCode == null || calendarCode.trim().isEmpty()
+                ? "standard_9_18" : calendarCode.trim();
+        this.businessStartHour = startHour == null ? 9 : startHour;
+        this.businessEndHour = endHour == null ? 18 : endHour;
+        this.includeWeekend = includeWeekend == null ? false : includeWeekend;
         this.updatedAt = LocalDateTime.now();
     }
 
@@ -44,6 +64,10 @@ public class TicketSlaRule {
     public String getPriority() { return priority; }
     public Integer getFirstResponseHours() { return firstResponseHours; }
     public Integer getResolveHours() { return resolveHours; }
+    public String getBusinessCalendarCode() { return businessCalendarCode; }
+    public Integer getBusinessStartHour() { return businessStartHour; }
+    public Integer getBusinessEndHour() { return businessEndHour; }
+    public Boolean getIncludeWeekend() { return includeWeekend; }
     public Long getUpdatedBy() { return updatedBy; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }
 }

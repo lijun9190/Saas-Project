@@ -10,6 +10,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.DayOfWeek;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -43,8 +45,11 @@ public class TenantTicketSlaService {
     public Map<String, Object> calculateDueAt(Long tenantId, String priority, LocalDateTime createdAt) {
         TicketSlaRule rule = loadRule(tenantId, priority);
         LocalDateTime base = createdAt == null ? LocalDateTime.now() : createdAt;
-        return row("firstResponseDueAt", base.plusHours(rule.getFirstResponseHours()),
-                "resolveDueAt", base.plusHours(rule.getResolveHours()));
+        LocalDateTime firstResponseDueAt = addSlaHours(base, rule.getFirstResponseHours(), rule);
+        LocalDateTime resolveDueAt = addSlaHours(base, rule.getResolveHours(), rule);
+        return row("firstResponseDueAt", firstResponseDueAt,
+                "resolveDueAt", resolveDueAt,
+                "businessCalendarCode", rule.getBusinessCalendarCode());
     }
 
     /**
@@ -67,7 +72,8 @@ public class TenantTicketSlaService {
             return rows;
         }
         for (Ticket ticket : tickets) {
-            if (!isVisibleOpenTicket(ticket, tenantId, currentUserId, roleCode) || ticket.getResolveDueAt() == null) {
+            if (!isVisibleOpenTicket(ticket, tenantId, currentUserId, roleCode) || ticket.getResolveDueAt() == null
+                    || Boolean.TRUE.equals(ticket.getSlaPaused())) {
                 continue;
             }
             if (ticket.getResolveDueAt().isBefore(now)) {
@@ -106,8 +112,69 @@ public class TenantTicketSlaService {
     private Map<String, Object> ticketRiskRow(Ticket ticket, String riskType) {
         return row("id", ticket.getId(), "customerId", ticket.getCustomerId(), "title", ticket.getTitle(),
                 "priority", ticket.getPriority(), "ticketStatus", ticket.getTicketStatus(),
-                "ownerUserId", ticket.getOwnerUserId(), "resolveDueAt", ticket.getResolveDueAt(),
+                "ownerUserId", ticket.getOwnerUserId(), "queueCode", ticket.getQueueCode(),
+                "resolveDueAt", ticket.getResolveDueAt(), "slaBreached", Boolean.TRUE.equals(ticket.getSlaBreached()),
                 "riskType", riskType);
+    }
+
+    /**
+     * 按规则累计 SLA 小时，自然时间规则直接加小时，业务日历规则跳过非工作时段。
+     */
+    private LocalDateTime addSlaHours(LocalDateTime base, Integer hours, TicketSlaRule rule) {
+        int remaining = hours == null ? 0 : hours;
+        if (remaining <= 0) {
+            return base;
+        }
+        if ("natural_hours".equals(rule.getBusinessCalendarCode())) {
+            return base.plusHours(remaining);
+        }
+        LocalDateTime cursor = alignToBusinessTime(base, rule);
+        while (remaining > 0) {
+            cursor = alignToBusinessTime(cursor, rule);
+            LocalDateTime end = cursor.toLocalDate().atTime(LocalTime.of(rule.getBusinessEndHour(), 0));
+            long available = java.time.Duration.between(cursor, end).toHours();
+            if (available >= remaining) {
+                return cursor.plusHours(remaining);
+            }
+            remaining -= (int) Math.max(available, 0);
+            cursor = nextBusinessStart(cursor.plusDays(1), rule);
+        }
+        return cursor;
+    }
+
+    /**
+     * 将时间对齐到下一段可计费业务时间，避免周末和下班时间参与 SLA。
+     */
+    private LocalDateTime alignToBusinessTime(LocalDateTime time, TicketSlaRule rule) {
+        LocalDateTime cursor = time;
+        while (!isBusinessDay(cursor, rule)) {
+            cursor = cursor.plusDays(1).toLocalDate().atTime(rule.getBusinessStartHour(), 0);
+        }
+        LocalDateTime start = cursor.toLocalDate().atTime(rule.getBusinessStartHour(), 0);
+        LocalDateTime end = cursor.toLocalDate().atTime(rule.getBusinessEndHour(), 0);
+        if (cursor.isBefore(start)) {
+            return start;
+        }
+        if (!cursor.isBefore(end)) {
+            return nextBusinessStart(cursor.plusDays(1), rule);
+        }
+        return cursor;
+    }
+
+    private LocalDateTime nextBusinessStart(LocalDateTime time, TicketSlaRule rule) {
+        LocalDateTime cursor = time.toLocalDate().atTime(rule.getBusinessStartHour(), 0);
+        while (!isBusinessDay(cursor, rule)) {
+            cursor = cursor.plusDays(1);
+        }
+        return cursor;
+    }
+
+    private boolean isBusinessDay(LocalDateTime time, TicketSlaRule rule) {
+        if (Boolean.TRUE.equals(rule.getIncludeWeekend())) {
+            return true;
+        }
+        DayOfWeek day = time.getDayOfWeek();
+        return day != DayOfWeek.SATURDAY && day != DayOfWeek.SUNDAY;
     }
 
     private Map<String, Object> row(Object... values) {

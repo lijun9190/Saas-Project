@@ -21,7 +21,18 @@ public class Ticket {
     private String priority;
     private String ticketStatus;
     private Long ownerUserId;
+    private String queueCode;
+    private LocalDateTime firstResponseDueAt;
     private LocalDateTime resolveDueAt;
+    private Boolean slaPaused;
+    private String slaPauseReason;
+    private Boolean slaBreached;
+    private Integer escalationLevel;
+    private String escalationReason;
+    private String handlingTemplateCode;
+    private String closeReason;
+    private String reopenReason;
+    private Integer reopenCount;
     private String source;
     private Long createdByUserId;
     private LocalDateTime createdAt;
@@ -59,11 +70,84 @@ public class Ticket {
         this.priority = priority;
         this.ticketStatus = ticketStatus;
         this.ownerUserId = ownerUserId;
+        this.queueCode = "default";
+        this.firstResponseDueAt = null;
         this.resolveDueAt = resolveDueAt;
+        this.slaPaused = false;
+        this.slaBreached = false;
+        this.escalationLevel = 0;
+        this.reopenCount = 0;
         this.source = source;
         this.createdByUserId = createdByUserId;
         this.createdAt = LocalDateTime.now();
         this.updatedAt = this.createdAt;
+    }
+
+    /**
+     * 写入工单队列和 SLA 时限，队列用于客户成功工作台按服务组筛选。
+     */
+    public void configureOperations(String queueCode, LocalDateTime firstResponseDueAt, LocalDateTime resolveDueAt) {
+        this.queueCode = queueCode == null || queueCode.trim().isEmpty() ? "default" : queueCode.trim();
+        this.firstResponseDueAt = firstResponseDueAt;
+        if (resolveDueAt != null) {
+            this.resolveDueAt = resolveDueAt;
+        }
+        this.slaPaused = false;
+        this.slaBreached = false;
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    /**
+     * 暂停 SLA 计时，通常用于等待客户补充信息等非服务方可控场景。
+     */
+    public void pauseSla(String reason) {
+        this.slaPaused = true;
+        this.slaPauseReason = reason;
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    /**
+     * 标记 SLA 已超时，工作台据此区分已逾期和即将逾期工单。
+     */
+    public void markSlaBreached() {
+        this.slaBreached = true;
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    /**
+     * 记录升级原因和升级级别，升级仍只在站内留痕不触发外部系统。
+     */
+    public void escalate(String reason) {
+        this.escalationLevel = this.escalationLevel == null ? 1 : this.escalationLevel + 1;
+        this.escalationReason = reason;
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    /**
+     * 记录处理模板编码，模板内容由运营口径解释，工单只保留引用。
+     */
+    public void applyTemplate(String templateCode) {
+        this.handlingTemplateCode = templateCode;
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    /**
+     * 关闭工单并保留结构化关闭原因，便于复盘重复问题。
+     */
+    public void closeWithReason(String closeReason) {
+        this.ticketStatus = "closed";
+        this.closeReason = closeReason;
+        this.updatedAt = LocalDateTime.now();
+    }
+
+    /**
+     * 复开工单并累计复开次数，重新进入处理中队列。
+     */
+    public void reopenWithReason(String reopenReason) {
+        this.ticketStatus = "processing";
+        this.reopenReason = reopenReason;
+        this.reopenCount = this.reopenCount == null ? 1 : this.reopenCount + 1;
+        this.updatedAt = LocalDateTime.now();
     }
 
     /**
@@ -87,7 +171,18 @@ public class Ticket {
     public String getPriority() { return priority; }
     public String getTicketStatus() { return ticketStatus; }
     public Long getOwnerUserId() { return ownerUserId; }
+    public String getQueueCode() { return queueCode; }
+    public LocalDateTime getFirstResponseDueAt() { return firstResponseDueAt; }
     public LocalDateTime getResolveDueAt() { return resolveDueAt; }
+    public Boolean getSlaPaused() { return slaPaused; }
+    public String getSlaPauseReason() { return slaPauseReason; }
+    public Boolean getSlaBreached() { return slaBreached; }
+    public Integer getEscalationLevel() { return escalationLevel; }
+    public String getEscalationReason() { return escalationReason; }
+    public String getHandlingTemplateCode() { return handlingTemplateCode; }
+    public String getCloseReason() { return closeReason; }
+    public String getReopenReason() { return reopenReason; }
+    public Integer getReopenCount() { return reopenCount; }
     public String getSource() { return source; }
     public Long getCreatedByUserId() { return createdByUserId; }
     public LocalDateTime getCreatedAt() { return createdAt; }

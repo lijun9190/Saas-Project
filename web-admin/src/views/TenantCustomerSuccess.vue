@@ -26,11 +26,41 @@
           <el-option label="90 天内" :value="90" />
         </el-select>
       </el-form-item>
+      <el-form-item label="客成阶段">
+        <el-select v-model="filters.successStage" clearable placeholder="全部">
+          <el-option label="活跃客户" value="active" />
+          <el-option label="续约复盘" value="renewal_review" />
+          <el-option label="风险客户" value="risk" />
+          <el-option label="沉睡客户" value="sleeping" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="工单状态">
+        <el-select v-model="filters.ticketStatus" clearable placeholder="全部">
+          <el-option label="待处理" value="open" />
+          <el-option label="处理中" value="processing" />
+          <el-option label="等待客户" value="waiting_customer" />
+          <el-option label="已解决" value="resolved" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="工单队列">
+        <el-select v-model="filters.queueCode" clearable placeholder="全部">
+          <el-option label="默认队列" value="default" />
+          <el-option label="VIP 支持" value="vip_support" />
+          <el-option label="交付支持" value="delivery_support" />
+          <el-option label="技术支持" value="technical_support" />
+        </el-select>
+      </el-form-item>
       <el-form-item>
         <el-button type="primary" icon="el-icon-search" @click="loadWorkbench">筛选</el-button>
         <el-button icon="el-icon-refresh-left" @click="resetFilters">重置</el-button>
       </el-form-item>
     </el-form>
+
+    <section class="operation-strip">
+      <el-button size="small" type="primary" icon="el-icon-s-claim" :disabled="!filteredHighRiskCustomers.length" @click="batchMarkRiskProcessing">批量标记风险处理中</el-button>
+      <el-button size="small" icon="el-icon-tickets" :disabled="!filteredHighRiskCustomers.length" @click="batchCreateRenewalPlaybookTasks">批量生成续约动作</el-button>
+      <span>已选工单 {{ selectedTickets.length }}，SLA 超时 {{ breachedTicketCount }}</span>
+    </section>
 
     <div class="metric-grid">
       <div>
@@ -129,6 +159,9 @@
           <h2>高风险客户</h2>
           <el-table :data="filteredHighRiskCustomers" size="small" border v-loading="loading" empty-text="暂无高风险客户">
             <el-table-column prop="customerName" label="客户" min-width="160" />
+            <el-table-column prop="lifecycleStage" label="客成阶段" width="100">
+              <template slot-scope="{ row }">{{ successStageText(row.lifecycleStage) }}</template>
+            </el-table-column>
             <el-table-column prop="riskLevel" label="风险等级" width="100">
               <template slot-scope="{ row }">
                 <el-tag size="mini" type="danger">{{ riskLevelText(row.riskLevel) }}</el-tag>
@@ -172,11 +205,24 @@
       <el-col :xs="24" :lg="12">
         <section class="data-panel">
           <h2>未处理工单</h2>
-          <el-table :data="openTickets" size="small" border v-loading="loading" empty-text="暂无未处理工单">
+          <el-table :data="filteredOperationalTickets" size="small" border v-loading="loading" empty-text="暂无未处理工单" @selection-change="handleTicketSelectionChange">
+            <el-table-column type="selection" width="42" />
             <el-table-column prop="title" label="标题" min-width="170" />
             <el-table-column prop="priority" label="优先级" width="90" />
+            <el-table-column prop="ticketStatus" label="状态" width="95" />
+            <el-table-column prop="queueCode" label="队列" width="110" />
             <el-table-column prop="ownerUserId" label="负责人" width="90" />
+            <el-table-column prop="firstResponseDueAt" label="首响期限" min-width="150" />
             <el-table-column prop="resolveDueAt" label="解决期限" min-width="150" />
+            <el-table-column label="SLA" width="90">
+              <template slot-scope="{ row }">
+                <el-tag v-if="row.slaBreached" size="mini" type="danger">已超时</el-tag>
+                <el-tag v-else-if="row.slaPaused" size="mini" type="info">暂停</el-tag>
+                <el-tag v-else size="mini" type="success">计时中</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="escalationLevel" label="升级" width="70" />
+            <el-table-column prop="reopenCount" label="复开" width="70" />
           </el-table>
         </section>
       </el-col>
@@ -245,7 +291,10 @@ export default {
       filters: {
         ownerUserId: '',
         riskLevel: '',
-        expireWindowDays: ''
+        expireWindowDays: '',
+        successStage: '',
+        ticketStatus: '',
+        queueCode: ''
       },
       handoffLoading: false,
       handoffSubmitting: false,
@@ -264,7 +313,8 @@ export default {
       riskDetail: null,
       metricsLoading: false,
       successMetrics: {},
-      workbench: {}
+      workbench: {},
+      selectedTickets: []
     }
   },
   computed: {
@@ -283,6 +333,12 @@ export default {
     openTickets() {
       return this.workbench.openTickets || []
     },
+    filteredOperationalTickets() {
+      return this.filterTicketsForOperations(this.openTickets)
+    },
+    breachedTicketCount() {
+      return this.filteredOperationalTickets.filter(row => row.slaBreached).length
+    },
     overdueFollowTasks() {
       return this.workbench.overdueFollowTasks || []
     },
@@ -291,9 +347,9 @@ export default {
     },
     filteredHighRiskCustomers() {
       if (!this.filters.riskLevel) {
-        return this.highRiskCustomers
+        return this.filterBySuccessStage(this.highRiskCustomers)
       }
-      return this.highRiskCustomers.filter(row => row.riskLevel === this.filters.riskLevel)
+      return this.filterBySuccessStage(this.highRiskCustomers.filter(row => row.riskLevel === this.filters.riskLevel))
     },
     filteredExpiringContracts() {
       return this.filterByExpireWindow(this.expiringContracts)
@@ -360,12 +416,36 @@ export default {
       if (this.filters.expireWindowDays) {
         params.expireWindowDays = this.filters.expireWindowDays
       }
+      if (this.filters.successStage) {
+        params.successStage = this.filters.successStage
+      }
+      if (this.filters.ticketStatus) {
+        params.ticketStatus = this.filters.ticketStatus
+      }
+      if (this.filters.queueCode) {
+        params.queueCode = this.filters.queueCode
+      }
       return params
     },
     // 重置筛选后重新读取工作台，确保页面展示服务端当前可见范围。
     resetFilters() {
-      this.filters = { ownerUserId: '', riskLevel: '', expireWindowDays: '' }
+      this.filters = { ownerUserId: '', riskLevel: '', expireWindowDays: '', successStage: '', ticketStatus: '', queueCode: '' }
       this.loadWorkbench()
+    },
+    // 工单运营筛选只在后端已返回的授权工单上继续收敛。
+    filterTicketsForOperations(rows) {
+      return rows.filter(row => {
+        const statusMatched = !this.filters.ticketStatus || row.ticketStatus === this.filters.ticketStatus
+        const queueMatched = !this.filters.queueCode || row.queueCode === this.filters.queueCode
+        return statusMatched && queueMatched
+      })
+    },
+    // 客成阶段筛选复用客户生命周期字段，普通成员仍只能看到服务端返回范围。
+    filterBySuccessStage(rows) {
+      if (!this.filters.successStage) {
+        return rows
+      }
+      return rows.filter(row => row.lifecycleStage === this.filters.successStage || row.successStage === this.filters.successStage)
     },
     // 到期窗口只在后端已授权数据上继续收敛，不能扩大普通成员可见范围。
     filterByExpireWindow(rows) {
@@ -387,6 +467,10 @@ export default {
     riskLevelText(level) {
       const labels = { high: '高风险', risk: '风险', attention: '关注' }
       return labels[level] || level || '-'
+    },
+    successStageText(stage) {
+      const labels = { active: '活跃客户', renewal_review: '续约复盘', risk: '风险客户', sleeping: '沉睡客户' }
+      return labels[stage] || stage || '-'
     },
     formatCent(value) {
       const amount = Number(value || 0) / 100
@@ -523,6 +607,56 @@ export default {
       } catch (error) {
         this.$message.error('风险状态更新失败')
       }
+    },
+    // 批量标记当前筛选出的风险客户处理中，逐条调用后端风险处理闭环接口。
+    async batchMarkRiskProcessing() {
+      const rows = this.filteredHighRiskCustomers
+      if (!rows.length) {
+        return
+      }
+      try {
+        await Promise.all(rows.map(row => markTenantRenewalRiskStatus({
+          customerId: row.customerId,
+          riskWindowKey: row.riskWindowKey || `${row.customerId}:current`,
+          status: 'processing',
+          remark: '客户成功工作台批量标记处理中'
+        })))
+        this.$message.success('风险已批量标记处理中')
+        await this.loadWorkbench()
+      } catch (error) {
+        this.$message.error('批量标记失败')
+      }
+    },
+    // 批量生成续约 playbook 待办，沿用站内待办接口，不承诺外部触达。
+    async batchCreateRenewalPlaybookTasks() {
+      const rows = this.filteredHighRiskCustomers
+      if (!rows.length) {
+        return
+      }
+      const actions = [
+        { title: '确认续约决策链', content: '补齐联系人和决策信息' },
+        { title: '复盘使用价值', content: '整理客户已获得价值' },
+        { title: '清理未结工单', content: '优先处理续约前阻塞问题' },
+        { title: '准备续约方案', content: '形成站内续约跟进计划' }
+      ]
+      try {
+        await Promise.all(rows.flatMap(row => actions.map(action => createTenantFollowTask({
+          sourceType: 'customer',
+          sourceId: row.customerId,
+          title: action.title,
+          content: action.content,
+          ownerUserId: row.ownerUserId,
+          dueAt: null
+        }))))
+        this.$message.success('续约动作已生成')
+        await this.loadWorkbench()
+      } catch (error) {
+        this.$message.error('续约动作生成失败')
+      }
+    },
+    // 记录工单多选状态，批量工单动作由后端权限接口逐项校验。
+    handleTicketSelectionChange(selection) {
+      this.selectedTickets = selection || []
     },
     riskReasons(row) {
       return row && Array.isArray(row.riskReasons) ? row.riskReasons : []

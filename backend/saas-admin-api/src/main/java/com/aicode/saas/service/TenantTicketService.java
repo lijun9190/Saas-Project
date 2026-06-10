@@ -84,6 +84,8 @@ public class TenantTicketService {
                 optionalString(body.get("priority"), "normal"),
                 "open", ownerUserId, optionalDateTime(body.get("resolveDueAt")),
                 optionalString(body.get("source"), "manual"), actorUserId);
+        ticket.configureOperations(optionalString(body.get("queueCode"), "default"),
+                optionalDateTime(body.get("firstResponseDueAt")), optionalDateTime(body.get("resolveDueAt")));
         requireTicketMapper().insert(ticket);
         writeRecord(tenantId, ticket.getId(), actorUserId, "create", null, "open", "创建工单");
         writeAudit(tenantId, actorUserId, "ticket.created", "客户 " + customerId + " 创建工单 " + ticket.getTitle());
@@ -115,6 +117,85 @@ public class TenantTicketService {
                 optionalString(content, "状态更新为 " + normalized));
         writeAudit(tenantId, actorUserId, "ticket.status_changed", "工单 " + ticketId + " 状态更新为 " + normalized);
         return row("id", ticketId, "tenantId", tenantId, "ticketStatus", normalized);
+    }
+
+    /**
+     * 关闭工单，关闭原因必须结构化记录，便于客户成功复盘问题类型。
+     */
+    public Map<String, Object> closeTicket(Long tenantId, Long actorUserId, String roleCode, Long ticketId,
+                                           String closeReason, String content) {
+        String reason = stringValue(closeReason, "关闭原因不能为空");
+        Ticket ticket = loadTicketForWrite(tenantId, actorUserId, roleCode, ticketId);
+        int updated = requireTicketMapper().update(null, ticketUpdate(ticketId, tenantId)
+                .set("ticket_status", "closed")
+                .set("close_reason", reason));
+        if (updated <= 0) {
+            throw new IllegalArgumentException("工单不存在或不属于当前企业");
+        }
+        writeRecord(tenantId, ticketId, actorUserId, "close", ticket.getTicketStatus(), "closed", reason);
+        writeAudit(tenantId, actorUserId, "ticket.closed", "工单 " + ticketId + " 关闭原因 " + reason);
+        return row("id", ticketId, "tenantId", tenantId, "ticketStatus", "closed", "closeReason", reason,
+                "content", optionalString(content, reason));
+    }
+
+    /**
+     * 复开工单，复开后重新进入处理中并累计复开次数。
+     */
+    public Map<String, Object> reopenTicket(Long tenantId, Long actorUserId, String roleCode, Long ticketId,
+                                            String reopenReason, String content) {
+        String reason = stringValue(reopenReason, "复开原因不能为空");
+        Ticket ticket = loadTicketForWrite(tenantId, actorUserId, roleCode, ticketId);
+        int reopenCount = ticket.getReopenCount() == null ? 1 : ticket.getReopenCount() + 1;
+        int updated = requireTicketMapper().update(null, ticketUpdate(ticketId, tenantId)
+                .set("ticket_status", "processing")
+                .set("reopen_reason", reason)
+                .set("reopen_count", reopenCount));
+        if (updated <= 0) {
+            throw new IllegalArgumentException("工单不存在或不属于当前企业");
+        }
+        writeRecord(tenantId, ticketId, actorUserId, "reopen", ticket.getTicketStatus(), "processing",
+                optionalString(content, reason));
+        writeAudit(tenantId, actorUserId, "ticket.reopened", "工单 " + ticketId + " 复开原因 " + reason);
+        return row("id", ticketId, "tenantId", tenantId, "ticketStatus", "processing",
+                "reopenReason", reason, "reopenCount", reopenCount);
+    }
+
+    /**
+     * 升级工单并记录升级原因，升级级别由服务端递增避免前端伪造。
+     */
+    public Map<String, Object> escalateTicket(Long tenantId, Long actorUserId, String roleCode, Long ticketId,
+                                              String escalationReason, String targetQueueCode) {
+        String reason = stringValue(escalationReason, "升级原因不能为空");
+        Ticket ticket = loadTicketForWrite(tenantId, actorUserId, roleCode, ticketId);
+        int level = ticket.getEscalationLevel() == null ? 1 : ticket.getEscalationLevel() + 1;
+        int updated = requireTicketMapper().update(null, ticketUpdate(ticketId, tenantId)
+                .set("escalation_level", level)
+                .set("escalation_reason", reason)
+                .set("queue_code", optionalString(targetQueueCode, ticket.getQueueCode())));
+        if (updated <= 0) {
+            throw new IllegalArgumentException("工单不存在或不属于当前企业");
+        }
+        writeRecord(tenantId, ticketId, actorUserId, "escalate", ticket.getTicketStatus(), ticket.getTicketStatus(), reason);
+        writeAudit(tenantId, actorUserId, "ticket.escalated", "工单 " + ticketId + " 升级原因 " + reason);
+        return row("id", ticketId, "tenantId", tenantId, "escalationLevel", level,
+                "escalationReason", reason, "queueCode", optionalString(targetQueueCode, ticket.getQueueCode()));
+    }
+
+    /**
+     * 套用处理模板，模板编码进入处理记录，实际回复仍由站内人工处理。
+     */
+    public Map<String, Object> applyHandlingTemplate(Long tenantId, Long actorUserId, String roleCode, Long ticketId,
+                                                     String templateCode) {
+        String code = stringValue(templateCode, "处理模板不能为空");
+        Ticket ticket = loadTicketForWrite(tenantId, actorUserId, roleCode, ticketId);
+        int updated = requireTicketMapper().update(null, ticketUpdate(ticketId, tenantId)
+                .set("handling_template_code", code));
+        if (updated <= 0) {
+            throw new IllegalArgumentException("工单不存在或不属于当前企业");
+        }
+        writeRecord(tenantId, ticketId, actorUserId, "template_applied", ticket.getTicketStatus(), ticket.getTicketStatus(), code);
+        writeAudit(tenantId, actorUserId, "ticket.template_applied", "工单 " + ticketId + " 套用模板 " + code);
+        return row("id", ticketId, "tenantId", tenantId, "templateCode", code);
     }
 
     /**
@@ -183,6 +264,20 @@ public class TenantTicketService {
     }
 
     /**
+     * 加载可写工单并按所属客户执行写权限校验，所有运营动作复用同一边界。
+     */
+    private Ticket loadTicketForWrite(Long tenantId, Long currentUserId, String roleCode, Long ticketId) {
+        Ticket ticket = requireTicketMapper().selectOne(new QueryWrapper<Ticket>()
+                .eq("tenant_id", tenantId)
+                .eq("id", ticketId));
+        if (ticket == null || ticket.getCustomerId() == null || !tenantId.equals(ticket.getTenantId())) {
+            throw new IllegalArgumentException("工单不存在或不属于当前企业");
+        }
+        loadCustomerForAccess(tenantId, currentUserId, roleCode, ticket.getCustomerId(), true);
+        return ticket;
+    }
+
+    /**
      * 将处理记录转换为接口字段，避免直接暴露持久化模型。
      */
     private Map<String, Object> recordRow(TicketRecord record) {
@@ -230,9 +325,19 @@ public class TenantTicketService {
                 "ticketNo", ticket.getTicketNo(), "customerId", ticket.getCustomerId(), "contactId", ticket.getContactId(),
                 "title", ticket.getTitle(), "issueType", ticket.getIssueType(),
                 "priority", ticket.getPriority(), "ticketStatus", ticket.getTicketStatus(),
-                "ownerUserId", ticket.getOwnerUserId(), "resolveDueAt", ticket.getResolveDueAt(),
+                "ownerUserId", ticket.getOwnerUserId(), "queueCode", ticket.getQueueCode(),
+                "firstResponseDueAt", ticket.getFirstResponseDueAt(), "resolveDueAt", ticket.getResolveDueAt(),
+                "slaPaused", Boolean.TRUE.equals(ticket.getSlaPaused()), "slaPauseReason", ticket.getSlaPauseReason(),
+                "slaBreached", Boolean.TRUE.equals(ticket.getSlaBreached()),
+                "escalationLevel", ticket.getEscalationLevel(), "escalationReason", ticket.getEscalationReason(),
+                "handlingTemplateCode", ticket.getHandlingTemplateCode(), "closeReason", ticket.getCloseReason(),
+                "reopenReason", ticket.getReopenReason(), "reopenCount", ticket.getReopenCount(),
                 "source", ticket.getSource(), "createdByUserId", ticket.getCreatedByUserId(),
                 "createdAt", ticket.getCreatedAt(), "updatedAt", ticket.getUpdatedAt());
+    }
+
+    private UpdateWrapper<Ticket> ticketUpdate(Long ticketId, Long tenantId) {
+        return new UpdateWrapper<Ticket>().eq("tenant_id", tenantId).eq("id", ticketId);
     }
 
     private void writeRecord(Long tenantId, Long ticketId, Long actorUserId, String actionType,
