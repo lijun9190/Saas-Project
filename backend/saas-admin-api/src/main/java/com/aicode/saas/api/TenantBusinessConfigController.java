@@ -4,6 +4,7 @@ import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.security.TenantContext;
 import com.aicode.saas.service.RbacPermissionService;
 import com.aicode.saas.service.TenantBusinessConfigService;
+import com.aicode.saas.service.TenantBusinessConfigMetadataService;
 import com.aicode.saas.service.TenantBusinessRuleConfigService;
 import com.aicode.saas.service.TenantConfigHistoryService;
 import com.aicode.saas.service.TenantDictionaryConfigService;
@@ -42,6 +43,7 @@ public class TenantBusinessConfigController {
     private final TenantBusinessRuleConfigService businessRuleConfigService;
     private final TenantInitializationTemplateService initializationTemplateService;
     private final TenantConfigHistoryService configHistoryService;
+    private final TenantBusinessConfigMetadataService metadataService;
 
     /**
      * 注入配置中心依赖，控制器只负责登录态、权限断言和响应包装。
@@ -56,7 +58,8 @@ public class TenantBusinessConfigController {
                                           TenantNumberingRuleService numberingRuleService,
                                           TenantBusinessRuleConfigService businessRuleConfigService,
                                           TenantInitializationTemplateService initializationTemplateService,
-                                          TenantConfigHistoryService configHistoryService) {
+                                          TenantConfigHistoryService configHistoryService,
+                                          TenantBusinessConfigMetadataService metadataService) {
         this.rbacPermissionService = rbacPermissionService;
         this.tenantProfileService = tenantProfileService;
         this.businessConfigService = businessConfigService;
@@ -67,6 +70,17 @@ public class TenantBusinessConfigController {
         this.businessRuleConfigService = businessRuleConfigService;
         this.initializationTemplateService = initializationTemplateService;
         this.configHistoryService = configHistoryService;
+        this.metadataService = metadataService;
+    }
+
+    /**
+     * 查询业务化配置中心元数据，前端据此渲染业务名称、控件类型、影响范围和安全边界。
+     */
+    @GetMapping("/business-config-metadata")
+    public ApiResponse<Map<String, Object>> businessConfigMetadata(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.view");
+        return ApiResponse.success(metadataService.metadata("tenant", context.getRoleCode()));
     }
 
     /**

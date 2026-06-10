@@ -23,6 +23,32 @@
       </div>
     </section>
 
+    <section class="business-config-overview">
+      <div class="section-title">
+        <h2>业务化配置</h2>
+        <el-tag size="small" type="success">安全边界</el-tag>
+      </div>
+      <div class="metadata-grid">
+        <article v-for="group in metadataGroups" :key="group.configCategory" class="metadata-item">
+          <div>
+            <h3>{{ group.displayName }}</h3>
+            <p>{{ group.description }}</p>
+          </div>
+          <div class="metadata-fields">
+            <el-tag v-for="field in group.fields" :key="field.fieldCode" size="mini" type="info">
+              {{ field.displayName }} · {{ field.inputType }}
+            </el-tag>
+          </div>
+          <small>{{ group.impactScope }}</small>
+        </article>
+      </div>
+      <div class="security-line">
+        <span>allowSql：{{ securityText(metadataSecurity.allowSql) }}</span>
+        <span>脚本：{{ securityText(metadataSecurity.allowScript) }}</span>
+        <span>动态字段：{{ securityText(metadataSecurity.allowDynamicDbField) }}</span>
+      </div>
+    </section>
+
     <el-tabs v-model="activeTab" @tab-click="loadAll">
       <el-tab-pane label="业务规则" name="rules">
         <section class="config-section">
@@ -317,6 +343,7 @@ import {
   fetchTenantConfigHistory,
   fetchTenantConfigImpact,
   fetchTenantBusinessConfigs,
+  fetchTenantBusinessConfigMetadata,
   fetchTenantBusinessRules,
   fetchTenantDictionaryConfigs,
   fetchTenantFieldConfigs,
@@ -356,6 +383,8 @@ export default {
       historyLoading: false,
       historyTarget: null,
       impactScope: '',
+      metadataGroups: [],
+      metadataSecurity: {},
       businessConfigs: [],
       businessRules: [],
       dictionaryItems: [],
@@ -384,10 +413,23 @@ export default {
     }
   },
   created() {
+    this.loadBusinessConfigMetadata()
     this.loadInitializationSummary()
     this.loadAll()
   },
   methods: {
+    // 加载业务化配置元数据，页面使用显示名、inputType 和影响范围组织配置入口。
+    async loadBusinessConfigMetadata() {
+      try {
+        const response = await fetchTenantBusinessConfigMetadata()
+        const metadata = response.data.data || {}
+        this.metadataGroups = metadata.groups || []
+        this.metadataSecurity = metadata.security || {}
+      } catch (error) {
+        this.metadataGroups = []
+        this.metadataSecurity = {}
+      }
+    },
     // 按当前选中的页签加载配置中心数据，避免无关配置阻塞页面。
     async loadAll() {
       if (this.activeTab === 'rules') {
@@ -722,6 +764,10 @@ export default {
         visit_plan: '拜访计划'
       }
       return names[objectType] || objectType
+    },
+    // 将安全能力布尔值转为明确状态，配置中心不提供 SQL、脚本或动态数据库字段能力。
+    securityText(value) {
+      return value ? '允许' : '禁止'
     }
   }
 }
@@ -777,6 +823,61 @@ export default {
   gap: 8px;
 }
 
+.business-config-overview {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  margin-bottom: 16px;
+  padding: 16px;
+}
+
+.metadata-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.metadata-item {
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  min-height: 160px;
+  padding: 12px;
+}
+
+.metadata-item h3 {
+  color: #0f172a;
+  font-size: 15px;
+  margin: 0 0 6px;
+}
+
+.metadata-item p {
+  color: #64748b;
+  line-height: 1.5;
+  margin: 0;
+}
+
+.metadata-item small {
+  color: #475569;
+  display: block;
+  line-height: 1.5;
+  margin-top: 10px;
+}
+
+.metadata-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.security-line {
+  color: #475569;
+  display: flex;
+  font-size: 13px;
+  gap: 16px;
+  margin-top: 12px;
+}
+
 .config-section {
   padding-top: 12px;
 }
@@ -822,9 +923,14 @@ export default {
   .initialization-panel,
   .initialization-actions,
   .section-title,
+  .security-line,
   .toolbar-line {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .metadata-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

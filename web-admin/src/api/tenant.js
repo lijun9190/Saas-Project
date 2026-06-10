@@ -978,6 +978,11 @@ export function fetchTenantBusinessConfigs(params = {}) {
   return request.get('/api/tenant/crm/business-configs', { params })
 }
 
+// 查询业务化配置中心元数据，用于渲染配置分组、控件类型、权限和安全边界。
+export function fetchTenantBusinessConfigMetadata() {
+  return request.get('/api/tenant/crm/business-config-metadata')
+}
+
 // 保存当前租户覆盖配置，租户范围由后端登录态决定。
 export function saveTenantBusinessConfig(data) {
   return request.post('/api/tenant/crm/business-configs', {

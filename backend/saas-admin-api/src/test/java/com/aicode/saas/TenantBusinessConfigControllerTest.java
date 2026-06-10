@@ -5,6 +5,7 @@ import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.security.LoginUser;
 import com.aicode.saas.service.RbacPermissionService;
 import com.aicode.saas.service.TenantBusinessConfigService;
+import com.aicode.saas.service.TenantBusinessConfigMetadataService;
 import com.aicode.saas.service.TenantBusinessRuleConfigService;
 import com.aicode.saas.service.TenantConfigHistoryService;
 import com.aicode.saas.service.TenantDictionaryConfigService;
@@ -50,7 +51,7 @@ class TenantBusinessConfigControllerTest {
                 profileService(), mock(TenantBusinessConfigService.class), mock(TenantDictionaryConfigService.class),
                 mock(TenantStageConfigService.class), mock(TenantFieldConfigService.class), numberingRuleService,
                 businessRuleConfigService, mock(TenantInitializationTemplateService.class),
-                mock(TenantConfigHistoryService.class));
+                mock(TenantConfigHistoryService.class), mock(TenantBusinessConfigMetadataService.class));
 
         ApiResponse<List<Map<String, Object>>> listResponse = controller.numberingRules(auth());
         ApiResponse<Map<String, Object>> saveResponse = controller.saveNumberingRule(auth(), row("objectType", "customer"));
@@ -96,7 +97,7 @@ class TenantBusinessConfigControllerTest {
                 profileService(), mock(TenantBusinessConfigService.class), mock(TenantDictionaryConfigService.class),
                 mock(TenantStageConfigService.class), mock(TenantFieldConfigService.class),
                 mock(TenantNumberingRuleService.class), mock(TenantBusinessRuleConfigService.class),
-                initializationTemplateService, configHistoryService);
+                initializationTemplateService, configHistoryService, mock(TenantBusinessConfigMetadataService.class));
 
         ApiResponse<Map<String, Object>> status = controller.initializationStatus(auth());
         ApiResponse<Map<String, Object>> apply = controller.applyInitialization(auth(),
@@ -118,6 +119,28 @@ class TenantBusinessConfigControllerTest {
         verify(permissionService, times(4)).requirePermission("tenant", "tenant_admin", "crm.config.view");
         verify(permissionService).requirePermission("tenant", "tenant_admin", "crm.config.manage");
         verify(permissionService).requirePermission("tenant", "tenant_admin", "crm.config.restore");
+    }
+
+    /**
+     * 验证配置中心元数据入口只读展示业务化表单定义和安全边界。
+     */
+    @Test
+    void shouldExposeBusinessConfigMetadataWithViewPermission() {
+        TenantBusinessConfigMetadataService metadataService = mock(TenantBusinessConfigMetadataService.class);
+        when(metadataService.metadata("tenant", "tenant_admin")).thenReturn(row("groups", Collections.emptyList()));
+        RbacPermissionService permissionService = mock(RbacPermissionService.class);
+        TenantBusinessConfigController controller = new TenantBusinessConfigController(permissionService,
+                profileService(), mock(TenantBusinessConfigService.class), mock(TenantDictionaryConfigService.class),
+                mock(TenantStageConfigService.class), mock(TenantFieldConfigService.class),
+                mock(TenantNumberingRuleService.class), mock(TenantBusinessRuleConfigService.class),
+                mock(TenantInitializationTemplateService.class), mock(TenantConfigHistoryService.class),
+                metadataService);
+
+        ApiResponse<Map<String, Object>> response = controller.businessConfigMetadata(auth());
+
+        assertEquals(Collections.emptyList(), response.getData().get("groups"));
+        verify(permissionService).requirePermission("tenant", "tenant_admin", "crm.config.view");
+        verify(metadataService).metadata("tenant", "tenant_admin");
     }
 
     private TenantProfileService profileService() {

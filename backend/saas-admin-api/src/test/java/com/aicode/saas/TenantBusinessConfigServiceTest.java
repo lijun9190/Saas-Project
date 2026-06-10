@@ -51,7 +51,7 @@ class TenantBusinessConfigServiceTest {
 
         List<Map<String, Object>> rows = service.configs(88L, 20L, "tenant_admin", "business_rule");
 
-        assertEquals(2, rows.size());
+        assertTrue(rows.size() >= 5);
         Map<String, Object> renewalRule = rows.stream()
                 .filter(row -> "renewal_reminder_days".equals(row.get("configKey")))
                 .findFirst()
@@ -81,9 +81,11 @@ class TenantBusinessConfigServiceTest {
 
         List<Map<String, Object>> rows = service.configs(88L, 20L, "tenant_admin", "business_rule");
 
-        assertEquals(2, rows.size());
+        assertTrue(rows.size() >= 5);
         assertTrue(rows.stream().anyMatch(row -> "renewal_reminder_days".equals(row.get("configKey"))
                 && "30".equals(row.get("configValue"))));
+        assertTrue(rows.stream().anyMatch(row -> "public_pool_claim_limit".equals(row.get("configKey"))));
+        assertTrue(rows.stream().anyMatch(row -> "public_pool_owner_protect_days".equals(row.get("configKey"))));
         assertTrue(rows.stream().allMatch(row -> Boolean.TRUE.equals(row.get("readonly"))));
     }
 
