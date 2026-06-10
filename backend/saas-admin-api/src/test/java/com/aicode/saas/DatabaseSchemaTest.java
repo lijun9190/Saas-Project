@@ -2347,6 +2347,88 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证销售区域、线索队列和队列成员容量表具备租户隔离、启停状态、优先级和容量索引。
+     */
+    @Test
+    void shouldPersistSalesRegionLeadQueueAndQueueMemberTables() throws IOException {
+        String regionDefinition = tableDefinition("crm_sales_region", "CRM销售区域表");
+        String queueDefinition = tableDefinition("crm_lead_queue", "CRM线索队列表");
+        String memberDefinition = tableDefinition("crm_queue_member", "CRM队列成员容量表");
+
+        assertTrue(Pattern.compile("tenant_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'租户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(regionDefinition).find());
+        assertTrue(Pattern.compile("region_code\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'区域编码'", Pattern.CASE_INSENSITIVE)
+                .matcher(regionDefinition).find());
+        assertTrue(Pattern.compile("region_name\\s+VARCHAR\\(128\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'区域名称'", Pattern.CASE_INSENSITIVE)
+                .matcher(regionDefinition).find());
+        assertTrue(Pattern.compile("owner_user_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'区域负责人用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(regionDefinition).find());
+        assertTrue(Pattern.compile("status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'active'\\s+COMMENT\\s+'状态：active启用，disabled停用'", Pattern.CASE_INSENSITIVE)
+                .matcher(regionDefinition).find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_sales_region_tenant_code\\s+\\(tenant_id,\\s*region_code\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(regionDefinition).find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_sales_region_tenant_status\\s+\\(tenant_id,\\s*status\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(regionDefinition).find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_sales_region_tenant_owner\\s+\\(tenant_id,\\s*owner_user_id,\\s*status\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(regionDefinition).find());
+
+        assertTrue(Pattern.compile("queue_code\\s+VARCHAR\\(64\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'队列编码'", Pattern.CASE_INSENSITIVE)
+                .matcher(queueDefinition).find());
+        assertTrue(Pattern.compile("region_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'所属销售区域ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(queueDefinition).find());
+        assertTrue(Pattern.compile("object_scope\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'lead'\\s+COMMENT\\s+'适用对象：lead线索，customer客户'", Pattern.CASE_INSENSITIVE)
+                .matcher(queueDefinition).find());
+        assertTrue(Pattern.compile("priority\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+100\\s+COMMENT\\s+'规则优先级，数字越小越优先'", Pattern.CASE_INSENSITIVE)
+                .matcher(queueDefinition).find());
+        assertTrue(Pattern.compile("default_capacity\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+50\\s+COMMENT\\s+'默认成员容量'", Pattern.CASE_INSENSITIVE)
+                .matcher(queueDefinition).find());
+        assertTrue(Pattern.compile("claim_limit\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+20\\s+COMMENT\\s+'单成员领取上限'", Pattern.CASE_INSENSITIVE)
+                .matcher(queueDefinition).find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_lead_queue_tenant_code\\s+\\(tenant_id,\\s*queue_code\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(queueDefinition).find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_lead_queue_tenant_status_priority\\s+\\(tenant_id,\\s*status,\\s*priority\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(queueDefinition).find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_lead_queue_tenant_region\\s+\\(tenant_id,\\s*region_id,\\s*status\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(queueDefinition).find());
+
+        assertTrue(Pattern.compile("queue_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'队列ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(memberDefinition).find());
+        assertTrue(Pattern.compile("member_user_id\\s+BIGINT\\s+NOT\\s+NULL\\s+COMMENT\\s+'成员用户ID'", Pattern.CASE_INSENSITIVE)
+                .matcher(memberDefinition).find());
+        assertTrue(Pattern.compile("capacity\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+50\\s+COMMENT\\s+'成员容量上限'", Pattern.CASE_INSENSITIVE)
+                .matcher(memberDefinition).find());
+        assertTrue(Pattern.compile("current_load\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'当前分配负载'", Pattern.CASE_INSENSITIVE)
+                .matcher(memberDefinition).find());
+        assertTrue(Pattern.compile("round_robin_weight\\s+INT\\s+NOT\\s+NULL\\s+DEFAULT\\s+1\\s+COMMENT\\s+'轮询权重'", Pattern.CASE_INSENSITIVE)
+                .matcher(memberDefinition).find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_queue_member_tenant_user\\s+\\(tenant_id,\\s*queue_id,\\s*member_user_id\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(memberDefinition).find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_queue_member_tenant_user\\s+\\(tenant_id,\\s*member_user_id,\\s*status\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(memberDefinition).find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_queue_member_tenant_queue\\s+\\(tenant_id,\\s*queue_id,\\s*status\\)", Pattern.CASE_INSENSITIVE)
+                .matcher(memberDefinition).find());
+    }
+
+    /**
+     * 验证区域队列补丁只做幂等建表，避免清空或删除现有业务数据。
+     */
+    @Test
+    void shouldKeepAssignmentRegionQueueSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/crm_assignment_region_queue_schema_patch.sql");
+
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_sales_region"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_lead_queue"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_queue_member"));
+        assertTrue(sql.contains("uk_sales_region_tenant_code"));
+        assertTrue(sql.contains("uk_lead_queue_tenant_code"));
+        assertTrue(sql.contains("uk_queue_member_tenant_user"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
      * 验证线索和客户负责人允许为空，为未分配线索池和客户池提供数据库结构基础。
      */
     @Test
