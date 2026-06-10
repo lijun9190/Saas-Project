@@ -73,7 +73,6 @@ export default {
       try {
         const response = await login(this.form)
         const data = response.data.data
-        window.localStorage.setItem('saas_token', data.token)
         this.$store.commit('setUser', data)
         this.$router.replace(data.userType === 'platform' ? '/platform/dashboard' : '/tenant/dashboard')
       } catch (error) {

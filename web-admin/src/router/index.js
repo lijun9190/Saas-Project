@@ -62,13 +62,8 @@ const router = new Router({
 
 // 路由守卫负责登录态校验和双后台空间隔离。
 router.beforeEach(async (to, from, next) => {
-  const token = window.localStorage.getItem('saas_token')
   let user = safeParseLocalStorage('saas_user', null, isValidStoredUser)
-  if (to.meta.requiresAuth && !token) {
-    next('/login')
-    return
-  }
-  if (to.meta.requiresAuth && token && !user) {
+  if (to.meta.requiresAuth && !user) {
     user = await restoreCurrentUser()
     if (!user) {
       clearAuthSession()
@@ -80,14 +75,14 @@ router.beforeEach(async (to, from, next) => {
     next('/tenant/dashboard')
     return
   }
-  if (to.path === '/login' && token && user) {
+  if (to.path === '/login' && user) {
     next(user.userType === 'platform' ? '/platform/dashboard' : '/tenant/dashboard')
     return
   }
   next()
 })
 
-// 受保护路由在 token 存在但用户缓存缺失时，先从服务端恢复身份，避免空间隔离判断被跳过。
+// 受保护路由在用户缓存缺失时，先用 HttpOnly Cookie 从服务端恢复身份，避免空间隔离判断被跳过。
 async function restoreCurrentUser() {
   try {
     const response = await fetchCurrentUser()
@@ -102,10 +97,9 @@ async function restoreCurrentUser() {
   }
 }
 
-// 身份恢复失败时清理所有本地认证摘要，避免残留 token 继续放行受保护页面。
+// 身份恢复失败时清理所有本地身份摘要，认证 Cookie 由服务端过期或登出接口清理。
 function clearAuthSession() {
   removeStoredItem('saas_user')
-  removeStoredItem('saas_token')
   removeStoredItem('saas_tenant_permissions')
   removeStoredItem('saas_tenant_button_permissions')
   removeStoredItem('saas_tenant_commercial_entitlements')

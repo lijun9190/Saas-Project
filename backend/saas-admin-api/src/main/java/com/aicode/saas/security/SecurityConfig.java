@@ -74,6 +74,7 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
                 .and()
                 .authorizeRequests()
                 .antMatchers("/api/auth/login", "/api/auth/register",
+                        "/api/auth/refresh",
                         "/api/auth/password/forgot", "/api/auth/password/reset",
                         "/api/public/leads/**",
                         // 开放 CRM API 使用 X-API-Key 在业务层鉴权，这里只放行该命名前缀避免 JWT 提前截断。
@@ -90,6 +91,7 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
                 .authenticationEntryPoint((request, response, authException) -> response.sendError(401, "Unauthorized"))
                 .accessDeniedHandler((request, response, accessDeniedException) -> response.sendError(403, "Forbidden"))
                 .and()
+                .addFilterBefore(new CsrfCookieFilter(), UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(new JwtAuthenticationFilter(jwtTokenService, jwtTokenInvalidationService,
                                 userAccountMapper == null ? null : userAccountMapper::selectById),
                         UsernamePasswordAuthenticationFilter.class)

@@ -2,6 +2,7 @@ package com.aicode.saas.api;
 
 import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.security.AuthActionRateLimitService;
+import com.aicode.saas.security.CookieSessionService;
 import com.aicode.saas.security.JwtTokenService;
 import com.aicode.saas.security.JwtTokenInvalidationService;
 import com.aicode.saas.security.LoginUser;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 import javax.validation.Valid;
 import javax.validation.constraints.Email;
 import javax.validation.constraints.NotBlank;
@@ -35,6 +37,7 @@ public class AuthController {
     private final JwtTokenInvalidationService jwtTokenInvalidationService;
     private final AuthRegistrationService authRegistrationService;
     private final AuthActionRateLimitService authActionRateLimitService;
+    private final CookieSessionService cookieSessionService;
     private final boolean exposePasswordResetToken;
 
     /**
@@ -45,6 +48,7 @@ public class AuthController {
                           JwtTokenInvalidationService jwtTokenInvalidationService,
                           AuthRegistrationService authRegistrationService,
                           AuthActionRateLimitService authActionRateLimitService,
+                          CookieSessionService cookieSessionService,
                           @Value("${saas.security.expose-password-reset-token:false}")
                           boolean exposePasswordResetToken) {
         this.securityUsers = securityUsers;
@@ -52,6 +56,7 @@ public class AuthController {
         this.jwtTokenInvalidationService = jwtTokenInvalidationService;
         this.authRegistrationService = authRegistrationService;
         this.authActionRateLimitService = authActionRateLimitService;
+        this.cookieSessionService = cookieSessionService;
         this.exposePasswordResetToken = exposePasswordResetToken;
     }
 
@@ -60,7 +65,8 @@ public class AuthController {
      */
     @PostMapping("/register")
     public ApiResponse<Map<String, Object>> register(@Valid @RequestBody RegisterRequest body,
-                                                     HttpServletRequest request) {
+                                                     HttpServletRequest request,
+                                                     HttpServletResponse response) {
         authActionRateLimitService.checkAllowed("register", body.email, request.getRemoteAddr());
         SecurityUserRecord record = authRegistrationService.registerTenantOwner(
                 defaultText(body.name, "新用户"),
@@ -70,7 +76,7 @@ public class AuthController {
         LoginUser loginUser = new LoginUser(record.getUserId(), record.getTenantId(),
                 record.getEmail(), record.getUserType(), record.getRoleCode(), record.getSessionVersion());
         Map<String, Object> data = toUserMap(record);
-        data.put("token", jwtTokenService.createToken(loginUser));
+        cookieSessionService.issueSessionCookies(response, loginUser);
         return ApiResponse.success(data);
     }
 
@@ -79,14 +85,23 @@ public class AuthController {
      */
     @PostMapping("/login")
     public ApiResponse<Map<String, Object>> login(@Valid @RequestBody LoginRequest body,
-                                                   HttpServletRequest request) {
+                                                   HttpServletRequest request,
+                                                   HttpServletResponse response) {
         SecurityUserRecord record = securityUsers.login(body.email, body.password,
                 request.getRemoteAddr(), request.getHeader("User-Agent"));
         LoginUser loginUser = new LoginUser(record.getUserId(), record.getTenantId(),
                 record.getEmail(), record.getUserType(), record.getRoleCode(), record.getSessionVersion());
         Map<String, Object> data = toUserMap(record);
-        data.put("token", jwtTokenService.createToken(loginUser));
+        cookieSessionService.issueSessionCookies(response, loginUser);
         return ApiResponse.success(data);
+    }
+
+    /**
+     * 刷新 Cookie 会话，使用受限路径 refresh Cookie 轮换 access、refresh 和 CSRF Cookie。
+     */
+    @PostMapping("/refresh")
+    public ApiResponse<LoginUser> refresh(HttpServletRequest request, HttpServletResponse response) {
+        return ApiResponse.success(cookieSessionService.refreshSessionCookies(request, response));
     }
 
     /**
@@ -122,10 +137,13 @@ public class AuthController {
      */
     @PostMapping("/logout")
     public ApiResponse<Map<String, Object>> logout(Authentication authentication,
-                                                   HttpServletRequest request) {
+                                                   HttpServletRequest request,
+                                                   HttpServletResponse response) {
         LoginUser loginUser = requireLoginUser(authentication);
         securityUsers.logout(loginUser, request.getRemoteAddr(), request.getHeader("User-Agent"));
         invalidateCurrentToken(request);
+        invalidateCookieTokens(request);
+        cookieSessionService.clearSessionCookies(response);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("loggedOut", true);
         return ApiResponse.success(data);
@@ -188,9 +206,22 @@ public class AuthController {
         String header = request.getHeader("Authorization");
         String token = extractBearerToken(header);
         if (token == null) {
+            token = CookieSessionService.accessToken(request);
+        }
+        if (token == null) {
             return;
         }
         jwtTokenInvalidationService.invalidate(token, jwtTokenService.expiration(token));
+    }
+
+    /**
+     * 登出时同时失效 refresh Cookie，避免退出后仍可用刷新凭据换取新 access。
+     */
+    private void invalidateCookieTokens(HttpServletRequest request) {
+        String refreshToken = CookieSessionService.refreshToken(request);
+        if (refreshToken != null) {
+            jwtTokenInvalidationService.invalidate(refreshToken, jwtTokenService.expiration(refreshToken));
+        }
     }
 
     /**

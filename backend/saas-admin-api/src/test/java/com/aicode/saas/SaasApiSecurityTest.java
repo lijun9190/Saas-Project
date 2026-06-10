@@ -298,33 +298,34 @@ class SaasApiSecurityTest {
     }
 
     /**
-     * 验证登录成功后返回 JWT，前端可用该凭证访问受保护接口。
+     * 验证登录成功后写入 HttpOnly Cookie，会话凭据不再返回给页面脚本。
      */
     @Test
-    void shouldLoginAndReturnToken() throws Exception {
+    void shouldLoginAndSetCookieSession() throws Exception {
         mockMvc.perform(post("/api/auth/login")
                         .contentType("application/json")
                         .content("{\"email\":\"tenant-admin@example.com\",\"password\":\"12345678\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
-                .andExpect(jsonPath("$.data.token", not(blankOrNullString())));
+                .andExpect(jsonPath("$.data.token").doesNotExist())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .stringValues("Set-Cookie", org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.containsString("SAAS_ACCESS_TOKEN="))));
     }
 
     /**
-     * 验证登录接口返回的 JWT 可立即访问受保护接口，覆盖前端登录后进入工作台的认证闭环。
+     * 验证登录接口写入的 Cookie 可立即访问受保护接口，覆盖前端登录后进入工作台的认证闭环。
      */
     @Test
-    void shouldUseReturnedLoginTokenForAuthenticatedApi() throws Exception {
+    void shouldUseLoginCookieForAuthenticatedApi() throws Exception {
         MvcResult result = mockMvc.perform(post("/api/auth/login")
                         .contentType("application/json")
                         .content("{\"email\":\"tenant-admin@example.com\",\"password\":\"12345678\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andReturn();
-        String token = JsonPath.read(result.getResponse().getContentAsString(), "$.data.token");
 
         mockMvc.perform(get("/api/auth/me")
-                        .header("Authorization", "Bearer " + token))
+                        .cookie(result.getResponse().getCookies()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.email").value("tenant-admin@example.com"));
@@ -374,7 +375,7 @@ class SaasApiSecurityTest {
      * 验证真实用户登录时审计写入异常不会放大成登录接口 500。
      */
     @Test
-    void shouldReturnTokenWhenLoginAuditWriteFails() throws Exception {
+    void shouldReturnCookieSessionWhenLoginAuditWriteFails() throws Exception {
         UserAccount account = new UserAccount(10L, "真实用户", "real-user@example.com",
                 new BCryptPasswordEncoder().encode("12345678"));
         TenantMember member = new TenantMember(20L, 99L, 10L, "admin");
@@ -387,7 +388,9 @@ class SaasApiSecurityTest {
                         .content("{\"email\":\"real-user@example.com\",\"password\":\"12345678\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
-                .andExpect(jsonPath("$.data.token", not(blankOrNullString())))
+                .andExpect(jsonPath("$.data.token").doesNotExist())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .stringValues("Set-Cookie", org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.containsString("SAAS_ACCESS_TOKEN="))))
                 .andExpect(jsonPath("$.data.tenantId").value(99));
     }
 
@@ -528,10 +531,10 @@ class SaasApiSecurityTest {
     }
 
     /**
-     * 验证租户用户注册成功后会直接拿到 JWT 和租户管理员身份，前端可无缝进入企业后台。
+     * 验证租户用户注册成功后会直接拿到 Cookie 会话和租户管理员身份，前端可无缝进入企业后台。
      */
     @Test
-    void shouldRegisterTenantOwnerAndReturnToken() throws Exception {
+    void shouldRegisterTenantOwnerAndSetCookieSession() throws Exception {
         when(userAccountMapper.selectOne(any())).thenReturn(null);
         doAnswer(invocation -> {
             UserAccount account = invocation.getArgument(0);
@@ -549,7 +552,9 @@ class SaasApiSecurityTest {
                         .content("{\"name\":\"新注册用户\",\"email\":\"new-user@example.com\",\"password\":\"12345678\",\"tenantName\":\"星河科技\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
-                .andExpect(jsonPath("$.data.token", not(blankOrNullString())))
+                .andExpect(jsonPath("$.data.token").doesNotExist())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .stringValues("Set-Cookie", org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.containsString("SAAS_ACCESS_TOKEN="))))
                 .andExpect(jsonPath("$.data.userType").value("tenant"))
                 .andExpect(jsonPath("$.data.roleCode").value("owner"))
                 .andExpect(jsonPath("$.data.tenantId", not(blankOrNullString())));

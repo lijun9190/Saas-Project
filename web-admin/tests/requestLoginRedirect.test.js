@@ -20,7 +20,7 @@ async function runTests() {
   }
 }
 
-function loadRequestApi({ axios, message, router }) {
+function loadRequestApi({ axios, message, router, cookie = '' }) {
   const sourcePath = path.resolve(__dirname, '../src/api/request.js')
   const source = fs.readFileSync(sourcePath, 'utf8')
     .replace(/import axios from 'axios'\r?\n/, '')
@@ -34,25 +34,30 @@ function loadRequestApi({ axios, message, router }) {
       getItem() {
         return null
       }
-    }
+    },
+    document: { cookie: '' }
   }
-  const factory = new Function('axios', 'Message', 'router', 'window', source)
-  return factory(axios, message, router, window)
+  const document = { cookie }
+  const factory = new Function('axios', 'Message', 'router', 'window', 'document', source)
+  return factory(axios, message, router, window, document)
 }
 
 function createAxiosStub() {
-  const handlers = { request: null, responseError: null, createConfig: null }
-  const request = {
-    interceptors: {
-      request: {
-        use(resolve) {
-          handlers.request = resolve
-        }
-      },
-      response: {
-        use(resolve, reject) {
-          handlers.responseError = reject
-        }
+  const handlers = { request: null, responseError: null, createConfig: null, calls: [], nextResults: [] }
+  const request = config => {
+    handlers.calls.push(config)
+    const next = handlers.nextResults.length > 0 ? handlers.nextResults.shift() : Promise.resolve({ data: {} })
+    return Promise.resolve(next)
+  }
+  request.interceptors = {
+    request: {
+      use(resolve) {
+        handlers.request = resolve
+      }
+    },
+    response: {
+      use(resolve, reject) {
+        handlers.responseError = reject
       }
     }
   }
@@ -108,6 +113,7 @@ test('未配置接口地址时默认使用同源相对接口路径', () => {
   }
 
   assert.strictEqual(axiosStub.handlers.createConfig.baseURL, '')
+  assert.strictEqual(axiosStub.handlers.createConfig.withCredentials, true)
   assert.notStrictEqual(axiosStub.handlers.createConfig.baseURL, 'http://localhost:8088')
 })
 
@@ -133,6 +139,28 @@ test('显式配置接口地址时使用构建配置', () => {
   }
 
   assert.strictEqual(axiosStub.handlers.createConfig.baseURL, 'https://api.example.test')
+  assert.strictEqual(axiosStub.handlers.createConfig.withCredentials, true)
+})
+
+test('非安全方法自动附加 CSRF 请求头', () => {
+  const axiosStub = createAxiosStub()
+  const originalDocument = global.document
+  global.document = { cookie: 'SAAS_CSRF_TOKEN=csrf-token' }
+  try {
+    loadRequestApi({
+      axios: axiosStub.axios,
+      message: { error() {} },
+      router: {
+        currentRoute: { path: '/tenant/dashboard', query: {} },
+        replace() {}
+      },
+      cookie: 'SAAS_CSRF_TOKEN=csrf-token'
+    })
+    const config = axiosStub.handlers.request({ method: 'post', headers: {} })
+    assert.strictEqual(config.headers['X-CSRF-Token'], 'csrf-token')
+  } finally {
+    global.document = originalDocument
+  }
 })
 
 test('登录页收到登录接口 401 时向页面传播账号密码错误', async () => {
@@ -165,9 +193,10 @@ test('登录页收到登录接口 401 时向页面传播账号密码错误', asy
   assert.strictEqual(settled.error.isAuthExpired, undefined)
 })
 
-test('非登录页收到 401 时跳转登录页', () => {
+test('非登录页收到 401 且刷新失败时跳转登录页', async () => {
   const replaceCalls = []
   const axiosStub = createAxiosStub()
+  axiosStub.handlers.nextResults.push(Promise.reject(new Error('refresh failed')))
   loadRequestApi({
     axios: axiosStub.axios,
     message: { error() {} },
@@ -179,21 +208,24 @@ test('非登录页收到 401 时跳转登录页', () => {
     }
   })
 
-  axiosStub.handlers.responseError({
+  const result = axiosStub.handlers.responseError({
     response: {
       status: 401,
       config: { url: '/api/tenant/current' },
       data: { message: '未登录' }
     }
-  }).catch(() => {})
+  })
+  await result.catch(() => {})
 
+  assert.strictEqual(axiosStub.handlers.calls[0].url, '/api/auth/refresh')
   assert.deepStrictEqual(replaceCalls, ['/login'])
 })
 
-test('非登录页收到 401 时吞掉登录跳转取消错误', () => {
+test('非登录页收到 401 且刷新失败时吞掉登录跳转取消错误', async () => {
   const replaceCalls = []
   const catchCalls = []
   const axiosStub = createAxiosStub()
+  axiosStub.handlers.nextResults.push(Promise.reject(new Error('refresh failed')))
   loadRequestApi({
     axios: axiosStub.axios,
     message: { error() {} },
@@ -210,22 +242,24 @@ test('非登录页收到 401 时吞掉登录跳转取消错误', () => {
     }
   })
 
-  axiosStub.handlers.responseError({
+  const result = axiosStub.handlers.responseError({
     response: {
       status: 401,
       config: { url: '/api/tenant/crm/sales-workbench' },
       data: { message: '未登录' }
     }
-  }).catch(() => {})
+  })
+  await result.catch(() => {})
 
   assert.deepStrictEqual(replaceCalls, ['/login'])
   assert.strictEqual(catchCalls.length, 1)
 })
 
-test('非登录页收到 401 时 reject 认证过期错误并执行 finally', async () => {
+test('非登录页收到 401 且刷新失败时 reject 认证过期错误并执行 finally', async () => {
   const replaceCalls = []
   const messageCalls = []
   const axiosStub = createAxiosStub()
+  axiosStub.handlers.nextResults.push(Promise.reject(new Error('refresh failed')))
   loadRequestApi({
     axios: axiosStub.axios,
     message: { error(message) { messageCalls.push(message) } },
@@ -251,6 +285,36 @@ test('非登录页收到 401 时 reject 认证过期错误并执行 finally', as
   assert.strictEqual(settled.state, 'rejected')
   assert.strictEqual(settled.finallyRan, true)
   assert.strictEqual(settled.error.isAuthExpired, true)
+})
+
+test('非登录页收到 401 时刷新 Cookie 会话并重试原请求', async () => {
+  const replaceCalls = []
+  const axiosStub = createAxiosStub()
+  axiosStub.handlers.nextResults.push(Promise.resolve({ data: { ok: true } }))
+  axiosStub.handlers.nextResults.push(Promise.resolve({ data: { retried: true } }))
+  loadRequestApi({
+    axios: axiosStub.axios,
+    message: { error() {} },
+    router: {
+      currentRoute: { path: '/tenant/dashboard', query: {} },
+      replace(target) {
+        replaceCalls.push(target)
+      }
+    }
+  })
+
+  const result = await axiosStub.handlers.responseError({
+    response: {
+      status: 401,
+      config: { url: '/api/tenant/dashboard', method: 'get' },
+      data: { message: '登录已过期' }
+    }
+  })
+
+  assert.deepStrictEqual(replaceCalls, [])
+  assert.deepStrictEqual(axiosStub.handlers.calls.map(call => call.url), ['/api/auth/refresh', '/api/tenant/dashboard'])
+  assert.strictEqual(axiosStub.handlers.calls[1]._cookieSessionRetried, true)
+  assert.deepStrictEqual(result.data, { retried: true })
 })
 
 runTests().catch(error => {

@@ -54,6 +54,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         String header = request.getHeader("Authorization");
         String token = extractBearerToken(header);
+        if (!StringUtils.hasText(token)) {
+            token = CookieSessionService.accessToken(request);
+        }
         if (StringUtils.hasText(token)) {
             try {
                 if (jwtTokenInvalidationService != null && jwtTokenInvalidationService.isInvalidated(token)) {

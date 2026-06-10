@@ -24,14 +24,13 @@ export default new Vuex.Store({
       state.user = user
       window.localStorage.setItem('saas_user', JSON.stringify(user))
     },
-    // 清理登录状态，用户退出或 token 失效时回到登录页。
+    // 清理登录状态，用户退出或 Cookie 会话失效时回到登录页。
     clearUser(state) {
       state.user = null
       state.tenantPermissions = []
       state.tenantButtonPermissions = null
       state.tenantCommercialEntitlements = null
       window.localStorage.removeItem('saas_user')
-      window.localStorage.removeItem('saas_token')
       window.localStorage.removeItem('saas_tenant_permissions')
       window.localStorage.removeItem('saas_tenant_button_permissions')
       window.localStorage.removeItem('saas_tenant_commercial_entitlements')

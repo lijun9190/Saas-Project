@@ -170,10 +170,8 @@ test('Vuex 初始化保留合法缓存摘要', () => {
   assert.deepStrictEqual(localStorage.removedKeys, [])
 })
 
-test('路由守卫在受保护页面恢复缺失用户缓存', async () => {
-  const localStorage = createLocalStorage({
-    saas_token: 'token-value'
-  })
+test('路由守卫在受保护页面通过 Cookie 会话恢复缺失用户缓存', async () => {
+  const localStorage = createLocalStorage({})
   const commits = []
   const router = loadRouter(localStorage, {
     fetchCurrentUser() {
@@ -195,9 +193,8 @@ test('路由守卫在受保护页面恢复缺失用户缓存', async () => {
   assert.strictEqual(JSON.parse(localStorage.getItem('saas_user')).email, 'platform@example.com')
 })
 
-test('路由守卫遇到损坏用户缓存时清理会话并跳转登录', async () => {
+test('路由守卫遇到损坏用户缓存时清理本地摘要并跳转登录', async () => {
   const localStorage = createLocalStorage({
-    saas_token: 'token-value',
     saas_user: '{broken'
   })
   const router = loadRouter(localStorage, {
@@ -210,7 +207,7 @@ test('路由守卫遇到损坏用户缓存时清理会话并跳转登录', async
   await router.beforeEachHandler({ path: '/tenant/dashboard', meta: { requiresAuth: true, space: 'tenant' } }, {}, target => nextCalls.push(target))
 
   assert.deepStrictEqual(nextCalls, ['/login'])
-  assert.deepStrictEqual(localStorage.removedKeys, ['saas_user', 'saas_token'])
+  assert.deepStrictEqual(localStorage.removedKeys, ['saas_user'])
 })
 
 runTests().catch(error => {

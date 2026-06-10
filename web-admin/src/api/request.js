@@ -7,14 +7,16 @@ const apiBaseUrl = process.env.VUE_APP_API_BASE || ''
 
 const request = axios.create({
   baseURL: apiBaseUrl,
-  timeout: 10000
+  timeout: 10000,
+  withCredentials: true
 })
 
-// 请求拦截器负责统一携带 JWT，后续登录完成后从本地安全存储读取。
+// 请求拦截器负责携带 CSRF 头，认证 Cookie 由浏览器自动附带且脚本不可读取。
 request.interceptors.request.use(config => {
-  const token = window.localStorage.getItem('saas_token')
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`
+  const csrfToken = readCookie('SAAS_CSRF_TOKEN')
+  if (csrfToken && !isSafeMethod(config.method)) {
+    config.headers = config.headers || {}
+    config.headers['X-CSRF-Token'] = csrfToken
   }
   return config
 })
@@ -24,18 +26,21 @@ request.interceptors.response.use(
   response => response,
   error => {
     if (error.response && error.response.status === 401) {
-      if (isLoginRequest(error)) {
+      if (isLoginRequest(error) || isRefreshRequest(error)) {
         return Promise.reject(error)
       }
-      window.localStorage.removeItem('saas_token')
-      window.localStorage.removeItem('saas_user')
-      replaceLoginRoute('/login')
-      // 标记认证过期后继续 reject，让页面 finally 恢复 loading，同时可基于标识避免重复 toast。
-      error.isAuthExpired = true
-      return Promise.reject(error)
+      const originalConfig = error.response.config || {}
+      if (!originalConfig._cookieSessionRetried) {
+        originalConfig._cookieSessionRetried = true
+        return request({
+          url: '/api/auth/refresh',
+          method: 'post',
+          _cookieSessionRetried: true
+        }).then(() => request(originalConfig)).catch(refreshError => rejectExpiredSession(refreshError))
+      }
+      return rejectExpiredSession(error)
     }
     if (isInactiveTenantError(error)) {
-      window.localStorage.removeItem('saas_token')
       window.localStorage.removeItem('saas_user')
       Message.error('企业已停用，请联系平台运营')
       replaceLoginRoute({ path: '/login', query: { reason: 'tenant-inactive' } })
@@ -48,6 +53,21 @@ request.interceptors.response.use(
 function isLoginRequest(error) {
   const url = error.response && error.response.config && error.response.config.url
   return typeof url === 'string' && url.indexOf('/api/auth/login') === 0
+}
+
+// 刷新接口自身 401 表示 refresh Cookie 已失效，不能继续递归刷新。
+function isRefreshRequest(error) {
+  const url = error.response && error.response.config && error.response.config.url
+  return typeof url === 'string' && url.indexOf('/api/auth/refresh') === 0
+}
+
+// 会话刷新失败或重试后仍未认证时，清理页面可见身份并跳回登录页。
+function rejectExpiredSession(error) {
+  window.localStorage.removeItem('saas_user')
+  replaceLoginRoute('/login')
+  // 标记认证过期后继续 reject，让页面 finally 恢复 loading，同时可基于标识避免重复 toast。
+  error.isAuthExpired = true
+  return Promise.reject(error)
 }
 
 // 登录态失效时只在目标地址不同才跳转，避免 Vue Router 抛出重复导航错误遮挡登录页。
@@ -89,6 +109,22 @@ function isInactiveTenantError(error) {
   const url = response.config && response.config.url
   const message = response.data && response.data.message
   return typeof url === 'string' && url.indexOf('/api/tenant/') === 0 && message === '企业已停用，请联系平台运营'
+}
+
+// 从非 HttpOnly CSRF Cookie 中读取双提交令牌，access/refresh Cookie 不暴露给脚本。
+function readCookie(name) {
+  if (typeof document === 'undefined' || !document.cookie) {
+    return ''
+  }
+  const prefix = `${name}=`
+  const item = document.cookie.split('; ').find(entry => entry.indexOf(prefix) === 0)
+  return item ? decodeURIComponent(item.substring(prefix.length)) : ''
+}
+
+// GET/HEAD/OPTIONS 不改变服务端状态，不需要附加 CSRF 头。
+function isSafeMethod(method) {
+  const normalized = (method || 'get').toLowerCase()
+  return normalized === 'get' || normalized === 'head' || normalized === 'options'
 }
 
 export default request
