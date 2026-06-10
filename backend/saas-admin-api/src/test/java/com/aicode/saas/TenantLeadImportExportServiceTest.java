@@ -178,12 +178,19 @@ class TenantLeadImportExportServiceTest {
                 provider(mock(AuditLogMapper.class)), provider(mock(PlanEntitlementService.class)));
 
         service.importTenantLeads(88L, 10L, map(
-                "content", "公司,渠道,手机号,广告来源\n映射线索,官网表单,13800000001,baidu\n",
+                "content", "公司,渠道,手机号,广告来源,活动ID,培育阶段,评分,SLA截止,首次响应,无效原因\n"
+                        + "映射线索,官网表单,13800000001,baidu,501,nurturing,72,2026-06-11T09:30:00,2026-06-10T10:00:00,\n",
                 "fieldMapping", map(
                         "name", "公司",
                         "source", "渠道",
                         "phone", "手机号",
-                        "utmSource", "广告来源"
+                        "utmSource", "广告来源",
+                        "campaignId", "活动ID",
+                        "nurtureStage", "培育阶段",
+                        "leadScore", "评分",
+                        "slaDeadlineAt", "SLA截止",
+                        "firstResponseAt", "首次响应",
+                        "invalidReason", "无效原因"
                 )
         ));
 
@@ -193,6 +200,11 @@ class TenantLeadImportExportServiceTest {
         assertEquals("官网表单", leadCaptor.getValue().getSource());
         assertEquals("13800000001", leadCaptor.getValue().getPhone());
         assertEquals("baidu", leadCaptor.getValue().getUtmSource());
+        assertEquals(501L, leadCaptor.getValue().getCampaignId());
+        assertEquals("nurturing", leadCaptor.getValue().getNurtureStage());
+        assertEquals(72, leadCaptor.getValue().getLeadScore());
+        assertEquals(java.time.LocalDateTime.parse("2026-06-11T09:30:00"), leadCaptor.getValue().getSlaDeadlineAt());
+        assertEquals(java.time.LocalDateTime.parse("2026-06-10T10:00:00"), leadCaptor.getValue().getFirstResponseAt());
     }
 
     /**

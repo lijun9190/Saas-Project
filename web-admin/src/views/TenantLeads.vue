@@ -82,6 +82,22 @@
       <el-table-column prop="email" label="邮箱" min-width="160">
         <template slot-scope="scope">{{ scope.row.email || '-' }}</template>
       </el-table-column>
+      <el-table-column prop="campaign" label="Campaign" min-width="150">
+        <template slot-scope="scope">{{ scope.row.campaign || campaignOptionLabel(scope.row.campaignId) || '-' }}</template>
+      </el-table-column>
+      <el-table-column prop="nurtureStage" label="培育阶段" width="110">
+        <template slot-scope="scope">
+          <el-tag size="small" :type="nurtureStageTagType(scope.row.nurtureStage)">
+            {{ nurtureStageLabel(scope.row.nurtureStage) }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column prop="leadScore" label="线索评分" width="100">
+        <template slot-scope="scope">{{ formatLeadScore(scope.row.leadScore) }}</template>
+      </el-table-column>
+      <el-table-column prop="slaDeadlineAt" label="SLA 截止" min-width="150">
+        <template slot-scope="scope">{{ scope.row.slaDeadlineAt || '-' }}</template>
+      </el-table-column>
       <el-table-column prop="owner" label="负责人" />
       <el-table-column prop="status" label="状态" />
       <el-table-column prop="lastFollowAt" label="最近跟进" min-width="150">
@@ -96,6 +112,8 @@
       </el-table-column>
       <el-table-column label="操作" width="200">
         <template slot-scope="scope">
+          <el-button type="text" @click="openLeadDetail(scope.row)">详情</el-button>
+          <el-button type="text" @click="openEditDialog(scope.row)">编辑</el-button>
           <el-button type="text" @click="openFollowDialog(scope.row)">跟进</el-button>
           <el-button
             v-if="scope.row.status === 'new'"
@@ -131,7 +149,7 @@
       @current-change="handlePageChange"
       @size-change="handlePageSizeChange"
     />
-    <el-dialog title="新增线索" :visible.sync="leadDialog.visible" width="420px">
+    <el-dialog :title="leadDialogTitle" :visible.sync="leadDialog.visible" width="520px">
       <el-form ref="leadForm" :model="leadDialog.form" :rules="leadRules" label-width="88px">
         <el-form-item label="线索名称" prop="name">
           <el-input v-model.trim="leadDialog.form.name" maxlength="64" placeholder="请输入线索名称" />
@@ -150,6 +168,55 @@
         <el-form-item label="邮箱" prop="email">
           <el-input v-model.trim="leadDialog.form.email" maxlength="128" placeholder="选填，用于后续重复识别" />
         </el-form-item>
+        <el-form-item label="Campaign">
+          <el-select
+            v-model="leadDialog.form.campaignId"
+            class="dialog-select"
+            filterable
+            clearable
+            placeholder="请选择站内 Campaign"
+            @visible-change="visible => visible && loadCampaignOptions()"
+          >
+            <el-option
+              v-for="campaign in campaignOptions"
+              :key="campaign.id"
+              :label="campaignOptionLabel(campaign.id)"
+              :value="campaign.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="培育阶段">
+          <el-select v-model="leadDialog.form.nurtureStage" class="dialog-select" placeholder="请选择培育阶段">
+            <el-option label="新线索" value="new" />
+            <el-option label="培育中" value="nurturing" />
+            <el-option label="已合格" value="qualified" />
+            <el-option label="无效" value="invalid" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="线索评分">
+          <el-input-number v-model="leadDialog.form.leadScore" class="dialog-select" :min="0" :max="100" controls-position="right" />
+        </el-form-item>
+        <el-form-item label="SLA 截止">
+          <el-date-picker
+            v-model="leadDialog.form.slaDeadlineAt"
+            class="dialog-select"
+            type="datetime"
+            value-format="yyyy-MM-ddTHH:mm:ss"
+            placeholder="选择 SLA 截止时间"
+          />
+        </el-form-item>
+        <el-form-item label="首次响应">
+          <el-date-picker
+            v-model="leadDialog.form.firstResponseAt"
+            class="dialog-select"
+            type="datetime"
+            value-format="yyyy-MM-ddTHH:mm:ss"
+            placeholder="选择首次响应时间"
+          />
+        </el-form-item>
+        <el-form-item v-if="isInvalidLeadStage" label="无效原因">
+          <el-input v-model.trim="leadDialog.form.invalidReason" maxlength="160" placeholder="请输入无效原因" />
+        </el-form-item>
       </el-form>
       <span slot="footer">
         <el-button @click="leadDialog.visible = false">取消</el-button>
@@ -162,7 +229,7 @@
         type="info"
         :closable="false"
         show-icon
-        title="CSV 表头支持 name,source,phone,email 或 线索名称,来源,手机号,邮箱；phone/email 可选，旧 name,source 文件仍可导入。"
+        title="CSV 表头支持 name,source,phone,email,campaignId,nurtureStage,leadScore,slaDeadlineAt,firstResponseAt,invalidReason；旧 name,source 文件仍可导入。"
       />
       <el-input
         v-model="importDialog.content"
@@ -170,7 +237,7 @@
         type="textarea"
         :rows="8"
         @input="markImportPreviewDirty"
-        placeholder="name,source,phone,email&#10;上海样例客户,官网表单,13800000000,lead@example.com"
+        placeholder="name,source,phone,email,campaignId,nurtureStage,leadScore&#10;上海样例客户,官网表单,13800000000,lead@example.com,501,nurturing,72"
       />
       <div class="import-field-mapping">
         <div class="import-summary__title">字段映射</div>
@@ -449,6 +516,38 @@
         <el-button type="primary" :loading="followDialog.submitting" @click="submitFollowRecord">保存跟进</el-button>
       </span>
     </el-dialog>
+    <el-drawer
+      class="lead-detail-drawer"
+      title="线索详情"
+      :visible.sync="leadDetail.visible"
+      size="420px"
+      custom-class="lead-detail-drawer"
+    >
+      <div v-if="leadDetail.lead" class="lead-detail-content">
+        <div class="lead-detail-title">
+          <h2>{{ leadDetail.lead.name }}</h2>
+          <el-tag size="small" :type="nurtureStageTagType(leadDetail.lead.nurtureStage)">
+            {{ nurtureStageLabel(leadDetail.lead.nurtureStage) }}
+          </el-tag>
+        </div>
+        <el-descriptions :column="1" size="small" border>
+          <el-descriptions-item label="来源">{{ leadDetail.lead.source || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="Campaign">{{ leadDetail.lead.campaign || campaignOptionLabel(leadDetail.lead.campaignId) || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="Campaign ID">{{ leadDetail.lead.campaignId || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="线索评分">{{ formatLeadScore(leadDetail.lead.leadScore) }}</el-descriptions-item>
+          <el-descriptions-item label="SLA 截止">{{ leadDetail.lead.slaDeadlineAt || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="首次响应">{{ leadDetail.lead.firstResponseAt || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="无效原因">{{ leadDetail.lead.invalidReason || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="负责人">{{ leadDetail.lead.ownerUserId || leadDetail.lead.owner || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="状态">{{ leadDetail.lead.status || '-' }}</el-descriptions-item>
+        </el-descriptions>
+        <div class="drawer-actions">
+          <el-button size="small" @click="openEditDialog(leadDetail.lead)">编辑</el-button>
+          <el-button type="primary" size="small" @click="openFollowDialog(leadDetail.lead)">跟进</el-button>
+        </div>
+      </div>
+      <el-empty v-else description="请选择线索" />
+    </el-drawer>
     <el-dialog
       title="客户已创建"
       :visible.sync="convertNextDialog.visible"
@@ -482,6 +581,7 @@ import {
   fetchTenantLeadOwnerLoads,
   fetchTenantLeadsPage,
   fetchTenantMembers,
+  fetchTenantCampaignOptions,
   importTenantLeads,
   mergeTenantLeads,
   previewTenantLeadImport,
@@ -501,6 +601,7 @@ export default {
     return {
       leads: [],
       owners: [],
+      campaignOptions: [],
       selectedLeads: [],
       qualitySummary: {
         totalCount: 0,
@@ -529,10 +630,23 @@ export default {
       leadDialog: {
         visible: false,
         saving: false,
+        mode: 'create',
         form: {
           name: '',
-          source: '手动录入'
+          source: '手动录入',
+          phone: '',
+          email: '',
+          campaignId: null,
+          nurtureStage: 'new',
+          leadScore: 0,
+          slaDeadlineAt: '',
+          firstResponseAt: '',
+          invalidReason: ''
         }
+      },
+      leadDetail: {
+        visible: false,
+        lead: null
       },
       importDialog: {
         visible: false,
@@ -552,7 +666,13 @@ export default {
           utmMedium: '',
           utmCampaign: '',
           utmContent: '',
-          utmTerm: ''
+          utmTerm: '',
+          campaignId: '',
+          nurtureStage: '',
+          leadScore: '',
+          slaDeadlineAt: '',
+          firstResponseAt: '',
+          invalidReason: ''
         },
         summary: null
       },
@@ -621,9 +741,21 @@ export default {
     }
   },
   async created() {
-    await Promise.all([this.loadOwners(), this.loadLeads(), this.loadLeadQualitySummary(), this.loadOwnerLoads()])
+    await Promise.all([
+      this.loadOwners(),
+      this.loadCampaignOptions(),
+      this.loadLeads(),
+      this.loadLeadQualitySummary(),
+      this.loadOwnerLoads()
+    ])
   },
   computed: {
+    leadDialogTitle() {
+      return this.leadDialog.mode === 'edit' ? '编辑线索' : '新增线索'
+    },
+    isInvalidLeadStage() {
+      return this.leadDialog.form.nurtureStage === 'invalid'
+    },
     importFieldMappings() {
       return [
         { key: 'name', label: '线索名称', placeholder: '例如：公司' },
@@ -636,7 +768,13 @@ export default {
         { key: 'utmMedium', label: 'UTM Medium', placeholder: '例如：媒介' },
         { key: 'utmCampaign', label: 'UTM Campaign', placeholder: '例如：活动参数' },
         { key: 'utmContent', label: 'UTM Content', placeholder: '例如：创意内容' },
-        { key: 'utmTerm', label: 'UTM Term', placeholder: '例如：关键词' }
+        { key: 'utmTerm', label: 'UTM Term', placeholder: '例如：关键词' },
+        { key: 'campaignId', label: 'Campaign ID', placeholder: '例如：活动ID' },
+        { key: 'nurtureStage', label: '培育阶段', placeholder: '例如：阶段' },
+        { key: 'leadScore', label: '评分', placeholder: '例如：线索评分' },
+        { key: 'slaDeadlineAt', label: 'SLA 截止', placeholder: '例如：SLA截止' },
+        { key: 'firstResponseAt', label: '首次响应', placeholder: '例如：首次响应' },
+        { key: 'invalidReason', label: '无效原因', placeholder: '例如：无效原因' }
       ]
     },
     duplicateRuleOptions() {
@@ -675,6 +813,15 @@ export default {
         this.owners = (response.data.data || []).filter(member => member.userId)
       } catch (error) {
         this.owners = []
+      }
+    },
+    // 加载当前用户可见的启用 Campaign，线索新增和编辑只能选择后端受控选项。
+    async loadCampaignOptions() {
+      try {
+        const response = await fetchTenantCampaignOptions()
+        this.campaignOptions = response.data.data || []
+      } catch (error) {
+        this.campaignOptions = []
       }
     },
     // 读取线索质量摘要，来源聚合和重复名称都由后端按登录态租户与角色边界计算。
@@ -990,12 +1137,44 @@ export default {
     // 打开新增线索弹窗时重置表单，线索归属只由后端登录态决定。
     openCreateDialog() {
       this.leadDialog.visible = true
+      this.leadDialog.mode = 'create'
       this.leadDialog.form = {
         name: '',
         source: '手动录入',
         phone: '',
-        email: ''
+        email: '',
+        campaignId: null,
+        nurtureStage: 'new',
+        leadScore: 0,
+        slaDeadlineAt: '',
+        firstResponseAt: '',
+        invalidReason: ''
       }
+      this.loadCampaignOptions()
+      this.$nextTick(() => {
+        if (this.$refs.leadForm) {
+          this.$refs.leadForm.clearValidate()
+        }
+      })
+    },
+    // 打开编辑线索弹窗，保留当前培育字段，提交时仍由后端校验 Campaign 和阶段白名单。
+    openEditDialog(lead) {
+      this.leadDialog.visible = true
+      this.leadDialog.mode = 'edit'
+      this.leadDialog.form = {
+        id: lead.id,
+        name: lead.name || '',
+        source: lead.source || '手动录入',
+        phone: lead.phone || '',
+        email: lead.email || '',
+        campaignId: lead.campaignId || null,
+        nurtureStage: lead.nurtureStage || 'new',
+        leadScore: lead.leadScore === undefined || lead.leadScore === null ? 0 : lead.leadScore,
+        slaDeadlineAt: lead.slaDeadlineAt || '',
+        firstResponseAt: lead.firstResponseAt || '',
+        invalidReason: lead.invalidReason || ''
+      }
+      this.loadCampaignOptions()
       this.$nextTick(() => {
         if (this.$refs.leadForm) {
           this.$refs.leadForm.clearValidate()
@@ -1010,13 +1189,14 @@ export default {
       }
       this.leadDialog.saving = true
       try {
-        await createTenantLead({
-          name: this.leadDialog.form.name,
-          source: this.leadDialog.form.source,
-          phone: this.leadDialog.form.phone,
-          email: this.leadDialog.form.email
-        })
-        this.$message.success('线索已新增')
+        if (this.leadDialog.mode === 'edit') {
+          const response = await updateTenantLead(this.leadDialog.form.id, this.saveLeadPayload())
+          this.refreshLeadDetail(response.data.data)
+          this.$message.success('线索已更新')
+        } else {
+          await createTenantLead(this.saveLeadPayload())
+          this.$message.success('线索已新增')
+        }
         this.leadDialog.visible = false
         await this.loadLeadQualitySummary()
         await this.loadOwnerLoads()
@@ -1025,6 +1205,38 @@ export default {
         this.showPlanLimitError(error, '线索新增失败')
       } finally {
         this.leadDialog.saving = false
+      }
+    },
+    // 构造新增或编辑线索载荷，租户、负责人和 Campaign 名称仍由后端决定。
+    saveLeadPayload() {
+      return {
+        name: this.leadDialog.form.name,
+        source: this.leadDialog.form.source,
+        phone: this.leadDialog.form.phone,
+        email: this.leadDialog.form.email,
+        campaignId: this.leadDialog.form.campaignId || null,
+        nurtureStage: this.leadDialog.form.nurtureStage || 'new',
+        leadScore: this.leadDialog.form.leadScore === undefined || this.leadDialog.form.leadScore === null
+          ? 0
+          : this.leadDialog.form.leadScore,
+        slaDeadlineAt: this.leadDialog.form.slaDeadlineAt || null,
+        firstResponseAt: this.leadDialog.form.firstResponseAt || null,
+        invalidReason: this.leadDialog.form.invalidReason || null
+      }
+    },
+    // 打开线索详情抽屉，详情数据使用当前列表中后端返回的受控字段。
+    openLeadDetail(lead) {
+      this.leadDetail.visible = true
+      this.leadDetail.lead = lead
+    },
+    // 编辑保存后同步详情抽屉里的当前线索，避免用户看到旧培育字段。
+    refreshLeadDetail(updated) {
+      if (!updated || !this.leadDetail.lead || String(this.leadDetail.lead.id) !== String(updated.id)) {
+        return
+      }
+      this.leadDetail.lead = {
+        ...this.leadDetail.lead,
+        ...updated
       }
     },
     // 将新线索切到跟进中，后端会在当前租户和负责人范围内自动生成线索待办。
@@ -1311,6 +1523,40 @@ export default {
         return '-'
       }
       return row.unfollowedDays === 0 ? '今天' : `${row.unfollowedDays} 天`
+    },
+    campaignOptionLabel(campaignId) {
+      const option = this.campaignOptions.find(item => String(item.id) === String(campaignId))
+      if (!option) {
+        return campaignId ? `Campaign ${campaignId}` : ''
+      }
+      return option.campaignName || option.campaignCode || `Campaign ${option.id}`
+    },
+    nurtureStageLabel(stage) {
+      const labels = {
+        new: '新线索',
+        nurturing: '培育中',
+        qualified: '已合格',
+        invalid: '无效'
+      }
+      return labels[stage] || stage || '新线索'
+    },
+    nurtureStageTagType(stage) {
+      if (stage === 'qualified') {
+        return 'success'
+      }
+      if (stage === 'invalid') {
+        return 'danger'
+      }
+      if (stage === 'nurturing') {
+        return 'warning'
+      }
+      return 'info'
+    },
+    formatLeadScore(score) {
+      if (score === null || score === undefined || score === '') {
+        return '0'
+      }
+      return String(score)
     }
   }
 }

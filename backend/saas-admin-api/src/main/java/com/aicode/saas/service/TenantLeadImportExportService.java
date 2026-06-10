@@ -14,6 +14,8 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
 
 /**
  * 租户线索导入导出服务，负责当前租户线索 CSV 导入预览、正式导入、导出和导入冲突清洗。
@@ -197,6 +199,14 @@ public class TenantLeadImportExportService {
                     optionalCsvColumn(columns, headerIndexes.get("utmCampaign")),
                     optionalCsvColumn(columns, headerIndexes.get("utmContent")),
                     optionalCsvColumn(columns, headerIndexes.get("utmTerm")));
+            lead.updateCampaignNurture(optionalCsvLong(columns, headerIndexes.get("campaignId"), lineNumber,
+                            "Campaign ID 必须是数字"),
+                    optionalCsvColumn(columns, headerIndexes.get("campaign")),
+                    normalizeNurtureStage(optionalCsvColumn(columns, headerIndexes.get("nurtureStage"))),
+                    normalizeLeadScore(optionalCsvColumn(columns, headerIndexes.get("leadScore")), lineNumber),
+                    optionalCsvDateTime(columns, headerIndexes.get("slaDeadlineAt"), lineNumber, "SLA 截止时间格式必须是 yyyy-MM-ddTHH:mm:ss"),
+                    optionalCsvDateTime(columns, headerIndexes.get("firstResponseAt"), lineNumber, "首次响应时间格式必须是 yyyy-MM-ddTHH:mm:ss"),
+                    optionalCsvColumn(columns, headerIndexes.get("invalidReason")));
             leads.add(lead);
         }
         return new LeadImportParseResult(leads, skippedCount, new ArrayList<>(headerIndexes.keySet()));
@@ -387,6 +397,25 @@ public class TenantLeadImportExportService {
             if ("email".equalsIgnoreCase(header) || "邮箱".equals(header) || "联系邮箱".equals(header)) {
                 indexes.put("email", i);
             }
+            if ("campaignId".equalsIgnoreCase(header) || "Campaign ID".equalsIgnoreCase(header)
+                    || "活动ID".equals(header) || "活动编号".equals(header)) {
+                indexes.put("campaignId", i);
+            }
+            if ("nurtureStage".equalsIgnoreCase(header) || "培育阶段".equals(header)) {
+                indexes.put("nurtureStage", i);
+            }
+            if ("leadScore".equalsIgnoreCase(header) || "评分".equals(header) || "线索评分".equals(header)) {
+                indexes.put("leadScore", i);
+            }
+            if ("slaDeadlineAt".equalsIgnoreCase(header) || "SLA截止".equals(header) || "SLA 截止".equals(header)) {
+                indexes.put("slaDeadlineAt", i);
+            }
+            if ("firstResponseAt".equalsIgnoreCase(header) || "首次响应".equals(header) || "首次响应时间".equals(header)) {
+                indexes.put("firstResponseAt", i);
+            }
+            if ("invalidReason".equalsIgnoreCase(header) || "无效原因".equals(header)) {
+                indexes.put("invalidReason", i);
+            }
         }
         if (!indexes.containsKey("name")) {
             throw new IllegalArgumentException("导入 CSV 缺少线索名称列");
@@ -438,7 +467,9 @@ public class TenantLeadImportExportService {
         return "name".equals(field) || "source".equals(field) || "phone".equals(field) || "email".equals(field)
                 || "channel".equals(field) || "campaign".equals(field)
                 || "utmSource".equals(field) || "utmMedium".equals(field) || "utmCampaign".equals(field)
-                || "utmContent".equals(field) || "utmTerm".equals(field);
+                || "utmContent".equals(field) || "utmTerm".equals(field)
+                || "campaignId".equals(field) || "nurtureStage".equals(field) || "leadScore".equals(field)
+                || "slaDeadlineAt".equals(field) || "firstResponseAt".equals(field) || "invalidReason".equals(field);
     }
 
     /**
@@ -561,6 +592,69 @@ public class TenantLeadImportExportService {
             return null;
         }
         return optionalString(columns.get(index));
+    }
+
+    /**
+     * 读取 CSV 可选长整数，活动编号等结构化字段格式错误时返回带行号的业务错误。
+     */
+    private Long optionalCsvLong(List<String> columns, Integer index, int lineNumber, String message) {
+        String value = optionalCsvColumn(columns, index);
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Long.valueOf(value);
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("第 " + lineNumber + " 行" + message);
+        }
+    }
+
+    /**
+     * 读取 CSV 可选时间，保持与线索创建编辑接口一致的 ISO 本地时间格式。
+     */
+    private LocalDateTime optionalCsvDateTime(List<String> columns, Integer index, int lineNumber, String message) {
+        String value = optionalCsvColumn(columns, index);
+        if (value == null) {
+            return null;
+        }
+        try {
+            return LocalDateTime.parse(value);
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException("第 " + lineNumber + " 行" + message);
+        }
+    }
+
+    /**
+     * 规范化 CSV 培育阶段，缺省保持新线索阶段，导入模板不能写入任意状态。
+     */
+    private String normalizeNurtureStage(String value) {
+        String stage = optionalString(value);
+        if (stage == null) {
+            return "new";
+        }
+        if ("new".equals(stage) || "nurturing".equals(stage) || "qualified".equals(stage) || "invalid".equals(stage)) {
+            return stage;
+        }
+        throw new IllegalArgumentException("线索培育阶段只能是 new、nurturing、qualified 或 invalid");
+    }
+
+    /**
+     * 规范化 CSV 线索评分，空值按 0 处理，避免异常分值影响后续排序和统计。
+     */
+    private Integer normalizeLeadScore(String value, int lineNumber) {
+        String scoreText = optionalString(value);
+        if (scoreText == null) {
+            return 0;
+        }
+        try {
+            int score = Integer.parseInt(scoreText);
+            if (score < 0 || score > 100) {
+                throw new IllegalArgumentException("第 " + lineNumber + " 行线索评分必须在 0 到 100 之间");
+            }
+            return score;
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("第 " + lineNumber + " 行线索评分必须是数字");
+        }
     }
 
     /**
