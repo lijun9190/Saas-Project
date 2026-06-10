@@ -60,8 +60,14 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
                 .and()
                 .csrf().disable()
                 .headers()
-                // CSP 先按前后端分离 API 的最小来源收敛，降低 localStorage token 阶段的 XSS 放大风险。
-                .contentSecurityPolicy("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' http://localhost:* http://127.0.0.1:*")
+                // CSP 复用浏览器响应头策略，确保 API、HTML 和静态资源使用同一来源白名单。
+                .contentSecurityPolicy(BrowserSecurityHeadersFilter.CONTENT_SECURITY_POLICY)
+                .and()
+                .frameOptions().deny()
+                .contentTypeOptions()
+                .and()
+                .referrerPolicy()
+                .policy(org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN)
                 .and()
                 .and()
                 .sessionManagement().sessionCreationPolicy(SessionCreationPolicy.STATELESS)
@@ -71,7 +77,10 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
                         "/api/auth/password/forgot", "/api/auth/password/reset",
                         "/api/public/leads/**",
                         // 开放 CRM API 使用 X-API-Key 在业务层鉴权，这里只放行该命名前缀避免 JWT 提前截断。
-                        "/open-api/crm/**").permitAll()
+                        "/open-api/crm/**",
+                        // Vue 管理后台由 Spring Boot 承载时，页面入口和静态资源必须可匿名加载，登录态由前端路由和 API 鉴权控制。
+                        "/", "/index.html", "/favicon.ico",
+                        "/css/**", "/js/**", "/img/**", "/fonts/**", "/static/**").permitAll()
                 .antMatchers("/api/auth/logout", "/api/auth/me").authenticated()
                 .antMatchers("/api/platform/**").hasRole("PLATFORM")
                 .antMatchers("/api/tenant/**").hasRole("TENANT")

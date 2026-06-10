@@ -123,7 +123,7 @@
 
 ## R7 浏览器会话与 CSP 加固
 
-- [ ] R7.1 明确前端静态资源安全头：由实际承载 Vue 页面和静态资源的服务器返回 CSP、点击劫持防护、MIME 嗅探防护和必要的 Referrer Policy。
+- [x] R7.1 已为 Spring Boot 静态承载、Vue 开发服务器和生产 Nginx 片段补齐 CSP、点击劫持、MIME 嗅探和 Referrer Policy 响应头，并增加页面/静态资源自动检查。
 - [ ] R7.2 审计前端 XSS 与依赖入口：持续禁止不可信 `v-html`、动态脚本和未审查第三方资源，补充依赖与页面行为测试。
 - [ ] R7.3 设计 HttpOnly Cookie 会话方案：明确 Secure、SameSite、跨域、CSRF Token、刷新、退出、会话版本和多端失效策略。
 - [ ] R7.4 分阶段迁移认证存储：在后端和前端兼容验证后移除 `localStorage` JWT，确保登录、刷新、退出、密码变更和权限变更后的会话失效正确。

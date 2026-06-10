@@ -2,6 +2,7 @@ package com.aicode.saas;
 
 import com.aicode.saas.security.JwtTokenService;
 import com.aicode.saas.security.JwtTokenInvalidationService;
+import com.aicode.saas.security.BrowserSecurityHeadersFilter;
 import com.aicode.saas.security.SecurityConfig;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -46,7 +47,7 @@ class SecurityConfigTest {
     }
 
     /**
-     * 验证安全配置声明 CSP，降低前端仍使用 localStorage token 阶段的 XSS 放大风险。
+     * 验证安全配置复用统一 CSP 策略，降低前端仍使用 localStorage token 阶段的 XSS 放大风险。
      */
     @Test
     void shouldConfigureContentSecurityPolicyHeader() throws Exception {
@@ -54,6 +55,8 @@ class SecurityConfigTest {
                 "src/main/java/com/aicode/saas/security/SecurityConfig.java")), java.nio.charset.StandardCharsets.UTF_8);
 
         org.junit.jupiter.api.Assertions.assertTrue(source.contains("contentSecurityPolicy"));
-        org.junit.jupiter.api.Assertions.assertTrue(source.contains("default-src 'self'"));
+        org.junit.jupiter.api.Assertions.assertTrue(source.contains("BrowserSecurityHeadersFilter.CONTENT_SECURITY_POLICY"));
+        org.junit.jupiter.api.Assertions.assertTrue(BrowserSecurityHeadersFilter.CONTENT_SECURITY_POLICY.contains("default-src 'self'"));
+        org.junit.jupiter.api.Assertions.assertTrue(BrowserSecurityHeadersFilter.CONTENT_SECURITY_POLICY.contains("frame-ancestors 'none'"));
     }
 }
