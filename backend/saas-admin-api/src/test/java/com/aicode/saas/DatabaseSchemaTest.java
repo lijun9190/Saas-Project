@@ -1038,6 +1038,7 @@ class DatabaseSchemaTest {
         assertTrue(apiKeyDefinition.contains("key_hash VARCHAR(128) NOT NULL COMMENT '密钥哈希'"));
         assertTrue(apiKeyDefinition.contains("UNIQUE KEY uk_api_key_hash (key_hash)"));
         assertTrue(usageDefinition.contains("error_message VARCHAR(500) NULL COMMENT '脱敏错误信息'"));
+        assertTrue(usageDefinition.contains("INDEX idx_tenant_api_usage (tenant_id, api_key_id, created_at)"));
         assertTrue(webhookDefinition.contains("event_code VARCHAR(64) NOT NULL COMMENT '事件编码'"));
         assertTrue(deliveryDefinition.contains("payload_json TEXT NULL COMMENT '投递载荷JSON'"));
     }

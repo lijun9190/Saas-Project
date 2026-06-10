@@ -49,6 +49,13 @@ public class ApiKey {
         this.lastUsedAt = lastUsedAt;
     }
 
+    /**
+     * 替换为已校验的规范 scope 配置，用于管理端更新和历史数据兼容迁移。
+     */
+    public void replaceScopeConfig(String scopeConfig) {
+        this.scopeConfig = scopeConfig;
+    }
+
     public Long getId() { return id; }
     public Long getTenantId() { return tenantId; }
     public String getKeyName() { return keyName; }

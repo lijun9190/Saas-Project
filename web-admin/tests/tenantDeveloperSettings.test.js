@@ -21,6 +21,7 @@ test('租户 API 提供开发者设置、API Key、Webhook 和调用审计入口
 
   assert(apiSource.includes('fetchTenantApiKeys'))
   assert(apiSource.includes('createTenantApiKey'))
+  assert(apiSource.includes('updateTenantApiKeyScope'))
   assert(apiSource.includes('fetchTenantApiUsageLogs'))
   assert(apiSource.includes('fetchTenantWebhookSubscriptions'))
   assert(apiSource.includes('createTenantWebhookSubscription'))

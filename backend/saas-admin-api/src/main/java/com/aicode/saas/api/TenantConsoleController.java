@@ -116,6 +116,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -5901,6 +5902,19 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "tenant.settings.manage");
         return ApiResponse.success(tenantApiKeyService.createKey(context.getTenantId(), context.getUserId(), body));
+    }
+
+    /**
+     * 更新开发者 API Key 权限，scope 由服务层按受控白名单规范化。
+     */
+    @PutMapping("/developer/api-keys/{apiKeyId}/scope")
+    public ApiResponse<Map<String, Object>> updateApiKeyScope(Authentication authentication,
+                                                             @PathVariable Long apiKeyId,
+                                                             @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "tenant.settings.manage");
+        return ApiResponse.success(tenantApiKeyService.updateScope(
+                context.getTenantId(), context.getUserId(), apiKeyId, body));
     }
 
     /**

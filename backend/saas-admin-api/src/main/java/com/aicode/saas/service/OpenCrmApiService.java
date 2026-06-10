@@ -9,15 +9,18 @@ import com.aicode.saas.module.integration.mapper.ApiUsageLogMapper;
 import com.aicode.saas.module.integration.model.ApiKey;
 import com.aicode.saas.module.integration.model.ApiUsageLog;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 开放 CRM API 服务，负责 API Key 鉴权、scope 校验和轻量开放读写接口。
@@ -54,8 +57,9 @@ public class OpenCrmApiService {
         String path = "/open-api/crm/" + objectType;
         try {
             key = authenticate(plainKey);
+            ApiKeyScopePolicy.ResolvedScopes scopes = resolveScopes(key);
             ensureWithinLimit(key);
-            requireScope(key, objectType + ":read");
+            requireScope(scopes.getScopes(), objectType + ":read");
             if ("customer".equals(objectType)) {
                 List<Map<String, Object>> rows = new ArrayList<>();
                 for (Customer customer : requireCustomerMapper().selectList(new QueryWrapper<Customer>().eq("tenant_id", key.getTenantId()))) {
@@ -84,8 +88,9 @@ public class OpenCrmApiService {
         String path = "/open-api/crm/" + objectType;
         try {
             key = authenticate(plainKey);
+            ApiKeyScopePolicy.ResolvedScopes scopes = resolveScopes(key);
             ensureWithinLimit(key);
-            requireScope(key, objectType + ":write");
+            requireScope(scopes.getScopes(), objectType + ":write");
             if ("lead".equals(objectType)) {
                 Lead lead = new Lead(null, key.getTenantId(), required(body.get("name"), "线索名称不能为空"),
                         required(body.get("source"), "线索来源不能为空"), key.getCreatedByUserId());
@@ -122,11 +127,42 @@ public class OpenCrmApiService {
         throw new IllegalArgumentException("API Key 无效");
     }
 
-    private void requireScope(ApiKey key, String scope) {
-        String scopeConfig = key.getScopeConfig() == null ? "" : key.getScopeConfig();
-        if (!scopeConfig.contains(scope) && !scopeConfig.contains("*")) {
+    /**
+     * 使用结构化集合执行精确授权，禁止相似字符串或通配符扩大权限。
+     */
+    private void requireScope(Set<String> grantedScopes, String scope) {
+        if (!grantedScopes.contains(scope)) {
             throw new IllegalStateException("API Key 权限不足");
         }
+    }
+
+    /**
+     * 兼容读取历史逗号配置并原地迁移；非法历史配置会立即停用并由调用日志记录。
+     */
+    private ApiKeyScopePolicy.ResolvedScopes resolveScopes(ApiKey key) {
+        ApiKeyScopePolicy.ResolvedScopes scopes;
+        try {
+            scopes = ApiKeyScopePolicy.resolve(key.getScopeConfig());
+        } catch (IllegalArgumentException exception) {
+            requireApiKeyMapper().update(null, new UpdateWrapper<ApiKey>()
+                    .eq("tenant_id", key.getTenantId())
+                    .eq("id", key.getId())
+                    .eq("key_status", "active")
+                    .set("key_status", "disabled"));
+            throw new IllegalStateException("API Key 权限配置无效");
+        }
+        if (!scopes.getNormalizedConfig().equals(key.getScopeConfig())) {
+            int updated = requireApiKeyMapper().update(null, new UpdateWrapper<ApiKey>()
+                    .eq("tenant_id", key.getTenantId())
+                    .eq("id", key.getId())
+                    .eq("key_status", "active")
+                    .eq("scope_config", key.getScopeConfig())
+                    .set("scope_config", scopes.getNormalizedConfig()));
+            if (updated == 1) {
+                key.replaceScopeConfig(scopes.getNormalizedConfig());
+            }
+        }
+        return scopes;
     }
 
     /**
@@ -137,9 +173,12 @@ public class OpenCrmApiService {
         if (mapper == null) {
             return;
         }
-        List<ApiUsageLog> logs = mapper.selectList(new QueryWrapper<ApiUsageLog>()
-                .eq("tenant_id", key.getTenantId()).eq("api_key_id", key.getId()));
-        if (logs != null && logs.size() >= API_KEY_CALL_LIMIT) {
+        LocalDateTime windowStart = LocalDateTime.now().minusMinutes(1);
+        Long usageCount = mapper.selectCount(new QueryWrapper<ApiUsageLog>()
+                .eq("tenant_id", key.getTenantId())
+                .eq("api_key_id", key.getId())
+                .ge("created_at", windowStart));
+        if (usageCount != null && usageCount >= API_KEY_CALL_LIMIT) {
             throw new IllegalStateException("开放 API 调用过于频繁");
         }
     }

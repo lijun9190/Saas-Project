@@ -1193,6 +1193,11 @@ export function createTenantApiKey(data) {
   return request.post('/api/tenant/developer/api-keys', data)
 }
 
+// 更新开发者 API Key 权限，后端会按受控白名单规范化保存。
+export function updateTenantApiKeyScope(apiKeyId, data) {
+  return request.put(`/api/tenant/developer/api-keys/${apiKeyId}/scope`, data)
+}
+
 // 查询开放 API 最近调用审计。
 export function fetchTenantApiUsageLogs() {
   return request.get('/api/tenant/developer/api-usage')

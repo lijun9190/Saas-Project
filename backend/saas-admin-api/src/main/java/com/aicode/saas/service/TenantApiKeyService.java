@@ -5,6 +5,7 @@ import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.module.integration.mapper.ApiKeyMapper;
 import com.aicode.saas.module.integration.model.ApiKey;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -39,13 +40,32 @@ public class TenantApiKeyService {
      */
     public Map<String, Object> createKey(Long tenantId, Long actorUserId, Map<String, Object> body) {
         String plainKey = "ak_" + UUID.randomUUID().toString().replace("-", "");
+        ApiKeyScopePolicy.ResolvedScopes scopes = ApiKeyScopePolicy.resolve(body.get("scopeConfig"));
         ApiKey key = new ApiKey(null, tenantId, required(body.get("keyName"), "密钥名称不能为空"),
-                hashKey(plainKey), required(body.get("scopeConfig"), "权限范围不能为空"), "active", actorUserId);
+                hashKey(plainKey), scopes.getNormalizedConfig(), "active", actorUserId);
         requireApiKeyMapper().insert(key);
         writeAudit(tenantId, actorUserId, "api_key.created", "创建 API Key：" + key.getKeyName());
         Map<String, Object> row = keyRow(key);
         row.put("plainKey", plainKey);
         return row;
+    }
+
+    /**
+     * 更新 API Key 权限，按租户校验密钥归属并只保存白名单内的规范 JSON。
+     */
+    public Map<String, Object> updateScope(Long tenantId, Long actorUserId, Long apiKeyId, Map<String, Object> body) {
+        ApiKey key = findTenantKey(tenantId, apiKeyId);
+        ApiKeyScopePolicy.ResolvedScopes scopes = ApiKeyScopePolicy.resolve(body.get("scopeConfig"));
+        int updated = requireApiKeyMapper().update(null, new UpdateWrapper<ApiKey>()
+                .eq("tenant_id", tenantId)
+                .eq("id", apiKeyId)
+                .set("scope_config", scopes.getNormalizedConfig()));
+        if (updated != 1) {
+            throw new IllegalStateException("API Key 权限更新失败");
+        }
+        key.replaceScopeConfig(scopes.getNormalizedConfig());
+        writeAudit(tenantId, actorUserId, "api_key.scope_updated", "更新 API Key 权限：" + key.getKeyName());
+        return keyRow(key);
     }
 
     /**
@@ -90,6 +110,20 @@ public class TenantApiKeyService {
             throw new IllegalStateException("API Key 组件不可用");
         }
         return mapper;
+    }
+
+    /**
+     * 在当前租户内加载 API Key，避免管理接口通过伪造 ID 修改其他租户密钥。
+     */
+    private ApiKey findTenantKey(Long tenantId, Long apiKeyId) {
+        List<ApiKey> keys = requireApiKeyMapper().selectList(new QueryWrapper<ApiKey>()
+                .eq("tenant_id", tenantId).eq("id", apiKeyId));
+        for (ApiKey key : keys) {
+            if (key != null && tenantId.equals(key.getTenantId()) && apiKeyId.equals(key.getId())) {
+                return key;
+            }
+        }
+        throw new IllegalArgumentException("API Key 不存在");
     }
 
     private void writeAudit(Long tenantId, Long actorUserId, String action, String detail) {
