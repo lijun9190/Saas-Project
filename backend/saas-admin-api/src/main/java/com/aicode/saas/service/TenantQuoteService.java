@@ -35,6 +35,7 @@ public class TenantQuoteService {
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final ObjectProvider<TenantApprovalService> tenantApprovalServiceProvider;
     private final ObjectProvider<TenantApprovalRuleService> tenantApprovalRuleServiceProvider;
+    private TenantCustomerObjectAccessService customerObjectAccessService;
 
     /**
      * 注入报价依赖，报价只复制当前租户商机和明细快照。
@@ -82,11 +83,20 @@ public class TenantQuoteService {
     }
 
     /**
+     * 注入统一客户对象访问服务，报价通过真实商机关联客户执行数据范围校验。
+     */
+    @Autowired(required = false)
+    public void setCustomerObjectAccessService(TenantCustomerObjectAccessService customerObjectAccessService) {
+        this.customerObjectAccessService = customerObjectAccessService;
+    }
+
+    /**
      * 从当前租户商机生成报价单，优先复制商机产品明细，没有明细时使用商机金额生成草稿。
      */
     public Map<String, Object> createQuoteFromOpportunity(Long tenantId, Long actorUserId, String roleCode,
                                                           Long opportunityId, Map<String, Object> body) {
         Opportunity opportunity = loadTenantOpportunity(tenantId, opportunityId);
+        requireWritableCustomer(tenantId, actorUserId, roleCode, opportunity);
         List<OpportunityLineItem> sourceItems = loadOpportunityLineItems(tenantId, opportunityId);
         long totalAmount = 0L;
         for (OpportunityLineItem item : sourceItems) {
@@ -115,7 +125,12 @@ public class TenantQuoteService {
     /**
      * 查询当前租户报价单，商机编号为空时返回当前租户全部报价。
      */
-    public List<Map<String, Object>> tenantQuotes(Long tenantId, Long opportunityId) {
+    public List<Map<String, Object>> tenantQuotes(Long tenantId, Long currentUserId,
+                                                  String roleCode, Long opportunityId) {
+        if (opportunityId != null) {
+            Opportunity opportunity = loadTenantOpportunity(tenantId, opportunityId);
+            requireReadableCustomer(tenantId, currentUserId, roleCode, opportunity);
+        }
         QueryWrapper<Quote> query = new QueryWrapper<Quote>().eq("tenant_id", tenantId).orderByDesc("created_at");
         if (opportunityId != null) {
             query.eq("opportunity_id", opportunityId);
@@ -128,7 +143,10 @@ public class TenantQuoteService {
         for (Quote quote : quotes) {
             if (quote != null && tenantId.equals(quote.getTenantId())
                     && (opportunityId == null || opportunityId.equals(quote.getOpportunityId()))) {
-                rows.add(quoteRow(quote));
+                Opportunity opportunity = loadTenantOpportunity(tenantId, quote.getOpportunityId());
+                if (canReadCustomer(tenantId, currentUserId, roleCode, opportunity)) {
+                    rows.add(quoteRow(quote));
+                }
             }
         }
         return rows;
@@ -137,8 +155,17 @@ public class TenantQuoteService {
     /**
      * 更新报价状态，提交、确认、作废和复制版本由报价状态表达，不接真实支付。
      */
-    public Map<String, Object> updateQuoteStatus(Long tenantId, Long actorUserId, Long quoteId, String status) {
+    public Map<String, Object> updateQuoteStatus(Long tenantId, Long actorUserId, String roleCode,
+                                                 Long quoteId, String status) {
         String normalized = normalizeQuoteStatus(status);
+        Quote quote = requireQuoteMapper().selectOne(new QueryWrapper<Quote>()
+                .eq("tenant_id", tenantId)
+                .eq("id", quoteId));
+        if (quote == null || !tenantId.equals(quote.getTenantId())) {
+            throw new IllegalArgumentException("报价单不存在或不属于当前企业");
+        }
+        Opportunity opportunity = loadTenantOpportunity(tenantId, quote.getOpportunityId());
+        requireWritableCustomer(tenantId, actorUserId, roleCode, opportunity);
         int updated = requireQuoteMapper().update(null, new UpdateWrapper<Quote>()
                 .set("quote_status", normalized)
                 .eq("tenant_id", tenantId)
@@ -178,6 +205,41 @@ public class TenantQuoteService {
             throw new IllegalArgumentException("商机不存在或不属于当前企业");
         }
         return opportunity;
+    }
+
+    /**
+     * 校验商机关联客户可读，列表筛选不能信任请求中的商机编号。
+     */
+    private void requireReadableCustomer(Long tenantId, Long currentUserId, String roleCode,
+                                         Opportunity opportunity) {
+        if (customerObjectAccessService != null) {
+            customerObjectAccessService.requireReadableCustomer(
+                    tenantId, currentUserId, roleCode, opportunity.getCustomerId());
+        }
+    }
+
+    /**
+     * 判断商机关联客户是否可读，批量列表遇到越权对象时只过滤该行。
+     */
+    private boolean canReadCustomer(Long tenantId, Long currentUserId, String roleCode,
+                                    Opportunity opportunity) {
+        try {
+            requireReadableCustomer(tenantId, currentUserId, roleCode, opportunity);
+            return true;
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
+    /**
+     * 校验商机关联客户可写，报价创建和状态变更必须命中写权限。
+     */
+    private void requireWritableCustomer(Long tenantId, Long currentUserId, String roleCode,
+                                         Opportunity opportunity) {
+        if (customerObjectAccessService != null) {
+            customerObjectAccessService.requireWritableCustomer(
+                    tenantId, currentUserId, roleCode, opportunity.getCustomerId());
+        }
     }
 
     private List<OpportunityLineItem> loadOpportunityLineItems(Long tenantId, Long opportunityId) {

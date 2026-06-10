@@ -7,6 +7,7 @@ import com.aicode.saas.service.TenantContractImportService;
 import com.aicode.saas.service.TenantCustomerImportService;
 import com.aicode.saas.service.TenantFollowTaskImportService;
 import com.aicode.saas.service.TenantImportExecutionService;
+import com.aicode.saas.service.TenantImportFailureRecorder;
 import com.aicode.saas.service.TenantImportJobService;
 import com.aicode.saas.service.TenantImportQualityTaskService;
 import com.aicode.saas.service.TenantLeadImportService;
@@ -60,6 +61,28 @@ class TenantImportExecutionServiceTest {
     }
 
     /**
+     * 并发执行时只有条件更新命中的请求可以进入业务导入，未抢占请求必须立即拒绝。
+     */
+    @Test
+    void shouldRejectExecuteWhenPreviewPassedJobWasAlreadyClaimed() {
+        TenantImportJobMapper jobMapper = mock(TenantImportJobMapper.class);
+        TenantImportJobService jobService = mock(TenantImportJobService.class);
+        TenantCustomerImportService customerImportService = mock(TenantCustomerImportService.class);
+        when(jobMapper.selectOne(any(QueryWrapper.class))).thenReturn(job("preview_passed", "customer"));
+        when(jobMapper.claimImportExecution(eq(88L), eq(77L), any(String.class))).thenReturn(0);
+        TenantImportExecutionService service = service(jobMapper, jobService, customerImportService);
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> service.executeImport(88L, 10L, "tenant_admin", 77L,
+                        map("objectType", "customer", "content", "客户名称\n未来科技")));
+
+        assertEquals("当前导入任务已被其他请求执行", exception.getMessage());
+        verify(customerImportService, never()).importCustomers(eq(88L), eq(10L), anyMap());
+        verify(jobService, never()).markImportResult(eq(88L), eq(10L), eq("tenant_admin"),
+                eq(77L), any(String.class), any(String.class));
+    }
+
+    /**
      * 验证预检通过任务会先进入导入中，再把正式导入结果和可回滚记录标识写回任务摘要。
      */
     @Test
@@ -72,6 +95,7 @@ class TenantImportExecutionServiceTest {
         List<Map<String, Object>> createdRecords = Collections.singletonList(
                 map("objectType", "customer", "objectId", 501L));
         when(jobMapper.selectOne(any(QueryWrapper.class))).thenReturn(job("preview_passed", "customer"));
+        when(jobMapper.claimImportExecution(eq(88L), eq(77L), any(String.class))).thenReturn(1);
         when(customerImportService.previewCustomers(eq(88L), anyMap())).thenReturn(map(
                 "tenantId", 88L,
                 "objectType", "customer",
@@ -149,6 +173,36 @@ class TenantImportExecutionServiceTest {
         assertEquals("preview_failed", result.get("status"));
         assertEquals("预检失败", result.get("statusLabel"));
         verify(customerImportService).previewCustomers(eq(88L), anyMap());
+    }
+
+    /**
+     * 业务导入事务失败后由独立失败记录器持久化 import_failed，执行服务继续抛出原异常。
+     */
+    @Test
+    void shouldRecordUnexpectedFailureThroughIndependentRecorder() {
+        TenantImportJobMapper jobMapper = mock(TenantImportJobMapper.class);
+        TenantImportJobService jobService = mock(TenantImportJobService.class);
+        TenantCustomerImportService customerImportService = mock(TenantCustomerImportService.class);
+        TenantImportFailureRecorder failureRecorder = mock(TenantImportFailureRecorder.class);
+        when(jobMapper.selectOne(any(QueryWrapper.class))).thenReturn(job("preview_passed", "customer"));
+        when(jobMapper.claimImportExecution(eq(88L), eq(77L), any(String.class))).thenReturn(1);
+        when(customerImportService.previewCustomers(eq(88L), anyMap())).thenReturn(map(
+                "summary", map("errorRows", 0, "rowErrors", Collections.emptyList(),
+                        "headerErrors", Collections.emptyList())));
+        when(customerImportService.importCustomers(eq(88L), eq(10L), anyMap()))
+                .thenThrow(new IllegalStateException("数据库写入失败"));
+        TenantImportExecutionService service = service(jobMapper, jobService, customerImportService);
+        service.setImportFailureRecorder(failureRecorder);
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.executeImport(88L, 10L, "tenant_admin", 77L,
+                        map("objectType", "customer", "content", "客户名称\n未来科技")));
+
+        assertEquals("数据库写入失败", error.getMessage());
+        verify(failureRecorder).recordFailure(eq(88L), eq(10L), eq("tenant_admin"),
+                eq(77L), any(IllegalStateException.class));
+        verify(jobService, never()).markImportResult(eq(88L), eq(10L), eq("tenant_admin"),
+                eq(77L), eq("import_failed"), any(String.class));
     }
 
     /**

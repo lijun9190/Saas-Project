@@ -1785,6 +1785,18 @@ class DatabaseSchemaTest {
         assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_import_batch_no\\s+\\(tenant_id,\\s*batch_no\\)", Pattern.CASE_INSENSITIVE)
                 .matcher(batchDefinition)
                 .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_import_job_tenant_id\\s+\\(tenant_id,\\s*id\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(jobDefinition)
+                .find());
+        assertTrue(Pattern.compile("CONSTRAINT\\s+fk_import_batch_job\\s+FOREIGN\\s+KEY\\s+\\(tenant_id,\\s*job_id\\)"
+                                + "\\s+REFERENCES\\s+crm_import_job\\s*\\(tenant_id,\\s*id\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(batchDefinition)
+                .find());
+        String patchSql = resourceSql("db/crm_import_consistency_schema_patch.sql");
+        assertTrue(patchSql.contains("uk_import_job_tenant_id"));
+        assertTrue(patchSql.contains("fk_import_batch_job"));
     }
 
     /**

@@ -40,6 +40,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.TreeMap;
 
 /**
@@ -166,8 +168,17 @@ public class TenantImportRollbackService {
     private RollbackPlan rollbackPlan(TenantImportJob job) {
         ensureRollbackableJob(job);
         RollbackPlan plan = new RollbackPlan();
-        for (ImportedRecord record : importedRecords(job)) {
-            String reason = nonRollbackReason(job.getTenantId(), record);
+        List<ImportedRecord> importedRecords = importedRecords(job);
+        Collections.sort(importedRecords, new Comparator<ImportedRecord>() {
+            @Override
+            public int compare(ImportedRecord left, ImportedRecord right) {
+                return Integer.compare(ROLLBACK_OBJECT_TYPES.indexOf(left.objectType),
+                        ROLLBACK_OBJECT_TYPES.indexOf(right.objectType));
+            }
+        });
+        Map<String, Set<Long>> batchObjectIds = batchObjectIds(importedRecords);
+        for (ImportedRecord record : importedRecords) {
+            String reason = nonRollbackReason(job.getTenantId(), record, batchObjectIds);
             if (reason == null) {
                 plan.rollbackableRecords.add(record);
             } else {
@@ -397,7 +408,12 @@ public class TenantImportRollbackService {
             addCreatedRecords(records, summary.get("createdRecords"));
             addCreatedIdsFromObjectResults(records, summary.get("objectResults"));
         }
-        return records;
+        Map<String, ImportedRecord> uniqueRecords = new LinkedHashMap<>();
+        for (ImportedRecord record : records) {
+            // 正式导入摘要会在根级和 summary 同时保存 createdRecords，回滚前必须按类型和编号去重。
+            uniqueRecords.put(record.objectType + "#" + record.objectId, record);
+        }
+        return new ArrayList<>(uniqueRecords.values());
     }
 
     /**
@@ -451,40 +467,159 @@ public class TenantImportRollbackService {
     /**
      * 判断记录是否被后续业务引用；被引用对象只返回阻止原因，不执行删除。
      */
-    private String nonRollbackReason(Long tenantId, ImportedRecord record) {
+    private String nonRollbackReason(Long tenantId, ImportedRecord record,
+                                     Map<String, Set<Long>> batchObjectIds) {
         if ("customer".equals(record.objectType)) {
-            if (hasRows(requireContactMapper().selectList(new QueryWrapper<Contact>()
-                    .eq("tenant_id", tenantId).eq("customer_id", record.objectId)))) {
+            if (hasExternalContacts(requireContactMapper().selectList(new QueryWrapper<Contact>()
+                    .eq("tenant_id", tenantId).eq("customer_id", record.objectId)), batchObjectIds)) {
                 return "客户已有联系人引用，不能直接回滚";
             }
-            if (hasRows(requireOpportunityMapper().selectList(new QueryWrapper<Opportunity>()
-                    .eq("tenant_id", tenantId).eq("customer_id", record.objectId)))) {
+            if (hasExternalOpportunities(requireOpportunityMapper().selectList(new QueryWrapper<Opportunity>()
+                    .eq("tenant_id", tenantId).eq("customer_id", record.objectId)), batchObjectIds)) {
                 return "客户已有商机引用，不能直接回滚";
             }
-            if (hasRows(requireContractMapper().selectList(new QueryWrapper<Contract>()
-                    .eq("tenant_id", tenantId).eq("customer_id", record.objectId)))) {
+            if (hasExternalContracts(requireContractMapper().selectList(new QueryWrapper<Contract>()
+                    .eq("tenant_id", tenantId).eq("customer_id", record.objectId)), batchObjectIds)) {
                 return "客户已有合同引用，不能直接回滚";
             }
-            if (hasRows(requireTicketMapper().selectList(new QueryWrapper<Ticket>()
-                    .eq("tenant_id", tenantId).eq("customer_id", record.objectId)))) {
+            if (hasExternalTickets(requireTicketMapper().selectList(new QueryWrapper<Ticket>()
+                    .eq("tenant_id", tenantId).eq("customer_id", record.objectId)), batchObjectIds)) {
                 return "客户已有工单引用，不能直接回滚";
             }
-            if (hasRows(requireVisitPlanMapper().selectList(new QueryWrapper<VisitPlan>()
-                    .eq("tenant_id", tenantId).eq("customer_id", record.objectId)))) {
+            if (hasExternalVisits(requireVisitPlanMapper().selectList(new QueryWrapper<VisitPlan>()
+                    .eq("tenant_id", tenantId).eq("customer_id", record.objectId)), batchObjectIds)) {
                 return "客户已有拜访引用，不能直接回滚";
             }
-            if (hasRows(requireFollowTaskMapper().selectList(new QueryWrapper<FollowTask>()
-                    .eq("tenant_id", tenantId).eq("source_type", "customer").eq("source_id", record.objectId)))) {
+            if (hasExternalFollowTasks(requireFollowTaskMapper().selectList(new QueryWrapper<FollowTask>()
+                    .eq("tenant_id", tenantId).eq("source_type", "customer").eq("source_id", record.objectId)),
+                    batchObjectIds)) {
                 return "客户已有跟进记录引用，不能直接回滚";
             }
         }
         if ("contact".equals(record.objectType)) {
-            if (hasRows(requireVisitPlanMapper().selectList(new QueryWrapper<VisitPlan>()
-                    .eq("tenant_id", tenantId).eq("contact_id", record.objectId)))) {
+            if (hasExternalVisits(requireVisitPlanMapper().selectList(new QueryWrapper<VisitPlan>()
+                    .eq("tenant_id", tenantId).eq("contact_id", record.objectId)), batchObjectIds)) {
                 return "联系人已有拜访引用，不能直接回滚";
             }
         }
+        if ("opportunity".equals(record.objectType)
+                && hasExternalContracts(requireContractMapper().selectList(new QueryWrapper<Contract>()
+                .eq("tenant_id", tenantId).eq("opportunity_id", record.objectId)), batchObjectIds)) {
+            return "商机已有合同引用，不能直接回滚";
+        }
         return null;
+    }
+
+    /**
+     * 建立本批对象类型到编号集合的索引，用于区分批内依赖和导入后新增外部引用。
+     */
+    private Map<String, Set<Long>> batchObjectIds(List<ImportedRecord> records) {
+        Map<String, Set<Long>> result = new LinkedHashMap<>();
+        for (ImportedRecord record : records) {
+            if (!result.containsKey(record.objectType)) {
+                result.put(record.objectType, new HashSet<Long>());
+            }
+            result.get(record.objectType).add(record.objectId);
+        }
+        return result;
+    }
+
+    /**
+     * 判断编号是否属于本批指定对象类型。
+     */
+    private boolean isBatchObject(Map<String, Set<Long>> batchObjectIds, String objectType, Long objectId) {
+        Set<Long> ids = batchObjectIds.get(objectType);
+        return ids != null && ids.contains(objectId);
+    }
+
+    /**
+     * 判断联系人结果中是否存在本批之外的新引用。
+     */
+    private boolean hasExternalContacts(List<Contact> rows, Map<String, Set<Long>> batchObjectIds) {
+        if (rows == null) {
+            return false;
+        }
+        for (Contact row : rows) {
+            if (row != null && !isBatchObject(batchObjectIds, "contact", row.getId())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 判断商机结果中是否存在本批之外的新引用。
+     */
+    private boolean hasExternalOpportunities(List<Opportunity> rows, Map<String, Set<Long>> batchObjectIds) {
+        if (rows == null) {
+            return false;
+        }
+        for (Opportunity row : rows) {
+            if (row != null && !isBatchObject(batchObjectIds, "opportunity", row.getId())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 判断合同结果中是否存在本批之外的新引用。
+     */
+    private boolean hasExternalContracts(List<Contract> rows, Map<String, Set<Long>> batchObjectIds) {
+        if (rows == null) {
+            return false;
+        }
+        for (Contract row : rows) {
+            if (row != null && !isBatchObject(batchObjectIds, "contract", row.getId())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 判断工单结果中是否存在本批之外的新引用。
+     */
+    private boolean hasExternalTickets(List<Ticket> rows, Map<String, Set<Long>> batchObjectIds) {
+        if (rows == null) {
+            return false;
+        }
+        for (Ticket row : rows) {
+            if (row != null && !isBatchObject(batchObjectIds, "ticket", row.getId())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 判断拜访结果中是否存在本批之外的新引用。
+     */
+    private boolean hasExternalVisits(List<VisitPlan> rows, Map<String, Set<Long>> batchObjectIds) {
+        if (rows == null) {
+            return false;
+        }
+        for (VisitPlan row : rows) {
+            if (row != null && !isBatchObject(batchObjectIds, "visit", row.getId())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 判断跟进任务结果中是否存在本批之外的新引用。
+     */
+    private boolean hasExternalFollowTasks(List<FollowTask> rows, Map<String, Set<Long>> batchObjectIds) {
+        if (rows == null) {
+            return false;
+        }
+        for (FollowTask row : rows) {
+            if (row != null && !isBatchObject(batchObjectIds, "follow_record", row.getId())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

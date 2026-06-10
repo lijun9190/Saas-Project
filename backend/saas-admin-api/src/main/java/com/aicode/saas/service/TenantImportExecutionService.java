@@ -25,8 +25,9 @@ public class TenantImportExecutionService {
 
     private final ObjectProvider<TenantImportJobMapper> importJobMapperProvider;
     private final ObjectProvider<TenantImportJobService> importJobServiceProvider;
-    private final TenantImportDependencyService dependencyService;
+    private TenantImportDependencyService dependencyService;
     private TenantImportQualityTaskService importQualityTaskService;
+    private TenantImportFailureRecorder importFailureRecorder;
 
     /**
      * 注入导入任务和八类对象导入服务，执行层只做状态前置校验和结果持久化。
@@ -59,6 +60,22 @@ public class TenantImportExecutionService {
     }
 
     /**
+     * 注入受 Spring 代理的依赖编排服务，正式导入业务数据在独立完整事务中执行。
+     */
+    @Autowired(required = false)
+    public void setDependencyService(TenantImportDependencyService dependencyService) {
+        this.dependencyService = dependencyService;
+    }
+
+    /**
+     * 注入独立失败记录器，业务事务回滚后仍可稳定保存失败状态。
+     */
+    @Autowired(required = false)
+    public void setImportFailureRecorder(TenantImportFailureRecorder importFailureRecorder) {
+        this.importFailureRecorder = importFailureRecorder;
+    }
+
+    /**
      * 创建导入任务并执行 CSV 预检，预检结果会同步写入任务和批次状态。
      */
     @Transactional(rollbackFor = Exception.class)
@@ -87,7 +104,6 @@ public class TenantImportExecutionService {
     /**
      * 执行已预检通过的导入任务，正式写表前会再次通过依赖编排服务复跑对象级预检。
      */
-    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> executeImport(Long tenantId, Long actorUserId, String roleCode,
                                              Long jobId, Map<String, Object> body) {
         requirePositive(tenantId, "租户ID不能为空");
@@ -99,8 +115,11 @@ public class TenantImportExecutionService {
         }
         Map<String, Object> input = importInput(body);
         assertObjectTypeMatchesJob(job, input);
-        requireImportJobService().markImportResult(tenantId, actorUserId, roleCode, jobId,
-                TenantImportJobService.STATUS_IMPORTING, toJson(row("jobId", jobId, "status", "importing")));
+        String importingJson = toJson(row("jobId", jobId, "status", TenantImportJobService.STATUS_IMPORTING));
+        int claimed = requireImportJobMapper().claimImportExecution(tenantId, jobId, importingJson);
+        if (claimed != 1) {
+            throw new IllegalStateException("当前导入任务已被其他请求执行");
+        }
         try {
             Map<String, Object> imported = dependencyService.importBatch(tenantId, actorUserId, roleCode, input);
             List<Map<String, Object>> createdRecords = createdRecords(imported);
@@ -125,7 +144,9 @@ public class TenantImportExecutionService {
             result.put("statusLabel", marked.get("statusLabel"));
             return result;
         } catch (RuntimeException ex) {
-            markFailedAfterUnexpectedError(tenantId, actorUserId, roleCode, jobId, ex);
+            if (importFailureRecorder != null) {
+                importFailureRecorder.recordFailure(tenantId, actorUserId, roleCode, jobId, ex);
+            }
             throw ex;
         }
     }
@@ -141,26 +162,6 @@ public class TenantImportExecutionService {
             importQualityTaskService.generateTasks(tenantId, actorUserId, jobId);
         } catch (RuntimeException ignored) {
             // 用户仍可从导入中心手动补生成，正式导入结果不能因治理任务异常被回滚。
-        }
-    }
-
-    /**
-     * 意外失败时同步任务为导入失败，避免任务长期停留在导入中状态。
-     */
-    private void markFailedAfterUnexpectedError(Long tenantId, Long actorUserId, String roleCode,
-                                                Long jobId, RuntimeException ex) {
-        try {
-            Map<String, Object> summary = row("successCount", 0,
-                    "skipCount", 0,
-                    "failCount", 1,
-                    "rowErrors", Collections.singletonList(row("reason", ex.getMessage())),
-                    "createdRecords", Collections.emptyList());
-            requireImportJobService().markImportResult(tenantId, actorUserId, roleCode, jobId,
-                    TenantImportJobService.STATUS_IMPORT_FAILED,
-                    toJson(row("jobId", jobId, "status", TenantImportJobService.STATUS_IMPORT_FAILED,
-                            "summary", summary, "createdRecords", Collections.emptyList())));
-        } catch (RuntimeException ignored) {
-            // 异常处理阶段不能吞掉原始导入错误，任务状态同步失败交由原始异常暴露。
         }
     }
 

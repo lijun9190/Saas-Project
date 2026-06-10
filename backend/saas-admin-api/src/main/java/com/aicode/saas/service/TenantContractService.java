@@ -36,6 +36,7 @@ public class TenantContractService {
     private final ObjectProvider<TenantApprovalRuleService> tenantApprovalRuleServiceProvider;
     private TenantFieldRuleService tenantFieldRuleService;
     private TenantNumberingRuleService tenantNumberingRuleService;
+    private TenantCustomerObjectAccessService customerObjectAccessService;
 
     /**
      * 注入合同服务依赖，合同写入始终绑定当前租户和赢单商机。
@@ -99,6 +100,14 @@ public class TenantContractService {
     }
 
     /**
+     * 注入统一客户对象访问服务，合同创建、读取和状态变更继承客户权限。
+     */
+    @Autowired(required = false)
+    public void setCustomerObjectAccessService(TenantCustomerObjectAccessService customerObjectAccessService) {
+        this.customerObjectAccessService = customerObjectAccessService;
+    }
+
+    /**
      * 从赢单商机生成合同，合同金额优先取确认报价金额，其次取商机金额。
      */
     public Map<String, Object> createContractFromOpportunity(Long tenantId, Long actorUserId, String roleCode,
@@ -112,7 +121,7 @@ public class TenantContractService {
         if (!"won".equals(opportunity.getStage()) && !"won".equals(opportunity.getStatus())) {
             throw new IllegalArgumentException("只有赢单商机才能生成合同");
         }
-        loadTenantCustomer(tenantId, opportunity.getCustomerId(), actorUserId, roleCode);
+        loadWritableCustomer(tenantId, opportunity.getCustomerId(), actorUserId, roleCode);
         Long quoteId = optionalLong(body.get("quoteId"));
         Quote quote = quoteId == null ? null : loadConfirmedQuote(tenantId, opportunityId, quoteId);
         long amountCent = quote == null ? safeLong(opportunity.getAmountCent()) : quote.getTotalAmountCent();
@@ -157,7 +166,7 @@ public class TenantContractService {
      * 查询客户合同列表，普通成员只能读取本人负责客户的合同。
      */
     public List<Map<String, Object>> customerContracts(Long tenantId, Long currentUserId, String roleCode, Long customerId) {
-        loadTenantCustomer(tenantId, customerId, currentUserId, roleCode);
+        loadReadableCustomer(tenantId, customerId, currentUserId, roleCode);
         List<Contract> contracts = requireContractMapper().selectList(new QueryWrapper<Contract>()
                 .eq("tenant_id", tenantId)
                 .eq("customer_id", customerId)
@@ -177,8 +186,16 @@ public class TenantContractService {
     /**
      * 更新合同状态，用于作废、终止等内部经营记录流转。
      */
-    public Map<String, Object> updateContractStatus(Long tenantId, Long actorUserId, Long contractId, String status) {
+    public Map<String, Object> updateContractStatus(Long tenantId, Long actorUserId, String roleCode,
+                                                    Long contractId, String status) {
         String normalized = normalizeContractStatus(status);
+        Contract contract = requireContractMapper().selectOne(new QueryWrapper<Contract>()
+                .eq("tenant_id", tenantId)
+                .eq("id", contractId));
+        if (contract == null || !tenantId.equals(contract.getTenantId())) {
+            throw new IllegalArgumentException("合同不存在或不属于当前企业");
+        }
+        loadWritableCustomer(tenantId, contract.getCustomerId(), actorUserId, roleCode);
         TenantApprovalService approvalService = optionalApprovalService();
         if ("voided".equals(normalized) && approvalService != null) {
             // 合同作废属于高风险动作，先生成审批单，审批通过后再由后续执行入口变更合同状态。
@@ -218,7 +235,27 @@ public class TenantContractService {
         return tenantNumberingRuleService.nextNumber(tenantId, objectType, LocalDate.now());
     }
 
-    private Customer loadTenantCustomer(Long tenantId, Long customerId, Long currentUserId, String roleCode) {
+    private Customer loadReadableCustomer(Long tenantId, Long customerId, Long currentUserId, String roleCode) {
+        if (customerObjectAccessService != null) {
+            return customerObjectAccessService.requireReadableCustomer(tenantId, currentUserId, roleCode, customerId);
+        }
+        return loadTenantCustomerLegacy(tenantId, customerId, currentUserId, roleCode);
+    }
+
+    /**
+     * 加载当前用户可写客户，合同状态不能只按合同编号更新。
+     */
+    private Customer loadWritableCustomer(Long tenantId, Long customerId, Long currentUserId, String roleCode) {
+        if (customerObjectAccessService != null) {
+            return customerObjectAccessService.requireWritableCustomer(tenantId, currentUserId, roleCode, customerId);
+        }
+        return loadTenantCustomerLegacy(tenantId, customerId, currentUserId, roleCode);
+    }
+
+    /**
+     * 兼容轻量单元测试的旧客户加载逻辑。
+     */
+    private Customer loadTenantCustomerLegacy(Long tenantId, Long customerId, Long currentUserId, String roleCode) {
         QueryWrapper<Customer> query = new QueryWrapper<Customer>().eq("tenant_id", tenantId).eq("id", customerId);
         if ("member".equals(roleCode)) {
             query.eq("owner_user_id", currentUserId);

@@ -40,6 +40,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.inOrder;
 
 /**
  * 租户导入批次回滚服务测试，验证回滚预览、不可回滚原因和审计留痕。
@@ -347,6 +348,63 @@ class TenantImportRollbackServiceTest {
         assertEquals(TenantImportJobService.STATUS_ROLLBACK_PREVIEW, jobCaptor.getValue().getStatus());
         verify(auditService, never()).recordImportRollback(anyLong(), anyLong(), anyLong(), anyInt(), anyInt());
         verify(auditService, never()).recordImportRollbackObjectDeleted(any(), any(), any(), any(), any());
+    }
+
+    /**
+     * 同批父子对象引用不应阻止回滚，并必须按子对象到父对象的逆依赖顺序删除。
+     */
+    @Test
+    void shouldRollbackBatchInternalReferencesInReverseDependencyOrder() {
+        TenantImportJobMapper jobMapper = mock(TenantImportJobMapper.class);
+        TenantImportBatchMapper batchMapper = mock(TenantImportBatchMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ContactMapper contactMapper = mock(ContactMapper.class);
+        TenantImportRollbackService service = service(jobMapper, batchMapper, customerMapper,
+                contactMapper, mock(LeadMapper.class), mock(TenantImportAuditService.class),
+                mock(TenantActionPermissionService.class));
+        TenantImportJob job = job(84L,
+                "{\"createdRecords\":["
+                        + "{\"objectType\":\"customer\",\"objectId\":501},"
+                        + "{\"objectType\":\"contact\",\"objectId\":701}]}");
+        when(jobMapper.selectOne(any(QueryWrapper.class))).thenReturn(job);
+        when(batchMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(contactMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(
+                new Contact(701L, 88L, 501L, "批内联系人", null, "13800000001", null, true)));
+        when(contactMapper.delete(any(QueryWrapper.class))).thenReturn(1);
+        when(customerMapper.delete(any(QueryWrapper.class))).thenReturn(1);
+
+        Map<String, Object> preview = service.previewRollback(88L, 10L, "admin", 84L);
+        Map<String, Object> result = service.rollbackJob(88L, 10L, "admin", 84L, confirmed(preview));
+
+        assertEquals(2, result.get("rolledBackCount"));
+        org.mockito.InOrder order = inOrder(contactMapper, customerMapper);
+        order.verify(contactMapper).delete(any(QueryWrapper.class));
+        order.verify(customerMapper).delete(any(QueryWrapper.class));
+    }
+
+    /**
+     * 根级和 summary 重复记录同一对象时只能删除一次，避免第二次删除影响行数为零导致整批回滚失败。
+     */
+    @Test
+    void shouldDeduplicateCreatedRecordsBeforeRollback() {
+        TenantImportJobMapper jobMapper = mock(TenantImportJobMapper.class);
+        TenantImportBatchMapper batchMapper = mock(TenantImportBatchMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        TenantImportRollbackService service = service(jobMapper, batchMapper, mock(CustomerMapper.class),
+                mock(ContactMapper.class), leadMapper, mock(TenantImportAuditService.class),
+                mock(TenantActionPermissionService.class));
+        TenantImportJob job = job(85L,
+                "{\"createdRecords\":[{\"objectType\":\"lead\",\"objectId\":801}],"
+                        + "\"summary\":{\"createdRecords\":[{\"objectType\":\"lead\",\"objectId\":801}]}}");
+        when(jobMapper.selectOne(any(QueryWrapper.class))).thenReturn(job);
+        when(batchMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(leadMapper.delete(any(QueryWrapper.class))).thenReturn(1);
+
+        Map<String, Object> preview = service.previewRollback(88L, 10L, "admin", 85L);
+        Map<String, Object> result = service.rollbackJob(88L, 10L, "admin", 85L, confirmed(preview));
+
+        assertEquals(1, result.get("rolledBackCount"));
+        verify(leadMapper, times(1)).delete(any(QueryWrapper.class));
     }
 
     /**

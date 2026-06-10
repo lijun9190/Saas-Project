@@ -2691,8 +2691,9 @@ public class TenantConsoleController {
     /**
      * 查询报价单列表，商机编号为空时返回当前租户报价。
      */
-    private List<Map<String, Object>> tenantQuotes(Long tenantId, Long opportunityId) {
-        return tenantQuoteService.tenantQuotes(tenantId, opportunityId);
+    private List<Map<String, Object>> tenantQuotes(Long tenantId, Long currentUserId,
+                                                    String roleCode, Long opportunityId) {
+        return tenantQuoteService.tenantQuotes(tenantId, currentUserId, roleCode, opportunityId);
     }
 
     /**
@@ -2707,10 +2708,10 @@ public class TenantConsoleController {
     /**
      * 更新报价单状态，服务层限定状态白名单并写入审计。
      */
-    private Map<String, Object> updateTenantQuoteStatus(Long tenantId, Long actorUserId,
+    private Map<String, Object> updateTenantQuoteStatus(Long tenantId, Long actorUserId, String roleCode,
                                                         Long quoteId, Map<String, Object> body) {
         String status = body == null ? null : String.valueOf(body.get("status"));
-        return tenantQuoteService.updateQuoteStatus(tenantId, actorUserId, quoteId, status);
+        return tenantQuoteService.updateQuoteStatus(tenantId, actorUserId, roleCode, quoteId, status);
     }
 
     /**
@@ -2734,10 +2735,10 @@ public class TenantConsoleController {
     /**
      * 更新合同状态，服务层校验合同属于当前租户并写入审计。
      */
-    private Map<String, Object> updateTenantContractStatus(Long tenantId, Long actorUserId,
+    private Map<String, Object> updateTenantContractStatus(Long tenantId, Long actorUserId, String roleCode,
                                                            Long contractId, Map<String, Object> body) {
         String status = body == null ? null : String.valueOf(body.get("status"));
-        return tenantContractService.updateContractStatus(tenantId, actorUserId, contractId, status);
+        return tenantContractService.updateContractStatus(tenantId, actorUserId, roleCode, contractId, status);
     }
 
     /**
@@ -2812,8 +2813,9 @@ public class TenantConsoleController {
     /**
      * 查询客户回访记录，客户编号和租户编号共同限定数据范围。
      */
-    private List<Map<String, Object>> tenantCustomerSuccessVisits(Long tenantId, Long customerId) {
-        return tenantCustomerSuccessService.customerVisits(tenantId, customerId);
+    private List<Map<String, Object>> tenantCustomerSuccessVisits(Long tenantId, Long currentUserId,
+                                                                  String roleCode, Long customerId) {
+        return tenantCustomerSuccessService.customerVisits(tenantId, currentUserId, roleCode, customerId);
     }
 
     /**
@@ -4508,7 +4510,8 @@ public class TenantConsoleController {
     public ApiResponse<List<Map<String, Object>>> opportunityQuotes(Authentication authentication,
                                                                     @PathVariable Long opportunityId) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(tenantQuotes(context.getTenantId(), opportunityId));
+        return ApiResponse.success(tenantQuotes(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), opportunityId));
     }
 
     /**
@@ -4534,7 +4537,7 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.opportunity.manage");
         return ApiResponse.success(updateTenantQuoteStatus(context.getTenantId(),
-                context.getUserId(), quoteId, body));
+                context.getUserId(), context.getRoleCode(), quoteId, body));
     }
 
     /**
@@ -4571,7 +4574,7 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "crm.opportunity.manage");
         return ApiResponse.success(updateTenantContractStatus(context.getTenantId(),
-                context.getUserId(), contractId, body));
+                context.getUserId(), context.getRoleCode(), contractId, body));
     }
 
     /**
@@ -4815,7 +4818,8 @@ public class TenantConsoleController {
     public ApiResponse<List<Map<String, Object>>> customerSuccessVisits(Authentication authentication,
                                                                         @PathVariable Long customerId) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(tenantCustomerSuccessVisits(context.getTenantId(), customerId));
+        return ApiResponse.success(tenantCustomerSuccessVisits(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), customerId));
     }
 
     /**

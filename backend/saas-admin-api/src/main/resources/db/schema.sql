@@ -476,6 +476,7 @@ CREATE TABLE crm_import_job (
   created_by_user_id BIGINT NOT NULL COMMENT '创建人用户ID',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_import_job_tenant_id (tenant_id, id),
   INDEX idx_import_job_tenant_status (tenant_id, status, created_at),
   INDEX idx_import_job_tenant_object (tenant_id, object_type, created_at)
 ) COMMENT='CRM导入任务表';
@@ -501,7 +502,9 @@ CREATE TABLE crm_import_batch (
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   UNIQUE KEY uk_import_batch_no (tenant_id, batch_no),
   INDEX idx_import_batch_job (tenant_id, job_id),
-  INDEX idx_import_batch_status (tenant_id, status, created_at)
+  INDEX idx_import_batch_status (tenant_id, status, created_at),
+  CONSTRAINT fk_import_batch_job FOREIGN KEY (tenant_id, job_id)
+    REFERENCES crm_import_job (tenant_id, id)
 ) COMMENT='CRM导入批次表';
 
 CREATE TABLE crm_import_mapping_template (

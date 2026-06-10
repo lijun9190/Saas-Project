@@ -7,6 +7,7 @@ import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.VisitPlan;
 import com.aicode.saas.service.TenantActivitySyncService;
 import com.aicode.saas.service.TenantNumberingRuleService;
+import com.aicode.saas.service.TenantCustomerObjectAccessService;
 import com.aicode.saas.service.TenantVisitPlanService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -22,11 +23,32 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 
 /**
  * 拜访计划服务测试，验证计划创建、客户边界和今日计划查询。
  */
 class TenantVisitPlanServiceTest {
+
+    /**
+     * 客户不可读时不得查询其拜访计划，避免猜测 customerId 横向读取。
+     */
+    @Test
+    void shouldRejectCustomerPlansOutsideReadableScope() {
+        VisitPlanMapper visitPlanMapper = mock(VisitPlanMapper.class);
+        TenantCustomerObjectAccessService accessService = mock(TenantCustomerObjectAccessService.class);
+        doThrow(new IllegalArgumentException("客户不存在或无权访问"))
+                .when(accessService).requireReadableCustomer(88L, 30L, "member", 501L);
+        TenantVisitPlanService service = new TenantVisitPlanService(missingProvider(),
+                provider(visitPlanMapper), missingProvider());
+        service.setCustomerObjectAccessService(accessService);
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> service.customerPlans(88L, 30L, "member", 501L));
+
+        verify(visitPlanMapper, never()).selectList(any(QueryWrapper.class));
+    }
 
     /**
      * 验证从客户详情创建拜访计划时校验租户客户并写入审计。

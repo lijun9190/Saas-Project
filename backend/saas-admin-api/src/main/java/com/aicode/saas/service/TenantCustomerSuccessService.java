@@ -31,6 +31,7 @@ public class TenantCustomerSuccessService {
     private final ObjectProvider<TicketMapper> ticketMapperProvider;
     private final ObjectProvider<CustomerSuccessVisitMapper> visitMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private TenantCustomerObjectAccessService customerObjectAccessService;
 
     /**
      * 注入回访服务依赖，所有回访目标都在服务端校验租户和客户边界。
@@ -49,11 +50,19 @@ public class TenantCustomerSuccessService {
     }
 
     /**
+     * 注入统一客户对象访问服务，回访读写使用客户真实数据范围。
+     */
+    @Autowired(required = false)
+    public void setCustomerObjectAccessService(TenantCustomerObjectAccessService customerObjectAccessService) {
+        this.customerObjectAccessService = customerObjectAccessService;
+    }
+
+    /**
      * 创建客户成功回访，支持客户、合同和工单三类站内目标。
      */
     public Map<String, Object> createVisit(Long tenantId, Long actorUserId, String roleCode, Map<String, Object> body) {
         Long customerId = requiredLong(body.get("customerId"), "客户ID不能为空");
-        Customer customer = loadCustomer(tenantId, customerId, actorUserId, roleCode);
+        Customer customer = loadWritableCustomer(tenantId, customerId, actorUserId, roleCode);
         String targetType = normalizeTargetType(body.get("targetType"));
         Long targetId = optionalLong(body.get("targetId"));
         if (targetId == null) {
@@ -74,7 +83,9 @@ public class TenantCustomerSuccessService {
     /**
      * 查询客户最近回访，客户 360 只展示当前租户当前客户的数据。
      */
-    public List<Map<String, Object>> customerVisits(Long tenantId, Long customerId) {
+    public List<Map<String, Object>> customerVisits(Long tenantId, Long currentUserId,
+                                                    String roleCode, Long customerId) {
+        loadReadableCustomer(tenantId, customerId, currentUserId, roleCode);
         List<CustomerSuccessVisit> visits = requireVisitMapper().selectList(new QueryWrapper<CustomerSuccessVisit>()
                 .eq("tenant_id", tenantId)
                 .eq("customer_id", customerId)
@@ -94,8 +105,9 @@ public class TenantCustomerSuccessService {
     /**
      * 计算客户满意度趋势，返回最近评分、平均分和记录数供客户 360 展示。
      */
-    public Map<String, Object> satisfactionTrend(Long tenantId, Long customerId) {
-        List<Map<String, Object>> visits = customerVisits(tenantId, customerId);
+    public Map<String, Object> satisfactionTrend(Long tenantId, Long currentUserId,
+                                                 String roleCode, Long customerId) {
+        List<Map<String, Object>> visits = customerVisits(tenantId, currentUserId, roleCode, customerId);
         int total = 0;
         Integer latest = null;
         int count = 0;
@@ -114,7 +126,27 @@ public class TenantCustomerSuccessService {
                 "visitCount", count);
     }
 
-    private Customer loadCustomer(Long tenantId, Long customerId, Long actorUserId, String roleCode) {
+    private Customer loadWritableCustomer(Long tenantId, Long customerId, Long actorUserId, String roleCode) {
+        if (customerObjectAccessService != null) {
+            return customerObjectAccessService.requireWritableCustomer(tenantId, actorUserId, roleCode, customerId);
+        }
+        return loadCustomerLegacy(tenantId, customerId, actorUserId, roleCode);
+    }
+
+    /**
+     * 加载当前用户可读客户，满意度和回访列表不得绕过客户权限。
+     */
+    private Customer loadReadableCustomer(Long tenantId, Long customerId, Long currentUserId, String roleCode) {
+        if (customerObjectAccessService != null) {
+            return customerObjectAccessService.requireReadableCustomer(tenantId, currentUserId, roleCode, customerId);
+        }
+        return loadCustomerLegacy(tenantId, customerId, currentUserId, roleCode);
+    }
+
+    /**
+     * 兼容轻量单元测试的旧客户加载逻辑。
+     */
+    private Customer loadCustomerLegacy(Long tenantId, Long customerId, Long actorUserId, String roleCode) {
         Customer customer = requireCustomerMapper().selectOne(new QueryWrapper<Customer>()
                 .eq("tenant_id", tenantId)
                 .eq("id", customerId));

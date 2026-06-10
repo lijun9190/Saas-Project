@@ -5,6 +5,7 @@ import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.CustomerCollaborator;
 import com.aicode.saas.service.TenantCustomerCollaboratorService;
+import com.aicode.saas.service.TenantCustomerObjectAccessService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -18,12 +19,34 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
 
 /**
  * 租户客户协作人服务测试，验证负责人外的协作成员可被单独授权读取或跟进客户。
  */
 class TenantCustomerCollaboratorServiceTest {
+
+    /**
+     * 无客户写权限时不得通过伪造 customerId 授予协作人。
+     */
+    @Test
+    void shouldRejectCollaboratorWriteOutsideCustomerScope() {
+        CustomerCollaboratorMapper collaboratorMapper = mock(CustomerCollaboratorMapper.class);
+        TenantCustomerObjectAccessService accessService = mock(TenantCustomerObjectAccessService.class);
+        doThrow(new IllegalArgumentException("客户不存在或无权操作"))
+                .when(accessService).requireWritableCustomer(88L, 30L, "member", 501L);
+        TenantCustomerCollaboratorService service = new TenantCustomerCollaboratorService(
+                provider(mock(CustomerMapper.class)), provider(collaboratorMapper));
+        service.setCustomerObjectAccessService(accessService);
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> service.addCollaborator(88L, 30L, "member", 501L,
+                        map("userId", 40L, "permission", "follow")));
+
+        verify(collaboratorMapper, never()).insert(any(CustomerCollaborator.class));
+    }
 
     /**
      * 验证新增客户协作人会校验客户租户归属，并写入只读/跟进权限而不是负责人权限。
@@ -39,7 +62,7 @@ class TenantCustomerCollaboratorServiceTest {
         TenantCustomerCollaboratorService service = new TenantCustomerCollaboratorService(
                 provider(customerMapper), provider(collaboratorMapper));
 
-        Map<String, Object> row = service.addCollaborator(88L, 10L, 501L, map(
+        Map<String, Object> row = service.addCollaborator(88L, 10L, "tenant_admin", 501L, map(
                 "userId", 30L,
                 "permission", "follow"
         ));
@@ -69,7 +92,7 @@ class TenantCustomerCollaboratorServiceTest {
         TenantCustomerCollaboratorService service = new TenantCustomerCollaboratorService(
                 provider(customerMapper), provider(collaboratorMapper));
 
-        List<Map<String, Object>> rows = service.customerCollaborators(88L, 501L);
+        List<Map<String, Object>> rows = service.customerCollaborators(88L, 10L, "tenant_admin", 501L);
 
         assertEquals(1, rows.size());
         assertEquals(30L, rows.get(0).get("userId"));

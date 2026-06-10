@@ -14,6 +14,7 @@ import com.aicode.saas.service.TenantContractService;
 import com.aicode.saas.service.TenantApprovalService;
 import com.aicode.saas.service.TenantFieldRuleService;
 import com.aicode.saas.service.TenantNumberingRuleService;
+import com.aicode.saas.service.TenantCustomerObjectAccessService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.junit.jupiter.api.Test;
@@ -31,11 +32,35 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 
 /**
  * 租户合同服务测试，验证合同记录最小闭环和客户 360 反向归集。
  */
 class TenantContractServiceTest {
+
+    /**
+     * 合同关联客户不可写时不得执行状态更新或高风险审批。
+     */
+    @Test
+    void shouldRejectContractStatusOutsideCustomerWriteScope() {
+        ContractMapper contractMapper = mock(ContractMapper.class);
+        TenantCustomerObjectAccessService accessService = mock(TenantCustomerObjectAccessService.class);
+        when(contractMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Contract(801L, 88L, 501L, 901L, null, "HT-1", "合同一", 1000L,
+                        LocalDate.now(), LocalDate.now(), LocalDate.now().plusYears(1), "active", 10L));
+        doThrow(new IllegalArgumentException("客户不存在或无权操作"))
+                .when(accessService).requireWritableCustomer(88L, 30L, "member", 501L);
+        TenantContractService service = new TenantContractService(missingProvider(), missingProvider(),
+                missingProvider(), provider(contractMapper), missingProvider());
+        service.setCustomerObjectAccessService(accessService);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.updateContractStatus(88L, 30L, "member", 801L, "terminated"));
+
+        verify(contractMapper, never()).update(isNull(), any(UpdateWrapper.class));
+    }
 
     /**
      * 验证从赢单商机生成合同，并可关联已确认报价。
@@ -183,13 +208,19 @@ class TenantContractServiceTest {
     @Test
     @SuppressWarnings("unchecked")
     void shouldVoidContractWithinTenant() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
         ContractMapper contractMapper = mock(ContractMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        when(contractMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Contract(801L, 88L, 501L, 901L, null, "HT-1", "合同一", 1000L,
+                        LocalDate.now(), LocalDate.now(), LocalDate.now().plusYears(1), "active", 10L));
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Customer(501L, 88L, "合同客户", 10L, null, "陈总"));
         when(contractMapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
-        TenantContractService service = new TenantContractService(missingProvider(), missingProvider(),
+        TenantContractService service = new TenantContractService(provider(customerMapper), missingProvider(),
                 missingProvider(), provider(contractMapper), provider(auditLogMapper));
 
-        Map<String, Object> row = service.updateContractStatus(88L, 10L, 801L, "voided");
+        Map<String, Object> row = service.updateContractStatus(88L, 10L, "tenant_admin", 801L, "voided");
 
         assertEquals("voided", row.get("contractStatus"));
         verify(contractMapper).update(isNull(), any(UpdateWrapper.class));
@@ -202,14 +233,20 @@ class TenantContractServiceTest {
     @Test
     @SuppressWarnings("unchecked")
     void shouldSubmitApprovalBeforeVoidingContractWhenApprovalAvailable() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
         ContractMapper contractMapper = mock(ContractMapper.class);
         TenantApprovalService approvalService = mock(TenantApprovalService.class);
+        when(contractMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Contract(801L, 88L, 501L, 901L, null, "HT-1", "合同一", 1000L,
+                        LocalDate.now(), LocalDate.now(), LocalDate.now().plusYears(1), "active", 10L));
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Customer(501L, 88L, "合同客户", 10L, null, "陈总"));
         when(approvalService.submitHighRiskAction(88L, 10L, "contract_void", 801L, "合同作废审批"))
                 .thenReturn(map("id", 901L, "instanceStatus", "pending"));
-        TenantContractService service = new TenantContractService(missingProvider(), missingProvider(),
+        TenantContractService service = new TenantContractService(provider(customerMapper), missingProvider(),
                 missingProvider(), provider(contractMapper), missingProvider(), provider(approvalService));
 
-        Map<String, Object> row = service.updateContractStatus(88L, 10L, 801L, "voided");
+        Map<String, Object> row = service.updateContractStatus(88L, 10L, "tenant_admin", 801L, "voided");
 
         assertEquals("pending_void_approval", row.get("contractStatus"));
         assertEquals(901L, row.get("approvalInstanceId"));

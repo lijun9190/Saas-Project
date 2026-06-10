@@ -10,6 +10,7 @@ import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.CustomerSuccessVisit;
 import com.aicode.saas.module.crm.model.Ticket;
 import com.aicode.saas.service.TenantCustomerSuccessService;
+import com.aicode.saas.service.TenantCustomerObjectAccessService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -26,11 +27,32 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 
 /**
  * 客户成功回访服务测试，验证回访记录租户边界、满意度趋势和目标对象校验。
  */
 class TenantCustomerSuccessServiceTest {
+
+    /**
+     * 客户不可读时不得查询回访记录和满意度数据。
+     */
+    @Test
+    void shouldRejectSuccessVisitsOutsideReadableScope() {
+        CustomerSuccessVisitMapper visitMapper = mock(CustomerSuccessVisitMapper.class);
+        TenantCustomerObjectAccessService accessService = mock(TenantCustomerObjectAccessService.class);
+        doThrow(new IllegalArgumentException("客户不存在或无权访问"))
+                .when(accessService).requireReadableCustomer(88L, 30L, "member", 501L);
+        TenantCustomerSuccessService service = new TenantCustomerSuccessService(missingProvider(),
+                missingProvider(), missingProvider(), provider(visitMapper), missingProvider());
+        service.setCustomerObjectAccessService(accessService);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.customerVisits(88L, 30L, "member", 501L));
+
+        verify(visitMapper, never()).selectList(any(QueryWrapper.class));
+    }
 
     /**
      * 验证创建客户回访时写入满意度、下一步动作和内部审计。
@@ -86,18 +108,21 @@ class TenantCustomerSuccessServiceTest {
     @Test
     @SuppressWarnings("unchecked")
     void shouldListRecentVisitsAndSatisfactionTrendWithinTenant() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
         CustomerSuccessVisitMapper visitMapper = mock(CustomerSuccessVisitMapper.class);
+        when(customerMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new Customer(501L, 88L, "回访客户", 20L, null, "陈总"));
         when(visitMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
                 new CustomerSuccessVisit(1L, 88L, 501L, "customer", 501L, 5, "上线顺利",
                         "邀请复盘", 10L, LocalDateTime.now().minusDays(1)),
                 new CustomerSuccessVisit(2L, 99L, 501L, "customer", 501L, 1, "外部数据",
                         "忽略", 11L, LocalDateTime.now())
         ));
-        TenantCustomerSuccessService service = new TenantCustomerSuccessService(missingProvider(),
+        TenantCustomerSuccessService service = new TenantCustomerSuccessService(provider(customerMapper),
                 missingProvider(), missingProvider(), provider(visitMapper), missingProvider());
 
-        List<Map<String, Object>> rows = service.customerVisits(88L, 501L);
-        Map<String, Object> trend = service.satisfactionTrend(88L, 501L);
+        List<Map<String, Object>> rows = service.customerVisits(88L, 10L, "tenant_admin", 501L);
+        Map<String, Object> trend = service.satisfactionTrend(88L, 10L, "tenant_admin", 501L);
 
         assertEquals(1, rows.size());
         assertEquals("上线顺利", rows.get(0).get("issueSummary"));

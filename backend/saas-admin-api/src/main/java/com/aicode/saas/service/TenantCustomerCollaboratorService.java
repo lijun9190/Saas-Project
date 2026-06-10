@@ -21,6 +21,7 @@ import java.util.Map;
 public class TenantCustomerCollaboratorService {
     private final ObjectProvider<CustomerMapper> customerMapperProvider;
     private final ObjectProvider<CustomerCollaboratorMapper> collaboratorMapperProvider;
+    private TenantCustomerObjectAccessService customerObjectAccessService;
 
     /**
      * 注入客户和协作人 Mapper，所有读写都必须绑定当前租户和客户。
@@ -33,11 +34,19 @@ public class TenantCustomerCollaboratorService {
     }
 
     /**
+     * 注入统一客户对象访问服务，协作人读写继承客户数据范围。
+     */
+    @Autowired(required = false)
+    public void setCustomerObjectAccessService(TenantCustomerObjectAccessService customerObjectAccessService) {
+        this.customerObjectAccessService = customerObjectAccessService;
+    }
+
+    /**
      * 新增客户协作人，协作权限只允许查看或跟进，不能替代负责人转移和删除权限。
      */
-    public Map<String, Object> addCollaborator(Long tenantId, Long actorUserId, Long customerId,
+    public Map<String, Object> addCollaborator(Long tenantId, Long actorUserId, String roleCode, Long customerId,
                                                Map<String, Object> body) {
-        ensureTenantCustomer(tenantId, customerId);
+        requireWritableCustomer(tenantId, actorUserId, roleCode, customerId);
         Long userId = longValue(body == null ? null : body.get("userId"), "协作成员不能为空");
         String permission = normalizePermission(body == null ? null : body.get("permission"));
         Long existing = requireCollaboratorMapper().selectCount(new QueryWrapper<CustomerCollaborator>()
@@ -57,8 +66,9 @@ public class TenantCustomerCollaboratorService {
     /**
      * 查询客户 active 协作人列表，客户详情页可展示负责人之外的协作成员。
      */
-    public List<Map<String, Object>> customerCollaborators(Long tenantId, Long customerId) {
-        ensureTenantCustomer(tenantId, customerId);
+    public List<Map<String, Object>> customerCollaborators(Long tenantId, Long currentUserId,
+                                                            String roleCode, Long customerId) {
+        requireReadableCustomer(tenantId, currentUserId, roleCode, customerId);
         List<CustomerCollaborator> collaborators = requireCollaboratorMapper().selectList(
                 new QueryWrapper<CustomerCollaborator>()
                         .eq("tenant_id", tenantId)
@@ -87,6 +97,28 @@ public class TenantCustomerCollaboratorService {
         if (customer == null) {
             throw new IllegalArgumentException("客户不存在或不属于当前企业");
         }
+    }
+
+    /**
+     * 通过统一入口校验客户可读范围，兼容未装配完整 Spring 容器的旧单元测试。
+     */
+    private void requireReadableCustomer(Long tenantId, Long currentUserId, String roleCode, Long customerId) {
+        if (customerObjectAccessService != null) {
+            customerObjectAccessService.requireReadableCustomer(tenantId, currentUserId, roleCode, customerId);
+            return;
+        }
+        ensureTenantCustomer(tenantId, customerId);
+    }
+
+    /**
+     * 通过统一入口校验客户可写范围，禁止只读共享成员授予新的协作权限。
+     */
+    private void requireWritableCustomer(Long tenantId, Long currentUserId, String roleCode, Long customerId) {
+        if (customerObjectAccessService != null) {
+            customerObjectAccessService.requireWritableCustomer(tenantId, currentUserId, roleCode, customerId);
+            return;
+        }
+        ensureTenantCustomer(tenantId, customerId);
     }
 
     /**

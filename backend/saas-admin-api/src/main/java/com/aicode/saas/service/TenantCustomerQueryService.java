@@ -201,8 +201,10 @@ public class TenantCustomerQueryService {
         List<Map<String, Object>> tags = customer360Tags(tenantId, customerId);
         List<Map<String, Object>> contracts = customer360Contracts(tenantId, customerId);
         List<Map<String, Object>> tickets = customer360Tickets(tenantId, currentUserId, roleCode, customerId);
-        List<Map<String, Object>> successVisits = customer360SuccessVisits(tenantId, customerId);
-        Map<String, Object> satisfactionTrend = customer360SatisfactionTrend(tenantId, customerId);
+        List<Map<String, Object>> successVisits = customer360SuccessVisits(
+                tenantId, currentUserId, roleCode, customerId);
+        Map<String, Object> satisfactionTrend = customer360SatisfactionTrend(
+                tenantId, currentUserId, roleCode, customerId);
         detail.put("contacts", contacts);
         detail.put("notes", notes);
         detail.put("followTasks", followTasks);
@@ -558,20 +560,23 @@ public class TenantCustomerQueryService {
     /**
      * 聚合客户成功回访记录，组件缺失时返回空列表以兼容未启用客户成功模块的租户。
      */
-    private List<Map<String, Object>> customer360SuccessVisits(Long tenantId, Long customerId) {
+    private List<Map<String, Object>> customer360SuccessVisits(Long tenantId, Long currentUserId,
+                                                               String roleCode, Long customerId) {
         TenantCustomerSuccessService service = tenantCustomerSuccessServiceProvider == null
                 ? null : tenantCustomerSuccessServiceProvider.getIfAvailable();
-        return service == null ? new ArrayList<Map<String, Object>>() : service.customerVisits(tenantId, customerId);
+        return service == null ? new ArrayList<Map<String, Object>>()
+                : service.customerVisits(tenantId, currentUserId, roleCode, customerId);
     }
 
     /**
      * 聚合客户满意度趋势，组件缺失时返回空指标避免详情接口中断。
      */
-    private Map<String, Object> customer360SatisfactionTrend(Long tenantId, Long customerId) {
+    private Map<String, Object> customer360SatisfactionTrend(Long tenantId, Long currentUserId,
+                                                             String roleCode, Long customerId) {
         TenantCustomerSuccessService service = tenantCustomerSuccessServiceProvider == null
                 ? null : tenantCustomerSuccessServiceProvider.getIfAvailable();
         return service == null ? row("latestScore", null, "averageScore", null, "visitCount", 0)
-                : service.satisfactionTrend(tenantId, customerId);
+                : service.satisfactionTrend(tenantId, currentUserId, roleCode, customerId);
     }
 
     /**

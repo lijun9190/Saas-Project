@@ -28,6 +28,7 @@ public class TenantVisitPlanService {
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private TenantNumberingRuleService tenantNumberingRuleService;
     private TenantActivitySyncService tenantActivitySyncService;
+    private TenantCustomerObjectAccessService customerObjectAccessService;
 
     /**
      * 注入拜访计划依赖，计划创建前必须校验客户属于当前租户和当前可见范围。
@@ -58,11 +59,19 @@ public class TenantVisitPlanService {
     }
 
     /**
+     * 注入统一客户对象访问服务，拜访计划读写继承客户权限。
+     */
+    @Autowired(required = false)
+    public void setCustomerObjectAccessService(TenantCustomerObjectAccessService customerObjectAccessService) {
+        this.customerObjectAccessService = customerObjectAccessService;
+    }
+
+    /**
      * 创建拜访计划，负责人缺省时优先使用客户负责人，便于客户详情直接发起拜访。
      */
     public Map<String, Object> createPlan(Long tenantId, Long actorUserId, String roleCode, Map<String, Object> body) {
         Long customerId = requiredLong(body.get("customerId"), "客户ID不能为空");
-        Customer customer = loadCustomer(tenantId, customerId, actorUserId, roleCode);
+        Customer customer = loadWritableCustomer(tenantId, customerId, actorUserId, roleCode);
         Long ownerUserId = optionalLong(body.get("ownerUserId"));
         if (ownerUserId == null) {
             ownerUserId = customer.getOwnerUserId() == null ? actorUserId : customer.getOwnerUserId();
@@ -101,7 +110,9 @@ public class TenantVisitPlanService {
     /**
      * 查询客户拜访计划，客户详情用于展示即将到来的拜访安排。
      */
-    public List<Map<String, Object>> customerPlans(Long tenantId, Long customerId) {
+    public List<Map<String, Object>> customerPlans(Long tenantId, Long currentUserId,
+                                                   String roleCode, Long customerId) {
+        loadReadableCustomer(tenantId, customerId, currentUserId, roleCode);
         return planRows(requireVisitPlanMapper().selectList(new QueryWrapper<VisitPlan>()
                 .eq("tenant_id", tenantId)
                 .eq("customer_id", customerId)
@@ -125,7 +136,27 @@ public class TenantVisitPlanService {
         return rows;
     }
 
-    private Customer loadCustomer(Long tenantId, Long customerId, Long actorUserId, String roleCode) {
+    private Customer loadWritableCustomer(Long tenantId, Long customerId, Long actorUserId, String roleCode) {
+        if (customerObjectAccessService != null) {
+            return customerObjectAccessService.requireWritableCustomer(tenantId, actorUserId, roleCode, customerId);
+        }
+        return loadCustomerLegacy(tenantId, customerId, actorUserId, roleCode);
+    }
+
+    /**
+     * 加载可读客户，客户详情中的拜访计划不能仅凭 customerId 查询。
+     */
+    private Customer loadReadableCustomer(Long tenantId, Long customerId, Long currentUserId, String roleCode) {
+        if (customerObjectAccessService != null) {
+            return customerObjectAccessService.requireReadableCustomer(tenantId, currentUserId, roleCode, customerId);
+        }
+        return loadCustomerLegacy(tenantId, customerId, currentUserId, roleCode);
+    }
+
+    /**
+     * 兼容轻量单元测试的旧客户加载逻辑，完整应用统一使用对象访问服务。
+     */
+    private Customer loadCustomerLegacy(Long tenantId, Long customerId, Long actorUserId, String roleCode) {
         QueryWrapper<Customer> query = new QueryWrapper<Customer>().eq("tenant_id", tenantId).eq("id", customerId);
         if ("member".equals(roleCode)) {
             query.eq("owner_user_id", actorUserId);
