@@ -96,6 +96,7 @@ test('经营报表接入收入预测和来源转化报表', () => {
   assert(revenueSource.includes('revenueForecast'))
   assert(revenueSource.includes('sourceConversionRows'))
   assert(revenueSource.includes('openSourceLeads'))
+  assert(revenueSource.includes('leadToCustomerConversionRatePercent'))
 })
 
 test('报表中心支持保存视图和自定义指标配置', () => {

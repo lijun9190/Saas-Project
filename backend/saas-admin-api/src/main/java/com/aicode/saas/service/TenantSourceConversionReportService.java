@@ -74,7 +74,9 @@ public class TenantSourceConversionReportService {
         for (Map.Entry<String, long[]> entry : rows.entrySet()) {
             long[] values = entry.getValue();
             result.add(row("source", entry.getKey(), "leadCount", (int) values[0],
-                    "customerCount", (int) values[1], "opportunityCount", (int) values[2],
+                    "customerCount", (int) values[1],
+                    "leadToCustomerConversionRatePercent", values[0] == 0 ? 0 : Math.round((values[1] * 100.0f) / values[0]),
+                    "opportunityCount", (int) values[2],
                     "wonOpportunityCount", (int) values[3], "wonAmountCent", values[4]));
         }
         return result;

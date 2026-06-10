@@ -197,12 +197,15 @@
         <el-card shadow="never" class="report-card wide-card">
           <div slot="header" class="report-card-head">
             <strong>来源转化报表</strong>
-            <span>按线索来源统计客户、商机、赢单和赢单金额。</span>
+            <span>按线索来源统计客户、商机、赢单、线索转客率和赢单金额。</span>
           </div>
           <el-table :data="sourceConversionRows" size="small" empty-text="暂无来源转化数据">
             <el-table-column prop="source" label="来源" min-width="120" />
             <el-table-column prop="leadCount" label="线索" width="90" />
             <el-table-column prop="customerCount" label="客户" width="90" />
+            <el-table-column label="线索转客率" width="110">
+              <template slot-scope="{ row }">{{ formatRate(row.leadToCustomerConversionRatePercent) }}</template>
+            </el-table-column>
             <el-table-column prop="opportunityCount" label="商机" width="90" />
             <el-table-column prop="wonOpportunityCount" label="赢单" width="90" />
             <el-table-column label="赢单金额" min-width="130">

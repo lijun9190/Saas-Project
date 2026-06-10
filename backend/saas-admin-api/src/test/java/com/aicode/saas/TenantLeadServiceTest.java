@@ -81,10 +81,22 @@ class TenantLeadServiceTest {
     void shouldBuildLeadQualitySummaryWithinCurrentTenantAndOwnerScope() {
         LeadMapper leadMapper = mock(LeadMapper.class);
         ObjectProvider<LeadMapper> leadMapperProvider = provider(leadMapper);
+        Lead convertedWebsiteLead = new Lead(301L, 88L, "未来科技", "官网表单", 10L);
+        convertedWebsiteLead.updateCampaignNurture(501L, "春季投放", "qualified", 80,
+                java.time.LocalDateTime.parse("2026-06-11T18:00:00"),
+                java.time.LocalDateTime.parse("2026-06-10T10:00:00"), null);
+        convertedWebsiteLead.markConverted(401L);
+        Lead exhibitionLead = new Lead(302L, 88L, "未来科技", "展会", 10L);
+        exhibitionLead.updateCampaignNurture(502L, "展会批次", "nurturing", 20,
+                null, null, null);
+        Lead websiteLead = new Lead(303L, 88L, "北辰制造", "官网表单", 10L);
+        websiteLead.updateCampaignNurture(501L, "春季投放", "nurturing", 60,
+                java.time.LocalDateTime.parse("2026-06-11T18:00:00"),
+                java.time.LocalDateTime.parse("2026-06-10T11:00:00"), null);
         when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
-                new Lead(301L, 88L, "未来科技", "官网表单", 10L),
-                new Lead(302L, 88L, "未来科技", "展会", 10L),
-                new Lead(303L, 88L, "北辰制造", "官网表单", 10L),
+                convertedWebsiteLead,
+                exhibitionLead,
+                websiteLead,
                 new Lead(304L, 88L, "空来源线索", "   ", 10L)
         ));
         TenantLeadService service = new TenantLeadService(leadMapperProvider);
@@ -95,9 +107,25 @@ class TenantLeadServiceTest {
         List<Map<String, Object>> sourceStats = (List<Map<String, Object>>) result.get("sourceStats");
         assertEquals("官网表单", sourceStats.get(0).get("source"));
         assertEquals(2, sourceStats.get(0).get("count"));
+        assertEquals(1, sourceStats.get(0).get("convertedLeadCount"));
+        assertEquals(50, sourceStats.get(0).get("conversionRatePercent"));
+        assertEquals(140, sourceStats.get(0).get("totalLeadScore"));
         assertEquals("展会", sourceStats.get(1).get("source"));
         assertEquals(1, sourceStats.get(1).get("count"));
         assertEquals("未标注", sourceStats.get(2).get("source"));
+        List<Map<String, Object>> campaignStats = (List<Map<String, Object>>) result.get("campaignStats");
+        assertTrue(campaignStats.stream().anyMatch(row -> Long.valueOf(501L).equals(row.get("campaignId"))
+                && "春季投放".equals(row.get("campaign"))
+                && Integer.valueOf(2).equals(row.get("leadCount"))
+                && Integer.valueOf(1).equals(row.get("convertedLeadCount"))
+                && Integer.valueOf(50).equals(row.get("conversionRatePercent"))
+                && Integer.valueOf(140).equals(row.get("totalLeadScore"))
+                && Integer.valueOf(2).equals(row.get("firstRespondedLeadCount"))));
+        Map<String, Object> responseMetrics = (Map<String, Object>) result.get("responseMetrics");
+        assertEquals(4, responseMetrics.get("leadCount"));
+        assertEquals(2, responseMetrics.get("slaDueLeadCount"));
+        assertEquals(2, responseMetrics.get("firstRespondedLeadCount"));
+        assertEquals(50, responseMetrics.get("responseRatePercent"));
         List<Map<String, Object>> duplicateNameGroups = (List<Map<String, Object>>) result.get("duplicateNameGroups");
         assertEquals(1, duplicateNameGroups.size());
         assertEquals("未来科技", duplicateNameGroups.get(0).get("name"));

@@ -160,6 +160,8 @@ public class TenantLeadService {
         return row(
                 "totalCount", safeLeads.size(),
                 "sourceStats", leadSourceStats(safeLeads),
+                "campaignStats", leadCampaignStats(safeLeads),
+                "responseMetrics", leadResponseMetrics(safeLeads),
                 "duplicateNameGroups", duplicateLeadNameGroups(safeLeads)
         );
     }
@@ -263,21 +265,127 @@ public class TenantLeadService {
      * 按来源统计线索数量，空来源归入未标注，便于销售主管发现导入或录入质量问题。
      */
     private List<Map<String, Object>> leadSourceStats(List<Lead> leads) {
-        Map<String, Integer> sourceCounts = new LinkedHashMap<>();
+        Map<String, LeadStatsCounter> sourceCounters = new LinkedHashMap<>();
         for (Lead lead : leads) {
             String source = optionalString(lead.getSource());
             String sourceName = source == null ? "未标注" : source;
-            sourceCounts.put(sourceName, sourceCounts.getOrDefault(sourceName, 0) + 1);
+            sourceCounters.computeIfAbsent(sourceName, key -> new LeadStatsCounter()).append(lead);
         }
         List<Map<String, Object>> stats = new ArrayList<>();
-        sourceCounts.entrySet().stream()
-                .sorted(Comparator.<Map.Entry<String, Integer>>comparingInt(Map.Entry::getValue).reversed()
+        sourceCounters.entrySet().stream()
+                .sorted(Comparator.<Map.Entry<String, LeadStatsCounter>>comparingInt(entry -> entry.getValue().leadCount).reversed()
                         .thenComparing(Map.Entry::getKey))
-                .forEach(entry -> stats.add(row(
-                        "source", entry.getKey(),
-                        "count", entry.getValue()
-                )));
+                .forEach(entry -> {
+                    Map<String, Object> row = entry.getValue().toRow();
+                    row.put("source", entry.getKey());
+                    row.put("count", row.get("leadCount"));
+                    row.remove("sampleCampaign");
+                    stats.add(row);
+                });
         return stats;
+    }
+
+    /**
+     * 按 Campaign 汇总当前可见线索质量，统计输入已由调用方按租户和负责人范围过滤。
+     */
+    private List<Map<String, Object>> leadCampaignStats(List<Lead> leads) {
+        Map<String, LeadStatsCounter> campaignCounters = new LinkedHashMap<>();
+        Map<String, Long> campaignIds = new LinkedHashMap<>();
+        for (Lead lead : leads) {
+            String campaignName = optionalString(lead.getCampaign());
+            Long campaignId = lead.getCampaignId();
+            String key = campaignId == null ? "none:" + (campaignName == null ? "未关联" : campaignName) : "id:" + campaignId;
+            campaignCounters.computeIfAbsent(key, item -> new LeadStatsCounter()).append(lead);
+            campaignIds.putIfAbsent(key, campaignId);
+        }
+        List<Map<String, Object>> stats = new ArrayList<>();
+        campaignCounters.entrySet().stream()
+                .sorted(Comparator.<Map.Entry<String, LeadStatsCounter>>comparingInt(entry -> entry.getValue().leadCount).reversed()
+                        .thenComparing(Map.Entry::getKey))
+                .forEach(entry -> {
+                    Map<String, Object> row = entry.getValue().toRow();
+                    row.put("campaignId", campaignIds.get(entry.getKey()));
+                    row.put("campaign", campaignNameForCounter(entry.getKey(), row));
+                    row.remove("sampleCampaign");
+                    stats.add(row);
+                });
+        return stats;
+    }
+
+    /**
+     * 汇总响应时效指标，用于页面和报表确认 SLA 与首次响应口径来自后端。
+     */
+    private Map<String, Object> leadResponseMetrics(List<Lead> leads) {
+        LeadStatsCounter counter = new LeadStatsCounter();
+        for (Lead lead : leads) {
+            counter.append(lead);
+        }
+        Map<String, Object> row = counter.toRow();
+        row.remove("sampleCampaign");
+        return row;
+    }
+
+    /**
+     * 从 Campaign 聚合键和首条线索摘要恢复展示名称，未关联活动统一归入未关联。
+     */
+    private String campaignNameForCounter(String key, Map<String, Object> row) {
+        Object sampleCampaign = row.get("sampleCampaign");
+        if (sampleCampaign != null && !String.valueOf(sampleCampaign).trim().isEmpty()) {
+            return String.valueOf(sampleCampaign);
+        }
+        return key.startsWith("none:") ? key.substring("none:".length()) : "Campaign " + row.get("campaignId");
+    }
+
+    /**
+     * 线索质量统计计数器，统一计算数量、转化、评分和首次响应口径。
+     */
+    private class LeadStatsCounter {
+        private int leadCount;
+        private int convertedLeadCount;
+        private int totalLeadScore;
+        private int slaDueLeadCount;
+        private int firstRespondedLeadCount;
+        private String sampleCampaign;
+
+        /**
+         * 追加一条已通过租户和数据范围过滤的线索，避免聚合逻辑重新读取数据。
+         */
+        private void append(Lead lead) {
+            if (lead == null) {
+                return;
+            }
+            leadCount++;
+            if ("converted".equals(lead.getStatus()) || lead.getConvertedCustomerId() != null) {
+                convertedLeadCount++;
+            }
+            totalLeadScore += lead.getLeadScore() == null ? 0 : lead.getLeadScore();
+            if (lead.getSlaDeadlineAt() != null) {
+                slaDueLeadCount++;
+            }
+            if (lead.getFirstResponseAt() != null) {
+                firstRespondedLeadCount++;
+            }
+            if (sampleCampaign == null && optionalString(lead.getCampaign()) != null) {
+                sampleCampaign = optionalString(lead.getCampaign());
+            }
+        }
+
+        /**
+         * 输出稳定统计字段，供来源、Campaign 和整体响应指标复用。
+         */
+        private Map<String, Object> toRow() {
+            return row(
+                    "leadCount", leadCount,
+                    "convertedLeadCount", convertedLeadCount,
+                    "conversionRatePercent", leadCount == 0 ? 0 : Math.round((convertedLeadCount * 100.0f) / leadCount),
+                    "totalLeadScore", totalLeadScore,
+                    "averageLeadScore", leadCount == 0 ? 0 : Math.round((totalLeadScore * 1.0f) / leadCount),
+                    "slaDueLeadCount", slaDueLeadCount,
+                    "firstRespondedLeadCount", firstRespondedLeadCount,
+                    "responseRatePercent", leadCount == 0 ? 0 : Math.round((firstRespondedLeadCount * 100.0f) / leadCount),
+                    "sampleCampaign", sampleCampaign
+            );
+        }
     }
 
     /**

@@ -149,6 +149,22 @@
               <span>线索评分合计</span>
               <strong>{{ detailDrawer.detail.totalLeadScore || 0 }}</strong>
             </div>
+            <div>
+              <span>平均评分</span>
+              <strong>{{ detailDrawer.detail.averageLeadScore || 0 }}</strong>
+            </div>
+            <div>
+              <span>SLA 线索</span>
+              <strong>{{ detailDrawer.detail.slaDueLeadCount || 0 }}</strong>
+            </div>
+            <div>
+              <span>已首响</span>
+              <strong>{{ detailDrawer.detail.firstRespondedLeadCount || 0 }}</strong>
+            </div>
+            <div>
+              <span>首响率</span>
+              <strong>{{ detailDrawer.detail.responseRatePercent || 0 }}%</strong>
+            </div>
           </section>
           <el-descriptions :column="1" size="small" border>
             <el-descriptions-item label="来源">{{ detailDrawer.detail.source || '-' }}</el-descriptions-item>

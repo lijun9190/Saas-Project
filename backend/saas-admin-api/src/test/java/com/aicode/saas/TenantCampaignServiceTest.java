@@ -127,9 +127,12 @@ class TenantCampaignServiceTest {
         when(campaignMapper.selectOne(any(QueryWrapper.class))).thenReturn(
                 campaign(101L, 88L, "CAMP-001", "官网试用", 20L, "active"));
         Lead newLead = new Lead(301L, 88L, "官网线索", "官网表单", 20L);
-        newLead.updateCampaignNurture(101L, "官网试用", "nurturing", 60, null, null, null);
+        newLead.updateCampaignNurture(101L, "官网试用", "nurturing", 60,
+                LocalDateTime.parse("2026-06-11T18:00:00"), null, null);
         Lead convertedLead = new Lead(302L, 88L, "转化线索", "官网表单", 20L);
-        convertedLead.updateCampaignNurture(101L, "官网试用", "qualified", 90, null, null, null);
+        convertedLead.updateCampaignNurture(101L, "官网试用", "qualified", 90,
+                LocalDateTime.parse("2026-06-11T18:00:00"),
+                LocalDateTime.parse("2026-06-10T10:00:00"), null);
         convertedLead.markConverted(401L);
         when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(newLead, convertedLead,
                 new Lead(303L, 99L, "外部线索", "官网表单", 20L)));
@@ -142,6 +145,10 @@ class TenantCampaignServiceTest {
         assertEquals(1, detail.get("convertedLeadCount"));
         assertEquals(50, detail.get("conversionRatePercent"));
         assertEquals(150, detail.get("totalLeadScore"));
+        assertEquals(75, detail.get("averageLeadScore"));
+        assertEquals(2, detail.get("slaDueLeadCount"));
+        assertEquals(1, detail.get("firstRespondedLeadCount"));
+        assertEquals(50, detail.get("responseRatePercent"));
         ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
         verify(leadMapper).selectList(queryCaptor.capture());
         String sql = queryCaptor.getValue().getTargetSql();

@@ -44,6 +44,8 @@ class TenantLeadConvertServiceTest {
         FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
         Lead lead = new Lead(301L, 88L, "未来科技", "官网", 20L);
+        lead.updateCampaignNurture(501L, "春季投放", "qualified", 88,
+                null, LocalDateTime.parse("2026-06-10T10:00:00"), null);
         when(leadMapper.selectOne(any(QueryWrapper.class))).thenReturn(lead);
         doAnswer(invocation -> {
             Customer customer = invocation.getArgument(0);
@@ -69,6 +71,12 @@ class TenantLeadConvertServiceTest {
         assertEquals(501L, result.get("customerId"));
         assertEquals("converted", result.get("status"));
         assertEquals(10L, result.get("actorUserId"));
+        assertEquals(301L, result.get("sourceLeadId"));
+        assertEquals("官网", result.get("sourceLeadSource"));
+        assertEquals(501L, result.get("sourceLeadCampaignId"));
+        assertEquals("春季投放", result.get("sourceLeadCampaign"));
+        assertEquals("qualified", result.get("sourceLeadNurtureStage"));
+        assertEquals(88, result.get("sourceLeadScore"));
         ArgumentCaptor<QueryWrapper> leadUpdateCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
         verify(leadMapper).update(any(Lead.class), leadUpdateCaptor.capture());
         assertTrue(leadUpdateCaptor.getValue().getSqlSegment().contains("tenant_id"));

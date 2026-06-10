@@ -101,7 +101,23 @@ public class TenantLeadConvertService {
         data.put("customerId", customer.getId());
         data.put("status", lead.getStatus());
         data.put("actorUserId", actorUserId);
+        data.putAll(sourceLeadAttributionRow(lead));
         return data;
+    }
+
+    /**
+     * 返回转化来源线索的归因摘要，供后续页面和报表追踪 Campaign 与培育结果。
+     */
+    private Map<String, Object> sourceLeadAttributionRow(Lead lead) {
+        return row(
+                "sourceLeadId", lead.getId(),
+                "sourceLeadSource", lead.getSource(),
+                "sourceLeadCampaignId", lead.getCampaignId(),
+                "sourceLeadCampaign", lead.getCampaign(),
+                "sourceLeadNurtureStage", lead.getNurtureStage(),
+                "sourceLeadScore", lead.getLeadScore(),
+                "sourceLeadFirstResponseAt", lead.getFirstResponseAt()
+        );
     }
 
     /**

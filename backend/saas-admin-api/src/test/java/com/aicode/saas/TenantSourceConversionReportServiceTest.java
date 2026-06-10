@@ -61,6 +61,7 @@ class TenantSourceConversionReportServiceTest {
         assertTrue(rows.stream().anyMatch(row -> "官网".equals(row.get("source"))
                 && Integer.valueOf(2).equals(row.get("leadCount"))
                 && Integer.valueOf(1).equals(row.get("customerCount"))
+                && Integer.valueOf(50).equals(row.get("leadToCustomerConversionRatePercent"))
                 && Integer.valueOf(1).equals(row.get("opportunityCount"))
                 && Integer.valueOf(1).equals(row.get("wonOpportunityCount"))
                 && Long.valueOf(100000L).equals(row.get("wonAmountCent"))));

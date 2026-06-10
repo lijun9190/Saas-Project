@@ -246,6 +246,8 @@ public class TenantCampaignService {
         int leadCount = 0;
         int convertedLeadCount = 0;
         int totalLeadScore = 0;
+        int slaDueLeadCount = 0;
+        int firstRespondedLeadCount = 0;
         for (Lead lead : leads == null ? new ArrayList<Lead>() : leads) {
             if (lead == null || !tenantId.equals(lead.getTenantId()) || !campaignId.equals(lead.getCampaignId())) {
                 continue;
@@ -255,10 +257,20 @@ public class TenantCampaignService {
                 convertedLeadCount++;
             }
             totalLeadScore += lead.getLeadScore() == null ? 0 : lead.getLeadScore();
+            if (lead.getSlaDeadlineAt() != null) {
+                slaDueLeadCount++;
+            }
+            if (lead.getFirstResponseAt() != null) {
+                firstRespondedLeadCount++;
+            }
         }
         int conversionRatePercent = leadCount == 0 ? 0 : Math.round((convertedLeadCount * 100.0f) / leadCount);
+        int averageLeadScore = leadCount == 0 ? 0 : Math.round((totalLeadScore * 1.0f) / leadCount);
+        int responseRatePercent = leadCount == 0 ? 0 : Math.round((firstRespondedLeadCount * 100.0f) / leadCount);
         return row("leadCount", leadCount, "convertedLeadCount", convertedLeadCount,
-                "conversionRatePercent", conversionRatePercent, "totalLeadScore", totalLeadScore);
+                "conversionRatePercent", conversionRatePercent, "totalLeadScore", totalLeadScore,
+                "averageLeadScore", averageLeadScore, "slaDueLeadCount", slaDueLeadCount,
+                "firstRespondedLeadCount", firstRespondedLeadCount, "responseRatePercent", responseRatePercent);
     }
 
     /**
