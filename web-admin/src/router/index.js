@@ -30,6 +30,7 @@ const router = new Router({
     { path: '/tenant/crm/business-config', component: view('TenantBusinessConfig'), meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/assignment-config', component: view('TenantAssignmentConfig'), meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/import-center', component: view('TenantImportCenter'), meta: { requiresAuth: true, space: 'tenant' } },
+    { path: '/tenant/crm/data-quality', component: view('TenantDataQualityWorkbench'), meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/pilot-feedback', component: view('TenantPilotFeedback'), meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/notifications', component: view('TenantNotifications'), meta: { requiresAuth: true, space: 'tenant' } },
     { path: '/tenant/crm/reports', component: view('TenantReports'), meta: { requiresAuth: true, space: 'tenant' } },

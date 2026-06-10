@@ -2,8 +2,10 @@ package com.aicode.saas;
 
 import com.aicode.saas.module.crm.mapper.TenantImportJobMapper;
 import com.aicode.saas.module.crm.mapper.TenantImportQualityTaskMapper;
+import com.aicode.saas.module.crm.mapper.CrmDataQualityTaskMapper;
 import com.aicode.saas.module.crm.model.TenantImportJob;
 import com.aicode.saas.module.crm.model.TenantImportQualityTask;
+import com.aicode.saas.module.crm.model.CrmDataQualityTask;
 import com.aicode.saas.service.TenantImportQualityTaskService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -88,6 +90,35 @@ class TenantImportQualityTaskServiceTest {
 
         assertEquals(4, result.get("createdCount"));
         verify(taskMapper, org.mockito.Mockito.times(4)).insert(any(TenantImportQualityTask.class));
+    }
+
+    /**
+     * 验证导入质量任务可同步进入统一数据质量工作台，并保留导入批次和摘要。
+     */
+    @Test
+    void shouldSyncImportQualityTasksToUnifiedWorkbench() {
+        TenantImportJobMapper jobMapper = mock(TenantImportJobMapper.class);
+        TenantImportQualityTaskMapper taskMapper = mock(TenantImportQualityTaskMapper.class);
+        CrmDataQualityTaskMapper unifiedTaskMapper = mock(CrmDataQualityTaskMapper.class);
+        TenantImportQualityTask importTask = new TenantImportQualityTask(9L, 88L, 77L,
+                "line:2:duplicate:name", "customer", 501L, 2,
+                "duplicate", "重复数据", "name", "客户名称重复",
+                "pending", "/tenant/crm/customers?customerId=501", 10L);
+        when(jobMapper.selectOne(any(QueryWrapper.class))).thenReturn(job(88L, resultJson()));
+        when(taskMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(importTask));
+        when(unifiedTaskMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(unifiedTaskMapper.insert(any(CrmDataQualityTask.class))).thenReturn(1);
+        TenantImportQualityTaskService service = service(jobMapper, taskMapper);
+        service.setCrmDataQualityTaskMapper(unifiedTaskMapper);
+
+        Map<String, Object> result = service.syncToDataQualityWorkbench(88L, 10L, 77L);
+
+        assertEquals(1, result.get("createdCount"));
+        ArgumentCaptor<CrmDataQualityTask> captor = ArgumentCaptor.forClass(CrmDataQualityTask.class);
+        verify(unifiedTaskMapper).insert(captor.capture());
+        assertEquals("import_job", captor.getValue().getSourceType());
+        assertEquals(77L, captor.getValue().getSourceId());
+        assertEquals("客户名称重复", captor.getValue().getIssueSummary());
     }
 
     /**

@@ -1496,6 +1496,21 @@ export function createTenantDataQualityTasks() {
   return request.post('/api/tenant/crm/data-quality/tasks', {})
 }
 
+// 查询统一数据质量治理任务，筛选条件不包含租户编号。
+export function fetchTenantDataQualityTasks(params = {}) {
+  return request.get('/api/tenant/crm/data-quality/tasks', { params })
+}
+
+// 更新统一数据质量治理任务，后端按登录态校验任务范围和动作白名单。
+export function updateTenantDataQualityTask(taskId, data) {
+  return request.patch(`/api/tenant/crm/data-quality/tasks/${pathSegment(taskId)}`, data)
+}
+
+// 预览重复对象安全合并影响范围，只展示预览不执行合并。
+export function previewTenantDataQualityMerge(taskId, data) {
+  return request.post(`/api/tenant/crm/data-quality/tasks/${pathSegment(taskId)}/merge-preview`, data)
+}
+
 // 查询服务端规范化后的报表筛选模型，统一报表中心筛选栏口径。
 export function fetchTenantReportFilters(params = {}) {
   return request.get('/api/tenant/crm/reports/filters', { params })

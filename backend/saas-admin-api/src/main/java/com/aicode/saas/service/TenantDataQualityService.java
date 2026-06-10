@@ -33,6 +33,7 @@ public class TenantDataQualityService {
     private final ObjectProvider<OpportunityMapper> opportunityMapperProvider;
     private final ObjectProvider<FollowTaskMapper> followTaskMapperProvider;
     private final ObjectProvider<ContactMapper> contactMapperProvider;
+    private TenantDataQualityScanService tenantDataQualityScanService;
 
     /**
      * 注入数据质量读模型依赖，所有指标都按当前租户和角色范围二次过滤。
@@ -48,6 +49,14 @@ public class TenantDataQualityService {
         this.opportunityMapperProvider = opportunityMapperProvider;
         this.followTaskMapperProvider = followTaskMapperProvider;
         this.contactMapperProvider = contactMapperProvider;
+    }
+
+    /**
+     * 注入数据质量扫描服务，生成治理任务时由扫描服务落库统一任务。
+     */
+    @Autowired(required = false)
+    public void setTenantDataQualityScanService(TenantDataQualityScanService tenantDataQualityScanService) {
+        this.tenantDataQualityScanService = tenantDataQualityScanService;
     }
 
     /**
@@ -89,6 +98,9 @@ public class TenantDataQualityService {
      * 为管理员生成数据质量治理任务摘要，当前阶段只返回建议任务数量和指标快照。
      */
     public Map<String, Object> createDataQualityTasks(Long tenantId, Long currentUserId, String roleCode) {
+        if (tenantDataQualityScanService != null) {
+            return tenantDataQualityScanService.scan(tenantId, currentUserId, roleCode);
+        }
         Map<String, Object> dashboard = tenantDataQualityDashboard(tenantId, currentUserId, roleCode);
         int createdCount = intValue(dashboard.get("duplicateLeadGroupCount"))
                 + intValue(dashboard.get("duplicateCustomerGroupCount"))

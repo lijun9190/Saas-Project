@@ -593,6 +593,35 @@ CREATE TABLE crm_import_quality_task (
   INDEX idx_import_quality_tenant_status (tenant_id, status, created_at)
 ) COMMENT='CRM导入数据质量任务表';
 
+CREATE TABLE crm_data_quality_task (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '治理任务ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  task_key VARCHAR(180) NOT NULL COMMENT '治理任务幂等键',
+  rule_code VARCHAR(64) NOT NULL COMMENT '规则编码',
+  issue_type VARCHAR(32) NOT NULL COMMENT '问题类型',
+  issue_label VARCHAR(64) NOT NULL COMMENT '问题中文标签',
+  object_type VARCHAR(32) NOT NULL COMMENT '影响对象类型',
+  object_id BIGINT NULL COMMENT '影响对象ID',
+  owner_user_id BIGINT NULL COMMENT '负责人用户ID',
+  field_code VARCHAR(64) NULL COMMENT '涉及字段编码',
+  issue_summary VARCHAR(255) NOT NULL COMMENT '脱敏问题摘要',
+  suggested_action VARCHAR(255) NOT NULL COMMENT '建议动作',
+  status VARCHAR(16) NOT NULL DEFAULT 'pending' COMMENT '状态：pending待处理，resolved已解决，ignored已忽略',
+  source_type VARCHAR(32) NOT NULL DEFAULT 'manual_scan' COMMENT '来源类型：manual_scan/import_job',
+  source_id BIGINT NULL COMMENT '来源对象ID',
+  source_line_number INT NULL COMMENT '来源行号',
+  created_by_user_id BIGINT NOT NULL COMMENT '创建人用户ID',
+  handled_by_user_id BIGINT NULL COMMENT '最近处理人用户ID',
+  handled_at DATETIME NULL COMMENT '最近处理时间',
+  handle_remark VARCHAR(500) NULL COMMENT '处理备注',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_data_quality_task (tenant_id, task_key),
+  INDEX idx_data_quality_status (tenant_id, status, issue_type),
+  INDEX idx_data_quality_owner (tenant_id, owner_user_id, status),
+  INDEX idx_data_quality_object (tenant_id, object_type, object_id)
+) COMMENT='CRM数据质量治理任务表';
+
 CREATE TABLE crm_member_sales_target (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '目标ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',

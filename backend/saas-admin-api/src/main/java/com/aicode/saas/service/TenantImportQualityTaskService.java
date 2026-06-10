@@ -2,8 +2,10 @@ package com.aicode.saas.service;
 
 import com.aicode.saas.module.crm.mapper.TenantImportJobMapper;
 import com.aicode.saas.module.crm.mapper.TenantImportQualityTaskMapper;
+import com.aicode.saas.module.crm.mapper.CrmDataQualityTaskMapper;
 import com.aicode.saas.module.crm.model.TenantImportJob;
 import com.aicode.saas.module.crm.model.TenantImportQualityTask;
+import com.aicode.saas.module.crm.model.CrmDataQualityTask;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -37,6 +39,7 @@ public class TenantImportQualityTaskService {
 
     private final ObjectProvider<TenantImportJobMapper> jobMapperProvider;
     private final ObjectProvider<TenantImportQualityTaskMapper> taskMapperProvider;
+    private CrmDataQualityTaskMapper crmDataQualityTaskMapper;
 
     /**
      * 注入导入任务和质量任务 Mapper，服务始终以登录态租户为查询边界。
@@ -46,6 +49,14 @@ public class TenantImportQualityTaskService {
                                           ObjectProvider<TenantImportQualityTaskMapper> taskMapperProvider) {
         this.jobMapperProvider = jobMapperProvider;
         this.taskMapperProvider = taskMapperProvider;
+    }
+
+    /**
+     * 注入统一数据质量任务 Mapper，用于导入问题进入统一治理工作台。
+     */
+    @Autowired(required = false)
+    public void setCrmDataQualityTaskMapper(CrmDataQualityTaskMapper crmDataQualityTaskMapper) {
+        this.crmDataQualityTaskMapper = crmDataQualityTaskMapper;
     }
 
     /**
@@ -141,6 +152,38 @@ public class TenantImportQualityTaskService {
     }
 
     /**
+     * 将导入质量任务同步到统一数据质量工作台，保留导入批次和行号上下文。
+     */
+    public Map<String, Object> syncToDataQualityWorkbench(Long tenantId, Long actorUserId, Long jobId) {
+        requirePositive(tenantId, "租户ID不能为空");
+        requirePositive(actorUserId, "操作人不能为空");
+        requirePositive(jobId, "导入任务ID不能为空");
+        loadJob(tenantId, jobId);
+        CrmDataQualityTaskMapper mapper = requireCrmDataQualityTaskMapper();
+        List<Map<String, Object>> importTasks = listTasks(tenantId, jobId, "pending", null);
+        Set<String> existingKeys = existingUnifiedTaskKeys(tenantId, jobId);
+        int createdCount = 0;
+        for (Map<String, Object> importTask : importTasks) {
+            String taskKey = "import:" + jobId + ":" + importTask.get("id");
+            if (!existingKeys.add(taskKey)) {
+                continue;
+            }
+            mapper.insert(new CrmDataQualityTask(null, tenantId, taskKey,
+                    String.valueOf(importTask.get("issueType")),
+                    String.valueOf(importTask.get("issueLabel")),
+                    String.valueOf(importTask.get("objectType")),
+                    longValue(importTask.get("objectId")), null,
+                    String.valueOf(importTask.get("fieldCode")),
+                    String.valueOf(importTask.get("issueSummary")),
+                    "跳转导入上下文修正数据或标记忽略",
+                    "pending", "import_job", jobId,
+                    integerValue(importTask.get("lineNumber")), actorUserId));
+            createdCount++;
+        }
+        return row("jobId", jobId, "createdCount", createdCount);
+    }
+
+    /**
      * 读取当前租户导入任务，并拒绝跨租户 Mapper 返回值。
      */
     private TenantImportJob loadJob(Long tenantId, Long jobId) {
@@ -221,6 +264,20 @@ public class TenantImportQualityTaskService {
         Set<String> keys = new HashSet<>();
         if (tasks != null) {
             for (TenantImportQualityTask task : tasks) {
+                if (task != null && task.getTaskKey() != null) {
+                    keys.add(task.getTaskKey());
+                }
+            }
+        }
+        return keys;
+    }
+
+    private Set<String> existingUnifiedTaskKeys(Long tenantId, Long jobId) {
+        Set<String> keys = new HashSet<>();
+        List<CrmDataQualityTask> tasks = requireCrmDataQualityTaskMapper().selectList(new QueryWrapper<CrmDataQualityTask>()
+                .eq("tenant_id", tenantId).eq("source_type", "import_job").eq("source_id", jobId));
+        if (tasks != null) {
+            for (CrmDataQualityTask task : tasks) {
                 if (task != null && task.getTaskKey() != null) {
                     keys.add(task.getTaskKey());
                 }
@@ -363,6 +420,11 @@ public class TenantImportQualityTaskService {
         TenantImportQualityTaskMapper mapper = taskMapperProvider.getIfAvailable();
         if (mapper == null) throw new IllegalStateException("导入质量任务组件不可用");
         return mapper;
+    }
+
+    private CrmDataQualityTaskMapper requireCrmDataQualityTaskMapper() {
+        if (crmDataQualityTaskMapper == null) throw new IllegalStateException("统一数据质量任务组件不可用");
+        return crmDataQualityTaskMapper;
     }
 
     private Map<String, Object> row(Object... values) {

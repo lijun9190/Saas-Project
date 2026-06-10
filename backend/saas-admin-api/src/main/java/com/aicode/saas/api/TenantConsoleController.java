@@ -13,6 +13,7 @@ import com.aicode.saas.service.TenantBulkOperationService;
 import com.aicode.saas.service.TenantCampaignService;
 import com.aicode.saas.service.TenantCrmSettingsService;
 import com.aicode.saas.service.TenantDataQualityService;
+import com.aicode.saas.service.TenantDataQualityTaskService;
 import com.aicode.saas.service.TenantCustomerContactCommandService;
 import com.aicode.saas.service.TenantCustomerContactQueryService;
 import com.aicode.saas.service.TenantCustomerCommandService;
@@ -180,6 +181,7 @@ public class TenantConsoleController {
     private TenantRevenueForecastService tenantRevenueForecastService;
     private TenantSourceConversionReportService tenantSourceConversionReportService;
     private TenantDataQualityService tenantDataQualityService;
+    private TenantDataQualityTaskService tenantDataQualityTaskService;
     private TenantReportFilterService tenantReportFilterService;
     private TenantReportExportService tenantReportExportService;
     private TenantReportExportAuditService tenantReportExportAuditService;
@@ -684,6 +686,14 @@ public class TenantConsoleController {
     @Autowired(required = false)
     public void setTenantDataQualityService(TenantDataQualityService tenantDataQualityService) {
         this.tenantDataQualityService = tenantDataQualityService;
+    }
+
+    /**
+     * 注入统一数据质量治理任务服务，任务处理必须由后端权限校验。
+     */
+    @Autowired(required = false)
+    public void setTenantDataQualityTaskService(TenantDataQualityTaskService tenantDataQualityTaskService) {
+        this.tenantDataQualityTaskService = tenantDataQualityTaskService;
     }
 
     /**
@@ -5616,6 +5626,52 @@ public class TenantConsoleController {
         requireTenantPermission(context, "crm.customer.manage");
         return ApiResponse.success(tenantDataQualityService.createDataQualityTasks(context.getTenantId(),
                 context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
+     * 查询统一数据质量治理任务列表，普通成员只返回本人负责人范围。
+     */
+    @GetMapping("/crm/data-quality/tasks")
+    public ApiResponse<List<Map<String, Object>>> dataQualityTasks(Authentication authentication,
+                                                                  @RequestParam Map<String, Object> filters) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(requireTenantDataQualityTaskService().tasks(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), filters));
+    }
+
+    /**
+     * 处理数据质量治理任务，支持标记解决、忽略和分配负责人。
+     */
+    @PatchMapping("/crm/data-quality/tasks/{taskId}")
+    public ApiResponse<Map<String, Object>> updateDataQualityTask(Authentication authentication,
+                                                                 @PathVariable Long taskId,
+                                                                 @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(requireTenantDataQualityTaskService().handleTask(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), taskId, body));
+    }
+
+    /**
+     * 预览重复对象安全合并影响范围，只返回站内预览不执行合并。
+     */
+    @PostMapping("/crm/data-quality/tasks/{taskId}/merge-preview")
+    public ApiResponse<Map<String, Object>> previewDataQualityMerge(Authentication authentication,
+                                                                   @PathVariable Long taskId,
+                                                                   @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.customer.manage");
+        return ApiResponse.success(requireTenantDataQualityTaskService().mergePreview(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), taskId,
+                longList(body.get("candidateObjectIds")),
+                longValue(body.get("primaryObjectId"), "主记录不能为空")));
+    }
+
+    private TenantDataQualityTaskService requireTenantDataQualityTaskService() {
+        if (tenantDataQualityTaskService == null) {
+            throw new IllegalStateException("数据质量任务组件不可用");
+        }
+        return tenantDataQualityTaskService;
     }
 
     /**
