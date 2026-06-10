@@ -4,6 +4,8 @@ import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Lead;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -38,13 +40,21 @@ public class TenantBulkOperationService {
         List<Map<String, Object>> results = new ArrayList<>();
         int successCount = 0;
         for (Long customerId : safeIds(customerIds)) {
-            Customer customer = requireCustomerMapper().selectById(customerId);
-            if (customer == null || !tenantId.equals(customer.getTenantId())) {
+            CustomerMapper mapper = requireCustomerMapper();
+            Customer customer = mapper.selectOne(new QueryWrapper<Customer>()
+                    .eq("tenant_id", tenantId).eq("id", customerId));
+            if (customer == null) {
                 results.add(row("objectId", customerId, "success", false, "reason", "客户不存在或不属于当前租户"));
                 continue;
             }
-            customer.assignOwner(ownerUserId);
-            requireCustomerMapper().updateById(customer);
+            int updated = mapper.update(null, new UpdateWrapper<Customer>()
+                    .eq("tenant_id", tenantId)
+                    .eq("id", customerId)
+                    .set("owner_user_id", ownerUserId));
+            if (updated != 1) {
+                results.add(row("objectId", customerId, "success", false, "reason", "客户更新失败"));
+                continue;
+            }
             results.add(row("objectId", customerId, "success", true));
             successCount++;
         }
@@ -58,13 +68,21 @@ public class TenantBulkOperationService {
         List<Map<String, Object>> results = new ArrayList<>();
         int successCount = 0;
         for (Long leadId : safeIds(leadIds)) {
-            Lead lead = requireLeadMapper().selectById(leadId);
-            if (lead == null || !tenantId.equals(lead.getTenantId())) {
+            LeadMapper mapper = requireLeadMapper();
+            Lead lead = mapper.selectOne(new QueryWrapper<Lead>()
+                    .eq("tenant_id", tenantId).eq("id", leadId));
+            if (lead == null) {
                 results.add(row("objectId", leadId, "success", false, "reason", "线索不存在或不属于当前租户"));
                 continue;
             }
-            lead.changeStatus(status);
-            requireLeadMapper().updateById(lead);
+            int updated = mapper.update(null, new UpdateWrapper<Lead>()
+                    .eq("tenant_id", tenantId)
+                    .eq("id", leadId)
+                    .set("status", status));
+            if (updated != 1) {
+                results.add(row("objectId", leadId, "success", false, "reason", "线索更新失败"));
+                continue;
+            }
             results.add(row("objectId", leadId, "success", true));
             successCount++;
         }
@@ -78,14 +96,23 @@ public class TenantBulkOperationService {
         List<Map<String, Object>> results = new ArrayList<>();
         int successCount = 0;
         for (Long customerId : safeIds(customerIds)) {
-            Customer customer = requireCustomerMapper().selectById(customerId);
-            if (customer == null || !tenantId.equals(customer.getTenantId())) {
+            CustomerMapper mapper = requireCustomerMapper();
+            Customer customer = mapper.selectOne(new QueryWrapper<Customer>()
+                    .eq("tenant_id", tenantId).eq("id", customerId));
+            if (customer == null) {
                 results.add(row("objectId", customerId, "success", false, "reason", "客户不存在或不属于当前租户"));
                 continue;
             }
-            customer.updateBasicInfo(cleanText(customer.getName()), cleanText(customer.getContactName()));
-            customer.updatePriority(normalizePriority(customer.getPriority()));
-            requireCustomerMapper().updateById(customer);
+            int updated = mapper.update(null, new UpdateWrapper<Customer>()
+                    .eq("tenant_id", tenantId)
+                    .eq("id", customerId)
+                    .set("name", cleanText(customer.getName()))
+                    .set("contact_name", cleanText(customer.getContactName()))
+                    .set("priority", normalizePriority(customer.getPriority())));
+            if (updated != 1) {
+                results.add(row("objectId", customerId, "success", false, "reason", "客户清洗失败"));
+                continue;
+            }
             results.add(row("objectId", customerId, "success", true));
             successCount++;
         }

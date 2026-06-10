@@ -83,7 +83,8 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
                 .and()
                 .addFilterBefore(new JwtAuthenticationFilter(jwtTokenService, jwtTokenInvalidationService,
                                 userAccountMapper == null ? null : userAccountMapper::selectById),
-                        UsernamePasswordAuthenticationFilter.class);
+                        UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(new TenantSqlContextFilter(), JwtAuthenticationFilter.class);
     }
 
     /**

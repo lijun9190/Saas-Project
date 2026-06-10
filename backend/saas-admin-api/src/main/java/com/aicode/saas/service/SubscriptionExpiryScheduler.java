@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
 public class SubscriptionExpiryScheduler {
     private final PlanEntitlementService entitlementService;
     private final SubscriptionExpiryJobMonitor jobMonitor;
+    private final TenantSqlScopeExecutor tenantSqlScopeExecutor;
     @Autowired(required = false)
     private AuditLogMapper auditLogMapper;
 
@@ -21,8 +22,20 @@ public class SubscriptionExpiryScheduler {
      */
     public SubscriptionExpiryScheduler(PlanEntitlementService entitlementService,
                                        SubscriptionExpiryJobMonitor jobMonitor) {
+        this(entitlementService, jobMonitor, new TenantSqlScopeExecutor());
+    }
+
+    /**
+     * 注入套餐权益、任务观测和租户 SQL 执行器，平台批处理必须显式声明跨租户原因。
+     */
+    @Autowired
+    public SubscriptionExpiryScheduler(PlanEntitlementService entitlementService,
+                                       SubscriptionExpiryJobMonitor jobMonitor,
+                                       TenantSqlScopeExecutor tenantSqlScopeExecutor) {
         this.entitlementService = entitlementService;
         this.jobMonitor = jobMonitor;
+        this.tenantSqlScopeExecutor = tenantSqlScopeExecutor == null
+                ? new TenantSqlScopeExecutor() : tenantSqlScopeExecutor;
     }
 
     /**
@@ -34,8 +47,9 @@ public class SubscriptionExpiryScheduler {
     )
     public void downgradeExpiredSubscriptions() {
         // 复用统一降级服务并记录最近一次运行快照，保证自动调度失败能被内测排查。
-        PlanEntitlementService.SubscriptionDowngradeSummary summary =
-                jobMonitor.observeDowngradeRun(entitlementService::downgradeExpiredSubscriptionsWithSummary);
+        PlanEntitlementService.SubscriptionDowngradeSummary summary = tenantSqlScopeExecutor.withBypass(
+                "subscription-expiry-scheduler",
+                () -> jobMonitor.observeDowngradeRun(entitlementService::downgradeExpiredSubscriptionsWithSummary));
         writeSchedulerAudit(summary);
     }
 

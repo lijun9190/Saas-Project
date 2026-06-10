@@ -6,6 +6,7 @@ import com.aicode.saas.module.crm.mapper.TenantLeadFormMapper;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.TenantLeadForm;
 import com.aicode.saas.service.PublicLeadCaptureService;
+import com.aicode.saas.security.TenantSqlContext;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -43,6 +44,10 @@ class PublicLeadCaptureServiceTest {
         LeadMapper leadMapper = mock(LeadMapper.class);
         when(formMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantLeadForm(101L, 88L,
                 "form-public-key", "官网表单", "load", null, "active"));
+        when(leadMapper.insert(any(Lead.class))).thenAnswer(invocation -> {
+            assertEquals(88L, TenantSqlContext.requireTenantId());
+            return 1;
+        });
         PublicLeadCaptureService service = new PublicLeadCaptureService(provider(formMapper), provider(leadMapper));
 
         Map<String, Object> result = service.submitPublicLead("form-public-key", "198.51.100.1", map(

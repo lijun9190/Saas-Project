@@ -9,6 +9,7 @@ import com.aicode.saas.module.integration.mapper.ApiUsageLogMapper;
 import com.aicode.saas.module.integration.model.ApiUsageLog;
 import com.aicode.saas.module.integration.model.ApiKey;
 import com.aicode.saas.service.OpenCrmApiService;
+import com.aicode.saas.security.TenantSqlContext;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.junit.jupiter.api.Test;
@@ -44,9 +45,10 @@ class OpenCrmApiControllerTest {
         ApiKey key = new ApiKey(1L, 88L, "读客户", OpenCrmApiService.hashKey("ak_read"),
                 "customer:read", "active", 10L);
         when(apiKeyMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(key));
-        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(
-                new Customer(501L, 88L, "开放客户", 10L, null, "陈总")
-        ));
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenAnswer(invocation -> {
+            assertEquals(88L, TenantSqlContext.requireTenantId());
+            return Collections.singletonList(new Customer(501L, 88L, "开放客户", 10L, null, "陈总"));
+        });
         when(usageLogMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
         OpenCrmApiService service = new OpenCrmApiService(provider(apiKeyMapper), provider(customerMapper),
                 missingProvider(), provider(usageLogMapper));

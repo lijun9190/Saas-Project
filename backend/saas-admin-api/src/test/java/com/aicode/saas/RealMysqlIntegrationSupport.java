@@ -1,13 +1,19 @@
 package com.aicode.saas;
 
 import org.junit.jupiter.api.Assumptions;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
+import javax.sql.DataSource;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -46,6 +52,67 @@ final class RealMysqlIntegrationSupport {
         return DriverManager.getConnection(requiredProperty(URL_PROPERTY),
                 requiredProperty(USER_PROPERTY),
                 requiredProperty(PASSWORD_PROPERTY));
+    }
+
+    /**
+     * 创建供 MyBatis 集成测试使用的数据源，连接参数沿用同一显式测试库安全校验。
+     */
+    static DataSource dataSource() {
+        return new DriverManagerDataSource(requiredProperty(URL_PROPERTY),
+                requiredProperty(USER_PROPERTY),
+                requiredProperty(PASSWORD_PROPERTY));
+    }
+
+    /**
+     * 根据项目建表脚本只创建缺失表，不删除、清空或覆盖真实测试库中的已有数据。
+     */
+    static void initializeMissingSchema() throws Exception {
+        String schema = readClasspathResource("db/schema.sql");
+        if (schema == null) {
+            throw new IllegalStateException("缺少数据库建表脚本");
+        }
+        try (Connection connection = openConnection()) {
+            for (String statement : createTableStatements(schema)) {
+                String tableName = tableName(statement);
+                if (tableName != null && !tableExists(connection, tableName)) {
+                    try (Statement sql = connection.createStatement()) {
+                        sql.execute(statement);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 从建表脚本提取 CREATE TABLE 语句，忽略建库、选库和其他非建表内容。
+     */
+    private static List<String> createTableStatements(String schema) {
+        List<String> statements = new ArrayList<>();
+        for (String rawStatement : schema.split(";")) {
+            String statement = rawStatement.replaceAll("(?m)^\\s*--.*$", "").trim();
+            if (statement.toUpperCase(Locale.ROOT).startsWith("CREATE TABLE ")) {
+                statements.add(statement);
+            }
+        }
+        return statements;
+    }
+
+    /**
+     * 从标准 CREATE TABLE 语句中读取表名，用于创建前检查。
+     */
+    private static String tableName(String statement) {
+        String[] parts = statement.split("\\s+");
+        return parts.length >= 3 ? parts[2].replace("`", "") : null;
+    }
+
+    /**
+     * 检查目标表是否已经存在，避免建表脚本覆盖测试库现有结构和数据。
+     */
+    private static boolean tableExists(Connection connection, String tableName) throws SQLException {
+        try (ResultSet tables = connection.getMetaData().getTables(
+                connection.getCatalog(), null, tableName, new String[]{"TABLE"})) {
+            return tables.next();
+        }
     }
 
     /**

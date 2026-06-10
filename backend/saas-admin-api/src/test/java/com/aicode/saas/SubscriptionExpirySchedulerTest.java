@@ -5,6 +5,7 @@ import com.aicode.saas.module.audit.model.AuditLog;
 import com.aicode.saas.service.PlanEntitlementService;
 import com.aicode.saas.service.SubscriptionExpiryJobMonitor;
 import com.aicode.saas.service.SubscriptionExpiryScheduler;
+import com.aicode.saas.security.TenantSqlContext;
 import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.Test;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -51,8 +52,11 @@ class SubscriptionExpirySchedulerTest {
     void shouldDelegateExpiredSubscriptionDowngradeToEntitlementService() {
         PlanEntitlementService entitlementService = mock(PlanEntitlementService.class);
         SubscriptionExpiryJobMonitor jobMonitor = new SubscriptionExpiryJobMonitor();
-        when(entitlementService.downgradeExpiredSubscriptionsWithSummary())
-                .thenReturn(new PlanEntitlementService.SubscriptionDowngradeSummary(2, 2, 1, 0, 1));
+        when(entitlementService.downgradeExpiredSubscriptionsWithSummary()).thenAnswer(invocation -> {
+            assertTrue(TenantSqlContext.isBypassed());
+            assertTrue("subscription-expiry-scheduler".equals(TenantSqlContext.currentBypassReason()));
+            return new PlanEntitlementService.SubscriptionDowngradeSummary(2, 2, 1, 0, 1);
+        });
         SubscriptionExpiryScheduler scheduler = new SubscriptionExpiryScheduler(entitlementService, jobMonitor);
 
         scheduler.downgradeExpiredSubscriptions();

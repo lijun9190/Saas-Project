@@ -26,16 +26,28 @@ public class PublicLeadCaptureService {
 
     private final ObjectProvider<TenantLeadFormMapper> tenantLeadFormMapperProvider;
     private final ObjectProvider<LeadMapper> leadMapperProvider;
+    private final TenantSqlScopeExecutor tenantSqlScopeExecutor;
     private final Map<String, RateWindow> rateWindows = new ConcurrentHashMap<>();
 
     /**
      * 注入公开表单配置和线索 Mapper，公开入口只能通过表单 key 推导租户。
      */
-    @Autowired
     public PublicLeadCaptureService(ObjectProvider<TenantLeadFormMapper> tenantLeadFormMapperProvider,
                                     ObjectProvider<LeadMapper> leadMapperProvider) {
+        this(tenantLeadFormMapperProvider, leadMapperProvider, new TenantSqlScopeExecutor());
+    }
+
+    /**
+     * 注入公开表单、线索 Mapper 和租户 SQL 执行器，租户只能从已验证表单推导。
+     */
+    @Autowired
+    public PublicLeadCaptureService(ObjectProvider<TenantLeadFormMapper> tenantLeadFormMapperProvider,
+                                    ObjectProvider<LeadMapper> leadMapperProvider,
+                                    TenantSqlScopeExecutor tenantSqlScopeExecutor) {
         this.tenantLeadFormMapperProvider = tenantLeadFormMapperProvider;
         this.leadMapperProvider = leadMapperProvider;
+        this.tenantSqlScopeExecutor = tenantSqlScopeExecutor == null
+                ? new TenantSqlScopeExecutor() : tenantSqlScopeExecutor;
     }
 
     /**
@@ -58,7 +70,7 @@ public class PublicLeadCaptureService {
                 optionalString(body.get("utmSource")), optionalString(body.get("utmMedium")),
                 optionalString(body.get("utmCampaign")), optionalString(body.get("utmContent")),
                 optionalString(body.get("utmTerm")));
-        requireLeadMapper().insert(lead);
+        tenantSqlScopeExecutor.withTenant(form.getTenantId(), () -> requireLeadMapper().insert(lead));
         return row("tenantId", form.getTenantId(), "name", lead.getName(), "source", lead.getSource());
     }
 

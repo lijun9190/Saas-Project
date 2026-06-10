@@ -33,19 +33,34 @@ public class OpenCrmApiService {
     private final ObjectProvider<CustomerMapper> customerMapperProvider;
     private final ObjectProvider<LeadMapper> leadMapperProvider;
     private final ObjectProvider<ApiUsageLogMapper> apiUsageLogMapperProvider;
+    private final TenantSqlScopeExecutor tenantSqlScopeExecutor;
 
     /**
      * 注入开放 API 依赖，所有数据读写都从 API Key 所属租户推导边界。
+     */
+    public OpenCrmApiService(ObjectProvider<ApiKeyMapper> apiKeyMapperProvider,
+                             ObjectProvider<CustomerMapper> customerMapperProvider,
+                             ObjectProvider<LeadMapper> leadMapperProvider,
+                             ObjectProvider<ApiUsageLogMapper> apiUsageLogMapperProvider) {
+        this(apiKeyMapperProvider, customerMapperProvider, leadMapperProvider,
+                apiUsageLogMapperProvider, new TenantSqlScopeExecutor());
+    }
+
+    /**
+     * 注入开放 API 依赖和租户 SQL 执行器，匿名开放请求必须由 API Key 建立可信租户作用域。
      */
     @Autowired
     public OpenCrmApiService(ObjectProvider<ApiKeyMapper> apiKeyMapperProvider,
                              ObjectProvider<CustomerMapper> customerMapperProvider,
                              ObjectProvider<LeadMapper> leadMapperProvider,
-                             ObjectProvider<ApiUsageLogMapper> apiUsageLogMapperProvider) {
+                             ObjectProvider<ApiUsageLogMapper> apiUsageLogMapperProvider,
+                             TenantSqlScopeExecutor tenantSqlScopeExecutor) {
         this.apiKeyMapperProvider = apiKeyMapperProvider;
         this.customerMapperProvider = customerMapperProvider;
         this.leadMapperProvider = leadMapperProvider;
         this.apiUsageLogMapperProvider = apiUsageLogMapperProvider;
+        this.tenantSqlScopeExecutor = tenantSqlScopeExecutor == null
+                ? new TenantSqlScopeExecutor() : tenantSqlScopeExecutor;
     }
 
     /**
@@ -61,8 +76,12 @@ public class OpenCrmApiService {
             ensureWithinLimit(key);
             requireScope(scopes.getScopes(), objectType + ":read");
             if ("customer".equals(objectType)) {
+                final Long tenantId = key.getTenantId();
                 List<Map<String, Object>> rows = new ArrayList<>();
-                for (Customer customer : requireCustomerMapper().selectList(new QueryWrapper<Customer>().eq("tenant_id", key.getTenantId()))) {
+                List<Customer> customers = tenantSqlScopeExecutor.withTenant(tenantId,
+                        () -> requireCustomerMapper().selectList(
+                                new QueryWrapper<Customer>().eq("tenant_id", tenantId)));
+                for (Customer customer : customers) {
                     if (customer != null && key.getTenantId().equals(customer.getTenantId())) {
                         rows.add(row("id", customer.getId(), "tenantId", customer.getTenantId(), "name", customer.getName(),
                                 "contactName", customer.getContactName(), "ownerUserId", customer.getOwnerUserId()));
@@ -92,11 +111,12 @@ public class OpenCrmApiService {
             ensureWithinLimit(key);
             requireScope(scopes.getScopes(), objectType + ":write");
             if ("lead".equals(objectType)) {
+                final Long tenantId = key.getTenantId();
                 Lead lead = new Lead(null, key.getTenantId(), required(body.get("name"), "线索名称不能为空"),
                         required(body.get("source"), "线索来源不能为空"), key.getCreatedByUserId());
                 LeadMapper mapper = leadMapperProvider == null ? null : leadMapperProvider.getIfAvailable();
                 if (mapper != null) {
-                    mapper.insert(lead);
+                    tenantSqlScopeExecutor.withTenant(tenantId, () -> mapper.insert(lead));
                 }
                 Map<String, Object> result = row("id", lead.getId(), "tenantId", lead.getTenantId(), "name", lead.getName(), "source", lead.getSource());
                 recordUsage(key, path, 200, startedAt, null);

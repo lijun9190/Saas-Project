@@ -3,6 +3,7 @@ package com.aicode.saas.service;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -68,8 +69,14 @@ public class TenantCustomerHierarchyService {
         if (parentCustomerId != null) {
             loadCustomer(tenantId, parentCustomerId, actorUserId, "tenant_admin");
         }
+        int updated = requireCustomerMapper().update(null, new UpdateWrapper<Customer>()
+                .eq("tenant_id", tenantId)
+                .eq("id", customerId)
+                .set("parent_customer_id", parentCustomerId));
+        if (updated != 1) {
+            throw new IllegalStateException("客户层级更新失败");
+        }
         customer.assignParentCustomer(parentCustomerId);
-        requireCustomerMapper().updateById(customer);
         return customerRow(customer);
     }
 

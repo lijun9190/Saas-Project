@@ -33,6 +33,7 @@ import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.Product;
 import com.aicode.saas.module.crm.model.Quote;
 import com.aicode.saas.module.notification.mapper.NotificationMapper;
+import com.aicode.saas.security.TenantSqlContext;
 import com.aicode.saas.module.notification.model.Notification;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
@@ -189,7 +190,8 @@ public class DemoTenantSeedService implements ApplicationRunner {
         if (!isDemoSeedDatabaseReachable()) {
             return;
         }
-        try {
+        try (TenantSqlContext.Scope ignored = TenantSqlContext.openBypass("demo-seed")) {
+            // 演示种子需要创建多个固定租户，必须使用有原因的跨租户作用域而不是静默跳过。
             seedDemoTenants();
             seedCompleted.set(true);
         } catch (RuntimeException ex) {
