@@ -1842,7 +1842,8 @@ class SaasApiSecurityTest {
                 new Role(10L, "platform_admin", "平台管理员", "platform")
         ));
         when(rolePermissionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
-                new RolePermission(20L, "platform_admin", "platform", "platform.audit.view")
+                new RolePermission(20L, "platform_admin", "platform", "platform.audit.view"),
+                new RolePermission(21L, "platform_admin", "platform", "platform.rbac.manage")
         ));
         when(permissionMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
                 new Permission(30L, "platform.audit.view", "审计查看", "平台")
@@ -1985,6 +1986,87 @@ class SaasApiSecurityTest {
         verify(rolePermissionMapper).insert(any(RolePermission.class));
         verify(auditLogMapper).insert(argThat(log -> "rbac.role_permissions_updated".equals(log.getAction())
                 && Long.valueOf(2L).equals(log.getActorUserId())));
+    }
+
+    /**
+     * 验证平台运营角色不能管理平台用户，接口必须在进入业务服务前返回 403。
+     */
+    @Test
+    void shouldRejectPlatformOperatorFromManagingPlatformUsers() throws Exception {
+        String token = platformToken("platform_operator");
+
+        mockMvc.perform(post("/api/platform/users")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"name\":\"越权用户\",\"email\":\"denied@example.com\",\"password\":\"[REDACTED]\",\"roleCode\":\"platform_operator\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+
+        verify(userAccountMapper, never()).insert(any(UserAccount.class));
+    }
+
+    /**
+     * 验证平台运营角色不能维护 RBAC 元数据，独立权限只授予平台管理员。
+     */
+    @Test
+    void shouldRejectPlatformOperatorFromManagingRbacMetadata() throws Exception {
+        String token = platformToken("platform_operator");
+
+        mockMvc.perform(post("/api/platform/rbac/permissions")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"permissionCode\":\"platform.denied.manage\",\"permissionName\":\"拒绝测试\",\"permissionDescription\":\"platform\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+
+        verify(permissionMapper, never()).insert(any(Permission.class));
+    }
+
+    /**
+     * 验证平台运营角色不能维护套餐，兼容和正式商用路径都必须先通过统一矩阵。
+     */
+    @Test
+    void shouldRejectPlatformOperatorFromManagingPlans() throws Exception {
+        String token = platformToken("platform_operator");
+
+        mockMvc.perform(post("/api/platform/plans")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json")
+                        .content("{\"code\":\"denied\",\"name\":\"拒绝套餐\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+
+        verify(planMapper, never()).insert(any(Plan.class));
+    }
+
+    /**
+     * 验证平台运营仍可访问已授予的租户运营能力，细粒度校验不能退化为管理员专用。
+     */
+    @Test
+    void shouldAllowPlatformOperatorToViewTenants() throws Exception {
+        String token = platformToken("platform_operator");
+        when(tenantMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+
+        mockMvc.perform(get("/api/platform/tenants")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
+    }
+
+    /**
+     * 验证已停用平台角色即使保留历史权限关系也会被服务端拒绝。
+     */
+    @Test
+    void shouldRejectInactivePlatformRole() throws Exception {
+        String token = platformToken("platform_operator");
+        Role inactiveRole = new Role(10L, "platform_operator", "平台运营", "platform");
+        inactiveRole.changeStatus("inactive");
+        when(roleMapper.selectOne(any(QueryWrapper.class))).thenReturn(inactiveRole);
+
+        mockMvc.perform(get("/api/platform/tenants")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("当前角色已停用"));
     }
 
     /**
@@ -5887,6 +5969,14 @@ class SaasApiSecurityTest {
      */
     private String tenantToken(String roleCode) {
         return jwtTokenService.createToken(new LoginUser(10L, 1L, "tenant-member@example.com", "tenant", roleCode));
+    }
+
+    /**
+     * 构造指定平台角色的测试 Token，用于验证平台细粒度 RBAC 权限矩阵。
+     */
+    private String platformToken(String roleCode) {
+        return jwtTokenService.createToken(new LoginUser(2L, null, "platform-role@example.com",
+                "platform", roleCode));
     }
 
     /**

@@ -69,7 +69,7 @@ public class RbacPermissionService {
         registerFallbackDataScope("tenant", "department_manager", "department_and_children");
         registerFallbackDataScope("tenant", "member", "self");
         registerFallback("platform", "platform_admin", "platform.tenant.manage", "platform.user.manage",
-                "platform.order.manage", "platform.plan.manage", "platform.audit.view");
+                "platform.order.manage", "platform.plan.manage", "platform.audit.view", "platform.rbac.manage");
         registerFallback("platform", "platform_operator", "platform.tenant.manage", "platform.order.manage",
                 "platform.audit.view");
         registerFallbackPermission("tenant.profile.manage", "企业资料管理", "tenant");
@@ -99,6 +99,7 @@ public class RbacPermissionService {
         registerFallbackPermission("platform.order.manage", "平台订单管理", "platform");
         registerFallbackPermission("platform.plan.manage", "平台套餐管理", "platform");
         registerFallbackPermission("platform.audit.view", "平台审计查看", "platform");
+        registerFallbackPermission("platform.rbac.manage", "平台权限管理", "platform");
     }
 
     /**
@@ -367,6 +368,7 @@ public class RbacPermissionService {
      * 校验指定角色是否具备目标权限，关键租户操作必须在服务端完成最终权限判断。
      */
     public void requirePermission(String roleScope, String roleCode, String permissionCode) {
+        ensureRoleActiveIfPersisted(roleScope, roleCode);
         List<String> permissions = permissionCodes(roleScope, roleCode);
         if (!permissions.contains(permissionCode)
                 && !isCoveredByLegacyCrmPermission(permissionCode, permissions)
@@ -815,6 +817,28 @@ public class RbacPermissionService {
         if (!"self".equals(dataScope) && !"department".equals(dataScope)
                 && !"department_and_children".equals(dataScope) && !"all".equals(dataScope)) {
             throw new IllegalArgumentException("角色数据范围不合法");
+        }
+    }
+
+    /**
+     * 真实角色表存在且角色已停用时立即拒绝，避免历史权限关系继续授予平台能力。
+     */
+    private void ensureRoleActiveIfPersisted(String roleScope, String roleCode) {
+        RoleMapper roleMapper = roleMapperProvider.getIfAvailable();
+        if (roleMapper == null) {
+            return;
+        }
+        try {
+            Role role = roleMapper.selectOne(new QueryWrapper<Role>()
+                    .eq("role_scope", normalize(roleScope, "tenant"))
+                    .eq("role_code", normalize(roleCode, "member")));
+            if (role != null && !"active".equals(role.getStatus())) {
+                throw new AccessDeniedException("当前角色已停用");
+            }
+        } catch (AccessDeniedException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            // 旧库或无数据库测试环境无法读取角色表时继续使用现有权限兜底。
         }
     }
 

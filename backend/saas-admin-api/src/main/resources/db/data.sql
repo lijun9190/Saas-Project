@@ -58,7 +58,8 @@ VALUES
   ('platform.user.manage', '平台用户管理', 'platform', 'active'),
   ('platform.order.manage', '平台订单管理', 'platform', 'active'),
   ('platform.plan.manage', '平台套餐管理', 'platform', 'active'),
-  ('platform.audit.view', '平台审计查看', 'platform', 'active')
+  ('platform.audit.view', '平台审计查看', 'platform', 'active'),
+  ('platform.rbac.manage', '平台权限管理', 'platform', 'active')
 ON DUPLICATE KEY UPDATE
   permission_name = VALUES(permission_name),
   permission_group = VALUES(permission_group),
@@ -119,6 +120,7 @@ VALUES
   ('platform', 'platform_admin', 'platform.order.manage'),
   ('platform', 'platform_admin', 'platform.plan.manage'),
   ('platform', 'platform_admin', 'platform.audit.view'),
+  ('platform', 'platform_admin', 'platform.rbac.manage'),
   ('platform', 'platform_operator', 'platform.tenant.manage'),
   ('platform', 'platform_operator', 'platform.order.manage'),
   ('platform', 'platform_operator', 'platform.audit.view')

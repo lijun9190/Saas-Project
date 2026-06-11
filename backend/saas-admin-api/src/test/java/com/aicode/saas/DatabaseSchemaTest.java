@@ -2940,6 +2940,7 @@ class DatabaseSchemaTest {
         assertTrue(dataSql.contains("('crm.assignment.manage', '线索分配管理', 'crm', 'active')"));
         assertTrue(dataSql.contains("('billing.manage', '订阅账单管理', 'billing', 'active')"));
         assertTrue(dataSql.contains("('platform.audit.view', '平台审计查看', 'platform', 'active')"));
+        assertTrue(dataSql.contains("('platform.rbac.manage', '平台权限管理', 'platform', 'active')"));
         assertTrue(dataSql.contains("('tenant', 'owner', 'billing.manage')"));
         assertTrue(dataSql.contains("('tenant', 'admin', 'crm.assignment.manage')"));
         assertTrue(dataSql.contains("('tenant', 'member', 'crm.follow.manage')"));
@@ -2954,6 +2955,28 @@ class DatabaseSchemaTest {
         assertTrue(dataSql.contains("('tenant', 'owner', 'crm.config.manage')"));
         assertTrue(dataSql.contains("('tenant', 'admin', 'crm.config.restore')"));
         assertTrue(dataSql.contains("('platform', 'platform_operator', 'platform.order.manage')"));
+        assertTrue(dataSql.contains("('platform', 'platform_admin', 'platform.rbac.manage')"));
+    }
+
+    /**
+     * 验证既有环境补丁以幂等方式新增 RBAC 管理权限，且不会错误授予平台运营角色。
+     */
+    @Test
+    void shouldPatchPlatformRbacManagePermissionForExistingDatabases() throws IOException {
+        String sql = resourceSql("db/platform_rbac_manage_permission_patch.sql");
+        String normalizedSql = normalizedSql(sql);
+
+        assertTrue(normalizedSql.contains(
+                "VALUES ('platform.rbac.manage', '平台权限管理', 'platform', 'active')"));
+        assertTrue(normalizedSql.contains(
+                "VALUES ('platform', 'platform_admin', 'platform.rbac.manage')"));
+        assertTrue(normalizedSql.contains("ON DUPLICATE KEY UPDATE"));
+        assertFalse(normalizedSql.contains(
+                "('platform', 'platform_operator', 'platform.rbac.manage')"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
     }
 
     /**
