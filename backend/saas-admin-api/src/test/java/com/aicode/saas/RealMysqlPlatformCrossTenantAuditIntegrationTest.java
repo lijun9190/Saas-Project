@@ -244,7 +244,7 @@ class RealMysqlPlatformCrossTenantAuditIntegrationTest {
                 tenantMapperProvider, missingProvider(), missingProvider(), missingProvider(), missingProvider(),
                 auditLogMapperProvider, orderMapperProvider, displayNameResolver, new ArrayList<Map<String, Object>>());
         PlatformOrderQueryService orderQueryService = new PlatformOrderQueryService(orderMapperProvider,
-                missingProvider(), tenantMapperProvider, auditLogMapperProvider, null, null,
+                missingProvider(), auditLogMapperProvider, null, null,
                 orderHandlingRecordMapper, displayNameResolver);
         PlatformOrderCommandService orderCommandService = new PlatformOrderCommandService(orderMapperProvider,
                 auditLogMapperProvider, null, orderHandlingRecordMapper, orderQueryService);

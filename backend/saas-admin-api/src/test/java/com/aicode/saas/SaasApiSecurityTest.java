@@ -1446,7 +1446,7 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.application.status").value("UP"))
                 .andExpect(jsonPath("$.data.database.status").value("UP"))
                 .andExpect(jsonPath("$.data.subscriptionExpiryJob.status").value("UNKNOWN"))
-                .andExpect(jsonPath("$.data.database.errorSummary").doesNotExist());
+                .andExpect(jsonPath("$.data.database.errorSummary").value("NONE"));
     }
 
     /**

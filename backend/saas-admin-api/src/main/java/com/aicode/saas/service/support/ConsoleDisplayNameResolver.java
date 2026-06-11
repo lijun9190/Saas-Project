@@ -30,8 +30,11 @@ public class ConsoleDisplayNameResolver {
      * 查询租户名称，真实记录缺失时保留 ID 文案方便平台排查脏数据。
      */
     public String tenantName(Long tenantId) {
+        if (tenantId == null) {
+            return "未知租户";
+        }
         TenantMapper tenantMapper = tenantMapperProvider == null ? null : tenantMapperProvider.getIfAvailable();
-        if (tenantMapper == null || tenantId == null) {
+        if (tenantMapper == null) {
             return "租户-" + tenantId;
         }
         Tenant tenant = tenantMapper.selectById(tenantId);
@@ -42,6 +45,9 @@ public class ConsoleDisplayNameResolver {
      * 查询操作者姓名，避免平台页面展示密码摘要或其他敏感账号字段。
      */
     public String actorName(Long userId) {
+        if (userId == null) {
+            return "未知用户";
+        }
         UserAccount account = loadUserAccount(userId);
         return account == null ? "用户-" + userId : account.getName();
     }

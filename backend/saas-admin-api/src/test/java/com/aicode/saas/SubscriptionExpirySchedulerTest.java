@@ -8,9 +8,9 @@ import com.aicode.saas.service.SubscriptionExpiryScheduler;
 import com.aicode.saas.security.TenantSqlContext;
 import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.scheduling.annotation.EnableScheduling;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.lang.reflect.Method;
 
@@ -73,10 +73,13 @@ class SubscriptionExpirySchedulerTest {
         PlanEntitlementService entitlementService = mock(PlanEntitlementService.class);
         SubscriptionExpiryJobMonitor jobMonitor = new SubscriptionExpiryJobMonitor();
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        @SuppressWarnings("unchecked")
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = mock(ObjectProvider.class);
+        when(auditLogMapperProvider.getIfAvailable()).thenReturn(auditLogMapper);
         when(entitlementService.downgradeExpiredSubscriptionsWithSummary())
                 .thenReturn(new PlanEntitlementService.SubscriptionDowngradeSummary(5, 4, 2, 1, 1));
-        SubscriptionExpiryScheduler scheduler = new SubscriptionExpiryScheduler(entitlementService, jobMonitor);
-        ReflectionTestUtils.setField(scheduler, "auditLogMapper", auditLogMapper);
+        SubscriptionExpiryScheduler scheduler = new SubscriptionExpiryScheduler(entitlementService, jobMonitor,
+                null, auditLogMapperProvider);
 
         scheduler.downgradeExpiredSubscriptions();
 

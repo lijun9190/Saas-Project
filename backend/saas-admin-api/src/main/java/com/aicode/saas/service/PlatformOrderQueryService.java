@@ -12,7 +12,6 @@ import com.aicode.saas.module.billing.model.OrderHandlingRecord;
 import com.aicode.saas.module.billing.model.PaymentCallbackRecord;
 import com.aicode.saas.module.billing.model.Plan;
 import com.aicode.saas.module.billing.model.RefundRecord;
-import com.aicode.saas.module.tenant.mapper.TenantMapper;
 import com.aicode.saas.service.support.ConsoleDisplayNameResolver;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
@@ -44,13 +43,12 @@ public class PlatformOrderQueryService {
     @Autowired
     public PlatformOrderQueryService(ObjectProvider<OrderMapper> orderMapperProvider,
                                      ObjectProvider<PlanMapper> planMapperProvider,
-                                     ObjectProvider<TenantMapper> tenantMapperProvider,
                                      ObjectProvider<AuditLogMapper> auditLogMapperProvider,
                                      ObjectProvider<PaymentCallbackRecordMapper> paymentCallbackRecordMapperProvider,
                                      ObjectProvider<RefundRecordMapper> refundRecordMapperProvider,
                                      ObjectProvider<OrderHandlingRecordMapper> orderHandlingRecordMapperProvider,
                                      ConsoleDisplayNameResolver displayNameResolver) {
-        this(orderMapperProvider, planMapperProvider, tenantMapperProvider, auditLogMapperProvider,
+        this(orderMapperProvider, planMapperProvider, auditLogMapperProvider,
                 paymentCallbackRecordMapperProvider == null ? null : paymentCallbackRecordMapperProvider.getIfAvailable(),
                 refundRecordMapperProvider == null ? null : refundRecordMapperProvider.getIfAvailable(),
                 orderHandlingRecordMapperProvider == null ? null : orderHandlingRecordMapperProvider.getIfAvailable(),
@@ -62,7 +60,6 @@ public class PlatformOrderQueryService {
      */
     public PlatformOrderQueryService(ObjectProvider<OrderMapper> orderMapperProvider,
                                      ObjectProvider<PlanMapper> planMapperProvider,
-                                     ObjectProvider<TenantMapper> tenantMapperProvider,
                                      ObjectProvider<AuditLogMapper> auditLogMapperProvider,
                                      PaymentCallbackRecordMapper paymentCallbackRecordMapper,
                                      RefundRecordMapper refundRecordMapper,
@@ -363,8 +360,11 @@ public class PlatformOrderQueryService {
      * 查询套餐名称，真实套餐缺失时保留套餐编码方便平台发现历史订单脏数据。
      */
     private String planName(String planCode) {
+        if (planCode == null) {
+            return "未知套餐";
+        }
         PlanMapper planMapper = planMapperProvider.getIfAvailable();
-        if (planMapper == null || planCode == null) {
+        if (planMapper == null) {
             return "套餐-" + planCode;
         }
         Plan plan = planMapper.selectById(planCode);

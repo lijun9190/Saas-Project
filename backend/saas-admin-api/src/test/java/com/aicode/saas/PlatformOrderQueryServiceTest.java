@@ -175,7 +175,7 @@ class PlatformOrderQueryServiceTest {
                                                         PaymentCallbackRecordMapper paymentCallbackRecordMapper,
                                                         RefundRecordMapper refundRecordMapper,
                                                         OrderHandlingRecordMapper orderHandlingRecordMapper) {
-        return new PlatformOrderQueryService(orderMapperProvider, planMapperProvider, tenantMapperProvider,
+        return new PlatformOrderQueryService(orderMapperProvider, planMapperProvider,
                 auditLogMapperProvider, paymentCallbackRecordMapper, refundRecordMapper, orderHandlingRecordMapper,
                 new ConsoleDisplayNameResolver(tenantMapperProvider, userAccountMapperProvider));
     }

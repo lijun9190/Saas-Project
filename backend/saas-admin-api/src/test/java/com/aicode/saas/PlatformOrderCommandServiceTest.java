@@ -194,7 +194,7 @@ class PlatformOrderCommandServiceTest {
                                                         ObjectProvider<AuditLogMapper> auditLogMapperProvider,
                                                         RefundRecordMapper refundRecordMapper,
                                                         OrderHandlingRecordMapper orderHandlingRecordMapper) {
-        return new PlatformOrderQueryService(orderMapperProvider, missingProvider(), missingProvider(),
+        return new PlatformOrderQueryService(orderMapperProvider, missingProvider(),
                 auditLogMapperProvider, null, refundRecordMapper, orderHandlingRecordMapper,
                 new ConsoleDisplayNameResolver(missingProvider(), missingProvider()));
     }

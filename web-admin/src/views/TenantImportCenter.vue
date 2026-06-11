@@ -488,6 +488,7 @@ import {
 } from '../api/tenant'
 import buttonPermissionHelper from '../utils/buttonPermissions'
 import { downloadCsvFile } from '../utils/csvDownload'
+import { isExpectedDialogCancellation, reportSafeFrontendError } from '../utils/expectedErrors'
 
 export default {
   name: 'TenantImportCenter',
@@ -1282,7 +1283,12 @@ export default {
         confirmButtonText: '确认执行',
         cancelButtonText: '取消',
         type: 'warning'
-      }).then(() => this.executeRollback(jobId)).catch(() => {})
+      }).then(() => this.executeRollback(jobId)).catch(error => {
+        if (!isExpectedDialogCancellation(error)) {
+          reportSafeFrontendError('导入回滚确认失败', error)
+          this.$message.error('回滚确认失败，请重试')
+        }
+      })
     },
     // 调用受控回滚接口，成功后刷新批次详情并清理旧预览，失败时要求重新预览。
     async executeRollback(jobId) {

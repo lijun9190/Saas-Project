@@ -163,7 +163,8 @@ public class PlatformSubscriptionExpiryQueryService {
         return row(
                 "subscriptionId", subscription.getId(),
                 "tenantId", subscription.getTenantId(),
-                "tenantName", tenant == null ? "租户-" + subscription.getTenantId() : tenant.getName(),
+                "tenantName", tenant == null
+                        ? displayNameResolver.tenantName(subscription.getTenantId()) : tenant.getName(),
                 "tenantStatus", tenant == null ? "unknown" : tenant.getStatus(),
                 "planCode", subscription.getPlanCode(),
                 "planName", platformPlanQueryService.planName(subscription.getPlanCode()),

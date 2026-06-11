@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { Message } from 'element-ui'
 import router from '../router'
+import { handleNavigationPromise } from '../utils/expectedErrors'
 
 // API 模块的路径已包含 /api 前缀，未配置后端地址时保持同源相对请求。
 const apiBaseUrl = process.env.VUE_APP_API_BASE || ''
@@ -75,11 +76,8 @@ function replaceLoginRoute(target) {
   if (isSameRoute(target)) {
     return
   }
-  // 接口 401 与路由守卫可能同时跳转登录页，吞掉被后续导航取消的 Promise，避免开发环境弹出运行时错误遮罩。
-  const navigation = router.replace(target)
-  if (navigation && typeof navigation.catch === 'function') {
-    navigation.catch(() => {})
-  }
+  // 接口 401 与路由守卫可能同时跳转登录页，只忽略重复或被后续导航取消的预期结果。
+  handleNavigationPromise(router.replace(target), '登录页跳转失败')
 }
 
 // 对比当前路由和目标登录路由，允许租户停用等场景通过 query 变化刷新登录页提示。

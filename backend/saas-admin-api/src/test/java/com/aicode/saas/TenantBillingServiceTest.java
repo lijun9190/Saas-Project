@@ -150,7 +150,7 @@ class TenantBillingServiceTest {
                                                       PaymentCallbackRecordMapper paymentCallbackRecordMapper) {
         PlatformPlanQueryService platformPlanQueryService = new PlatformPlanQueryService(planMapperProvider);
         PlatformOrderQueryService platformOrderQueryService = new PlatformOrderQueryService(orderMapperProvider,
-                planMapperProvider, tenantMapperProvider, auditLogMapperProvider,
+                planMapperProvider, auditLogMapperProvider,
                 (PaymentCallbackRecordMapper) null, (RefundRecordMapper) null, (OrderHandlingRecordMapper) null,
                 new ConsoleDisplayNameResolver(tenantMapperProvider, missingProvider()));
         return new TenantBillingService(tenantMapperProvider, planMapperProvider, subscriptionMapperProvider,

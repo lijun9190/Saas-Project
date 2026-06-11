@@ -31,6 +31,7 @@ public class PlatformProductionHealthService {
 
     private final ObjectProvider<TenantMapper> tenantMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private final ObjectProvider<DemoTenantSeedService> demoTenantSeedServiceProvider;
     private final SubscriptionExpiryJobMonitor subscriptionExpiryJobMonitor;
     private final ProductionHealthAlertService productionHealthAlertService;
 
@@ -41,8 +42,22 @@ public class PlatformProductionHealthService {
                                            ObjectProvider<AuditLogMapper> auditLogMapperProvider,
                                            SubscriptionExpiryJobMonitor subscriptionExpiryJobMonitor,
                                            ProductionHealthAlertService productionHealthAlertService) {
+        this(tenantMapperProvider, auditLogMapperProvider, null, subscriptionExpiryJobMonitor,
+                productionHealthAlertService);
+    }
+
+    /**
+     * 注入生产健康检查全部依赖，演示种子服务缺失时返回明确未知状态。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    public PlatformProductionHealthService(ObjectProvider<TenantMapper> tenantMapperProvider,
+                                           ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                           ObjectProvider<DemoTenantSeedService> demoTenantSeedServiceProvider,
+                                           SubscriptionExpiryJobMonitor subscriptionExpiryJobMonitor,
+                                           ProductionHealthAlertService productionHealthAlertService) {
         this.tenantMapperProvider = tenantMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
+        this.demoTenantSeedServiceProvider = demoTenantSeedServiceProvider;
         this.subscriptionExpiryJobMonitor = subscriptionExpiryJobMonitor;
         this.productionHealthAlertService = productionHealthAlertService;
     }
@@ -57,8 +72,10 @@ public class PlatformProductionHealthService {
         );
         Map<String, Object> database = databaseHealth();
         Map<String, Object> subscriptionExpiryJob = subscriptionExpiryJobHealth();
+        Map<String, Object> demoSeed = demoSeedHealth();
         String status = "DOWN".equals(database.get("status")) || "UNKNOWN".equals(database.get("status"))
-                || "FAILED".equals(subscriptionExpiryJob.get("status")) ? "DEGRADED" : "UP";
+                || "FAILED".equals(subscriptionExpiryJob.get("status"))
+                || "FAILED".equals(demoSeed.get("status")) ? "DEGRADED" : "UP";
         List<Map<String, Object>> healthAlerts = productionHealthAlertService == null
                 ? new ArrayList<>() : productionHealthAlertService.recordSnapshot(database, subscriptionExpiryJob);
         return row(
@@ -66,6 +83,7 @@ public class PlatformProductionHealthService {
                 "application", application,
                 "database", database,
                 "subscriptionExpiryJob", subscriptionExpiryJob,
+                "demoSeed", demoSeed,
                 "healthAlerts", healthAlerts
         );
     }
@@ -119,7 +137,7 @@ public class PlatformProductionHealthService {
             return row(
                     "status", "UP",
                     "checkedAt", LocalDateTime.now().toString(),
-                    "errorSummary", null
+                    "errorSummary", "NONE"
             );
         } catch (RuntimeException ex) {
             return row(
@@ -137,30 +155,49 @@ public class PlatformProductionHealthService {
         if (subscriptionExpiryJobMonitor == null || subscriptionExpiryJobMonitor.getLastRun() == null) {
             return row(
                     "status", "UNKNOWN",
-                    "startedAt", null,
-                    "finishedAt", null,
+                    "startedAt", "UNKNOWN",
+                    "finishedAt", "UNKNOWN",
                     "candidateCount", 0,
                     "processedCount", 0,
                     "downgradedCount", 0,
                     "repairedCount", 0,
                     "skippedCount", 0,
-                    "errorType", null,
-                    "errorSummary", null
+                    "errorType", "UNKNOWN",
+                    "errorSummary", "UNKNOWN"
             );
         }
         SubscriptionExpiryJobRun lastRun = subscriptionExpiryJobMonitor.getLastRun();
         return row(
                 "status", lastRun.getStatus(),
-                "startedAt", lastRun.getStartedAt() == null ? null : lastRun.getStartedAt().toString(),
-                "finishedAt", lastRun.getFinishedAt() == null ? null : lastRun.getFinishedAt().toString(),
+                "startedAt", lastRun.getStartedAt() == null ? "UNKNOWN" : lastRun.getStartedAt().toString(),
+                "finishedAt", lastRun.getFinishedAt() == null ? "UNKNOWN" : lastRun.getFinishedAt().toString(),
                 "candidateCount", lastRun.getCandidateCount(),
                 "processedCount", lastRun.getProcessedCount(),
                 "downgradedCount", lastRun.getDowngradedCount(),
                 "repairedCount", lastRun.getRepairedCount(),
                 "skippedCount", lastRun.getSkippedCount(),
-                "errorType", lastRun.getErrorType(),
-                "errorSummary", lastRun.getErrorSummary()
+                "errorType", lastRun.getErrorType() == null ? "NONE" : lastRun.getErrorType(),
+                "errorSummary", lastRun.getErrorSummary() == null ? "NONE" : lastRun.getErrorSummary()
         );
+    }
+
+    /**
+     * 获取演示种子健康快照，组件未启用或未装配时使用稳定未知值，避免接口出现含义不清的空字段。
+     */
+    private Map<String, Object> demoSeedHealth() {
+        DemoTenantSeedService service = demoTenantSeedServiceProvider == null
+                ? null : demoTenantSeedServiceProvider.getIfAvailable();
+        if (service == null) {
+            return row(
+                    "enabled", false,
+                    "status", "UNKNOWN",
+                    "completed", false,
+                    "running", false,
+                    "lastFailureType", "UNKNOWN",
+                    "lastFailureAt", "UNKNOWN"
+            );
+        }
+        return service.healthSnapshot();
     }
 
     /**

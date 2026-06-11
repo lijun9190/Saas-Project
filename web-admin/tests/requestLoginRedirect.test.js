@@ -26,6 +26,7 @@ function loadRequestApi({ axios, message, router, cookie = '' }) {
     .replace(/import axios from 'axios'\r?\n/, '')
     .replace(/import \{ Message \} from 'element-ui'\r?\n/, '')
     .replace(/import router from '..\/router'\r?\n/, '')
+    .replace(/import \{ handleNavigationPromise \} from '..\/utils\/expectedErrors'\r?\n/, '')
     .replace(/export default request\r?\n?/, 'return request')
 
   const window = {
@@ -38,8 +39,18 @@ function loadRequestApi({ axios, message, router, cookie = '' }) {
     document: { cookie: '' }
   }
   const document = { cookie }
-  const factory = new Function('axios', 'Message', 'router', 'window', 'document', source)
-  return factory(axios, message, router, window, document)
+  const handleNavigationPromise = navigation => {
+    if (navigation && typeof navigation.catch === 'function') {
+      navigation.catch(error => {
+        if (error && error.name !== 'NavigationDuplicated' && !(error._isRouter && [4, 8, 16].includes(error.type))) {
+          console.warn(`登录页跳转失败: ${error.name || 'UnknownError'}`)
+        }
+      })
+    }
+  }
+  const factory = new Function('axios', 'Message', 'router', 'window', 'document',
+    'handleNavigationPromise', source)
+  return factory(axios, message, router, window, document, handleNavigationPromise)
 }
 
 function createAxiosStub() {

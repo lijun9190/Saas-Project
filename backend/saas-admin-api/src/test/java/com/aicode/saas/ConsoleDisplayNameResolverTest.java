@@ -34,6 +34,7 @@ class ConsoleDisplayNameResolverTest {
 
         assertEquals("真实企业", resolver.tenantName(88L));
         assertEquals("租户-99", resolver.tenantName(99L));
+        assertEquals("未知租户", resolver.tenantName(null));
     }
 
     /**
@@ -53,6 +54,7 @@ class ConsoleDisplayNameResolverTest {
 
         assertEquals("真实用户", resolver.actorName(10L));
         assertEquals("用户-11", resolver.actorName(11L));
+        assertEquals("未知用户", resolver.actorName(null));
     }
 
     /**

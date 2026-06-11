@@ -6,6 +6,7 @@ import com.aicode.saas.module.tenant.mapper.TenantMapper;
 import com.aicode.saas.service.PlatformProductionHealthService;
 import com.aicode.saas.service.ProductionHealthAlertService;
 import com.aicode.saas.service.SubscriptionExpiryJobMonitor;
+import com.aicode.saas.service.DemoTenantSeedService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -25,7 +26,7 @@ import static org.mockito.Mockito.when;
 /**
  * 平台生产健康服务测试，验证健康快照、脱敏审计和告警处置从控制台门面中独立出来。
  */
-class PlatformProductionHealthServiceTest {
+    class PlatformProductionHealthServiceTest {
 
     /**
      * 验证独立健康服务能在数据库探活失败时返回脱敏快照，并写入不含敏感信息的平台审计。
@@ -70,6 +71,28 @@ class PlatformProductionHealthServiceTest {
         assertFalse(lowerDetail.contains("token"));
         assertFalse(lowerDetail.contains("secret"));
         assertFalse(lowerDetail.contains("select "));
+    }
+
+    /**
+     * 验证尚未运行的任务和未装配的演示种子使用明确未知值，不向平台页面输出含义不清的空字段。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldUseExplicitUnknownValuesForMissingHealthDetails() {
+        ObjectProvider<TenantMapper> tenantMapperProvider = missingProvider();
+        ObjectProvider<AuditLogMapper> auditLogMapperProvider = missingProvider();
+        ObjectProvider<DemoTenantSeedService> demoSeedProvider = missingProvider();
+        PlatformProductionHealthService service = new PlatformProductionHealthService(tenantMapperProvider,
+                auditLogMapperProvider, demoSeedProvider, null, new ProductionHealthAlertService());
+
+        Map<String, Object> health = service.platformProductionHealth();
+        Map<String, Object> job = (Map<String, Object>) health.get("subscriptionExpiryJob");
+        Map<String, Object> demoSeed = (Map<String, Object>) health.get("demoSeed");
+
+        assertEquals("UNKNOWN", job.get("startedAt"));
+        assertEquals("UNKNOWN", job.get("errorSummary"));
+        assertEquals("UNKNOWN", demoSeed.get("status"));
+        assertEquals("UNKNOWN", demoSeed.get("lastFailureType"));
     }
 
     /**

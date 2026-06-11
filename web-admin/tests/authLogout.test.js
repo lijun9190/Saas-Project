@@ -56,5 +56,6 @@ test('App 退出按钮先调用服务端退出接口再清理本地会话', () =
   assert(source.includes("this.$store.commit('clearUser')"))
   assert(source.includes("this.$route.path !== '/login'"))
   assert(source.includes("this.$router.replace('/login')"))
-  assert(source.includes(".catch(() => {})"))
+  assert(source.includes("handleNavigationPromise(this.$router.replace('/login'), '退出登录跳转失败')"))
+  assert(!source.includes(".catch(() => {})"))
 })

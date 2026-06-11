@@ -58,6 +58,7 @@
 <script>
 import { logout as logoutRequest } from './api/auth'
 import { fetchTenantGlobalSearch, fetchTenantPermissions } from './api/tenant'
+import { handleNavigationPromise } from './utils/expectedErrors'
 
 export default {
   name: 'App',
@@ -260,7 +261,7 @@ export default {
         this.$store.commit('clearUser')
         if (this.$route.path !== '/login') {
           // 避免当前已经在登录页时重复 replace，Vue Router 3 会将其作为 NavigationDuplicated 抛出。
-          this.$router.replace('/login').catch(() => {})
+          handleNavigationPromise(this.$router.replace('/login'), '退出登录跳转失败')
         }
       }
     }

@@ -87,6 +87,9 @@ class DemoTenantSeedServiceTest {
         service.run(null);
 
         verify(userAccountMapper, never()).selectOne(any(QueryWrapper.class));
+        assertEquals("WAITING_DATABASE", service.healthSnapshot().get("status"));
+        assertEquals("SQLException", service.healthSnapshot().get("lastFailureType"));
+        assertTrue(!"UNKNOWN".equals(service.healthSnapshot().get("lastFailureAt")));
     }
 
     /**

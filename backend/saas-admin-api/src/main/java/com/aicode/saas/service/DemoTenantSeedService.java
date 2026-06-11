@@ -59,10 +59,13 @@ import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
 /**
@@ -110,6 +113,9 @@ public class DemoTenantSeedService implements ApplicationRunner {
     private DataSourceProperties dataSourceProperties;
     private final AtomicBoolean seedCompleted = new AtomicBoolean(false);
     private final AtomicBoolean seedRunning = new AtomicBoolean(false);
+    private final AtomicReference<String> seedHealthStatus = new AtomicReference<>("UNKNOWN");
+    private final AtomicReference<String> lastFailureType = new AtomicReference<>("UNKNOWN");
+    private final AtomicReference<String> lastFailureAt = new AtomicReference<>("UNKNOWN");
     private final TenantSqlScopeExecutor tenantSqlScopeExecutor = new TenantSqlScopeExecutor();
     private final boolean seedEnabled;
     private final String defaultPassword;
@@ -147,6 +153,7 @@ public class DemoTenantSeedService implements ApplicationRunner {
         this.followTaskMapper = followTaskMapper;
         this.seedEnabled = seedEnabled;
         this.defaultPassword = defaultPassword;
+        this.seedHealthStatus.set(seedEnabled ? "PENDING" : "DISABLED");
     }
 
     /**
@@ -177,6 +184,7 @@ public class DemoTenantSeedService implements ApplicationRunner {
             return;
         }
         try {
+            seedHealthStatus.set("RUNNING");
             seedDemoTenantsWhenDatabaseReady();
         } finally {
             seedRunning.set(false);
@@ -188,16 +196,49 @@ public class DemoTenantSeedService implements ApplicationRunner {
      */
     private void seedDemoTenantsWhenDatabaseReady() {
         if (!isDemoSeedDatabaseReachable()) {
+            seedHealthStatus.set("WAITING_DATABASE");
             return;
         }
         try {
             // 演示种子需要创建多个固定租户，必须通过统一执行器声明跨租户原因。
             tenantSqlScopeExecutor.withBypass("demo-seed", this::seedDemoTenants);
             seedCompleted.set(true);
+            seedHealthStatus.set("UP");
+            lastFailureType.set("UNKNOWN");
+            lastFailureAt.set("UNKNOWN");
         } catch (RuntimeException ex) {
-            log.warn("演示租户种子初始化失败: errorType={}, message={}",
-                    ex.getClass().getSimpleName(), sanitizeErrorMessage(ex.getMessage()));
+            recordSeedFailure(ex);
         }
+    }
+
+    /**
+     * 返回演示种子非敏感健康快照，供生产健康接口识别可选初始化失败而不暴露配置或异常详情。
+     */
+    public Map<String, Object> healthSnapshot() {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("enabled", seedEnabled);
+        snapshot.put("status", seedHealthStatus.get());
+        snapshot.put("completed", seedCompleted.get());
+        snapshot.put("running", seedRunning.get());
+        snapshot.put("lastFailureType", lastFailureType.get());
+        snapshot.put("lastFailureAt", lastFailureAt.get());
+        return snapshot;
+    }
+
+    /**
+     * 记录演示种子失败状态和脱敏堆栈，保留代码位置但移除原异常消息及原因链。
+     */
+    private void recordSeedFailure(Throwable error) {
+        String errorType = error == null ? "UnknownFailure" : error.getClass().getSimpleName();
+        seedHealthStatus.set("FAILED");
+        lastFailureType.set(errorType);
+        lastFailureAt.set(LocalDateTime.now().toString());
+        RuntimeException sanitizedError = new RuntimeException("演示租户种子初始化失败: errorType=" + errorType);
+        if (error != null) {
+            sanitizedError.setStackTrace(error.getStackTrace());
+        }
+        log.warn("演示租户种子初始化失败: errorType={}, message={}",
+                errorType, sanitizeErrorMessage(error == null ? null : error.getMessage()), sanitizedError);
     }
 
     /**
@@ -219,8 +260,8 @@ public class DemoTenantSeedService implements ApplicationRunner {
         try (Connection ignored = DriverManager.getConnection(dataSourceProperties.getUrl(), properties)) {
             return true;
         } catch (SQLException ex) {
-            log.warn("演示租户种子初始化已跳过，数据库暂不可用: errorType={}, message={}",
-                    ex.getClass().getSimpleName(), sanitizeErrorMessage(ex.getMessage()));
+            recordSeedFailure(ex);
+            seedHealthStatus.set("WAITING_DATABASE");
             return false;
         }
     }
@@ -536,17 +577,12 @@ public class DemoTenantSeedService implements ApplicationRunner {
      * 按租户和客户名称幂等写入演示客户，客户编号用于后续联系人、商机和任务绑定。
      */
     private Customer ensureCustomer(Long tenantId, Long ownerUserId, DemoCustomerSpec spec) {
-        Long existingCount = customerMapper.selectCount(new QueryWrapper<Customer>()
+        Customer existing = customerMapper.selectOne(new QueryWrapper<Customer>()
                 .eq("tenant_id", tenantId)
                 .eq("name", spec.customerName));
-        if (existingCount != null && existingCount > 0) {
-            Customer existing = customerMapper.selectOne(new QueryWrapper<Customer>()
-                    .eq("tenant_id", tenantId)
-                    .eq("name", spec.customerName));
-            if (existing != null) {
-                repairDemoCustomerPriority(existing, spec.priority);
-                return existing;
-            }
+        if (existing != null) {
+            repairDemoCustomerPriority(existing, spec.priority);
+            return existing;
         }
         Customer created = new Customer(null, tenantId, spec.customerName, ownerUserId, null, spec.contactName);
         created.updatePriority(spec.priority);
@@ -583,15 +619,12 @@ public class DemoTenantSeedService implements ApplicationRunner {
      * 为演示客户写入销售商机，专业版包含赢单和输单以支撑老板看板统计。
      */
     private Opportunity ensureOpportunity(Long tenantId, Long customerId, Long ownerUserId, DemoCustomerSpec spec) {
-        Long existingCount = opportunityMapper.selectCount(new QueryWrapper<Opportunity>()
+        Opportunity existing = opportunityMapper.selectOne(new QueryWrapper<Opportunity>()
                 .eq("tenant_id", tenantId)
                 .eq("customer_id", customerId)
                 .eq("name", spec.opportunityName));
-        if (existingCount != null && existingCount > 0) {
-            return opportunityMapper.selectOne(new QueryWrapper<Opportunity>()
-                    .eq("tenant_id", tenantId)
-                    .eq("customer_id", customerId)
-                    .eq("name", spec.opportunityName));
+        if (existing != null) {
+            return existing;
         }
         Opportunity opportunity = new Opportunity(null, tenantId, customerId, spec.opportunityName, ownerUserId,
                 spec.amountCent, spec.stage, LocalDate.now().plusDays(spec.expectedCloseDays),
@@ -609,17 +642,13 @@ public class DemoTenantSeedService implements ApplicationRunner {
      * 为演示客户写入跟进任务，包含待处理和已完成任务以支撑今日待办与老板看板过程指标。
      */
     private FollowTask ensureFollowTask(Long tenantId, Long customerId, Long ownerUserId, DemoCustomerSpec spec) {
-        Long existingCount = followTaskMapper.selectCount(new QueryWrapper<FollowTask>()
+        FollowTask existing = followTaskMapper.selectOne(new QueryWrapper<FollowTask>()
                 .eq("tenant_id", tenantId)
                 .eq("source_type", "customer")
                 .eq("source_id", customerId)
                 .eq("title", spec.taskTitle));
-        if (existingCount != null && existingCount > 0) {
-            return followTaskMapper.selectOne(new QueryWrapper<FollowTask>()
-                    .eq("tenant_id", tenantId)
-                    .eq("source_type", "customer")
-                    .eq("source_id", customerId)
-                    .eq("title", spec.taskTitle));
+        if (existing != null) {
+            return existing;
         }
         FollowTask task = new FollowTask(null, tenantId, ownerUserId, "customer", customerId,
                 spec.taskTitle, spec.taskContent, LocalDateTime.now().plusDays(spec.followDueDays));
@@ -868,13 +897,11 @@ public class DemoTenantSeedService implements ApplicationRunner {
     private Quote ensureDemoQuote(Long tenantId, Long opportunityId, Long ownerUserId,
                                   DemoCustomerSpec spec, String suffix) {
         String quoteNo = "DEMO-CRM-Q-" + suffix;
-        Long existingCount = quoteMapper.selectCount(new QueryWrapper<Quote>()
+        Quote existing = quoteMapper.selectOne(new QueryWrapper<Quote>()
                 .eq("tenant_id", tenantId)
                 .eq("quote_no", quoteNo));
-        if (existingCount != null && existingCount > 0) {
-            return quoteMapper.selectOne(new QueryWrapper<Quote>()
-                    .eq("tenant_id", tenantId)
-                    .eq("quote_no", quoteNo));
+        if (existing != null) {
+            return existing;
         }
         Quote quote = new Quote(null, tenantId, opportunityId, quoteNo,
                 spec.opportunityName + "报价单", "submitted", Long.valueOf(spec.amountCent), ownerUserId);
