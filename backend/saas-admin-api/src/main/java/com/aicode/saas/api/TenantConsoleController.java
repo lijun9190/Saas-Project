@@ -5698,6 +5698,18 @@ public class TenantConsoleController {
     }
 
     /**
+     * 查询统一报表钻取明细，服务层保留筛选和维度上下文并执行金额权限脱敏。
+     */
+    @GetMapping("/crm/reports/center/{reportType}/drill")
+    public ApiResponse<Map<String, Object>> reportDrillDetail(Authentication authentication,
+                                                             @PathVariable String reportType,
+                                                             @RequestParam Map<String, Object> params) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantReportCenterService.drillDetail(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), reportType, params));
+    }
+
+    /**
      * 查询报表视图，返回本人视图和团队共享视图。
      */
     @GetMapping("/crm/reports/views")
@@ -5726,6 +5738,40 @@ public class TenantConsoleController {
                                                              @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(tenantReportViewService.updateView(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), viewId, body));
+    }
+
+    /**
+     * 加载报表视图详情，服务层按租户、创建人和共享范围校验可见性。
+     */
+    @GetMapping("/crm/reports/views/{viewId}")
+    public ApiResponse<Map<String, Object>> reportViewDetail(Authentication authentication,
+                                                             @PathVariable Long viewId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantReportViewService.viewDetail(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), viewId));
+    }
+
+    /**
+     * 将报表视图设为默认，默认唯一性由服务层按用户和报表类型处理。
+     */
+    @PostMapping("/crm/reports/views/{viewId}/default")
+    public ApiResponse<Map<String, Object>> setDefaultReportView(Authentication authentication,
+                                                                 @PathVariable Long viewId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantReportViewService.setDefaultView(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), viewId));
+    }
+
+    /**
+     * 复制可见报表视图给当前用户，复制后仍按当前用户重新保存共享范围。
+     */
+    @PostMapping("/crm/reports/views/{viewId}/copy")
+    public ApiResponse<Map<String, Object>> copyReportView(Authentication authentication,
+                                                           @PathVariable Long viewId,
+                                                           @RequestBody Map<String, Object> body) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantReportViewService.copyView(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), viewId, body));
     }
 
@@ -5768,7 +5814,18 @@ public class TenantConsoleController {
     public ApiResponse<Map<String, Object>> pivotReport(Authentication authentication,
                                                        @RequestParam Map<String, Object> params) {
         TenantContext context = tenantContext(authentication);
-        return ApiResponse.success(tenantPivotReportService.pivot(context.getTenantId(), params));
+        return ApiResponse.success(tenantPivotReportService.pivot(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), params));
+    }
+
+    /**
+     * 生成报表快照，快照固定保存当前筛选和指标结果。
+     */
+    @GetMapping("/crm/reports/snapshots")
+    public ApiResponse<List<Map<String, Object>>> reportSnapshots(Authentication authentication,
+                                                                  @RequestParam Map<String, Object> params) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantReportSnapshotService.snapshots(context.getTenantId(), params));
     }
 
     /**
@@ -5925,6 +5982,17 @@ public class TenantConsoleController {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(tenantReportExportAuditService.exportTasks(context.getTenantId(),
                 context.getUserId(), context.getRoleCode()));
+    }
+
+    /**
+     * 下载报表导出任务，任务归属、过期时间和下载审计由导出审计服务统一处理。
+     */
+    @GetMapping("/crm/reports/exports/{taskId}/download")
+    public ApiResponse<Map<String, Object>> downloadReportExportTask(Authentication authentication,
+                                                                    @PathVariable String taskId) {
+        TenantContext context = tenantContext(authentication);
+        return ApiResponse.success(tenantReportExportAuditService.downloadTask(context.getTenantId(),
+                context.getUserId(), context.getRoleCode(), taskId));
     }
 
     /**

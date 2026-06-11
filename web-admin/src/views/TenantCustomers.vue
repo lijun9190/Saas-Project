@@ -59,7 +59,7 @@
       @size-change="handlePageSizeChange"
     />
 
-    <el-dialog title="疑似重复客户" :visible.sync="duplicateCustomerDialogVisible" width="760px">
+    <el-dialog title="疑似重复客户" :visible.sync="duplicateCustomerDialogVisible" width="760px" custom-class="mobile-customer-dialog">
       <div class="duplicate-toolbar">
         <el-select v-model="duplicateCustomerRule" class="duplicate-rule-select" @change="loadDuplicateCustomers">
           <el-option label="客户名称" value="name" />
@@ -99,7 +99,7 @@
       />
     </el-dialog>
 
-    <el-dialog title="导入治理" :visible.sync="importGovernanceDialogVisible" width="720px">
+    <el-dialog title="导入治理" :visible.sync="importGovernanceDialogVisible" width="720px" custom-class="mobile-customer-dialog">
       <el-tabs v-model="importGovernanceTab">
         <el-tab-pane label="导入预览" name="preview">
           <el-form label-width="96px">
@@ -166,7 +166,7 @@
       </el-tabs>
     </el-dialog>
 
-    <el-dialog :title="customerDialogTitle" :visible.sync="customerDialogVisible" width="560px">
+    <el-dialog :title="customerDialogTitle" :visible.sync="customerDialogVisible" width="560px" custom-class="mobile-customer-dialog">
       <el-form ref="customerForm" :model="customerForm" :rules="customerRules" label-width="88px">
         <el-form-item label="客户名称" prop="name">
           <el-input v-model.trim="customerForm.name" maxlength="64" placeholder="请输入客户名称" />
@@ -235,8 +235,19 @@
           <tenant-member-select v-model="customerForm.ownerUserId" scope="assignable" />
         </el-form-item>
       </el-form>
-      <span slot="footer" class="dialog-footer">
-        <el-button @click="customerDialogVisible = false">取消</el-button>
+      <el-alert
+        v-if="customerDraftRetry.visible"
+        class="mobile-draft-alert mobile-safe-break"
+        title="冲突提示"
+        :description="customerDraftRetry.message"
+        type="warning"
+        show-icon
+        :closable="false"
+      />
+      <span slot="footer" class="dialog-footer mobile-draft-footer-actions">
+        <el-button @click="saveCustomerDraftManually">暂存草稿</el-button>
+        <el-button @click="discardCustomerDraft">放弃草稿</el-button>
+        <el-button v-if="customerDraftRetry.visible" type="warning" @click="retrySubmitCustomerDraft">重试提交</el-button>
         <el-button type="primary" :loading="savingCustomer" @click="saveCustomer">保存</el-button>
       </span>
     </el-dialog>
@@ -315,7 +326,7 @@
         <el-button size="mini" type="primary" :loading="relationshipImportLoading" @click="submitRelationshipImport">确认导入关系</el-button>
         <el-button size="mini" :disabled="!relationshipImportErrors.length" @click="downloadRelationshipImportErrors">下载错误</el-button>
       </div>
-      <div v-if="customerDetail" class="customer-relationship-actions">
+      <div v-if="customerDetail" class="customer-relationship-actions mobile-visit-plan-actions">
         <el-input v-model.trim="createVisitPlanForm.purpose" size="small" placeholder="拜访目的" />
         <el-date-picker
           v-model="createVisitPlanForm.plannedAt"
@@ -324,13 +335,37 @@
           value-format="yyyy-MM-ddTHH:mm:ss"
           placeholder="计划拜访时间"
         />
+        <el-button size="mini" @click="saveVisitPlanDraftManually">暂存草稿</el-button>
+        <el-button size="mini" @click="discardVisitPlanDraft">放弃草稿</el-button>
+        <el-button v-if="visitPlanDraftRetry.visible" size="mini" type="warning" @click="retrySubmitVisitPlanDraft">重试提交</el-button>
         <el-button size="mini" icon="el-icon-date" :loading="visitPlanSaving" @click="submitVisitPlan">创建拜访计划</el-button>
       </div>
-      <div v-if="customerDetail" class="customer-relationship-actions">
+      <el-alert
+        v-if="visitPlanDraftRetry.visible"
+        class="mobile-draft-alert mobile-safe-break"
+        title="冲突提示"
+        :description="visitPlanDraftRetry.message"
+        type="warning"
+        show-icon
+        :closable="false"
+      />
+      <div v-if="customerDetail" class="customer-relationship-actions mobile-visit-checkin-actions">
         <el-input v-model.trim="visitCheckinForm.locationText" size="small" placeholder="签到位置" />
         <el-input v-model.trim="visitCheckinForm.remark" size="small" placeholder="签到备注" />
+        <el-button size="mini" @click="saveVisitCheckinDraftManually">暂存草稿</el-button>
+        <el-button size="mini" @click="discardVisitCheckinDraft">放弃草稿</el-button>
+        <el-button v-if="visitCheckinDraftRetry.visible" size="mini" type="warning" @click="retrySubmitVisitCheckinDraft">重试提交</el-button>
         <el-button size="mini" type="primary" icon="el-icon-location" :loading="visitCheckinSaving" @click="submitVisitCheckin">拜访签到</el-button>
       </div>
+      <el-alert
+        v-if="visitCheckinDraftRetry.visible"
+        class="mobile-draft-alert mobile-safe-break"
+        title="冲突提示"
+        :description="visitCheckinDraftRetry.message"
+        type="warning"
+        show-icon
+        :closable="false"
+      />
       <div v-if="customerDetail" class="attachment-workspace">
         <div class="panel-title">
           <span>业务资料</span>
@@ -386,7 +421,7 @@
       <div v-if="customerDetail" class="customer-360-panel">
         <div class="panel-title">
           <span>客户 360</span>
-          <div class="panel-actions">
+          <div class="panel-actions mobile-customer-follow-actions">
             <el-button size="mini" icon="el-icon-edit-outline" @click="openQuickFollowDialog">一键跟进</el-button>
             <el-button size="mini" icon="el-icon-s-opportunity" @click="openQuickOpportunityDialog">一键商机</el-button>
           </div>
@@ -604,10 +639,22 @@
               </el-form-item>
             </el-col>
           </el-row>
-          <div class="contact-actions">
+          <div class="contact-actions mobile-draft-footer-actions">
+            <el-button @click="saveCustomerFollowDraftManually">暂存草稿</el-button>
+            <el-button @click="discardCustomerFollowDraft">放弃草稿</el-button>
+            <el-button v-if="customerFollowDraftRetry.visible" type="warning" @click="retrySubmitCustomerFollowDraft">重试提交</el-button>
             <el-button type="primary" :loading="savingCommunication" @click="saveCommunication">新增沟通记录</el-button>
           </div>
         </el-form>
+        <el-alert
+          v-if="customerFollowDraftRetry.visible"
+          class="mobile-draft-alert mobile-safe-break"
+          title="冲突提示"
+          :description="customerFollowDraftRetry.message"
+          type="warning"
+          show-icon
+          :closable="false"
+        />
       </div>
       <div class="business-record-panel">
         <div class="panel-title">
@@ -671,7 +718,7 @@
           </div>
         </el-form>
       </div>
-      <div class="timeline-panel" v-loading="timelineLoading">
+      <div class="timeline-panel mobile-customer-timeline-panel" v-loading="timelineLoading">
         <div class="panel-title">
           <span>客户时间线</span>
           <el-radio-group v-model="timelineTypeFilter" class="timeline-filter" size="mini">
@@ -903,6 +950,8 @@ import {
 } from '../api/tenant'
 import buttonPermissionHelper from '../utils/buttonPermissions'
 import { downloadCsvFile } from '../utils/csvDownload'
+import { discardMobileFormDraft, restoreMobileFormDraft, saveMobileFormDraft } from '../utils/mobileDraftStorage'
+import { buildMobileDraftRetryState } from '../utils/mobileDraftRetry'
 import { buildPlanLimitMessageFromError } from '../utils/planLimitMessages'
 import CustomerFilterBar from './tenant-customers/CustomerFilterBar.vue'
 import CustomerTable from './tenant-customers/CustomerTable.vue'
@@ -965,6 +1014,12 @@ export default {
       duplicateCustomerGroups: [],
       mergingDuplicateCustomerValue: '',
       customerDialogVisible: false,
+      customerDraftRetry: {
+        visible: false,
+        status: '',
+        message: '',
+        failedAt: ''
+      },
       transferDialogVisible: false,
       detailDialogVisible: false,
       savingCustomer: false,
@@ -1024,6 +1079,12 @@ export default {
         purpose: ''
       },
       visitPlanSaving: false,
+      visitPlanDraftRetry: {
+        visible: false,
+        status: '',
+        message: '',
+        failedAt: ''
+      },
       visitCheckinForm: {
         visitPlanId: null,
         locationText: '',
@@ -1031,6 +1092,12 @@ export default {
         attachmentMeta: '[]'
       },
       visitCheckinSaving: false,
+      visitCheckinDraftRetry: {
+        visible: false,
+        status: '',
+        message: '',
+        failedAt: ''
+      },
       customerTimeline: [],
       timelineTypeFilter: 'all',
       timelineTypeOptions: [
@@ -1091,6 +1158,12 @@ export default {
         content: '',
         communicatedAt: ''
       },
+      customerFollowDraftRetry: {
+        visible: false,
+        status: '',
+        message: '',
+        failedAt: ''
+      },
       businessRecordForm: {
         recordName: '',
         amountCent: 0,
@@ -1140,6 +1213,206 @@ export default {
         this.$store.state.tenantPermissions,
         this.$store.state.tenantCommercialEntitlements
       )
+    },
+    // 构造客户页移动端草稿公共作用域，避免不同租户、用户和客户之间串草稿。
+    mobileDraftBaseScope(objectType, objectId) {
+      const user = (this.$store && this.$store.state && this.$store.state.user) || {}
+      const tenant = (this.$store && this.$store.state && this.$store.state.tenant) || {}
+      return {
+        tenantId: user.tenantId || tenant.id || tenant.name || 'tenant',
+        userId: user.userId || user.id || user.username || 'user',
+        objectType,
+        objectId: objectId || 'new',
+        sourcePage: this.$route ? this.$route.path : 'tenant-customers'
+      }
+    },
+    // 生成客户基础资料草稿作用域，新增客户和编辑客户分开存放。
+    customerDraftScope() {
+      return this.mobileDraftBaseScope('customer', this.editingCustomerId || 'new')
+    },
+    // 打开客户表单时恢复本机草稿，默认字段仍以当前表单初始化结果为准。
+    restoreCustomerDraftIfPresent() {
+      const draft = restoreMobileFormDraft(this.customerDraftScope())
+      if (draft && draft.payload) {
+        this.customerForm = Object.assign({}, this.customerForm, draft.payload)
+        this.$message.info('已恢复本机客户草稿')
+      }
+    },
+    // 校验失败或提交失败时保存客户草稿，降低手机端切换页面后的输入丢失风险。
+    saveCustomerDraft() {
+      saveMobileFormDraft(this.customerDraftScope(), this.customerForm)
+    },
+    // 用户主动暂存客户资料草稿时保留当前弹窗，方便继续编辑。
+    saveCustomerDraftManually() {
+      this.saveCustomerDraft()
+      this.$message.success('客户草稿已暂存')
+    },
+    // 客户保存成功或用户取消时清理当前客户表单草稿。
+    clearCustomerDraft() {
+      discardMobileFormDraft(this.customerDraftScope())
+      this.customerDraftRetry = {
+        visible: false,
+        status: '',
+        message: '',
+        failedAt: ''
+      }
+    },
+    // 用户放弃客户草稿时清理本地记录并关闭客户弹窗。
+    discardCustomerDraft() {
+      this.clearCustomerDraft()
+      this.customerDialogVisible = false
+      this.$message.info('客户草稿已放弃')
+    },
+    // 记录客户资料提交失败状态，草稿保留后可直接重试或放弃。
+    registerCustomerDraftFailure(error) {
+      this.saveCustomerDraft()
+      this.customerDraftRetry = buildMobileDraftRetryState(error, '客户提交失败，草稿已保留')
+    },
+    // 重试客户资料提交时复用原保存入口，由后端重新校验权限、对象状态和必填字段。
+    retrySubmitCustomerDraft() {
+      this.customerDraftRetry.visible = false
+      this.saveCustomer()
+    },
+    // 生成拜访草稿作用域，计划和签到按同一客户下的不同类型隔离。
+    visitDraftScope(kind) {
+      const customer = this.customerDetail || {}
+      return this.mobileDraftBaseScope(`customer-visit-${kind || 'plan'}`, customer.id || 'new')
+    },
+    // 进入客户详情时恢复拜访计划或签到草稿，确保不同客户之间不串输入。
+    restoreVisitDraftIfPresent(kind = 'plan') {
+      const draft = restoreMobileFormDraft(this.visitDraftScope(kind))
+      if (!draft || !draft.payload) {
+        return
+      }
+      if (kind === 'checkin') {
+        this.visitCheckinForm = Object.assign({}, this.visitCheckinForm, draft.payload)
+      } else {
+        this.createVisitPlanForm = Object.assign({}, this.createVisitPlanForm, draft.payload)
+      }
+      this.$message.info('已恢复本机拜访草稿')
+    },
+    // 拜访计划或签到未提交成功时保存草稿，等待后续重试流程接管。
+    saveVisitDraft(kind = 'plan') {
+      const payload = kind === 'checkin' ? this.visitCheckinForm : this.createVisitPlanForm
+      saveMobileFormDraft(this.visitDraftScope(kind), payload)
+    },
+    // 用户主动暂存拜访计划草稿时不影响当前客户详情上下文。
+    saveVisitPlanDraftManually() {
+      this.saveVisitDraft('plan')
+      this.$message.success('拜访计划草稿已暂存')
+    },
+    // 用户主动暂存拜访签到草稿时保留当前位置和备注输入。
+    saveVisitCheckinDraftManually() {
+      this.saveVisitDraft('checkin')
+      this.$message.success('拜访签到草稿已暂存')
+    },
+    // 拜访提交成功或放弃草稿时清理对应拜访输入。
+    clearVisitDraft(kind = 'plan') {
+      discardMobileFormDraft(this.visitDraftScope(kind))
+      const empty = {
+        visible: false,
+        status: '',
+        message: '',
+        failedAt: ''
+      }
+      if (kind === 'checkin') {
+        this.visitCheckinDraftRetry = empty
+      } else {
+        this.visitPlanDraftRetry = empty
+      }
+    },
+    // 用户放弃拜访计划草稿时清空计划输入并移除本地记录。
+    discardVisitPlanDraft() {
+      this.clearVisitDraft('plan')
+      this.createVisitPlanForm = {
+        plannedAt: '',
+        purpose: ''
+      }
+      this.$message.info('拜访计划草稿已放弃')
+    },
+    // 用户放弃拜访签到草稿时清空签到输入并移除本地记录。
+    discardVisitCheckinDraft() {
+      this.clearVisitDraft('checkin')
+      this.visitCheckinForm = {
+        visitPlanId: null,
+        locationText: '',
+        remark: '',
+        attachmentMeta: '[]'
+      }
+      this.$message.info('拜访签到草稿已放弃')
+    },
+    // 记录拜访计划提交失败状态，保留计划时间和目的用于后续重试。
+    registerVisitPlanDraftFailure(error) {
+      this.saveVisitDraft('plan')
+      this.visitPlanDraftRetry = buildMobileDraftRetryState(error, '拜访计划提交失败，草稿已保留')
+    },
+    // 重试拜访计划提交时仍使用原接口，服务端继续校验客户归属和必填字段。
+    retrySubmitVisitPlanDraft() {
+      this.visitPlanDraftRetry.visible = false
+      this.submitVisitPlan()
+    },
+    // 记录拜访签到提交失败状态，保留位置和备注以便移动端重试。
+    registerVisitCheckinDraftFailure(error) {
+      this.saveVisitDraft('checkin')
+      this.visitCheckinDraftRetry = buildMobileDraftRetryState(error, '拜访签到提交失败，草稿已保留')
+    },
+    // 重试拜访签到提交时仍使用原接口，后端重新校验客户和拜访计划状态。
+    retrySubmitVisitCheckinDraft() {
+      this.visitCheckinDraftRetry.visible = false
+      this.submitVisitCheckin()
+    },
+    // 生成客户沟通草稿作用域，一键跟进和详情沟通共用当前客户边界。
+    customerFollowDraftScope() {
+      const customer = this.customerDetail || {}
+      return this.mobileDraftBaseScope('customer-follow', customer.id || 'new')
+    },
+    // 打开客户跟进输入时恢复沟通草稿，避免手机端补录长文本时丢失内容。
+    restoreCustomerFollowDraftIfPresent() {
+      const draft = restoreMobileFormDraft(this.customerFollowDraftScope())
+      if (draft && draft.payload) {
+        this.communicationForm = Object.assign({}, this.communicationForm, draft.payload)
+        this.$message.info('已恢复本机客户跟进草稿')
+      }
+    },
+    // 沟通记录未提交成功时保存草稿。
+    saveCustomerFollowDraft() {
+      saveMobileFormDraft(this.customerFollowDraftScope(), this.communicationForm)
+    },
+    // 用户主动暂存客户跟进草稿，长文本沟通内容可稍后继续填写。
+    saveCustomerFollowDraftManually() {
+      this.saveCustomerFollowDraft()
+      this.$message.success('客户跟进草稿已暂存')
+    },
+    // 沟通记录提交成功后清理草稿。
+    clearCustomerFollowDraft() {
+      discardMobileFormDraft(this.customerFollowDraftScope())
+      this.customerFollowDraftRetry = {
+        visible: false,
+        status: '',
+        message: '',
+        failedAt: ''
+      }
+    },
+    // 用户放弃客户跟进草稿时清空沟通表单并关闭快捷入口。
+    discardCustomerFollowDraft() {
+      this.clearCustomerFollowDraft()
+      this.communicationForm = {
+        communicationType: 'phone',
+        content: '',
+        communicatedAt: this.defaultCommunicationTime()
+      }
+      this.quickFollowDialogVisible = false
+      this.$message.info('客户跟进草稿已放弃')
+    },
+    // 记录客户沟通提交失败状态，提示权限、冲突或必填字段问题。
+    registerCustomerFollowDraftFailure(error) {
+      this.saveCustomerFollowDraft()
+      this.customerFollowDraftRetry = buildMobileDraftRetryState(error, '客户跟进提交失败，草稿已保留')
+    },
+    // 重试客户沟通提交时复用原保存入口，由服务端重新校验客户状态和权限。
+    retrySubmitCustomerFollowDraft() {
+      this.customerFollowDraftRetry.visible = false
+      this.saveCommunication()
     },
     // 客户筛选对象由父页面维护，子组件只上报字段变更，避免 prop 隐式写入。
     updateCustomerFilter({ key, value }) {
@@ -1371,6 +1644,7 @@ export default {
         ownerUserId: null
       }
       this.customerDialogVisible = true
+      this.restoreCustomerDraftIfPresent()
       this.$nextTick(() => {
         if (this.$refs.customerForm) {
           this.$refs.customerForm.clearValidate()
@@ -1395,6 +1669,7 @@ export default {
         ownerUserId: customer.ownerUserId || null
       }
       this.customerDialogVisible = true
+      this.restoreCustomerDraftIfPresent()
       this.$nextTick(() => {
         if (this.$refs.customerForm) {
           this.$refs.customerForm.clearValidate()
@@ -1403,7 +1678,14 @@ export default {
     },
     // 保存客户时复用同一表单，新建和编辑都提交 contactName。
     async saveCustomer() {
-      await this.$refs.customerForm.validate()
+      try {
+        await this.$refs.customerForm.validate()
+      } catch (error) {
+        this.registerCustomerDraftFailure({
+          response: { status: 422, data: { message: '必填字段缺失' } }
+        })
+        return
+      }
       this.savingCustomer = true
       try {
         const payload = {
@@ -1427,10 +1709,12 @@ export default {
           await createTenantCustomer(payload)
           this.$message.success('客户已新增')
         }
+        this.clearCustomerDraft()
         this.customerDialogVisible = false
         await this.loadCustomers()
       } catch (error) {
-        this.showPlanLimitError(error, this.editingCustomerId ? '客户更新失败' : '客户新增失败')
+        this.registerCustomerDraftFailure(error)
+        this.$message.error(this.customerDraftRetry.message)
       } finally {
         this.savingCustomer = false
       }
@@ -1526,6 +1810,19 @@ export default {
       this.resetObjectAttachmentState()
       this.timelineTypeFilter = 'all'
       this.resetContactForm()
+      this.createVisitPlanForm = {
+        plannedAt: '',
+        purpose: ''
+      }
+      this.visitCheckinForm = {
+        visitPlanId: null,
+        locationText: '',
+        remark: '',
+        attachmentMeta: '[]'
+      }
+      this.restoreVisitDraftIfPresent('plan')
+      this.restoreVisitDraftIfPresent('checkin')
+      this.restoreCustomerFollowDraftIfPresent()
       this.detailDialogVisible = true
       Promise.allSettled([
         this.loadCustomerContacts(),
@@ -1863,6 +2160,9 @@ export default {
     // 从客户详情创建拜访计划，计划归属由后端按当前客户和租户校验。
     async submitVisitPlan() {
       if (!this.customerDetail || !this.createVisitPlanForm.plannedAt || !this.createVisitPlanForm.purpose) {
+        this.registerVisitPlanDraftFailure({
+          response: { status: 422, data: { message: '拜访时间和目的不能为空' } }
+        })
         this.$message.warning('请填写拜访时间和目的')
         return
       }
@@ -1873,9 +2173,11 @@ export default {
           plannedAt: this.createVisitPlanForm.plannedAt,
           purpose: this.createVisitPlanForm.purpose
         })
+        this.clearVisitDraft('plan')
         this.$message.success('拜访计划已创建')
       } catch (error) {
-        this.$message.error('拜访计划创建失败')
+        this.registerVisitPlanDraftFailure(error)
+        this.$message.error(this.visitPlanDraftRetry.message)
       } finally {
         this.visitPlanSaving = false
       }
@@ -1883,6 +2185,9 @@ export default {
     // 客户详情内快速签到，适合补录已到访记录。
     async submitVisitCheckin() {
       if (!this.customerDetail || !this.visitCheckinForm.locationText) {
+        this.registerVisitCheckinDraftFailure({
+          response: { status: 422, data: { message: '签到位置不能为空' } }
+        })
         this.$message.warning('请填写签到位置')
         return
       }
@@ -1895,9 +2200,11 @@ export default {
           remark: this.visitCheckinForm.remark,
           attachmentMeta: this.visitCheckinForm.attachmentMeta
         })
+        this.clearVisitDraft('checkin')
         this.$message.success('拜访签到已记录')
       } catch (error) {
-        this.$message.error('拜访签到失败')
+        this.registerVisitCheckinDraftFailure(error)
+        this.$message.error(this.visitCheckinDraftRetry.message)
       } finally {
         this.visitCheckinSaving = false
       }
@@ -1910,6 +2217,7 @@ export default {
         content: '',
         communicatedAt: this.defaultCommunicationTime()
       }
+      this.restoreCustomerFollowDraftIfPresent()
       this.$nextTick(() => {
         if (this.$refs.communicationFormRef) {
           this.$refs.communicationFormRef.clearValidate()
@@ -2435,10 +2743,18 @@ export default {
       if (!this.customerDetail || !this.customerDetail.id) {
         return
       }
-      await this.$refs.communicationFormRef.validate()
+      try {
+        await this.$refs.communicationFormRef.validate()
+      } catch (error) {
+        this.registerCustomerFollowDraftFailure({
+          response: { status: 422, data: { message: '沟通内容或类型不能为空' } }
+        })
+        return
+      }
       this.savingCommunication = true
       try {
         await createTenantCustomerCommunication(this.customerDetail.id, this.communicationForm)
+        this.clearCustomerFollowDraft()
         this.$message.success('沟通记录已新增')
         this.communicationForm = {
           communicationType: 'phone',
@@ -2450,7 +2766,8 @@ export default {
           this.loadCustomerTimeline()
         ])
       } catch (error) {
-        this.$message.error('沟通记录新增失败')
+        this.registerCustomerFollowDraftFailure(error)
+        this.$message.error(this.customerFollowDraftRetry.message)
       } finally {
         this.savingCommunication = false
       }
@@ -2894,6 +3211,18 @@ export default {
   font-size: 13px;
 }
 
+.mobile-safe-break {
+  overflow-wrap: anywhere;
+}
+
+.mobile-draft-alert {
+  margin-top: 8px;
+}
+
+::v-deep .mobile-customer-dialog {
+  max-width: calc(100vw - 24px);
+}
+
 @media (max-width: 720px) {
   /deep/ .customer-detail-drawer {
     width: 92vw !important;
@@ -2910,6 +3239,56 @@ export default {
 
   .pagination {
     text-align: left;
+  }
+
+  .duplicate-toolbar,
+  .contact-actions,
+  .customer-relationship-actions,
+  .object-sharing-form,
+  .panel-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .duplicate-toolbar .el-button,
+  .duplicate-rule-select,
+  .contact-actions .el-button,
+  .customer-relationship-actions .el-button,
+  .customer-relationship-actions .el-input,
+  .customer-relationship-actions .el-date-editor,
+  .object-sharing-form .el-button,
+  .object-sharing-form .el-select,
+  .panel-actions .el-button {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .customer-360-grid,
+  .customer-360-sections,
+  .customer-relationship-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .mobile-visit-plan-actions,
+  .mobile-visit-checkin-actions,
+  .mobile-customer-follow-actions {
+    width: 100%;
+  }
+
+  .mobile-visit-plan-actions .el-input,
+  .mobile-visit-plan-actions .el-date-editor,
+  .mobile-visit-checkin-actions .el-input,
+  .mobile-customer-follow-actions .el-button {
+    width: 100%;
+  }
+
+  .mobile-customer-timeline-panel .el-timeline {
+    padding-left: 4px;
+  }
+
+  .mobile-customer-timeline-panel .timeline-title,
+  .mobile-customer-timeline-panel .timeline-detail {
+    overflow-wrap: anywhere;
   }
 
   .panel-title {
@@ -2930,6 +3309,30 @@ export default {
   .attachment-row {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  ::v-deep .mobile-customer-dialog {
+    width: calc(100vw - 24px) !important;
+    margin-top: 8vh !important;
+  }
+
+  ::v-deep .mobile-customer-dialog .el-dialog__body {
+    max-height: 68vh;
+    overflow-y: auto;
+    padding: 14px;
+  }
+
+  ::v-deep .mobile-customer-dialog .el-dialog__footer {
+    padding: 10px 14px 14px;
+  }
+
+  ::v-deep .mobile-customer-dialog .el-dialog__footer .el-button {
+    width: 100%;
+    margin: 0 0 8px;
+  }
+
+  ::v-deep .mobile-customer-dialog .el-dialog__footer .el-button:last-child {
+    margin-bottom: 0;
   }
 }
 </style>

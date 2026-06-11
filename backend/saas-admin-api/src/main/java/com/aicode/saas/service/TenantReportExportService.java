@@ -115,7 +115,7 @@ public class TenantReportExportService {
                 metricDefinitions, headers, csvRows);
         Map<String, Object> task = recordSuccess(tenantId, actorUserId, reportName, scopeDescription,
                 "tenant-report-" + LocalDate.now() + ".csv", sanitizedRows.size(),
-                castStringList(sanitized.get("maskedFields")));
+                castStringList(sanitized.get("maskedFields")), csv);
         return row(
                 "filename", task.get("filename"),
                 "content", csv,
@@ -123,6 +123,9 @@ public class TenantReportExportService {
                 "metricDefinitions", metricDefinitions,
                 "count", sanitizedRows.size(),
                 "maskedFields", sanitized.get("maskedFields"),
+                "taskId", task.get("taskId"),
+                "expiresAt", task.get("expiresAt"),
+                "downloadStatus", task.get("downloadStatus"),
                 "task", task
         );
     }
@@ -165,10 +168,10 @@ public class TenantReportExportService {
      */
     private Map<String, Object> recordSuccess(Long tenantId, Long actorUserId, String reportName,
                                               String scopeDescription, String filename, int rowCount,
-                                              List<String> maskedFields) {
+                                              List<String> maskedFields, String content) {
         if (reportExportAuditService != null) {
             return reportExportAuditService.recordSuccess(tenantId, actorUserId, reportName,
-                    scopeDescription, filename, rowCount, maskedFields);
+                    scopeDescription, filename, rowCount, maskedFields, content);
         }
         writeAudit(tenantId, actorUserId, reportName, scopeDescription);
         return row("status", "success", "reportType", reportName, "scopeDescription", scopeDescription,

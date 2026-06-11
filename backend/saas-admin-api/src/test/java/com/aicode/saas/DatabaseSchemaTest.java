@@ -980,7 +980,16 @@ class DatabaseSchemaTest {
         assertTrue(contactRelationshipDefinition.contains("to_contact_id BIGINT NOT NULL COMMENT '目标联系人ID'"));
         assertTrue(contactRelationshipDefinition.contains("relation_type VARCHAR(32) NOT NULL COMMENT '关系类型"));
         assertTrue(reportSnapshotDefinition.contains("metric_result_json TEXT NULL COMMENT '指标结果JSON'"));
+        assertTrue(reportSnapshotDefinition.contains("period_type VARCHAR(16) NOT NULL DEFAULT 'month' COMMENT '快照周期类型：day日，week周，month月'"));
+        assertTrue(reportSnapshotDefinition.contains("period_key VARCHAR(16) NOT NULL DEFAULT '' COMMENT '快照周期键'"));
+        assertTrue(reportSnapshotDefinition.contains("metric_code VARCHAR(64) NOT NULL DEFAULT 'manual' COMMENT '指标编码'"));
+        assertTrue(reportSnapshotDefinition.contains("calc_version VARCHAR(32) NOT NULL DEFAULT 'p2-v1' COMMENT '计算口径版本'"));
+        assertTrue(reportSnapshotDefinition.contains("snapshot_status VARCHAR(32) NOT NULL DEFAULT 'generated' COMMENT '快照状态：generated已生成，failed失败'"));
+        assertTrue(reportSnapshotDefinition.contains("generation_type VARCHAR(32) NOT NULL DEFAULT 'manual' COMMENT '生成方式：manual站内手动，scheduled站内调度'"));
+        assertTrue(reportSnapshotDefinition.contains("safe_summary VARCHAR(500) NULL COMMENT '安全摘要'"));
         assertTrue(reportSnapshotDefinition.contains("INDEX idx_tenant_snapshot_generated (tenant_id, report_type, generated_at)"));
+        assertTrue(reportSnapshotDefinition.contains("INDEX idx_report_snapshot_period (tenant_id, period_type, period_key, metric_code)"));
+        assertTrue(reportSnapshotDefinition.contains("INDEX idx_report_snapshot_status (tenant_id, snapshot_status, generated_at)"));
     }
 
     /**
@@ -1003,6 +1012,69 @@ class DatabaseSchemaTest {
         assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(patchSql)
+                .find());
+    }
+
+    /**
+     * 验证 P2 指标快照补丁只增补字段和索引，不清空或删除旧快照数据。
+     */
+    @Test
+    void shouldKeepReportSnapshotP2SchemaPatchDataSafe() throws IOException {
+        String patchSql = resourceSql("db/crm_report_snapshot_p2_schema_patch.sql");
+        String normalizedSql = normalizedSql(patchSql);
+
+        assertTrue(patchSql.contains("CALL add_column_if_missing('crm_report_snapshot', 'period_type'"));
+        assertTrue(patchSql.contains("CALL add_column_if_missing('crm_report_snapshot', 'period_key'"));
+        assertTrue(patchSql.contains("CALL add_column_if_missing('crm_report_snapshot', 'metric_code'"));
+        assertTrue(patchSql.contains("CALL add_column_if_missing('crm_report_snapshot', 'calc_version'"));
+        assertTrue(patchSql.contains("CALL add_column_if_missing('crm_report_snapshot', 'snapshot_status'"));
+        assertTrue(patchSql.contains("CALL add_column_if_missing('crm_report_snapshot', 'generation_type'"));
+        assertTrue(patchSql.contains("CALL add_column_if_missing('crm_report_snapshot', 'safe_summary'"));
+        assertTrue(normalizedSql.contains("period_type VARCHAR(16) NOT NULL DEFAULT 'month' COMMENT '快照周期类型：day日，week周，month月'"));
+        assertTrue(normalizedSql.contains("period_key VARCHAR(16) NOT NULL DEFAULT '' COMMENT '快照周期键'"));
+        assertTrue(normalizedSql.contains("metric_code VARCHAR(64) NOT NULL DEFAULT 'manual' COMMENT '指标编码'"));
+        assertTrue(normalizedSql.contains("calc_version VARCHAR(32) NOT NULL DEFAULT 'p2-v1' COMMENT '计算口径版本'"));
+        assertTrue(patchSql.contains("CALL add_index_if_missing('crm_report_snapshot', 'idx_report_snapshot_period'"));
+        assertTrue(patchSql.contains("CALL add_index_if_missing('crm_report_snapshot', 'idx_report_snapshot_status'"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(patchSql)
+                .find());
+    }
+
+    /**
+     * 验证离线草稿模型保存对象、来源、状态和失败原因，支持移动端表单后续恢复与重试。
+     */
+    @Test
+    void shouldPersistOfflineDraftModelForMobileForms() throws IOException {
+        String draftDefinition = tableDefinition("crm_offline_draft", "CRM离线草稿表");
+
+        assertTrue(draftDefinition.contains("tenant_id BIGINT NOT NULL COMMENT '租户ID'"));
+        assertTrue(draftDefinition.contains("user_id BIGINT NOT NULL COMMENT '用户ID'"));
+        assertTrue(draftDefinition.contains("object_type VARCHAR(32) NOT NULL COMMENT '草稿对象类型：lead客户线索，customer客户，opportunity商机，visit拜访，follow跟进'"));
+        assertTrue(draftDefinition.contains("object_id BIGINT NULL COMMENT '关联对象ID，新建对象可为空'"));
+        assertTrue(draftDefinition.contains("source_page VARCHAR(128) NOT NULL COMMENT '来源页面'"));
+        assertTrue(draftDefinition.contains("draft_content_json TEXT NOT NULL COMMENT '草稿业务内容JSON'"));
+        assertTrue(draftDefinition.contains("submit_status VARCHAR(32) NOT NULL DEFAULT 'draft' COMMENT '提交状态：draft草稿，submitting提交中，failed失败，submitted已提交，discarded已放弃'"));
+        assertTrue(draftDefinition.contains("failure_reason VARCHAR(500) NULL COMMENT '失败原因摘要'"));
+        assertTrue(draftDefinition.contains("last_edited_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '最后编辑时间'"));
+        assertTrue(draftDefinition.contains("INDEX idx_offline_draft_tenant_user_status (tenant_id, user_id, submit_status, last_edited_at)"));
+        assertTrue(draftDefinition.contains("INDEX idx_offline_draft_object (tenant_id, object_type, object_id, submit_status)"));
+    }
+
+    /**
+     * 验证离线草稿补丁只创建草稿表，不包含清空或删除业务数据的高风险语句。
+     */
+    @Test
+    void shouldKeepOfflineDraftSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/crm_offline_draft_schema_patch.sql");
+
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_offline_draft"));
+        assertTrue(sql.contains("INDEX idx_offline_draft_tenant_user_status (tenant_id, user_id, submit_status, last_edited_at)"));
+        assertTrue(sql.contains("INDEX idx_offline_draft_object (tenant_id, object_type, object_id, submit_status)"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
                 .find());
     }
 
@@ -1331,6 +1403,24 @@ class DatabaseSchemaTest {
                         Pattern.CASE_INSENSITIVE).matcher(view).find());
         assertTrue(Pattern.compile("field_config\\s+TEXT\\s+NULL\\s+COMMENT\\s+'字段偏好JSON'",
                         Pattern.CASE_INSENSITIVE).matcher(view).find());
+        assertTrue(Pattern.compile("dimension_config\\s+TEXT\\s+NULL\\s+COMMENT\\s+'维度配置JSON'",
+                        Pattern.CASE_INSENSITIVE).matcher(view).find());
+        assertTrue(Pattern.compile("metric_config\\s+TEXT\\s+NULL\\s+COMMENT\\s+'指标配置JSON'",
+                        Pattern.CASE_INSENSITIVE).matcher(view).find());
+        assertTrue(Pattern.compile("column_config\\s+TEXT\\s+NULL\\s+COMMENT\\s+'列配置JSON'",
+                        Pattern.CASE_INSENSITIVE).matcher(view).find());
+        assertTrue(Pattern.compile("share_scope\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+'private'\\s+COMMENT\\s+'共享范围：private个人，team团队，tenant全租户'",
+                        Pattern.CASE_INSENSITIVE).matcher(view).find());
+        assertTrue(Pattern.compile("default_view\\s+TINYINT\\(1\\)\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\s+COMMENT\\s+'是否默认视图'",
+                        Pattern.CASE_INSENSITIVE).matcher(view).find());
+        assertTrue(Pattern.compile("copied_from_view_id\\s+BIGINT\\s+NULL\\s+COMMENT\\s+'复制来源视图ID'",
+                        Pattern.CASE_INSENSITIVE).matcher(view).find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_report_view_tenant_user_type\\s+\\(tenant_id,\\s*user_id,\\s*report_type,\\s*default_view\\)",
+                        Pattern.CASE_INSENSITIVE).matcher(view).find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_report_view_scope\\s+\\(tenant_id,\\s*report_type,\\s*share_scope,\\s*updated_at\\)",
+                        Pattern.CASE_INSENSITIVE).matcher(view).find());
+        assertTrue(Pattern.compile("INDEX\\s+idx_report_view_copy_source\\s+\\(tenant_id,\\s*copied_from_view_id\\)",
+                        Pattern.CASE_INSENSITIVE).matcher(view).find());
         assertTrue(Pattern.compile("calc_type\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'计算类型'",
                         Pattern.CASE_INSENSITIVE).matcher(metric).find());
         assertTrue(Pattern.compile("field_code\\s+VARCHAR\\(128\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'指标字段编码'",
@@ -1347,6 +1437,35 @@ class DatabaseSchemaTest {
 
         assertTrue(patchSql.contains("CALL add_column_if_missing('crm_report_view', 'field_config'"));
         assertTrue(normalizedSql.contains("field_config TEXT NULL COMMENT '字段偏好JSON'"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(patchSql)
+                .find());
+    }
+
+    /**
+     * 验证 P2 报表视图模型补丁只增补字段和索引，不清空或删除旧库业务数据。
+     */
+    @Test
+    void shouldPatchReportViewP2ModelWithoutDataLoss() throws IOException {
+        String patchSql = resourceSql("db/crm_report_view_p2_schema_patch.sql");
+        String normalizedSql = normalizedSql(patchSql);
+
+        assertTrue(patchSql.contains("CALL add_column_if_missing('crm_report_view', 'dimension_config'"));
+        assertTrue(patchSql.contains("CALL add_column_if_missing('crm_report_view', 'metric_config'"));
+        assertTrue(patchSql.contains("CALL add_column_if_missing('crm_report_view', 'column_config'"));
+        assertTrue(patchSql.contains("CALL add_column_if_missing('crm_report_view', 'share_scope'"));
+        assertTrue(patchSql.contains("CALL add_column_if_missing('crm_report_view', 'default_view'"));
+        assertTrue(patchSql.contains("CALL add_column_if_missing('crm_report_view', 'copied_from_view_id'"));
+        assertTrue(normalizedSql.contains("dimension_config TEXT NULL COMMENT '维度配置JSON'"));
+        assertTrue(normalizedSql.contains("metric_config TEXT NULL COMMENT '指标配置JSON'"));
+        assertTrue(normalizedSql.contains("column_config TEXT NULL COMMENT '列配置JSON'"));
+        assertTrue(normalizedSql.contains("share_scope VARCHAR(32) NOT NULL DEFAULT 'private' COMMENT '共享范围：private个人，team团队，tenant全租户'"));
+        assertTrue(normalizedSql.contains("default_view TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否默认视图'"));
+        assertTrue(normalizedSql.contains("copied_from_view_id BIGINT NULL COMMENT '复制来源视图ID'"));
+        assertTrue(patchSql.contains("CALL add_index_if_missing('crm_report_view', 'idx_report_view_tenant_user_type'"));
+        assertTrue(patchSql.contains("CALL add_index_if_missing('crm_report_view', 'idx_report_view_scope'"));
+        assertTrue(patchSql.contains("CALL add_index_if_missing('crm_report_view', 'idx_report_view_copy_source'"));
         assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(patchSql)

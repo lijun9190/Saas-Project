@@ -68,6 +68,7 @@
       </div>
       <el-table
         v-if="viewMode === 'list'"
+        class="opportunity-table-desktop"
         v-loading="loading"
         :data="opportunities"
         stripe
@@ -111,6 +112,42 @@
           </template>
         </el-table-column>
       </el-table>
+      <div v-if="viewMode === 'list' && opportunities.length" v-loading="loading" class="mobile-opportunity-list">
+        <article v-for="opportunity in opportunities" :key="opportunity.id" class="mobile-opportunity-card">
+          <div class="mobile-opportunity-card__head">
+            <div>
+              <strong>{{ opportunity.name }}</strong>
+              <span>{{ pipelineName(opportunity.pipelineCode) }} · {{ opportunity.ownerName || '未分配' }}</span>
+            </div>
+            <el-tag size="small" :type="opportunity.status === 'open' ? 'success' : 'info'">
+              {{ opportunity.stageName || opportunity.stage || '-' }}
+            </el-tag>
+          </div>
+          <div class="mobile-opportunity-card__meta">
+            <span>{{ formatMoney(opportunity.amountCent) }}</span>
+            <span>预计 {{ opportunity.expectedCloseDate || '-' }}</span>
+            <span>跟进 {{ formatDateTime(opportunity.nextFollowAt) }}</span>
+          </div>
+          <div v-if="opportunity.closeType" class="mobile-opportunity-card__review">
+            {{ closeTypeName(opportunity.closeType) }} · {{ opportunity.closeReason || opportunity.lossReason || '未填写原因' }}
+          </div>
+          <div class="mobile-opportunity-bottom-actions">
+            <el-button size="mini" @click="openEditOpportunityDialog(opportunity)">编辑</el-button>
+            <el-button type="primary" size="mini" @click="openQuickFollowDialog(opportunity)">跟进</el-button>
+            <el-button size="mini" @click="openLineItems(opportunity)">产品</el-button>
+            <el-button size="mini" @click="openQuotes(opportunity)">报价</el-button>
+            <el-button size="mini" @click="generateContract(opportunity)">合同</el-button>
+            <el-select
+              v-model="opportunity.stage"
+              size="mini"
+              class="mobile-opportunity-stage-select"
+              @change="stage => openStageAdvanceDialog(opportunity, stage)"
+            >
+              <el-option v-for="stage in pipelineStages(opportunity.pipelineCode)" :key="stage.value" :label="stage.label" :value="stage.value" />
+            </el-select>
+          </div>
+        </article>
+      </div>
       <div v-else v-loading="kanbanLoading" class="opportunity-kanban">
         <div class="kanban-summary">
           <span>{{ kanbanTotalText }}</span>
@@ -165,7 +202,7 @@
       </div>
     </el-card>
 
-    <el-dialog :title="opportunityDialog.mode === 'edit' ? '编辑商机' : '新增商机'" :visible.sync="opportunityDialog.visible" width="460px">
+    <el-dialog :title="opportunityDialog.mode === 'edit' ? '编辑商机' : '新增商机'" :visible.sync="opportunityDialog.visible" width="460px" custom-class="mobile-opportunity-dialog">
       <el-form ref="opportunityForm" :model="opportunityDialog.form" :rules="rules" label-width="100px">
         <el-form-item label="客户" prop="customerId">
           <el-select
@@ -206,13 +243,24 @@
           />
         </el-form-item>
       </el-form>
-      <span slot="footer">
-        <el-button @click="opportunityDialog.visible = false">取消</el-button>
+      <el-alert
+        v-if="opportunityDraftRetry.visible"
+        class="mobile-draft-alert mobile-safe-break"
+        title="冲突提示"
+        :description="opportunityDraftRetry.message"
+        type="warning"
+        show-icon
+        :closable="false"
+      />
+      <span slot="footer" class="mobile-draft-footer-actions">
+        <el-button @click="saveOpportunityDraftManually">暂存草稿</el-button>
+        <el-button @click="discardOpportunityDraft">放弃草稿</el-button>
+        <el-button v-if="opportunityDraftRetry.visible" type="warning" @click="retrySubmitOpportunityDraft">重试提交</el-button>
         <el-button type="primary" :loading="opportunityDialog.submitting" @click="saveOpportunity">保存</el-button>
       </span>
     </el-dialog>
 
-    <el-dialog title="推进阶段" :visible.sync="stageAdvanceDialog.visible" width="420px">
+    <el-dialog title="推进阶段" :visible.sync="stageAdvanceDialog.visible" width="420px" custom-class="mobile-opportunity-dialog">
       <el-form label-width="100px">
         <el-form-item label="目标阶段">
           <el-input :value="stageAdvanceDialog.stageName" disabled />
@@ -252,7 +300,7 @@
       </span>
     </el-dialog>
 
-    <el-dialog title="批量处理商机" :visible.sync="bulkOperationDialog.visible" width="420px">
+    <el-dialog title="批量处理商机" :visible.sync="bulkOperationDialog.visible" width="420px" custom-class="mobile-opportunity-dialog">
       <el-form label-width="100px">
         <el-form-item v-if="bulkOperationDialog.mode === 'assign'" label="负责人">
           <el-select v-model="bulkOperationDialog.form.ownerUserId" class="full-field" filterable placeholder="请选择负责人">
@@ -299,8 +347,8 @@
       </span>
     </el-dialog>
 
-    <el-dialog title="快捷跟进" :visible.sync="quickFollowDialog.visible" width="420px">
-      <el-form ref="quickFollowForm" :model="quickFollowDialog.form" label-width="100px">
+    <el-dialog title="快捷跟进" :visible.sync="quickFollowDialog.visible" width="420px" custom-class="mobile-opportunity-dialog mobile-quick-follow-dialog">
+      <el-form ref="quickFollowForm" :model="quickFollowDialog.form" label-width="100px" class="mobile-opportunity-follow-form">
         <el-form-item label="任务标题">
           <el-input v-model.trim="quickFollowDialog.form.title" maxlength="120" />
         </el-form-item>
@@ -311,13 +359,24 @@
           <el-input v-model.trim="quickFollowDialog.form.content" type="textarea" maxlength="500" />
         </el-form-item>
       </el-form>
-      <span slot="footer">
-        <el-button @click="quickFollowDialog.visible = false">取消</el-button>
+      <el-alert
+        v-if="opportunityFollowDraftRetry.visible"
+        class="mobile-draft-alert mobile-safe-break"
+        title="冲突提示"
+        :description="opportunityFollowDraftRetry.message"
+        type="warning"
+        show-icon
+        :closable="false"
+      />
+      <span slot="footer" class="mobile-draft-footer-actions">
+        <el-button @click="saveOpportunityFollowDraftManually">暂存草稿</el-button>
+        <el-button @click="discardOpportunityFollowDraft">放弃草稿</el-button>
+        <el-button v-if="opportunityFollowDraftRetry.visible" type="warning" @click="retrySubmitOpportunityFollowDraft">重试提交</el-button>
         <el-button type="primary" :loading="quickFollowDialog.submitting" @click="submitQuickFollow">保存</el-button>
       </span>
     </el-dialog>
 
-    <el-dialog title="报价版本" :visible.sync="quoteDialog.visible" width="760px">
+    <el-dialog title="报价版本" :visible.sync="quoteDialog.visible" width="760px" custom-class="mobile-opportunity-dialog">
       <el-table :data="quoteDialog.quotes" size="small" empty-text="暂无报价">
         <el-table-column prop="quoteName" label="报价单" min-width="150" />
         <el-table-column label="报价版本" width="90">
@@ -368,6 +427,8 @@ import {
   updateTenantOpportunityStage,
   updateTenantQuoteStatus
 } from '../api/tenant'
+import { discardMobileFormDraft, restoreMobileFormDraft, saveMobileFormDraft } from '../utils/mobileDraftStorage'
+import { buildMobileDraftRetryState } from '../utils/mobileDraftRetry'
 import { buildPlanLimitMessageFromError } from '../utils/planLimitMessages'
 
 export default {
@@ -455,6 +516,12 @@ export default {
           nextFollowAt: ''
         }
       },
+      opportunityDraftRetry: {
+        visible: false,
+        status: '',
+        message: '',
+        failedAt: ''
+      },
       bulkOperationDialog: {
         visible: false,
         submitting: false,
@@ -483,6 +550,12 @@ export default {
           dueAt: '',
           content: ''
         }
+      },
+      opportunityFollowDraftRetry: {
+        visible: false,
+        status: '',
+        message: '',
+        failedAt: ''
       },
       rules: {
         customerId: [{ required: true, message: '请选择客户', trigger: 'change' }],
@@ -560,6 +633,113 @@ export default {
     await this.openOpportunityDialogFromRoute()
   },
   methods: {
+    // 构造商机页移动端草稿公共作用域，按租户、用户、对象和页面隔离本地草稿。
+    mobileDraftBaseScope(objectType, objectId) {
+      const user = (this.$store && this.$store.state && this.$store.state.user) || {}
+      const tenant = (this.$store && this.$store.state && this.$store.state.tenant) || {}
+      return {
+        tenantId: user.tenantId || tenant.id || tenant.name || 'tenant',
+        userId: user.userId || user.id || user.username || 'user',
+        objectType,
+        objectId: objectId || 'new',
+        sourcePage: this.$route ? this.$route.path : 'tenant-opportunities'
+      }
+    },
+    // 生成商机编辑草稿作用域，新增商机和既有商机互不覆盖。
+    opportunityDraftScope() {
+      return this.mobileDraftBaseScope('opportunity', this.opportunityDialog.editingId || 'new')
+    },
+    // 打开商机表单时恢复本机草稿，仍保留服务端或路由预设字段作为默认值。
+    restoreOpportunityDraftIfPresent() {
+      const draft = restoreMobileFormDraft(this.opportunityDraftScope())
+      if (draft && draft.payload) {
+        this.opportunityDialog.form = Object.assign({}, this.opportunityDialog.form, draft.payload)
+        this.$message.info('已恢复本机商机草稿')
+      }
+    },
+    // 商机表单校验或提交失败时保存草稿，便于移动端稍后继续填写。
+    saveOpportunityDraft() {
+      saveMobileFormDraft(this.opportunityDraftScope(), this.opportunityDialog.form)
+    },
+    // 用户主动暂存商机草稿时保留弹窗状态，便于继续补充金额和阶段。
+    saveOpportunityDraftManually() {
+      this.saveOpportunityDraft()
+      this.$message.success('商机草稿已暂存')
+    },
+    // 商机保存成功后清理对应草稿，避免旧内容覆盖下一次打开。
+    clearOpportunityDraft() {
+      discardMobileFormDraft(this.opportunityDraftScope())
+      this.opportunityDraftRetry = {
+        visible: false,
+        status: '',
+        message: '',
+        failedAt: ''
+      }
+    },
+    // 用户放弃商机草稿时清理本地记录并关闭商机弹窗。
+    discardOpportunityDraft() {
+      this.clearOpportunityDraft()
+      this.opportunityDialog.visible = false
+      this.$message.info('商机草稿已放弃')
+    },
+    // 记录商机提交失败状态，给出权限、冲突或必填字段提示。
+    registerOpportunityDraftFailure(error) {
+      this.saveOpportunityDraft()
+      this.opportunityDraftRetry = buildMobileDraftRetryState(error, '商机提交失败，草稿已保留')
+    },
+    // 重试商机草稿提交时复用原保存入口，由服务端重新校验权限和对象状态。
+    retrySubmitOpportunityDraft() {
+      this.opportunityDraftRetry.visible = false
+      this.saveOpportunity()
+    },
+    // 生成商机快捷跟进草稿作用域，按商机编号隔离不同跟进任务。
+    opportunityFollowDraftScope() {
+      const row = this.quickFollowDialog.row || {}
+      return this.mobileDraftBaseScope('opportunity-follow', row.id || 'new')
+    },
+    // 打开快捷跟进弹窗时恢复未提交任务内容。
+    restoreOpportunityFollowDraftIfPresent() {
+      const draft = restoreMobileFormDraft(this.opportunityFollowDraftScope())
+      if (draft && draft.payload) {
+        this.quickFollowDialog.form = Object.assign({}, this.quickFollowDialog.form, draft.payload)
+        this.$message.info('已恢复本机商机跟进草稿')
+      }
+    },
+    // 快捷跟进提交失败时保存草稿，等待后续重试流程处理。
+    saveOpportunityFollowDraft() {
+      saveMobileFormDraft(this.opportunityFollowDraftScope(), this.quickFollowDialog.form)
+    },
+    // 用户主动暂存商机跟进草稿时保留当前商机上下文。
+    saveOpportunityFollowDraftManually() {
+      this.saveOpportunityFollowDraft()
+      this.$message.success('商机跟进草稿已暂存')
+    },
+    // 快捷跟进提交成功后清理当前商机草稿。
+    clearOpportunityFollowDraft() {
+      discardMobileFormDraft(this.opportunityFollowDraftScope())
+      this.opportunityFollowDraftRetry = {
+        visible: false,
+        status: '',
+        message: '',
+        failedAt: ''
+      }
+    },
+    // 用户放弃商机跟进草稿时关闭快捷跟进弹窗。
+    discardOpportunityFollowDraft() {
+      this.clearOpportunityFollowDraft()
+      this.quickFollowDialog.visible = false
+      this.$message.info('商机跟进草稿已放弃')
+    },
+    // 记录商机快捷跟进提交失败状态，保留当前任务标题和说明。
+    registerOpportunityFollowDraftFailure(error) {
+      this.saveOpportunityFollowDraft()
+      this.opportunityFollowDraftRetry = buildMobileDraftRetryState(error, '商机跟进提交失败，草稿已保留')
+    },
+    // 重试商机快捷跟进时复用原接口，服务端重新校验商机状态和权限。
+    retrySubmitOpportunityFollowDraft() {
+      this.opportunityFollowDraftRetry.visible = false
+      this.submitQuickFollow()
+    },
     // 加载租户销售流程配置，商机筛选、新建和阶段推进都使用同一阶段来源。
     async loadSalesProcess() {
       try {
@@ -863,6 +1043,7 @@ export default {
       this.opportunityDialog.mode = 'create'
       this.opportunityDialog.editingId = null
       this.opportunityDialog.visible = true
+      this.restoreOpportunityDraftIfPresent()
       this.$nextTick(() => {
         if (this.$refs.opportunityForm) {
           this.$refs.opportunityForm.clearValidate()
@@ -903,6 +1084,7 @@ export default {
         nextFollowAt: row.nextFollowAt || ''
       }
       this.opportunityDialog.visible = true
+      this.restoreOpportunityDraftIfPresent()
       this.$nextTick(() => {
         if (this.$refs.opportunityForm) {
           this.$refs.opportunityForm.clearValidate()
@@ -921,11 +1103,15 @@ export default {
           content: ''
         }
       }
+      this.restoreOpportunityFollowDraftIfPresent()
     },
     // 保存商机快捷跟进任务，任务负责人沿用商机负责人，租户边界由后端登录态确认。
     async submitQuickFollow() {
       const row = this.quickFollowDialog.row
       if (!row) {
+        this.registerOpportunityFollowDraftFailure({
+          response: { status: 409, data: { message: '商机对象已变化' } }
+        })
         return
       }
       this.quickFollowDialog.submitting = true
@@ -938,11 +1124,13 @@ export default {
           dueAt: this.quickFollowDialog.form.dueAt || row.nextFollowAt || null,
           content: this.quickFollowDialog.form.content || null
         })
+        this.clearOpportunityFollowDraft()
         this.$message.success('跟进任务已创建')
         this.quickFollowDialog.visible = false
       } catch (error) {
+        this.registerOpportunityFollowDraftFailure(error)
         const message = error.response && error.response.data && error.response.data.message
-        this.$message.error(message || '跟进任务创建失败')
+        this.$message.error(message || this.opportunityFollowDraftRetry.message)
       } finally {
         this.quickFollowDialog.submitting = false
       }
@@ -956,7 +1144,14 @@ export default {
     },
     // 创建商机时前端只提交业务字段，租户、负责人权限和套餐由后端判断。
     async createOpportunity() {
-      await this.$refs.opportunityForm.validate()
+      try {
+        await this.$refs.opportunityForm.validate()
+      } catch (error) {
+        this.registerOpportunityDraftFailure({
+          response: { status: 422, data: { message: '必填字段缺失' } }
+        })
+        return
+      }
       this.opportunityDialog.submitting = true
       try {
         const form = this.opportunityDialog.form
@@ -969,18 +1164,27 @@ export default {
           expectedCloseDate: form.expectedCloseDate || null,
           nextFollowAt: form.nextFollowAt || null
         })
+        this.clearOpportunityDraft()
         this.$message.success('商机已创建')
         this.opportunityDialog.visible = false
         await this.loadCurrentView()
       } catch (error) {
-        this.showPlanLimitError(error, '商机创建失败')
+        this.registerOpportunityDraftFailure(error)
+        this.$message.error(this.opportunityDraftRetry.message)
       } finally {
         this.opportunityDialog.submitting = false
       }
     },
     // 编辑商机只提交可变销售字段，客户和负责人归属由后端原记录控制。
     async updateOpportunity() {
-      await this.$refs.opportunityForm.validate()
+      try {
+        await this.$refs.opportunityForm.validate()
+      } catch (error) {
+        this.registerOpportunityDraftFailure({
+          response: { status: 422, data: { message: '必填字段缺失' } }
+        })
+        return
+      }
       this.opportunityDialog.submitting = true
       try {
         const form = this.opportunityDialog.form
@@ -992,9 +1196,13 @@ export default {
           expectedCloseDate: form.expectedCloseDate || null,
           nextFollowAt: form.nextFollowAt || null
         })
+        this.clearOpportunityDraft()
         this.$message.success('商机已更新')
         this.opportunityDialog.visible = false
         await this.loadCurrentView()
+      } catch (error) {
+        this.registerOpportunityDraftFailure(error)
+        this.$message.error(this.opportunityDraftRetry.message)
       } finally {
         this.opportunityDialog.submitting = false
       }
@@ -1308,6 +1516,87 @@ export default {
   margin-bottom: 12px;
 }
 
+.mobile-opportunity-list {
+  display: none;
+}
+
+.mobile-opportunity-card {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.mobile-opportunity-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mobile-opportunity-card__head div {
+  min-width: 0;
+}
+
+.mobile-opportunity-card__head strong,
+.mobile-opportunity-card__head span,
+.mobile-opportunity-card__meta span {
+  display: block;
+}
+
+.mobile-opportunity-card__head strong {
+  overflow-wrap: anywhere;
+  color: #111827;
+  font-size: 15px;
+}
+
+.mobile-opportunity-card__head span,
+.mobile-opportunity-card__meta,
+.mobile-opportunity-card__review {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.mobile-opportunity-card__meta {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.mobile-opportunity-card__review {
+  overflow-wrap: anywhere;
+}
+
+.mobile-opportunity-bottom-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mobile-opportunity-bottom-actions .el-button {
+  flex: 1 1 64px;
+  min-height: 30px;
+  margin-left: 0;
+}
+
+.mobile-opportunity-stage-select {
+  flex: 1 1 100%;
+}
+
+.mobile-safe-break {
+  overflow-wrap: anywhere;
+}
+
+.mobile-draft-alert {
+  margin-top: 8px;
+}
+
+::v-deep .mobile-opportunity-dialog {
+  max-width: calc(100vw - 24px);
+}
+
 .filter-separator {
   display: inline-block;
   margin: 0 6px;
@@ -1480,12 +1769,67 @@ export default {
     overflow-x: auto;
   }
 
+  .opportunity-table-desktop {
+    display: none;
+  }
+
+  .mobile-opportunity-list {
+    display: grid;
+    gap: 10px;
+  }
+
   .card-head,
   .kanban-card-title,
   .kanban-card-main,
   .kanban-card-actions {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .opportunity-filters .el-form-item,
+  .opportunity-filters .el-select,
+  .opportunity-filters .el-input-number,
+  .opportunity-filters .el-date-editor {
+    width: 100%;
+  }
+
+  .mobile-opportunity-card__meta {
+    grid-template-columns: 1fr;
+  }
+
+  .mobile-opportunity-follow-form ::v-deep .el-form-item__label {
+    float: none;
+    display: block;
+    width: auto !important;
+    text-align: left;
+  }
+
+  .mobile-opportunity-follow-form ::v-deep .el-form-item__content {
+    margin-left: 0 !important;
+  }
+
+  ::v-deep .mobile-opportunity-dialog {
+    width: calc(100vw - 24px) !important;
+    margin-top: 8vh !important;
+  }
+
+  ::v-deep .mobile-opportunity-dialog .el-dialog__body {
+    max-height: 68vh;
+    overflow-y: auto;
+    padding: 14px;
+  }
+
+  ::v-deep .mobile-opportunity-dialog .el-dialog__footer {
+    padding: 10px 14px 14px;
+  }
+
+  ::v-deep .mobile-opportunity-dialog .el-dialog__footer .el-button {
+    width: 100%;
+    margin: 0 0 8px;
+  }
+
+  ::v-deep .mobile-opportunity-dialog .el-dialog__footer .el-button:last-child {
+    margin-bottom: 0;
   }
 }
 </style>

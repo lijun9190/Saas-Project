@@ -96,9 +96,50 @@ class TenantReportExportServiceTest {
         assertFalse(content.contains("tenant/88/secret.pdf"));
         assertFalse(content.contains("secret-token"));
         assertFalse(content.contains("D:\\secret"));
+        assertEquals(null, result.get("taskId"));
         verify(permissionService).sanitizeRowsForExport(88L, 10L, "member",
                 Arrays.asList("customerName", "phone", "amountCent", "attachmentPath", "storageKey", "token"),
                 Collections.singletonList(rawRow));
+    }
+
+    /**
+     * 验证带审计服务的明细导出会创建可下载任务，并把任务编号和过期时间返回给前端。
+     */
+    @Test
+    void shouldCreateDownloadableExportTaskWhenAuditServiceAvailable() {
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantReportExportPermissionService permissionService = mock(TenantReportExportPermissionService.class);
+        TenantReportExportAuditService auditService = mock(TenantReportExportAuditService.class);
+        TenantReportExportService service = new TenantReportExportService(provider(auditLogMapper),
+                permissionService, auditService);
+        when(permissionService.sanitizeRowsForExport(88L, 10L, "member",
+                Collections.singletonList("customerName"),
+                Collections.singletonList(row("customerName", "未来客户")))).thenReturn(row(
+                "headers", Collections.singletonList("customerName"),
+                "rows", Collections.singletonList(row("customerName", "未来客户")),
+                "maskedFields", Collections.emptyList()));
+        when(auditService.recordSuccess(org.mockito.Mockito.eq(88L), org.mockito.Mockito.eq(10L),
+                org.mockito.Mockito.eq("经营报表"), org.mockito.Mockito.eq("本月"),
+                org.mockito.Mockito.anyString(), org.mockito.Mockito.eq(1),
+                org.mockito.Mockito.eq(Collections.emptyList()), org.mockito.Mockito.anyString())).thenReturn(row(
+                "taskId", "report-export-88-1",
+                "filename", "tenant-report.csv",
+                "status", "success",
+                "downloadStatus", "ready",
+                "expiresAt", "2026-06-18T00:00:00"));
+
+        Map<String, Object> result = service.exportDetailReport(88L, 10L, "member", "经营报表", "本月",
+                "10", Collections.singletonList("口径"), Collections.singletonList("customerName"),
+                Collections.singletonList(row("customerName", "未来客户")));
+
+        assertEquals("report-export-88-1", result.get("taskId"));
+        assertEquals("2026-06-18T00:00:00", result.get("expiresAt"));
+        assertEquals("ready", result.get("downloadStatus"));
+        assertEquals("tenant-report.csv", result.get("filename"));
+        verify(auditService).recordSuccess(org.mockito.Mockito.eq(88L), org.mockito.Mockito.eq(10L),
+                org.mockito.Mockito.eq("经营报表"), org.mockito.Mockito.eq("本月"),
+                org.mockito.Mockito.anyString(), org.mockito.Mockito.eq(1),
+                org.mockito.Mockito.eq(Collections.emptyList()), org.mockito.Mockito.anyString());
     }
 
     /**

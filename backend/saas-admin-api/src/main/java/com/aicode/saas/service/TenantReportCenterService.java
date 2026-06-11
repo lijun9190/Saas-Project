@@ -1,16 +1,24 @@
 package com.aicode.saas.service;
 
 import com.aicode.saas.module.crm.mapper.ContractMapper;
+import com.aicode.saas.module.crm.mapper.CrmActivityMapper;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.FollowTaskMapper;
+import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.OpportunityMapper;
+import com.aicode.saas.module.crm.mapper.OpportunityStageHistoryMapper;
+import com.aicode.saas.module.crm.mapper.QuoteMapper;
 import com.aicode.saas.module.crm.mapper.TicketMapper;
 import com.aicode.saas.module.crm.mapper.VisitCheckinMapper;
 import com.aicode.saas.module.crm.mapper.VisitPlanMapper;
 import com.aicode.saas.module.crm.model.Contract;
+import com.aicode.saas.module.crm.model.CrmActivity;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.FollowTask;
+import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.Opportunity;
+import com.aicode.saas.module.crm.model.OpportunityStageHistory;
+import com.aicode.saas.module.crm.model.Quote;
 import com.aicode.saas.module.crm.model.Ticket;
 import com.aicode.saas.module.crm.model.VisitCheckin;
 import com.aicode.saas.module.crm.model.VisitPlan;
@@ -20,6 +28,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -42,7 +51,12 @@ public class TenantReportCenterService {
     private ObjectProvider<VisitPlanMapper> visitPlanMapperProvider;
     private ObjectProvider<VisitCheckinMapper> visitCheckinMapperProvider;
     private ObjectProvider<FollowTaskMapper> followTaskMapperProvider;
+    private ObjectProvider<OpportunityStageHistoryMapper> opportunityStageHistoryMapperProvider;
+    private ObjectProvider<CrmActivityMapper> crmActivityMapperProvider;
+    private ObjectProvider<LeadMapper> leadMapperProvider;
+    private ObjectProvider<QuoteMapper> quoteMapperProvider;
     private ObjectProvider<TenantOpportunityForecastCalculationService> forecastCalculationServiceProvider;
+    private RbacPermissionService rbacPermissionService;
 
     /**
      * 注入指标口径和筛选服务，查询入口统一复用后端口径与数据范围收敛逻辑。
@@ -111,12 +125,53 @@ public class TenantReportCenterService {
     }
 
     /**
+     * 注入商机阶段历史数据源，销售过程报表据此计算当前阶段停留时长。
+     */
+    @Autowired(required = false)
+    public void setOpportunityStageHistoryMapperProvider(
+            ObjectProvider<OpportunityStageHistoryMapper> opportunityStageHistoryMapperProvider) {
+        this.opportunityStageHistoryMapperProvider = opportunityStageHistoryMapperProvider;
+    }
+
+    /**
+     * 注入统一活动数据源，销售过程报表据此计算活动完成率。
+     */
+    @Autowired(required = false)
+    public void setCrmActivityMapperProvider(ObjectProvider<CrmActivityMapper> crmActivityMapperProvider) {
+        this.crmActivityMapperProvider = crmActivityMapperProvider;
+    }
+
+    /**
+     * 注入线索数据源，销售过程报表据此计算线索首次响应时长。
+     */
+    @Autowired(required = false)
+    public void setLeadMapperProvider(ObjectProvider<LeadMapper> leadMapperProvider) {
+        this.leadMapperProvider = leadMapperProvider;
+    }
+
+    /**
+     * 注入报价数据源，销售过程报表据此计算报价通过率。
+     */
+    @Autowired(required = false)
+    public void setQuoteMapperProvider(ObjectProvider<QuoteMapper> quoteMapperProvider) {
+        this.quoteMapperProvider = quoteMapperProvider;
+    }
+
+    /**
      * 注入统一预测计算服务，销售报表明细和汇总复用服务端阶段赢率。
      */
     @Autowired(required = false)
     public void setForecastCalculationServiceProvider(
             ObjectProvider<TenantOpportunityForecastCalculationService> forecastCalculationServiceProvider) {
         this.forecastCalculationServiceProvider = forecastCalculationServiceProvider;
+    }
+
+    /**
+     * 注入 RBAC 权限服务，统一钻取明细据此判断金额字段是否可见。
+     */
+    @Autowired(required = false)
+    public void setRbacPermissionService(RbacPermissionService rbacPermissionService) {
+        this.rbacPermissionService = rbacPermissionService;
     }
 
     /**
@@ -138,6 +193,32 @@ public class TenantReportCenterService {
                 "detailRows", detailRows(normalizedReportType, tenantId, filters));
     }
 
+    /**
+     * 查询统一钻取明细，保留指标编码、维度上下文和筛选快照，并在返回前按权限处理金额字段。
+     */
+    public Map<String, Object> drillDetail(Long tenantId, Long currentUserId, String roleCode,
+                                           String reportType, Map<String, Object> params) {
+        String normalizedReportType = normalizeReportType(reportType);
+        Map<String, Object> filters = reportFilterService.normalizeFilters(tenantId, currentUserId, roleCode, params);
+        String metricCode = normalizeMetricCode(normalizedReportType, params == null ? null : params.get("metricCode"));
+        Map<String, Object> dimensionContext = dimensionContext(params);
+        List<Map<String, Object>> matchedRows = drillRows(detailRows(normalizedReportType, tenantId, filters),
+                dimensionContext, params);
+        int page = positiveInt(params == null ? null : params.get("page"), 1, 1, 10000);
+        int pageSize = positiveInt(params == null ? null : params.get("pageSize"), 20, 1, 200);
+        boolean amountVisible = canViewAmount(roleCode);
+        return row("reportType", normalizedReportType,
+                "metricCode", metricCode,
+                "filterConfig", filters,
+                "dimensionContext", dimensionContext,
+                "amountPermissionCode", "crm.metrics.amount.view",
+                "amountVisible", amountVisible,
+                "page", page,
+                "pageSize", pageSize,
+                "total", matchedRows.size(),
+                "rows", pageRows(matchedRows, page, pageSize, amountVisible));
+    }
+
     private List<Map<String, Object>> metricCards(String reportType, Long tenantId, Map<String, Object> filters) {
         List<String> allowedCodes = metricCodesForReport(reportType);
         List<Map<String, Object>> cards = new ArrayList<>();
@@ -154,6 +235,8 @@ public class TenantReportCenterService {
                     fillTicketSummary(card, tenantId, filters);
                 } else if ("visit".equals(reportType)) {
                     fillVisitSummary(card, tenantId, filters);
+                } else if ("sales_process".equals(reportType)) {
+                    fillSalesProcessSummary(card, tenantId, filters);
                 }
                 cards.add(card);
             }
@@ -175,6 +258,9 @@ public class TenantReportCenterService {
             }
             if ("ticket".equals(reportType)) {
                 return ticketStatusDistribution(tenantId, filters);
+            }
+            if ("sales_process".equals(reportType)) {
+                return salesProcessStageDistribution(tenantId, filters);
             }
             return new ArrayList<>();
         }
@@ -201,6 +287,9 @@ public class TenantReportCenterService {
     private List<Map<String, Object>> detailRows(String reportType, Long tenantId, Map<String, Object> filters) {
         List<Map<String, Object>> rows = new ArrayList<>();
         if (!"sales".equals(reportType)) {
+            if ("customer_success".equals(reportType)) {
+                return customerDetailRows(tenantId, filters);
+            }
             if ("contract".equals(reportType)) {
                 return contractDetailRows(tenantId, filters);
             }
@@ -210,6 +299,9 @@ public class TenantReportCenterService {
             if ("visit".equals(reportType)) {
                 return visitDetailRows(tenantId, filters);
             }
+            if ("sales_process".equals(reportType)) {
+                return salesProcessDetailRows(tenantId, filters);
+            }
             return rows;
         }
         for (Opportunity opportunity : scopedOpportunities(tenantId, filters)) {
@@ -217,6 +309,7 @@ public class TenantReportCenterService {
                     forecastCalculationService().summarizeOpportunity(tenantId, opportunity, ownerScope(filters),
                             null, null);
             rows.add(row("id", opportunity.getId(), "name", opportunity.getName(), "stage", opportunity.getStage(),
+                    "status", opportunity.getStatus(), "pipelineCode", opportunity.getPipelineCode(),
                     "amountCent", safeAmountCent(opportunity), "ownerUserId", opportunity.getOwnerUserId(),
                     "winProbability", summary.getWinProbability(), "forecastAmountCent", summary.getForecastAmountCent(),
                     "detailType", "sales_funnel", "objectType", "opportunity", "objectId", opportunity.getId(),
@@ -299,6 +392,73 @@ public class TenantReportCenterService {
             card.put("taskCount", taskCount);
             card.put("completedCount", completedCount);
             card.put("ratePercent", percent(completedCount, taskCount));
+        }
+    }
+
+    /**
+     * 填充销售过程指标卡，五个指标都基于现有站内对象只读聚合并共享当前数据范围。
+     */
+    private void fillSalesProcessSummary(Map<String, Object> card, Long tenantId, Map<String, Object> filters) {
+        String code = String.valueOf(card.get("metricCode"));
+        if ("stage_stay_duration".equals(code)) {
+            List<Map<String, Object>> rows = stageStayRows(tenantId, filters);
+            long totalStayDays = 0L;
+            for (Map<String, Object> row : rows) {
+                totalStayDays += longValue(row.get("stayDays"));
+            }
+            card.put("count", rows.size());
+            card.put("avgStayDays", averageLong(totalStayDays, rows.size()));
+        } else if ("activity_completion_rate".equals(code)) {
+            int total = 0;
+            int completed = 0;
+            for (CrmActivity activity : scopedActivities(tenantId, filters)) {
+                total++;
+                if ("completed".equals(activity.getActivityStatus())) {
+                    completed++;
+                }
+            }
+            card.put("taskCount", total);
+            card.put("completedCount", completed);
+            card.put("ratePercent", percent(completed, total));
+        } else if ("lead_response_duration".equals(code)) {
+            int total = 0;
+            int responded = 0;
+            long totalMinutes = 0L;
+            for (Lead lead : scopedLeads(tenantId, filters)) {
+                total++;
+                Long minutes = responseMinutes(lead);
+                if (minutes != null) {
+                    responded++;
+                    totalMinutes += minutes;
+                }
+            }
+            card.put("leadCount", total);
+            card.put("respondedCount", responded);
+            card.put("avgResponseMinutes", averageLong(totalMinutes, responded));
+        } else if ("quote_approval_rate".equals(code)) {
+            int total = 0;
+            int confirmed = 0;
+            for (Quote quote : scopedQuotes(tenantId, filters)) {
+                total++;
+                if ("confirmed".equals(quote.getQuoteStatus())) {
+                    confirmed++;
+                }
+            }
+            card.put("quoteCount", total);
+            card.put("confirmedCount", confirmed);
+            card.put("ratePercent", percent(confirmed, total));
+        } else if ("renewal_progress_rate".equals(code)) {
+            int total = 0;
+            int progressed = 0;
+            for (Opportunity opportunity : renewalOpportunities(tenantId, filters)) {
+                total++;
+                if (isRenewalProgressed(opportunity)) {
+                    progressed++;
+                }
+            }
+            card.put("renewalCount", total);
+            card.put("progressedCount", progressed);
+            card.put("ratePercent", percent(progressed, total));
         }
     }
 
@@ -414,6 +574,193 @@ public class TenantReportCenterService {
         return scoped;
     }
 
+    private List<CrmActivity> scopedActivities(Long tenantId, Map<String, Object> filters) {
+        CrmActivityMapper mapper = crmActivityMapperProvider == null ? null : crmActivityMapperProvider.getIfAvailable();
+        List<CrmActivity> scoped = new ArrayList<>();
+        if (mapper == null) {
+            return scoped;
+        }
+        Long ownerUserId = (Long) filters.get("ownerUserId");
+        for (CrmActivity activity : mapper.selectList(new QueryWrapper<CrmActivity>().eq("tenant_id", tenantId))) {
+            if (activity != null && tenantId.equals(activity.getTenantId())
+                    && (ownerUserId == null || ownerUserId.equals(activity.getOwnerUserId()))) {
+                scoped.add(activity);
+            }
+        }
+        return scoped;
+    }
+
+    private List<Lead> scopedLeads(Long tenantId, Map<String, Object> filters) {
+        LeadMapper mapper = leadMapperProvider == null ? null : leadMapperProvider.getIfAvailable();
+        List<Lead> scoped = new ArrayList<>();
+        if (mapper == null) {
+            return scoped;
+        }
+        Long ownerUserId = (Long) filters.get("ownerUserId");
+        String source = stringFilter(filters, "source");
+        for (Lead lead : mapper.selectList(new QueryWrapper<Lead>().eq("tenant_id", tenantId))) {
+            if (lead != null && tenantId.equals(lead.getTenantId())
+                    && (ownerUserId == null || ownerUserId.equals(lead.getOwnerUserId()))
+                    && (source == null || source.equals(lead.getSource()))) {
+                scoped.add(lead);
+            }
+        }
+        return scoped;
+    }
+
+    private List<Quote> scopedQuotes(Long tenantId, Map<String, Object> filters) {
+        QuoteMapper mapper = quoteMapperProvider == null ? null : quoteMapperProvider.getIfAvailable();
+        List<Quote> scoped = new ArrayList<>();
+        if (mapper == null) {
+            return scoped;
+        }
+        Set<Long> visibleOpportunityIds = new HashSet<>();
+        for (Opportunity opportunity : scopedOpportunities(tenantId, filters)) {
+            visibleOpportunityIds.add(opportunity.getId());
+        }
+        for (Quote quote : mapper.selectList(new QueryWrapper<Quote>().eq("tenant_id", tenantId))) {
+            if (quote != null && tenantId.equals(quote.getTenantId())
+                    && visibleOpportunityIds.contains(quote.getOpportunityId())) {
+                scoped.add(quote);
+            }
+        }
+        return scoped;
+    }
+
+    private List<Opportunity> renewalOpportunities(Long tenantId, Map<String, Object> filters) {
+        List<Opportunity> renewals = new ArrayList<>();
+        for (Opportunity opportunity : scopedOpportunities(tenantId, filters)) {
+            if ("renewal".equals(opportunity.getPipelineCode()) || opportunity.getSourceContractId() != null) {
+                renewals.add(opportunity);
+            }
+        }
+        return renewals;
+    }
+
+    private List<OpportunityStageHistory> scopedStageHistories(Long tenantId, Map<String, Object> filters) {
+        OpportunityStageHistoryMapper mapper = opportunityStageHistoryMapperProvider == null
+                ? null : opportunityStageHistoryMapperProvider.getIfAvailable();
+        List<OpportunityStageHistory> scoped = new ArrayList<>();
+        if (mapper == null) {
+            return scoped;
+        }
+        Set<Long> visibleOpportunityIds = new HashSet<>();
+        for (Opportunity opportunity : scopedOpportunities(tenantId, filters)) {
+            visibleOpportunityIds.add(opportunity.getId());
+        }
+        for (OpportunityStageHistory history : mapper.selectList(new QueryWrapper<OpportunityStageHistory>()
+                .eq("tenant_id", tenantId))) {
+            if (history != null && tenantId.equals(history.getTenantId())
+                    && visibleOpportunityIds.contains(history.getOpportunityId())) {
+                scoped.add(history);
+            }
+        }
+        return scoped;
+    }
+
+    /**
+     * 计算当前阶段停留时长，第一版以最新一次进入当前阶段的时间到当前时间作为统一口径。
+     */
+    private List<Map<String, Object>> stageStayRows(Long tenantId, Map<String, Object> filters) {
+        Map<Long, OpportunityStageHistory> latestByOpportunity = new LinkedHashMap<>();
+        for (OpportunityStageHistory history : scopedStageHistories(tenantId, filters)) {
+            OpportunityStageHistory current = latestByOpportunity.get(history.getOpportunityId());
+            if (current == null || isAfter(history.getChangedAt(), current.getChangedAt())) {
+                latestByOpportunity.put(history.getOpportunityId(), history);
+            }
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Opportunity opportunity : scopedOpportunities(tenantId, filters)) {
+            OpportunityStageHistory latest = latestByOpportunity.get(opportunity.getId());
+            LocalDateTime start = latest == null ? opportunity.getCreatedAt() : latest.getChangedAt();
+            long stayDays = daysBetween(start, LocalDateTime.now());
+            rows.add(row("id", opportunity.getId(), "name", opportunity.getName(), "stage", opportunity.getStage(),
+                    "status", opportunity.getStatus(), "pipelineCode", opportunity.getPipelineCode(),
+                    "ownerUserId", opportunity.getOwnerUserId(), "stayDays", stayDays,
+                    "detailType", "stage_stay", "objectType", "sales_process", "objectId", opportunity.getId(),
+                    "drillReason", "查看商机当前阶段停留时长", "path", "/tenant/crm/opportunities"));
+        }
+        return rows;
+    }
+
+    private List<Map<String, Object>> salesProcessStageDistribution(Long tenantId, Map<String, Object> filters) {
+        Map<String, ProcessBucket> buckets = new LinkedHashMap<>();
+        for (Map<String, Object> row : stageStayRows(tenantId, filters)) {
+            String stage = row.get("stage") == null ? "unknown" : String.valueOf(row.get("stage"));
+            buckets.computeIfAbsent(stage, key -> new ProcessBucket()).add(longValue(row.get("stayDays")));
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Map.Entry<String, ProcessBucket> entry : buckets.entrySet()) {
+            rows.add(row("stage", entry.getKey(), "count", entry.getValue().count,
+                    "avgStayDays", averageLong(entry.getValue().total, entry.getValue().count)));
+        }
+        return rows;
+    }
+
+    private List<Map<String, Object>> salesProcessDetailRows(Long tenantId, Map<String, Object> filters) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        rows.addAll(stageStayRows(tenantId, filters));
+        rows.addAll(activityCompletionRows(tenantId, filters));
+        rows.addAll(leadResponseRows(tenantId, filters));
+        rows.addAll(quoteApprovalRows(tenantId, filters));
+        rows.addAll(renewalProgressRows(tenantId, filters));
+        return rows;
+    }
+
+    private List<Map<String, Object>> activityCompletionRows(Long tenantId, Map<String, Object> filters) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (CrmActivity activity : scopedActivities(tenantId, filters)) {
+            rows.add(row("id", activity.getId(), "name", activity.getTitle(), "status", activity.getActivityStatus(),
+                    "ownerUserId", activity.getOwnerUserId(),
+                    "completed", "completed".equals(activity.getActivityStatus()),
+                    "detailType", "activity_completion", "objectType", "sales_process", "objectId", activity.getId(),
+                    "drillReason", "查看销售活动完成状态", "path", "/tenant/crm/activity-workbench"));
+        }
+        return rows;
+    }
+
+    private List<Map<String, Object>> leadResponseRows(Long tenantId, Map<String, Object> filters) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Lead lead : scopedLeads(tenantId, filters)) {
+            Long minutes = responseMinutes(lead);
+            // 响应时长明细只展示已产生首次响应的线索，避免未响应线索污染平均响应时长钻取口径。
+            if (minutes == null) {
+                continue;
+            }
+            rows.add(row("id", lead.getId(), "name", lead.getName(), "source", lead.getSource(),
+                    "status", lead.getStatus(), "ownerUserId", lead.getOwnerUserId(),
+                    "responseMinutes", minutes,
+                    "detailType", "lead_response", "objectType", "sales_process", "objectId", lead.getId(),
+                    "drillReason", "查看线索首次响应时长", "path", "/tenant/crm/leads"));
+        }
+        return rows;
+    }
+
+    private List<Map<String, Object>> quoteApprovalRows(Long tenantId, Map<String, Object> filters) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Quote quote : scopedQuotes(tenantId, filters)) {
+            rows.add(row("id", quote.getId(), "name", quote.getQuoteName(), "status", quote.getQuoteStatus(),
+                    "amountCent", quote.getTotalAmountCent(), "ownerUserId", quote.getCreatedByUserId(),
+                    "confirmed", "confirmed".equals(quote.getQuoteStatus()),
+                    "detailType", "quote_approval", "objectType", "sales_process", "objectId", quote.getId(),
+                    "drillReason", "查看报价通过状态", "path", "/tenant/crm/opportunities",
+                    "amountPermissionCode", "crm.metrics.amount.view"));
+        }
+        return rows;
+    }
+
+    private List<Map<String, Object>> renewalProgressRows(Long tenantId, Map<String, Object> filters) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Opportunity opportunity : renewalOpportunities(tenantId, filters)) {
+            rows.add(row("id", opportunity.getId(), "name", opportunity.getName(), "stage", opportunity.getStage(),
+                    "status", opportunity.getStatus(), "pipelineCode", opportunity.getPipelineCode(),
+                    "ownerUserId", opportunity.getOwnerUserId(), "progressed", isRenewalProgressed(opportunity),
+                    "detailType", "renewal_progress", "objectType", "sales_process", "objectId", opportunity.getId(),
+                    "drillReason", "查看续约商机推进状态", "path", "/tenant/crm/opportunities"));
+        }
+        return rows;
+    }
+
     private Set<Long> checkedInCustomerIds(Long tenantId, Map<String, Object> filters) {
         VisitCheckinMapper mapper = visitCheckinMapperProvider == null ? null : visitCheckinMapperProvider.getIfAvailable();
         Set<Long> planIds = new HashSet<>();
@@ -470,6 +817,20 @@ public class TenantReportCenterService {
         return rows;
     }
 
+    private List<Map<String, Object>> customerDetailRows(Long tenantId, Map<String, Object> filters) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Customer customer : scopedCustomers(tenantId, filters)) {
+            rows.add(row("id", customer.getId(), "name", customer.getName(),
+                    "healthStatus", customer.getHealthStatus(), "customerType", customer.getCustomerType(),
+                    "source", customer.getSource(), "lifecycleStage", customer.getLifecycleStage(),
+                    "region", customer.getRegion(), "industry", customer.getIndustry(),
+                    "ownerUserId", customer.getOwnerUserId(),
+                    "detailType", "customer_health", "objectType", "customer", "objectId", customer.getId(),
+                    "drillReason", "查看客户健康和续约风险明细", "path", "/tenant/crm/customers"));
+        }
+        return rows;
+    }
+
     private List<Map<String, Object>> ticketDetailRows(Long tenantId, Map<String, Object> filters) {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Ticket ticket : scopedTickets(tenantId, filters)) {
@@ -479,6 +840,145 @@ public class TenantReportCenterService {
                     "drillReason", "查看工单 SLA 处理明细", "path", "/tenant/crm/customers"));
         }
         return rows;
+    }
+
+    /**
+     * 根据指标来源的维度上下文过滤明细行，过滤字段只能命中服务端已生成的安全字段。
+     */
+    private List<Map<String, Object>> drillRows(List<Map<String, Object>> rows, Map<String, Object> dimensionContext,
+                                                Map<String, Object> params) {
+        List<Map<String, Object>> filtered = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            if (matchesContext(row, dimensionContext) && matchesOptionalParam(row, params, "objectType")
+                    && matchesOptionalParam(row, params, "detailType")) {
+                filtered.add(row);
+            }
+        }
+        return filtered;
+    }
+
+    /**
+     * 构造钻取维度上下文，返回给前端用于说明当前明细来自哪个指标、分布或交叉分析单元格。
+     */
+    private Map<String, Object> dimensionContext(Map<String, Object> params) {
+        Map<String, Object> context = new LinkedHashMap<>();
+        putIfPresent(context, "sourceType", text(params, "sourceType"));
+        putIfPresent(context, "dimensionKey", text(params, "dimensionKey"));
+        putIfPresent(context, "dimensionValue", text(params, "dimensionValue"));
+        putIfPresent(context, "rowDimension", text(params, "rowDimension"));
+        putIfPresent(context, "rowValue", text(params, "rowValue"));
+        putIfPresent(context, "columnDimension", text(params, "columnDimension"));
+        putIfPresent(context, "columnValue", text(params, "columnValue"));
+        putIfPresent(context, "objectType", text(params, "objectType"));
+        return context;
+    }
+
+    private void putIfPresent(Map<String, Object> data, String key, String value) {
+        if (value != null) {
+            data.put(key, value);
+        }
+    }
+
+    private boolean matchesContext(Map<String, Object> row, Map<String, Object> context) {
+        return matchesDimension(row, text(context, "dimensionKey"), text(context, "dimensionValue"))
+                && matchesDimension(row, text(context, "rowDimension"), text(context, "rowValue"))
+                && matchesDimension(row, text(context, "columnDimension"), text(context, "columnValue"));
+    }
+
+    private boolean matchesDimension(Map<String, Object> row, String dimension, String expected) {
+        if (dimension == null || expected == null) {
+            return true;
+        }
+        if (!allowedDrillDimensions().contains(dimension)) {
+            throw new IllegalArgumentException("钻取维度不在白名单内");
+        }
+        return sameDimensionValue(row.get(dimension), expected);
+    }
+
+    private boolean matchesOptionalParam(Map<String, Object> row, Map<String, Object> params, String key) {
+        String expected = text(params, key);
+        return expected == null || sameDimensionValue(row.get(key), expected);
+    }
+
+    private boolean sameDimensionValue(Object actual, String expected) {
+        String actualText = actual == null || String.valueOf(actual).trim().isEmpty() ? "未填写" : String.valueOf(actual).trim();
+        String expectedText = expected == null || expected.trim().isEmpty() ? "未填写" : expected.trim();
+        return expectedText.equals(actualText);
+    }
+
+    private Set<String> allowedDrillDimensions() {
+        return new HashSet<>(Arrays.asList("stage", "status", "pipelineCode", "ownerUserId",
+                "healthStatus", "customerType", "source", "lifecycleStage", "region", "industry",
+                "contractStatus", "ticketStatus", "visitStatus", "detailType"));
+    }
+
+    /**
+     * 按页裁剪并脱敏明细行，金额不可见时不返回可直接展示的金额数值。
+     */
+    private List<Map<String, Object>> pageRows(List<Map<String, Object>> rows, int page, int pageSize,
+                                               boolean amountVisible) {
+        int fromIndex = Math.min(rows.size(), (page - 1) * pageSize);
+        int toIndex = Math.min(rows.size(), fromIndex + pageSize);
+        List<Map<String, Object>> paged = new ArrayList<>();
+        for (int index = fromIndex; index < toIndex; index++) {
+            paged.add(sanitizeAmountRow(rows.get(index), amountVisible));
+        }
+        return paged;
+    }
+
+    private Map<String, Object> sanitizeAmountRow(Map<String, Object> row, boolean amountVisible) {
+        Map<String, Object> sanitized = new LinkedHashMap<>(row);
+        if (sanitized.containsKey("amountCent")) {
+            sanitized.put("amountPermissionCode", "crm.metrics.amount.view");
+            sanitized.put("amountVisible", amountVisible);
+            if (amountVisible) {
+                sanitized.put("amountMasked", false);
+            } else {
+                sanitized.put("amountCent", null);
+                sanitized.put("forecastAmountCent", null);
+                sanitized.put("amountMasked", true);
+                sanitized.put("amountText", "需金额权限");
+            }
+        }
+        return sanitized;
+    }
+
+    private boolean canViewAmount(String roleCode) {
+        if (rbacPermissionService == null) {
+            return false;
+        }
+        List<String> permissions = rbacPermissionService.permissionCodes("tenant", roleCode);
+        return permissions.contains("crm.metrics.amount.view") || permissions.contains("crm.manage");
+    }
+
+    private String normalizeMetricCode(String reportType, Object value) {
+        String metricCode = value == null || String.valueOf(value).trim().isEmpty()
+                ? metricCodesForReport(reportType).get(0) : String.valueOf(value).trim();
+        if (metricCodesForReport(reportType).contains(metricCode)
+                || Arrays.asList("count", "sumAmount", "avgAmount").contains(metricCode)) {
+            return metricCode;
+        }
+        throw new IllegalArgumentException("钻取指标编码不支持");
+    }
+
+    private int positiveInt(Object value, int defaultValue, int min, int max) {
+        int parsed = value == null || String.valueOf(value).trim().isEmpty()
+                ? defaultValue : Integer.parseInt(String.valueOf(value).trim());
+        if (parsed < min) {
+            return min;
+        }
+        return Math.min(parsed, max);
+    }
+
+    private String text(Map<String, Object> data, String key) {
+        if (data == null) {
+            return null;
+        }
+        Object value = data.get(key);
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return null;
+        }
+        return String.valueOf(value).trim();
     }
 
     private List<Map<String, Object>> visitDetailRows(Long tenantId, Map<String, Object> filters) {
@@ -519,6 +1019,46 @@ public class TenantReportCenterService {
             return 0;
         }
         return (int) Math.round(numerator * 100.0 / denominator);
+    }
+
+    private long averageLong(long numerator, int denominator) {
+        if (denominator <= 0) {
+            return 0L;
+        }
+        return Math.round(numerator * 1.0 / denominator);
+    }
+
+    private long daysBetween(LocalDateTime start, LocalDateTime end) {
+        if (start == null || end == null) {
+            return 0L;
+        }
+        return Math.max(0L, ChronoUnit.DAYS.between(start, end));
+    }
+
+    private Long responseMinutes(Lead lead) {
+        if (lead == null || lead.getCreatedAt() == null || lead.getFirstResponseAt() == null) {
+            return null;
+        }
+        return Math.max(0L, ChronoUnit.MINUTES.between(lead.getCreatedAt(), lead.getFirstResponseAt()));
+    }
+
+    private boolean isRenewalProgressed(Opportunity opportunity) {
+        return opportunity != null && opportunity.getStage() != null
+                && !"renewal_check".equals(opportunity.getStage()) && !"qualified".equals(opportunity.getStage());
+    }
+
+    private boolean isAfter(LocalDateTime left, LocalDateTime right) {
+        if (left == null) {
+            return false;
+        }
+        return right == null || left.isAfter(right);
+    }
+
+    private long longValue(Object value) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return 0L;
+        }
+        return Long.parseLong(String.valueOf(value));
     }
 
     private String stringFilter(Map<String, Object> filters, String key) {
@@ -566,6 +1106,10 @@ public class TenantReportCenterService {
         if ("visit".equals(reportType)) {
             return Arrays.asList("visit_coverage_rate", "follow_completion_rate");
         }
+        if ("sales_process".equals(reportType)) {
+            return Arrays.asList("stage_stay_duration", "activity_completion_rate",
+                    "lead_response_duration", "quote_approval_rate", "renewal_progress_rate");
+        }
         throw new IllegalArgumentException("报表类型不支持");
     }
 
@@ -605,5 +1149,18 @@ public class TenantReportCenterService {
             row.put(String.valueOf(values[i]), values[i + 1]);
         }
         return row;
+    }
+
+    /**
+     * 销售过程分布聚合桶，只保留数量和停留时长合计，不保存明细原文。
+     */
+    private static class ProcessBucket {
+        private int count;
+        private long total;
+
+        private void add(long value) {
+            count++;
+            total += value;
+        }
     }
 }

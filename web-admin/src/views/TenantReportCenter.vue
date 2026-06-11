@@ -60,7 +60,12 @@
       <div class="view-toolbar">
         <div class="view-save">
           <el-input v-model.trim="viewForm.viewName" size="small" placeholder="保存为视图" />
-          <el-checkbox v-model="viewForm.shared">共享</el-checkbox>
+          <el-select v-model="viewForm.shareScope" size="small" class="view-scope-select" placeholder="范围">
+            <el-option label="个人" value="private" />
+            <el-option label="团队" value="team" />
+            <el-option label="全租户" value="tenant" />
+          </el-select>
+          <el-checkbox v-model="viewForm.defaultView">默认</el-checkbox>
           <el-button size="small" icon="el-icon-folder-add" :loading="viewLoading" @click="saveCurrentReportView">保存视图</el-button>
         </div>
         <el-dropdown trigger="click" @command="applyReportView">
@@ -80,11 +85,14 @@
       <div v-if="reportViews.length" class="view-list">
         <div v-for="view in reportViews" :key="view.id" class="view-row">
           <button type="button" @click="applyReportView(view)">
-            <span>{{ view.shared ? '共享' : '个人' }}</span>
+            <span>{{ shareScopeLabel(view) }}</span>
             <strong>{{ view.viewName }}</strong>
+            <em v-if="view.defaultView">默认</em>
           </button>
           <div class="view-actions">
             <el-button type="text" size="mini" @click="renameReportView(view)">重命名</el-button>
+            <el-button type="text" size="mini" @click="setDefaultReportView(view)">默认</el-button>
+            <el-button type="text" size="mini" @click="copyReportView(view)">复制</el-button>
             <el-button type="text" size="mini" @click="deleteReportView(view)">删除</el-button>
           </div>
         </div>
@@ -127,7 +135,7 @@
           @click="openMetricDrill(metric)"
         >
           <span>{{ metric.displayName }}</span>
-          <strong>{{ metricValue(metric) }}</strong>
+          <strong>{{ formatMetricValue(metric) }}</strong>
           <small>{{ metric.calculationRule }}</small>
         </button>
         <el-empty v-if="!metricCards.length && !loading" description="暂无报表指标" />
@@ -179,7 +187,7 @@
           </el-table-column>
           <el-table-column prop="stage" label="阶段/状态" min-width="120">
             <template slot-scope="{ row }">
-              {{ row.stage || row.contractStatus || row.ticketStatus || row.visitStatus || '-' }}
+              {{ row.stage || row.status || row.contractStatus || row.ticketStatus || row.visitStatus || '-' }}
             </template>
           </el-table-column>
           <el-table-column prop="amountCent" label="金额" width="120">
@@ -200,10 +208,17 @@
           <el-button type="text" size="mini" :loading="exportTasksLoading" @click="loadExportTasks">刷新记录</el-button>
         </div>
         <div v-if="exportTasks.length" class="export-task-list">
-          <div v-for="task in exportTasks" :key="task.createdAt + task.reportType" class="export-task-row">
+          <div v-for="task in exportTasks" :key="task.taskId || task.createdAt + task.reportType" class="export-task-row">
             <span>{{ task.reportType || '报表' }}</span>
             <strong>{{ exportTaskStatus(task.status) }}</strong>
-            <em>{{ task.filename || task.errorMessage || task.scopeDescription || '-' }}</em>
+            <em>{{ task.errorMessage || task.filename || task.scopeDescription || '-' }}</em>
+            <small>{{ exportTaskExpireText(task) }}</small>
+            <el-button
+              type="text"
+              size="mini"
+              :disabled="task.status !== 'success' || task.expired || task.downloadStatus === 'expired'"
+              @click="downloadReportExportTask(task)"
+            >下载</el-button>
           </div>
         </div>
         <el-empty v-else description="暂无导出记录" />
@@ -214,13 +229,18 @@
 
 <script>
 import {
+  copyTenantReportView,
   deleteTenantReportView,
+  downloadTenantReportExportTask,
   exportTenantReport,
   fetchTenantCurrent,
   fetchTenantReportCenter,
+  fetchTenantReportDrillDetail,
   fetchTenantReportExportTasks,
+  fetchTenantReportViewDetail,
   fetchTenantReportViews,
   saveTenantReportView,
+  setTenantReportViewDefault,
   updateTenantReportView
 } from '../api/tenant'
 import TenantMemberSelect from '../components/crm/TenantMemberSelect.vue'
@@ -241,15 +261,19 @@ export default {
       errorMessage: '',
       exportErrorMessage: '',
       viewErrorMessage: '',
+      defaultViewApplied: false,
       activeReportType: 'sales',
       reportData: {},
+      drillData: null,
+      drillLoading: false,
       exportTasks: [],
       reportViews: [],
       currentUserId: null,
       currentRoleCode: '',
       viewForm: {
         viewName: '',
-        shared: false
+        shareScope: 'private',
+        defaultView: false
       },
       drillContext: {
         sourceType: '',
@@ -271,8 +295,23 @@ export default {
         { value: 'customer_success', label: '客户健康与续约风险' },
         { value: 'contract', label: '合同回款' },
         { value: 'ticket', label: '工单 SLA' },
-        { value: 'visit', label: '拜访与跟进' }
-      ]
+        { value: 'visit', label: '拜访与跟进' },
+        { value: 'sales_process', label: '销售过程' }
+      ],
+      salesProcessMetricCodes: [
+        'stage_stay_duration',
+        'activity_completion_rate',
+        'lead_response_duration',
+        'quote_approval_rate',
+        'renewal_progress_rate'
+      ],
+      salesProcessDetailTypes: {
+        stage_stay_duration: 'stage_stay',
+        activity_completion_rate: 'activity_completion',
+        lead_response_duration: 'lead_response',
+        quote_approval_rate: 'quote_approval',
+        renewal_progress_rate: 'renewal_progress'
+      }
     }
   },
   computed: {
@@ -286,7 +325,7 @@ export default {
       return this.reportData.distributionRows || []
     },
     detailRows() {
-      return this.reportData.detailRows || []
+      return this.drillData ? (this.drillData.rows || []) : (this.reportData.detailRows || [])
     },
     activeReportLabel() {
       const current = this.reportTypes.find(item => item.value === this.activeReportType)
@@ -303,13 +342,32 @@ export default {
       return `${this.drillContext.title} · ${this.detailRows.length} 条`
     },
     exportFields() {
-      return ['customerName', 'name', 'contractName', 'title', 'stage', 'contractStatus', 'ticketStatus', 'visitStatus', 'ownerUserId', 'amountCent']
+      return [
+        'customerName', 'name', 'contractName', 'title', 'stage', 'status', 'contractStatus', 'ticketStatus',
+        'visitStatus', 'ownerUserId', 'amountCent', 'stayDays', 'avgStayDays', 'responseMinutes',
+        'avgResponseMinutes', 'ratePercent', 'completedCount', 'respondedCount', 'confirmedCount',
+        'progressedCount'
+      ]
     },
     metricDefinitions() {
       return this.metricCards.map(metric => `${metric.displayName || metric.metricCode}=${metric.calculationRule || '按当前报表口径计算'}`)
     },
     currentFieldConfig() {
       return { visibleFields: this.exportFields }
+    },
+    currentDimensionConfig() {
+      return {
+        rangeType: this.filters.rangeType,
+        ownerUserId: this.filters.ownerUserId,
+        departmentId: this.filters.departmentId
+      }
+    },
+    currentMetricConfig() {
+      const metricCodes = this.metricCards.map(metric => metric.metricCode).filter(Boolean)
+      return { metricCodes: this.activeReportType === 'sales_process' ? this.salesProcessMetricCodes : metricCodes }
+    },
+    currentColumnConfig() {
+      return { columns: this.exportFields }
     },
     myReportViews() {
       return this.reportViews.filter(view => String(view.userId) === String(this.currentUserId))
@@ -344,6 +402,7 @@ export default {
       try {
         const response = await fetchTenantReportCenter(this.activeReportType, this.filters)
         this.reportData = response.data.data || {}
+        this.drillData = null
         this.drillContext = { sourceType: '', title: '', drillReason: '' }
       } catch (error) {
         this.reportData = {}
@@ -370,6 +429,10 @@ export default {
       try {
         const response = await fetchTenantReportViews()
         this.reportViews = response.data.data || []
+        if (!this.defaultViewApplied) {
+          this.defaultViewApplied = true
+          await this.loadDefaultReportView()
+        }
       } catch (error) {
         this.reportViews = []
       } finally {
@@ -389,31 +452,49 @@ export default {
           reportType: this.activeReportType,
           chartType: 'center',
           filterConfig: { ...this.filters },
+          dimensionConfig: this.currentDimensionConfig,
+          metricConfig: this.currentMetricConfig,
           sortConfig: {
             sortField: this.filters.sortField,
             sortDirection: this.filters.sortDirection
           },
           fieldConfig: this.currentFieldConfig,
-          shared: this.viewForm.shared
+          columnConfig: this.currentColumnConfig,
+          shareScope: this.viewForm.shareScope,
+          defaultView: this.viewForm.defaultView
         })
         this.viewForm.viewName = ''
-        this.viewForm.shared = false
+        this.viewForm.shareScope = 'private'
+        this.viewForm.defaultView = false
         await this.loadReportViews()
       } finally {
         this.viewLoading = false
       }
     },
     // 应用视图时只还原筛选和报表类型，指标与明细重新通过报表中心接口实时查询。
-    applyReportView(view) {
+    async applyReportView(view) {
       if (!view || view.disabled) {
         return
       }
-      this.activeReportType = view.reportType || this.activeReportType
+      const detail = await this.loadReportViewDetail(view)
+      this.activeReportType = detail.reportType || this.activeReportType
       this.filters = {
         ...this.filters,
-        ...this.parseReportViewConfig(view.filterConfig)
+        ...this.parseReportViewConfig(detail.filterConfig)
       }
       this.loadReportCenter()
+    },
+    // 首次加载后自动应用当前报表类型的默认视图，默认视图只还原配置不复用旧结果。
+    async loadDefaultReportView() {
+      const defaultView = this.reportViews.find(view => view.defaultView && view.reportType === this.activeReportType)
+      if (defaultView) {
+        await this.applyReportView(defaultView)
+      }
+    },
+    // 加载视图详情，避免列表摘要字段缺失导致应用视图配置不完整。
+    async loadReportViewDetail(view) {
+      const response = await fetchTenantReportViewDetail(view.id)
+      return response.data.data || view
     },
     // 重命名共享视图前做前端提示，真实越权仍以后端 AccessDenied 为准。
     async renameReportView(view) {
@@ -426,6 +507,29 @@ export default {
         return
       }
       await updateTenantReportView(view.id, { viewName: nextName })
+      this.viewErrorMessage = ''
+      await this.loadReportViews()
+    },
+    // 将视图设为默认，后端负责清理同用户同报表类型下的旧默认。
+    async setDefaultReportView(view) {
+      if (!this.canMaintainReportView(view)) {
+        this.viewErrorMessage = '无权修改他人共享视图'
+        return
+      }
+      await setTenantReportViewDefault(view.id)
+      this.viewErrorMessage = ''
+      await this.loadReportViews()
+    },
+    // 复制视图时默认保存为个人视图，避免误把团队视图再次扩散。
+    async copyReportView(view) {
+      const nextName = window.prompt('复制为视图名称', `${view.viewName} 副本`)
+      if (!nextName) {
+        return
+      }
+      await copyTenantReportView(view.id, {
+        viewName: nextName,
+        shareScope: 'private'
+      })
       this.viewErrorMessage = ''
       await this.loadReportViews()
     },
@@ -443,6 +547,15 @@ export default {
       return String(view.userId) === String(this.currentUserId) ||
         this.currentRoleCode === 'tenant_admin' ||
         this.currentRoleCode === 'tenant_manager'
+    },
+    shareScopeLabel(view) {
+      if (view.shareScope === 'tenant') {
+        return '全租户'
+      }
+      if (view.shareScope === 'team' || view.shared) {
+        return '团队'
+      }
+      return '个人'
     },
     parseReportViewConfig(value) {
       if (!value) {
@@ -468,7 +581,12 @@ export default {
           metricDefinitions: this.metricDefinitions
         })
         const result = response.data.data || {}
-        this.downloadExportContent(result)
+        if (result.taskId) {
+          const downloaded = await this.downloadReportExportTask(result)
+          this.downloadExportContent(downloaded)
+        } else {
+          this.downloadExportContent(result)
+        }
         this.exportTasks = result.task ? [result.task].concat(this.exportTasks) : this.exportTasks
         this.loadExportTasks()
       } catch (error) {
@@ -488,6 +606,17 @@ export default {
       link.download = result.filename || 'tenant-report.csv'
       link.click()
       URL.revokeObjectURL(link.href)
+    },
+    // 下载已生成的站内导出任务，后端会校验任务归属和过期时间并写入下载审计。
+    async downloadReportExportTask(task) {
+      if (!task || !task.taskId) {
+        return null
+      }
+      const response = await downloadTenantReportExportTask(task.taskId)
+      const downloaded = response.data.data || {}
+      task.downloadStatus = downloaded.downloadStatus || task.downloadStatus
+      task.downloadedAt = downloaded.downloadedAt || task.downloadedAt
+      return downloaded
     },
     // 导出失败只展示业务错误摘要，避免把后端堆栈、路径或凭据暴露给用户。
     safeExportError(error) {
@@ -512,7 +641,14 @@ export default {
       }
       this.loadReportCenter()
     },
-    metricValue(metric) {
+    // 统一格式化指标卡主值，让销售过程指标按天、分钟和百分比展示。
+    formatMetricValue(metric) {
+      if (metric.avgStayDays !== undefined) {
+        return `${metric.avgStayDays}天`
+      }
+      if (metric.avgResponseMinutes !== undefined) {
+        return `${metric.avgResponseMinutes}分钟`
+      }
       if (metric.ratePercent !== undefined) {
         return `${metric.ratePercent}%`
       }
@@ -521,24 +657,83 @@ export default {
       }
       return metric.count || metric.riskCount || metric.plannedCount || metric.taskCount || 0
     },
+    metricValue(metric) {
+      return this.formatMetricValue(metric)
+    },
+    // 将过程指标映射到后端 detailType，指标卡钻取时只返回对应过程明细。
+    salesProcessDrillDetailType(metricCode) {
+      return this.activeReportType === 'sales_process' ? this.salesProcessDetailTypes[metricCode] : ''
+    },
     distributionLabel(row) {
       return row.stage || row.healthStatus || row.contractStatus || row.ticketStatus || row.visitStatus || row.name || '未分类'
     },
     // 指标卡钻取只切换当前明细上下文，明细数据仍来自后端权限过滤后的 detailRows。
-    openMetricDrill(metric) {
-      this.drillContext = {
+    async openMetricDrill(metric) {
+      const context = {
         sourceType: 'metric',
         title: metric.displayName || metric.metricCode || '指标明细',
-        drillReason: metric.metricCode || ''
+        drillReason: metric.metricCode || '',
+        metricCode: metric.metricCode || '',
+        detailType: this.salesProcessDrillDetailType(metric.metricCode)
       }
+      this.drillContext = context
+      await this.loadDrillDetail(context)
     },
     // 分布行钻取保留分布维度，帮助管理者确认当前明细列表对应的筛选来源。
-    openDistributionDrill(row) {
-      this.drillContext = {
+    async openDistributionDrill(row) {
+      const context = {
         sourceType: 'distribution',
         title: this.distributionLabel(row),
-        drillReason: row.stage || row.healthStatus || row.contractStatus || row.ticketStatus || row.visitStatus || row.name || ''
+        drillReason: row.stage || row.healthStatus || row.contractStatus || row.ticketStatus || row.visitStatus || row.name || '',
+        dimensionKey: this.distributionDimensionKey(row),
+        dimensionValue: row.stage || row.healthStatus || row.contractStatus || row.ticketStatus || row.visitStatus || ''
       }
+      this.drillContext = context
+      await this.loadDrillDetail(context)
+    },
+    // 加载统一钻取明细，当前筛选和维度上下文都交给后端重新校验。
+    async loadDrillDetail(context) {
+      this.drillLoading = true
+      try {
+        const response = await fetchTenantReportDrillDetail(this.activeReportType, {
+          ...this.filters,
+          metricCode: context.metricCode,
+          sourceType: context.sourceType,
+          dimensionKey: context.dimensionKey,
+          dimensionValue: context.dimensionValue,
+          detailType: context.detailType,
+          page: 1,
+          pageSize: 50
+        })
+        this.drillData = response.data.data || {}
+        this.drillContext = {
+          ...context,
+          filterConfig: this.drillData.filterConfig || {},
+          dimensionContext: this.drillData.dimensionContext || {},
+          amountPermissionCode: this.drillData.amountPermissionCode,
+          amountVisible: this.drillData.amountVisible
+        }
+      } finally {
+        this.drillLoading = false
+      }
+    },
+    distributionDimensionKey(row) {
+      if (row.stage) {
+        return 'stage'
+      }
+      if (row.healthStatus) {
+        return 'healthStatus'
+      }
+      if (row.contractStatus) {
+        return 'contractStatus'
+      }
+      if (row.ticketStatus) {
+        return 'ticketStatus'
+      }
+      if (row.visitStatus) {
+        return 'visitStatus'
+      }
+      return ''
     },
     // 明细跳转复用后端返回的业务路径，页面侧只附带对象和钻取来源，不绕过目标页面鉴权。
     openDetailRow(row) {
@@ -557,6 +752,9 @@ export default {
     },
     // 金额明细必须带 crm.metrics.amount.view 权限标记；后端未返回金额时前端展示脱敏占位。
     detailAmountText(row) {
+      if (row.amountMasked) {
+        return row.amountText || '需金额权限'
+      }
       if (row.amountPermissionCode === 'crm.metrics.amount.view') {
         return this.formatMoney(row.amountCent)
       }
@@ -573,6 +771,14 @@ export default {
         return '失败'
       }
       return status || '处理中'
+    },
+    exportTaskExpireText(task) {
+      if (!task || !task.expiresAt) {
+        return ''
+      }
+      return task.expired || task.downloadStatus === 'expired'
+        ? '已过期'
+        : `有效期至 ${String(task.expiresAt).replace('T', ' ').slice(0, 16)}`
     },
     formatMoney(amountCent) {
       if (amountCent === undefined || amountCent === null || amountCent === '') {
@@ -633,6 +839,10 @@ export default {
   width: 180px;
 }
 
+.view-scope-select {
+  width: 112px;
+}
+
 .view-list {
   display: flex;
   flex-wrap: wrap;
@@ -670,6 +880,15 @@ export default {
 .view-row strong {
   color: #111827;
   font-size: 13px;
+}
+
+.view-row em {
+  padding: 1px 5px;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-style: normal;
+  background: #dbeafe;
+  border-radius: 4px;
 }
 
 .view-actions {
@@ -845,7 +1064,8 @@ export default {
     flex-direction: column;
   }
 
-  .view-save .el-input {
+  .view-save .el-input,
+  .view-scope-select {
     width: 100%;
   }
 }

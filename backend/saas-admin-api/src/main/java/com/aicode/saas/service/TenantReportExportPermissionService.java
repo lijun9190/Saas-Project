@@ -22,6 +22,8 @@ public class TenantReportExportPermissionService {
     private static final Set<String> DEFAULT_FIELDS = new LinkedHashSet<>(Arrays.asList(
             "customerName", "objectType", "objectId", "detailType", "drillReason", "ownerUserId",
             "stage", "contractStatus", "ticketStatus", "visitStatus", "phone", "email", "amountCent",
+            "stayDays", "avgStayDays", "responseMinutes", "avgResponseMinutes", "ratePercent",
+            "completedCount", "respondedCount", "confirmedCount", "progressedCount",
             "attachmentPath", "internalRemark"));
     private static final Set<String> AMOUNT_FIELDS = new LinkedHashSet<>(Arrays.asList(
             "amountCent", "contractAmountCent", "receivableAmountCent", "paidAmountCent"));

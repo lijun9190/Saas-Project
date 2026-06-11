@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,50 +38,88 @@ public class TenantPivotReportService {
      * 生成交叉分析矩阵，返回行维度、列维度、单元格和行列合计。
      */
     public Map<String, Object> pivot(Long tenantId, Map<String, Object> params) {
-        String objectType = required(params.get("objectType"), "分析对象不能为空");
-        String rowDimension = required(params.get("rowDimension"), "行维度不能为空");
-        String columnDimension = required(params.get("columnDimension"), "列维度不能为空");
-        validateDimension(objectType, rowDimension);
-        validateDimension(objectType, columnDimension);
-        List<Map<String, String>> sourceRows = sourceRows(tenantId, objectType);
-        Map<String, Map<String, Integer>> matrix = new LinkedHashMap<>();
-        Map<String, Integer> rowTotals = new LinkedHashMap<>();
-        Map<String, Integer> columnTotals = new LinkedHashMap<>();
-        int grandTotal = 0;
-        for (Map<String, String> source : sourceRows) {
-            String rowKey = blankToUnknown(source.get(rowDimension));
-            String columnKey = blankToUnknown(source.get(columnDimension));
-            matrix.computeIfAbsent(rowKey, key -> new LinkedHashMap<>());
-            matrix.get(rowKey).put(columnKey, matrix.get(rowKey).getOrDefault(columnKey, 0) + 1);
-            rowTotals.put(rowKey, rowTotals.getOrDefault(rowKey, 0) + 1);
-            columnTotals.put(columnKey, columnTotals.getOrDefault(columnKey, 0) + 1);
-            grandTotal++;
-        }
-        return row("objectType", objectType, "rowDimension", rowDimension, "columnDimension", columnDimension,
-                "rows", new ArrayList<>(rowTotals.keySet()), "columns", new ArrayList<>(columnTotals.keySet()),
-                "cells", cells(matrix), "rowTotals", rowTotals, "columnTotals", columnTotals, "grandTotal", grandTotal);
+        return pivot(tenantId, null, "tenant_admin", params);
     }
 
-    private List<Map<String, String>> sourceRows(Long tenantId, String objectType) {
+    /**
+     * 生成交叉分析矩阵，按登录用户角色收敛数据范围，并支持受控指标、排序和明细上下文。
+     */
+    public Map<String, Object> pivot(Long tenantId, Long currentUserId, String roleCode, Map<String, Object> params) {
+        Map<String, Object> input = params == null ? new LinkedHashMap<String, Object>() : params;
+        String objectType = required(input.get("objectType"), "分析对象不能为空");
+        String rowDimension = required(input.get("rowDimension"), "行维度不能为空");
+        String columnDimension = required(input.get("columnDimension"), "列维度不能为空");
+        String metricType = metricType(objectType, input.get("metricType"));
+        String sortBy = sortBy(input.get("sortBy"));
+        String sortDirection = sortDirection(input.get("sortDirection"));
+        validateDimension(objectType, rowDimension);
+        validateDimension(objectType, columnDimension);
+        List<Map<String, Object>> sourceRows = filteredSourceRows(tenantId, currentUserId, roleCode, objectType, input);
+        Map<String, Map<String, PivotAggregate>> matrix = new LinkedHashMap<>();
+        Map<String, PivotAggregate> rowAggregates = new LinkedHashMap<>();
+        Map<String, PivotAggregate> columnAggregates = new LinkedHashMap<>();
+        PivotAggregate grand = new PivotAggregate();
+        for (Map<String, Object> source : sourceRows) {
+            String rowKey = blankToUnknown(string(source.get(rowDimension)));
+            String columnKey = blankToUnknown(string(source.get(columnDimension)));
+            matrix.computeIfAbsent(rowKey, key -> new LinkedHashMap<>());
+            matrix.get(rowKey).computeIfAbsent(columnKey, key -> new PivotAggregate()).add(amountCent(source));
+            rowAggregates.computeIfAbsent(rowKey, key -> new PivotAggregate()).add(amountCent(source));
+            columnAggregates.computeIfAbsent(columnKey, key -> new PivotAggregate()).add(amountCent(source));
+            grand.add(amountCent(source));
+        }
+        Map<String, Object> rowTotals = totals(rowAggregates, metricType);
+        Map<String, Object> columnTotals = totals(columnAggregates, metricType);
+        List<String> rows = sortedKeys(rowTotals, sortBy, sortDirection, true);
+        List<String> columns = sortedKeys(columnTotals, sortBy, sortDirection, false);
+        return row("objectType", objectType, "rowDimension", rowDimension, "columnDimension", columnDimension,
+                "metricType", metricType, "metricLabel", metricLabel(metricType),
+                "rows", rows, "columns", columns,
+                "cells", cells(matrix, rows, columns, metricType, objectType, rowDimension, columnDimension),
+                "rowTotals", rowTotals, "columnTotals", columnTotals,
+                "grandTotal", metricValue(grand, metricType), "grandAmountCent", grand.amountSum);
+    }
+
+    /**
+     * 读取并过滤交叉分析源数据，普通成员负责人范围强制收敛到本人。
+     */
+    private List<Map<String, Object>> filteredSourceRows(Long tenantId, Long currentUserId, String roleCode,
+                                                         String objectType, Map<String, Object> params) {
+        List<Map<String, Object>> rows = sourceRows(tenantId, objectType);
+        List<Map<String, Object>> filtered = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            if (matchesOwner(row, currentUserId, roleCode, params) && matchesFilters(row, objectType, params)) {
+                filtered.add(row);
+            }
+        }
+        return filtered;
+    }
+
+    /**
+     * 按白名单对象读取源数据，返回内存聚合所需的受控字段。
+     */
+    private List<Map<String, Object>> sourceRows(Long tenantId, String objectType) {
         if ("customer".equals(objectType)) {
-            List<Map<String, String>> rows = new ArrayList<>();
+            List<Map<String, Object>> rows = new ArrayList<>();
             List<Customer> customers = requireCustomerMapper().selectList(new QueryWrapper<Customer>().eq("tenant_id", tenantId));
             for (Customer customer : customers) {
                 if (customer != null && tenantId.equals(customer.getTenantId())) {
-                    rows.add(rowString("source", customer.getSource(), "lifecycleStage", customer.getLifecycleStage(),
+                    rows.add(rowObject("id", customer.getId(), "source", customer.getSource(), "lifecycleStage", customer.getLifecycleStage(),
                             "region", customer.getRegion(), "industry", customer.getIndustry(),
-                            "ownerUserId", string(customer.getOwnerUserId())));
+                            "ownerUserId", customer.getOwnerUserId(), "customerType", customer.getCustomerType(),
+                            "healthLevel", customer.getHealthStatus(), "amountCent", 0L));
                 }
             }
             return rows;
         }
         if ("opportunity".equals(objectType)) {
-            List<Map<String, String>> rows = new ArrayList<>();
+            List<Map<String, Object>> rows = new ArrayList<>();
             List<Opportunity> opportunities = requireOpportunityMapper().selectList(new QueryWrapper<Opportunity>().eq("tenant_id", tenantId));
             for (Opportunity opportunity : opportunities) {
                 if (opportunity != null && tenantId.equals(opportunity.getTenantId())) {
-                    rows.add(rowString("stage", opportunity.getStage(), "status", opportunity.getStatus(),
-                            "ownerUserId", string(opportunity.getOwnerUserId()), "pipelineCode", opportunity.getPipelineCode()));
+                    rows.add(rowObject("id", opportunity.getId(), "stage", opportunity.getStage(), "status", opportunity.getStatus(),
+                            "ownerUserId", opportunity.getOwnerUserId(), "pipelineCode", opportunity.getPipelineCode(),
+                            "amountCent", longValue(opportunity.getAmountCent())));
                 }
             }
             return rows;
@@ -97,14 +136,163 @@ public class TenantPivotReportService {
         }
     }
 
-    private List<Map<String, Object>> cells(Map<String, Map<String, Integer>> matrix) {
+    /**
+     * 校验交叉分析指标类型，金额类指标只允许用于具备金额字段的商机对象。
+     */
+    private String metricType(String objectType, Object value) {
+        String metricType = string(value);
+        if (metricType == null || metricType.trim().isEmpty()) {
+            return "count";
+        }
+        if ("count".equals(metricType)) {
+            return metricType;
+        }
+        if ("opportunity".equals(objectType) && ("sumAmount".equals(metricType) || "avgAmount".equals(metricType))) {
+            return metricType;
+        }
+        throw new IllegalArgumentException("分析指标不在白名单内");
+    }
+
+    /**
+     * 校验排序字段，只允许按行合计、列合计或维度名称排序。
+     */
+    private String sortBy(Object value) {
+        String sortBy = string(value);
+        if (sortBy == null || sortBy.trim().isEmpty()) {
+            return "dimension";
+        }
+        if ("dimension".equals(sortBy) || "rowTotal".equals(sortBy) || "columnTotal".equals(sortBy)) {
+            return sortBy;
+        }
+        throw new IllegalArgumentException("分析排序字段不在白名单内");
+    }
+
+    /**
+     * 校验排序方向，只接受 asc 或 desc。
+     */
+    private String sortDirection(Object value) {
+        String direction = string(value);
+        if ("desc".equals(direction)) {
+            return "desc";
+        }
+        if (direction == null || direction.trim().isEmpty() || "asc".equals(direction)) {
+            return "asc";
+        }
+        throw new IllegalArgumentException("分析排序方向不在白名单内");
+    }
+
+    /**
+     * 按角色收敛负责人范围，普通成员忽略前端传入的负责人参数。
+     */
+    private boolean matchesOwner(Map<String, Object> row, Long currentUserId, String roleCode, Map<String, Object> params) {
+        Long rowOwner = longValue(row.get("ownerUserId"));
+        if (isManagerRole(roleCode)) {
+            Long requestedOwner = longValue(params.get("ownerUserId"));
+            return requestedOwner == null || requestedOwner.equals(rowOwner);
+        }
+        return currentUserId == null || currentUserId.equals(rowOwner);
+    }
+
+    /**
+     * 按受控字段应用交叉分析筛选，避免前端任意字段影响聚合。
+     */
+    private boolean matchesFilters(Map<String, Object> row, String objectType, Map<String, Object> params) {
+        if ("customer".equals(objectType)) {
+            return matchesText(row, "source", params.get("source"))
+                    && matchesText(row, "customerType", params.get("customerType"))
+                    && matchesText(row, "healthLevel", params.get("healthLevel"));
+        }
+        return matchesText(row, "stage", firstValue(params.get("opportunityStage"), params.get("stage")))
+                && matchesText(row, "status", params.get("status"))
+                && matchesText(row, "pipelineCode", params.get("pipelineCode"));
+    }
+
+    private boolean matchesText(Map<String, Object> row, String field, Object expected) {
+        String expectedText = string(expected);
+        if (expectedText == null || expectedText.trim().isEmpty()) {
+            return true;
+        }
+        return expectedText.equals(string(row.get(field)));
+    }
+
+    /**
+     * 构造交叉分析单元格，单元格携带钻取上下文但不返回明细记录原文。
+     */
+    private List<Map<String, Object>> cells(Map<String, Map<String, PivotAggregate>> matrix, List<String> rows,
+                                            List<String> columns, String metricType, String objectType,
+                                            String rowDimension, String columnDimension) {
         List<Map<String, Object>> cells = new ArrayList<>();
-        for (Map.Entry<String, Map<String, Integer>> rowEntry : matrix.entrySet()) {
-            for (Map.Entry<String, Integer> columnEntry : rowEntry.getValue().entrySet()) {
-                cells.add(row("row", rowEntry.getKey(), "column", columnEntry.getKey(), "value", columnEntry.getValue()));
+        for (String rowKey : rows) {
+            Map<String, PivotAggregate> row = matrix.getOrDefault(rowKey, Collections.<String, PivotAggregate>emptyMap());
+            for (String columnKey : columns) {
+                PivotAggregate aggregate = row.get(columnKey);
+                if (aggregate != null) {
+                    cells.add(row("row", rowKey, "column", columnKey, "value", metricValue(aggregate, metricType),
+                            "recordCount", aggregate.count,
+                            "detailContext", detailContext(objectType, rowDimension, rowKey, columnDimension, columnKey, metricType)));
+                }
             }
         }
         return cells;
+    }
+
+    /**
+     * 生成钻取上下文，前端跳转明细时仍由目标接口重新执行权限校验。
+     */
+    private Map<String, Object> detailContext(String objectType, String rowDimension, String rowValue,
+                                              String columnDimension, String columnValue, String metricType) {
+        return row("objectType", objectType, "rowDimension", rowDimension, "rowValue", rowValue,
+                "columnDimension", columnDimension, "columnValue", columnValue,
+                rowDimension, rowValue, columnDimension, columnValue, "metricType", metricType);
+    }
+
+    private Map<String, Object> totals(Map<String, PivotAggregate> aggregates, String metricType) {
+        Map<String, Object> totals = new LinkedHashMap<>();
+        for (Map.Entry<String, PivotAggregate> entry : aggregates.entrySet()) {
+            totals.put(entry.getKey(), metricValue(entry.getValue(), metricType));
+        }
+        return totals;
+    }
+
+    private List<String> sortedKeys(Map<String, Object> totals, String sortBy, String sortDirection, boolean rowSort) {
+        List<String> keys = new ArrayList<>(totals.keySet());
+        boolean totalSort = (rowSort && "rowTotal".equals(sortBy)) || (!rowSort && "columnTotal".equals(sortBy));
+        if (totalSort) {
+            Collections.sort(keys, (left, right) -> compareTotals(totals.get(left), totals.get(right), sortDirection));
+            return keys;
+        }
+        Collections.sort(keys);
+        if ("desc".equals(sortDirection)) {
+            Collections.reverse(keys);
+        }
+        return keys;
+    }
+
+    private int compareTotals(Object left, Object right, String sortDirection) {
+        long leftValue = longValue(left) == null ? 0L : longValue(left);
+        long rightValue = longValue(right) == null ? 0L : longValue(right);
+        int result = Long.compare(leftValue, rightValue);
+        return "desc".equals(sortDirection) ? -result : result;
+    }
+
+    private Object metricValue(PivotAggregate aggregate, String metricType) {
+        if ("sumAmount".equals(metricType)) {
+            return aggregate.amountSum;
+        }
+        if ("avgAmount".equals(metricType)) {
+            return aggregate.count == 0 ? 0L : aggregate.amountSum / aggregate.count;
+        }
+        return aggregate.count;
+    }
+
+    private String metricLabel(String metricType) {
+        if ("sumAmount".equals(metricType)) {
+            return "金额汇总";
+        }
+        if ("avgAmount".equals(metricType)) {
+            return "平均金额";
+        }
+        return "数量";
     }
 
     private CustomerMapper requireCustomerMapper() {
@@ -138,22 +326,25 @@ public class TenantPivotReportService {
         return value == null ? null : String.valueOf(value);
     }
 
-    private Map<String, String> rowString(String key1, String value1, String key2, String value2,
-                                          String key3, String value3, String key4, String value4) {
-        Map<String, String> row = new LinkedHashMap<>();
-        row.put(key1, value1);
-        row.put(key2, value2);
-        row.put(key3, value3);
-        row.put(key4, value4);
-        return row;
+    private Long longValue(Object value) {
+        if (value == null || String.valueOf(value).trim().isEmpty()) {
+            return null;
+        }
+        return Long.valueOf(String.valueOf(value));
     }
 
-    private Map<String, String> rowString(String key1, String value1, String key2, String value2,
-                                          String key3, String value3, String key4, String value4,
-                                          String key5, String value5) {
-        Map<String, String> row = rowString(key1, value1, key2, value2, key3, value3, key4, value4);
-        row.put(key5, value5);
-        return row;
+    private Long amountCent(Map<String, Object> row) {
+        Long amount = longValue(row.get("amountCent"));
+        return amount == null ? 0L : amount;
+    }
+
+    private Object firstValue(Object first, Object fallback) {
+        return first == null || String.valueOf(first).trim().isEmpty() ? fallback : first;
+    }
+
+    private boolean isManagerRole(String roleCode) {
+        return roleCode == null || "owner".equals(roleCode) || "admin".equals(roleCode)
+                || "tenant_admin".equals(roleCode) || "tenant_manager".equals(roleCode);
     }
 
     private Map<String, Object> row(Object... values) {
@@ -162,5 +353,22 @@ public class TenantPivotReportService {
             data.put(String.valueOf(values[i]), values[i + 1]);
         }
         return data;
+    }
+
+    private Map<String, Object> rowObject(Object... values) {
+        return row(values);
+    }
+
+    /**
+     * 交叉分析聚合值，记录数量和金额和，避免在单元格中携带明细原文。
+     */
+    private static class PivotAggregate {
+        private int count;
+        private long amountSum;
+
+        private void add(Long amountCent) {
+            this.count++;
+            this.amountSum += amountCent == null ? 0L : amountCent;
+        }
     }
 }

@@ -117,6 +117,43 @@ class TenantReportExportPermissionServiceTest {
         assertTrue(castList(result.get("maskedFields")).contains("attachmentPath"));
     }
 
+    /**
+     * 验证销售过程指标字段属于服务端只读白名单，可随统一报表明细导出。
+     */
+    @Test
+    void shouldAllowSalesProcessMetricFieldsForExport() {
+        TenantActionPermissionService actionPermissionService = mock(TenantActionPermissionService.class);
+        TenantReportExportPermissionService service =
+                new TenantReportExportPermissionService(actionPermissionService);
+
+        Map<String, Object> result = service.sanitizeRowsForExport(88L, 10L, "admin",
+                Arrays.asList("detailType", "stage", "stayDays", "avgStayDays", "responseMinutes",
+                        "avgResponseMinutes", "ratePercent", "completedCount", "respondedCount",
+                        "confirmedCount", "progressedCount"),
+                Collections.singletonList(row(
+                        "detailType", "stage_stay",
+                        "stage", "proposal",
+                        "stayDays", 6L,
+                        "avgStayDays", 4L,
+                        "responseMinutes", 60L,
+                        "avgResponseMinutes", 60L,
+                        "ratePercent", 50,
+                        "completedCount", 1,
+                        "respondedCount", 1,
+                        "confirmedCount", 1,
+                        "progressedCount", 1)));
+
+        List<String> headers = castList(result.get("headers"));
+        Map<String, Object> exported = castRows(result.get("rows")).get(0);
+
+        assertEquals(Arrays.asList("detailType", "stage", "stayDays", "avgStayDays", "responseMinutes",
+                "avgResponseMinutes", "ratePercent", "completedCount", "respondedCount",
+                "confirmedCount", "progressedCount"), headers);
+        assertEquals(6L, exported.get("stayDays"));
+        assertEquals(60L, exported.get("responseMinutes"));
+        assertEquals(50, exported.get("ratePercent"));
+    }
+
     private Map<String, Object> row(Object... values) {
         Map<String, Object> row = new LinkedHashMap<>();
         for (int i = 0; i < values.length; i += 2) {

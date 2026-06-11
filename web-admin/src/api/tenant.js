@@ -1538,9 +1538,46 @@ export function fetchTenantReportCenter(reportType, params = {}) {
   })
 }
 
+// 查询报表指标统一钻取明细，后端会保留筛选、维度上下文并处理金额权限。
+export function fetchTenantReportDrillDetail(reportType, params = {}) {
+  return request.get(`/api/tenant/crm/reports/center/${pathSegment(reportType)}/drill`, {
+    params: {
+      metricCode: params.metricCode,
+      sourceType: params.sourceType,
+      dimensionKey: params.dimensionKey,
+      dimensionValue: params.dimensionValue,
+      rowDimension: params.rowDimension,
+      rowValue: params.rowValue,
+      columnDimension: params.columnDimension,
+      columnValue: params.columnValue,
+      objectType: params.objectType,
+      detailType: params.detailType,
+      rangeType: params.rangeType,
+      startDate: params.startDate,
+      endDate: params.endDate,
+      departmentId: params.departmentId,
+      ownerUserId: params.ownerUserId,
+      customerLevel: params.customerLevel,
+      healthLevel: params.healthLevel,
+      opportunityStage: params.opportunityStage,
+      contractStatus: params.contractStatus,
+      ticketStatus: params.ticketStatus,
+      visitStatus: params.visitStatus,
+      followStatus: params.followStatus,
+      page: params.page,
+      pageSize: params.pageSize
+    }
+  })
+}
+
 // 查询当前租户可用报表视图，包含我的视图和团队共享视图。
 export function fetchTenantReportViews() {
   return request.get('/api/tenant/crm/reports/views')
+}
+
+// 加载单个报表视图详情，后端会校验当前用户是否可见。
+export function fetchTenantReportViewDetail(viewId) {
+  return request.get(`/api/tenant/crm/reports/views/${viewId}`)
 }
 
 // 保存报表视图，筛选、字段偏好、图表、分组和排序配置均由服务端按租户保存。
@@ -1551,6 +1588,16 @@ export function saveTenantReportView(data) {
 // 更新报表视图名称、共享状态和字段偏好，维护权限由后端按创建人和角色校验。
 export function updateTenantReportView(viewId, data) {
   return request.patch(`/api/tenant/crm/reports/views/${viewId}`, data)
+}
+
+// 将报表视图设为当前用户该报表类型的默认视图。
+export function setTenantReportViewDefault(viewId) {
+  return request.post(`/api/tenant/crm/reports/views/${viewId}/default`)
+}
+
+// 复制可见报表视图，后端会把新视图归属到当前登录用户。
+export function copyTenantReportView(viewId, data) {
+  return request.post(`/api/tenant/crm/reports/views/${viewId}/copy`, data)
 }
 
 // 删除当前租户内可维护的报表视图，后端负责拒绝越权删除。
@@ -1576,6 +1623,11 @@ export function fetchTenantPivotReport(params = {}) {
 // 生成报表快照，指标结果固定保存用于经营复盘。
 export function createTenantReportSnapshot(data) {
   return request.post('/api/tenant/crm/reports/snapshots', data)
+}
+
+// 查询报表快照摘要列表，列表不返回指标结果明细。
+export function fetchTenantReportSnapshots(params = {}) {
+  return request.get('/api/tenant/crm/reports/snapshots', { params })
 }
 
 // 查询目标偏差分析，返回目标、实际、预测和缺口。
@@ -1668,6 +1720,11 @@ export function exportTenantReport(reportType, data = {}) {
 // 查询当前租户最近报表导出任务，普通成员只返回本人记录。
 export function fetchTenantReportExportTasks() {
   return request.get('/api/tenant/crm/reports/exports')
+}
+
+// 下载当前用户可见的报表导出任务，后端会校验归属、过期时间并写入下载审计。
+export function downloadTenantReportExportTask(taskId) {
+  return request.get(`/api/tenant/crm/reports/exports/${pathSegment(taskId)}/download`)
 }
 
 // 查询当前租户跟进任务列表，支持 today/overdue/completed 等范围筛选。

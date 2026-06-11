@@ -2163,6 +2163,29 @@ class TenantConsoleControllerTest {
     }
 
     /**
+     * 验证报表钻取入口委托统一钻取服务，并携带报表类型、指标和维度筛选上下文。
+     */
+    @Test
+    void shouldLoadReportDrillDetailFromDedicatedReportCenterService() {
+        TenantProfileService tenantProfileService = mock(TenantProfileService.class);
+        TenantReportCenterService reportCenterService = mock(TenantReportCenterService.class);
+        Map<String, Object> params = map("metricCode", "sales_funnel_conversion",
+                "dimensionKey", "stage", "dimensionValue", "proposal");
+        Map<String, Object> detail = map("reportType", "sales", "metricCode", "sales_funnel_conversion",
+                "rows", Collections.emptyList());
+        when(reportCenterService.drillDetail(88L, 10L, "tenant_admin", "sales", params)).thenReturn(detail);
+        TenantConsoleController controller = tenantOperationsController(mock(RbacPermissionService.class),
+                tenantProfileService, mock(TenantMemberSalesTargetService.class), mock(TenantAutomationService.class));
+        controller.setTenantReportCenterService(reportCenterService);
+
+        ApiResponse<Map<String, Object>> response = controller.reportDrillDetail(tenantAuthentication(), "sales", params);
+
+        assertEquals(detail, response.getData());
+        verify(tenantProfileService).ensureTenantActive(88L);
+        verify(reportCenterService).drillDetail(88L, 10L, "tenant_admin", "sales", params);
+    }
+
+    /**
      * 验证报表导出入口复用后端报表中心明细和数据范围，不接受前端伪造的导出明细。
      */
     @Test
@@ -2215,6 +2238,29 @@ class TenantConsoleControllerTest {
         assertEquals(tasks, response.getData());
         verify(tenantProfileService).ensureTenantActive(88L);
         verify(exportAuditService).exportTasks(88L, 10L, "tenant_admin");
+    }
+
+    /**
+     * 验证报表导出任务下载入口按当前租户、用户和角色委托任务审计服务。
+     */
+    @Test
+    void shouldDownloadReportExportTaskFromAuditService() {
+        TenantProfileService tenantProfileService = mock(TenantProfileService.class);
+        TenantReportExportAuditService exportAuditService = mock(TenantReportExportAuditService.class);
+        Map<String, Object> downloaded = map("taskId", "report-export-88-1",
+                "filename", "sales.csv", "content", "csv-content");
+        when(exportAuditService.downloadTask(88L, 10L, "tenant_admin", "report-export-88-1"))
+                .thenReturn(downloaded);
+        TenantConsoleController controller = tenantOperationsController(mock(RbacPermissionService.class),
+                tenantProfileService, mock(TenantMemberSalesTargetService.class), mock(TenantAutomationService.class));
+        controller.setTenantReportExportAuditService(exportAuditService);
+
+        ApiResponse<Map<String, Object>> response = controller.downloadReportExportTask(tenantAuthentication(),
+                "report-export-88-1");
+
+        assertEquals(downloaded, response.getData());
+        verify(tenantProfileService).ensureTenantActive(88L);
+        verify(exportAuditService).downloadTask(88L, 10L, "tenant_admin", "report-export-88-1");
     }
 
     /**

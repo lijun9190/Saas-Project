@@ -35,7 +35,7 @@ class TenantReportMetricServiceTest {
 
         List<Map<String, Object>> definitions = service.coreMetricDefinitions();
 
-        assertEquals(7, definitions.size());
+        assertEquals(12, definitions.size());
         Set<String> metricCodes = new LinkedHashSet<>();
         for (Map<String, Object> definition : definitions) {
             metricCodes.add(String.valueOf(definition.get("metricCode")));
@@ -47,7 +47,12 @@ class TenantReportMetricServiceTest {
                 "contract_receivable_amount",
                 "ticket_sla_compliance",
                 "visit_coverage_rate",
-                "follow_completion_rate"
+                "follow_completion_rate",
+                "stage_stay_duration",
+                "activity_completion_rate",
+                "lead_response_duration",
+                "quote_approval_rate",
+                "renewal_progress_rate"
         )), metricCodes);
 
         Map<String, Object> salesFunnel = findDefinition(definitions, "sales_funnel_conversion");
@@ -66,6 +71,21 @@ class TenantReportMetricServiceTest {
                 receivable.get("permissionRequirements"));
         assertEquals("基于 crm_contract 的已签约合同金额统计当前应收规模，金额字段按动作权限控制；真实回款表接入前不计算已回款差额。",
                 receivable.get("calculationRule"));
+
+        Map<String, Object> stageStay = findDefinition(definitions, "stage_stay_duration");
+        assertEquals("阶段停留时长", stageStay.get("displayName"));
+        assertEquals(Arrays.asList("crm_opportunity", "crm_opportunity_stage_history"),
+                stageStay.get("dataSources"));
+        assertEquals(Arrays.asList("timeRange", "departmentId", "ownerUserId", "opportunityStage"),
+                stageStay.get("filterDimensions"));
+        assertEquals(Arrays.asList("crm.report.view", "crm.opportunity.view"),
+                stageStay.get("permissionRequirements"));
+
+        Map<String, Object> leadResponse = findDefinition(definitions, "lead_response_duration");
+        assertEquals("线索响应时长", leadResponse.get("displayName"));
+        assertEquals(Arrays.asList("crm_lead"), leadResponse.get("dataSources"));
+        assertEquals(Arrays.asList("crm.report.view", "crm.lead.view"),
+                leadResponse.get("permissionRequirements"));
     }
 
     /**

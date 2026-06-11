@@ -50,7 +50,8 @@ public class TenantReportFilterService {
      * 判断当前角色是否具备团队报表范围，owner/admin 默认可看全租户。
      */
     public boolean isManagerRole(String roleCode) {
-        return roleCode == null || "owner".equals(roleCode) || "admin".equals(roleCode);
+        return roleCode == null || "owner".equals(roleCode) || "admin".equals(roleCode)
+                || "tenant_admin".equals(roleCode);
     }
 
     private LocalDate[] dateRange(String rangeType, String startDate, String endDate) {

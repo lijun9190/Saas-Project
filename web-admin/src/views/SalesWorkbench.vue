@@ -36,6 +36,7 @@
 
     <div v-else v-loading="loading" class="workbench-body">
       <workbench-metric-strip
+        class="mobile-workbench-metrics"
         :summary="summary"
         :notification-digest="notificationDigest"
         :format-money="formatMoney"
@@ -44,7 +45,7 @@
         @open-reports="openReportsPage"
       />
 
-      <el-card shadow="never" class="workbench-card visit-card">
+      <el-card shadow="never" class="workbench-card visit-card mobile-visit-card">
         <div slot="header" class="card-head">
           <strong>今日拜访</strong>
           <span>移动外勤计划和签到记录只保存在站内，不接入真实地图服务。</span>
@@ -64,7 +65,7 @@
         <el-empty v-else description="暂无今日拜访" :image-size="80" />
       </el-card>
 
-      <div class="digest-strip">
+      <div class="digest-strip mobile-workbench-action-hub">
         <div class="digest-title">
           <strong>每日待办摘要</strong>
           <span>今日任务、逾期任务、重点客户和停滞商机</span>
@@ -103,7 +104,7 @@
           <el-button size="mini" icon="el-icon-refresh" @click="refreshActivityWorkspace">刷新</el-button>
         </div>
         <div class="activity-workspace">
-          <div class="action-queue-panel">
+          <div class="action-queue-panel mobile-action-queue">
             <section
               v-for="group in actionQueueGroups"
               :key="group.key"
@@ -130,7 +131,7 @@
             </section>
           </div>
           <div class="activity-calendar-panel">
-            <div v-if="visibleActivityCalendarEvents.length" class="calendar-list">
+            <div v-if="visibleActivityCalendarEvents.length" class="calendar-list mobile-calendar-list">
               <button
                 v-for="event in visibleActivityCalendarEvents"
                 :key="event.id"
@@ -166,7 +167,7 @@
                 <strong>{{ template.name }}</strong>
                 <span>{{ template.description || template.defaultContent }}</span>
               </div>
-              <div class="activity-template-actions">
+              <div class="activity-template-actions mobile-template-actions">
                 <el-button
                   size="mini"
                   type="primary"
@@ -462,7 +463,7 @@
       </div>
     </div>
 
-    <el-dialog title="新增跟进任务" :visible.sync="followTaskDialog.visible" width="460px">
+    <el-dialog title="新增跟进任务" :visible.sync="followTaskDialog.visible" width="460px" custom-class="mobile-workbench-dialog mobile-follow-task-dialog">
       <el-form ref="followTaskForm" :model="followTaskDialog.form" :rules="followTaskRules" label-width="100px">
         <el-form-item label="负责人" prop="ownerUserId">
           <el-select v-model="followTaskDialog.form.ownerUserId" class="full-field" placeholder="请选择负责人">
@@ -507,6 +508,7 @@
       :title="templateQuickCreate.template ? `模板快速创建：${templateQuickCreate.template.name}` : '模板快速创建'"
       :visible.sync="templateQuickCreate.visible"
       width="520px"
+      custom-class="mobile-workbench-dialog mobile-template-create-dialog"
     >
       <el-form
         ref="templateQuickCreateForm"
@@ -559,6 +561,7 @@
       :title="repeatTaskDialog.template ? `重复任务：${repeatTaskDialog.template.name}` : '重复任务'"
       :visible.sync="repeatTaskDialog.visible"
       width="620px"
+      custom-class="mobile-workbench-dialog mobile-repeat-task-dialog"
     >
       <el-form
         ref="repeatTaskForm"
@@ -628,7 +631,7 @@
           </el-form-item>
         </div>
       </el-form>
-      <div v-if="repeatTaskDialog.previewItems.length" class="repeat-preview-list">
+      <div v-if="repeatTaskDialog.previewItems.length" class="repeat-preview-list mobile-repeat-preview-list">
         <div
           v-for="item in repeatTaskDialog.previewItems.slice(0, 5)"
           :key="item.sourceEventKey"
@@ -651,6 +654,7 @@
       :title="postponeDialog.task ? `延期任务：${postponeDialog.task.title}` : '延期任务'"
       :visible.sync="postponeDialog.visible"
       width="420px"
+      custom-class="mobile-workbench-dialog"
     >
       <el-form ref="postponeForm" :model="postponeDialog.form" :rules="postponeRules" label-width="88px">
         <el-form-item label="延期时间" prop="dueAt">
@@ -2555,6 +2559,10 @@ export default {
   width: 100%;
 }
 
+::v-deep .mobile-workbench-dialog {
+  max-width: calc(100vw - 24px);
+}
+
 @media (max-width: 960px) {
   .workbench-grid {
     grid-template-columns: 1fr;
@@ -2607,6 +2615,14 @@ export default {
     display: block;
   }
 
+  .workbench-body {
+    gap: 12px;
+  }
+
+  .workbench-card ::v-deep .el-card__body {
+    padding: 12px;
+  }
+
   .page-actions .el-button {
     width: 100%;
     margin: 0 0 8px;
@@ -2621,6 +2637,23 @@ export default {
     grid-template-columns: 1fr;
     gap: 8px;
     margin-bottom: 12px;
+  }
+
+  .mobile-workbench-action-hub {
+    padding: 12px;
+  }
+
+  .mobile-workbench-action-hub .digest-title,
+  .mobile-workbench-action-hub .digest-metrics {
+    margin-bottom: 10px;
+  }
+
+  .mobile-workbench-action-hub .el-button {
+    width: 100%;
+  }
+
+  .mobile-action-queue {
+    gap: 10px;
   }
 
   .digest-metrics,
@@ -2640,6 +2673,108 @@ export default {
 
   .activity-head .el-button {
     width: 100%;
+  }
+
+  .card-head {
+    gap: 8px;
+  }
+
+  .card-head .el-radio-group,
+  .follow-owner-filter {
+    width: 100%;
+  }
+
+  .card-head ::v-deep .el-radio-group,
+  .card-head ::v-deep .el-radio-button,
+  .card-head ::v-deep .el-radio-button__inner {
+    width: 100%;
+  }
+
+  .compact-follow-item {
+    gap: 8px;
+    padding: 10px;
+  }
+
+  .follow-main em,
+  .activity-list-item em,
+  .mobile-calendar-list em,
+  .mini-list-item em {
+    white-space: normal;
+  }
+
+  .follow-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .follow-actions .el-button--mini {
+    flex: 1 1 64px;
+    min-height: 28px;
+  }
+
+  .mobile-calendar-list .calendar-list-item {
+    gap: 6px;
+    align-items: start;
+  }
+
+  .mobile-calendar-list .calendar-list-item time {
+    white-space: normal;
+  }
+
+  .mobile-calendar-list .calendar-list-item .el-tag {
+    justify-self: start;
+  }
+
+  .activity-template-item {
+    min-height: 0;
+  }
+
+  .mobile-visit-card .compact-follow-item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mobile-visit-card .compact-follow-item .el-button {
+    width: 100%;
+    min-height: 30px;
+  }
+
+  .mobile-template-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .mobile-template-actions .el-button {
+    width: 100%;
+    min-height: 32px;
+    margin-left: 0;
+  }
+
+  .mobile-repeat-preview-list {
+    max-height: 180px;
+    overflow-y: auto;
+  }
+
+  ::v-deep .mobile-workbench-dialog {
+    width: calc(100vw - 24px) !important;
+    margin-top: 8vh !important;
+  }
+
+  ::v-deep .mobile-workbench-dialog .el-dialog__body {
+    max-height: 68vh;
+    overflow-y: auto;
+    padding: 14px;
+  }
+
+  ::v-deep .mobile-workbench-dialog .el-dialog__footer {
+    padding: 10px 14px 14px;
+  }
+
+  ::v-deep .mobile-workbench-dialog .el-dialog__footer .el-button {
+    width: 100%;
+    margin: 0 0 8px;
+  }
+
+  ::v-deep .mobile-workbench-dialog .el-dialog__footer .el-button:last-child {
+    margin-bottom: 0;
   }
 }
 </style>

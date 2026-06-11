@@ -68,14 +68,63 @@
               <div slot="header" class="entry-content">
                 <div>
                   <strong>交叉分析表</strong>
-                  <span>按两个维度生成矩阵、合计行列，并支持 CSV 导出。</span>
+                  <span>{{ pivotMetricLabel }} · 按两个维度生成矩阵和明细入口。</span>
                 </div>
                 <el-button icon="el-icon-download" @click="exportPivotCsv">CSV 导出</el-button>
               </div>
+              <el-form class="pivot-form" inline size="small">
+                <el-form-item label="对象">
+                  <el-select v-model="pivotForm.objectType" @change="loadPivotReport">
+                    <el-option label="客户" value="customer" />
+                    <el-option label="商机" value="opportunity" />
+                  </el-select>
+                </el-form-item>
+                <el-form-item label="行">
+                  <el-select v-model="pivotForm.rowDimension" @change="loadPivotReport">
+                    <el-option v-for="item in pivotDimensionOptions" :key="'row-' + item.value" :label="item.label" :value="item.value" />
+                  </el-select>
+                </el-form-item>
+                <el-form-item label="列">
+                  <el-select v-model="pivotForm.columnDimension" @change="loadPivotReport">
+                    <el-option v-for="item in pivotDimensionOptions" :key="'col-' + item.value" :label="item.label" :value="item.value" />
+                  </el-select>
+                </el-form-item>
+                <el-form-item label="指标">
+                  <el-select v-model="pivotForm.metricType" @change="loadPivotReport">
+                    <el-option label="数量" value="count" />
+                    <el-option v-if="pivotForm.objectType === 'opportunity'" label="金额汇总" value="sumAmount" />
+                    <el-option v-if="pivotForm.objectType === 'opportunity'" label="平均金额" value="avgAmount" />
+                  </el-select>
+                </el-form-item>
+                <el-form-item label="排序">
+                  <el-select v-model="pivotForm.sortBy" @change="loadPivotReport">
+                    <el-option label="维度" value="dimension" />
+                    <el-option label="行合计" value="rowTotal" />
+                    <el-option label="列合计" value="columnTotal" />
+                  </el-select>
+                </el-form-item>
+              </el-form>
               <el-table :data="pivotRows" size="small" border>
                 <el-table-column prop="row" label="行维度" min-width="120" />
                 <el-table-column prop="column" label="列维度" min-width="120" />
-                <el-table-column prop="value" label="数量" width="90" />
+                <el-table-column prop="value" :label="pivotMetricLabel" width="110" />
+                <el-table-column prop="recordCount" label="记录数" width="90" />
+                <el-table-column label="明细" width="80">
+                  <template slot-scope="{ row }">
+                    <el-button type="text" size="mini" @click="openPivotDetail(row)">查看</el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+              <el-table v-if="pivotDetailRows.length" class="pivot-detail-table" :data="pivotDetailRows" size="small" border>
+                <el-table-column prop="name" label="明细名称" min-width="140">
+                  <template slot-scope="{ row }">{{ row.name || row.contractName || row.title || row.id }}</template>
+                </el-table-column>
+                <el-table-column prop="stage" label="状态/阶段" width="110">
+                  <template slot-scope="{ row }">{{ row.stage || row.healthStatus || row.status || '-' }}</template>
+                </el-table-column>
+                <el-table-column prop="amountText" label="金额权限" width="120">
+                  <template slot-scope="{ row }">{{ row.amountVisible ? formatMoney(row.amountCent) : (row.amountText || '-') }}</template>
+                </el-table-column>
               </el-table>
             </el-card>
           </el-col>
@@ -88,11 +137,30 @@
                 </div>
                 <el-button icon="el-icon-camera" @click="createSnapshot">报表快照</el-button>
               </div>
+              <el-form class="snapshot-form" inline size="small">
+                <el-form-item label="周期">
+                  <el-select v-model="snapshotForm.periodType">
+                    <el-option label="日" value="day" />
+                    <el-option label="周" value="week" />
+                    <el-option label="月" value="month" />
+                  </el-select>
+                </el-form-item>
+                <el-form-item label="周期键">
+                  <el-input v-model.trim="snapshotForm.periodKey" placeholder="2026-06 / 2026-W24" />
+                </el-form-item>
+              </el-form>
               <el-table :data="goalVarianceRows" size="small" border>
                 <el-table-column prop="dimensionValue" label="维度" min-width="100" />
                 <el-table-column prop="targetAmountCent" label="目标" width="110" :formatter="moneyColumn" />
                 <el-table-column prop="actualAmountCent" label="实际" width="110" :formatter="moneyColumn" />
                 <el-table-column prop="gapAmountCent" label="缺口" width="110" :formatter="moneyColumn" />
+              </el-table>
+              <el-table class="snapshot-table" :data="snapshotRows" size="small" border>
+                <el-table-column prop="periodKey" label="快照周期" width="110" />
+                <el-table-column prop="metricCode" label="指标" min-width="110" />
+                <el-table-column prop="snapshotStatus" label="状态" width="90" />
+                <el-table-column prop="calcVersion" label="口径版本" width="100" />
+                <el-table-column prop="safeSummary" label="摘要" min-width="160" />
               </el-table>
             </el-card>
           </el-col>
@@ -171,8 +239,10 @@ import {
   fetchTenantDataQualityDashboard,
   fetchTenantGoalVarianceReport,
   fetchTenantPivotReport,
+  fetchTenantReportDrillDetail,
   fetchTenantReportFilters,
   fetchTenantReportMetrics,
+  fetchTenantReportSnapshots,
   fetchTenantReportViews,
   fetchTenantSalesWorkbench
 } from '../api/tenant'
@@ -189,6 +259,30 @@ export default {
       reportViews: [],
       metricRows: [],
       pivotRows: [],
+      pivotDetailRows: [],
+      pivotDetailMeta: {},
+      pivotMeta: {},
+      snapshotRows: [],
+      salesProcessMetricCodes: [
+        'stage_stay_duration',
+        'activity_completion_rate',
+        'lead_response_duration',
+        'quote_approval_rate',
+        'renewal_progress_rate'
+      ],
+      snapshotForm: {
+        periodType: 'month',
+        periodKey: '2026-06',
+        calcVersion: 'p2-v1'
+      },
+      pivotForm: {
+        objectType: 'customer',
+        rowDimension: 'source',
+        columnDimension: 'lifecycleStage',
+        metricType: 'count',
+        sortBy: 'rowTotal',
+        sortDirection: 'desc'
+      },
       goalVarianceRows: []
     }
   },
@@ -209,6 +303,7 @@ export default {
           this.loadReportViews(),
           this.loadReportMetrics(),
           this.loadPivotReport(),
+          this.loadReportSnapshots(),
           this.loadGoalVariance()
         ])
       } catch (error) {
@@ -241,41 +336,92 @@ export default {
     // 加载默认交叉分析表，用客户来源和生命周期快速识别结构性差异。
     async loadPivotReport() {
       const response = await fetchTenantPivotReport({
-        objectType: 'customer',
-        rowDimension: 'source',
-        columnDimension: 'lifecycleStage'
+        objectType: this.pivotForm.objectType,
+        rowDimension: this.pivotForm.rowDimension,
+        columnDimension: this.pivotForm.columnDimension,
+        metricType: this.pivotForm.metricType,
+        sortBy: this.pivotForm.sortBy,
+        sortDirection: this.pivotForm.sortDirection
       })
-      this.pivotRows = (response.data.data || {}).cells || []
+      const data = response.data.data || {}
+      this.pivotRows = data.cells || []
+      this.pivotMeta = data
+      this.pivotDetailRows = []
+      this.pivotDetailMeta = {}
     },
     // 加载成员目标偏差分析，用于快速发现目标、实际和预测缺口。
     async loadGoalVariance() {
       const response = await fetchTenantGoalVarianceReport({ dimension: 'member' })
       this.goalVarianceRows = (response.data.data || {}).rows || []
     },
+    // 加载最近报表快照摘要，列表不展开指标结果明细。
+    async loadReportSnapshots() {
+      const response = await fetchTenantReportSnapshots({
+        periodType: this.snapshotForm.periodType,
+        periodKey: this.snapshotForm.periodKey
+      })
+      this.snapshotRows = response.data.data || []
+    },
     // 生成当前报表入口摘要快照，指标结果只记录站内汇总数据。
     async createSnapshot() {
       await createTenantReportSnapshot({
-        snapshotName: '报表中心快照',
-        reportType: 'sales',
+        snapshotName: '销售过程概览快照',
+        reportType: 'sales_process',
+        periodType: this.snapshotForm.periodType,
+        periodKey: this.snapshotForm.periodKey,
+        metricCode: 'sales_process_overview',
+        calcVersion: this.snapshotForm.calcVersion,
+        snapshotStatus: 'generated',
+        generationType: 'manual',
+        safeSummary: `销售过程指标${this.salesProcessMetricCodes.length}项，目标偏差${this.goalVarianceRows.length}项，交叉分析${this.pivotRows.length}项`,
         filterConfig: JSON.stringify(this.reportFilters || {}),
         metricResultJson: JSON.stringify({
+          salesProcessMetricCodes: this.salesProcessMetricCodes,
           summary: this.summary,
           pivotRows: this.pivotRows,
           goalVarianceRows: this.goalVarianceRows
         })
       })
+      await this.loadReportSnapshots()
       this.$message.success('报表快照已生成')
     },
     // 导出当前交叉分析结果为 CSV 文本，前端只导出已展示的站内汇总。
     exportPivotCsv() {
-      const header = '行维度,列维度,数量'
-      const rows = this.pivotRows.map((item) => `${item.row || ''},${item.column || ''},${item.value || 0}`)
+      const header = `行维度,列维度,${this.pivotMetricLabel},记录数`
+      const rows = this.pivotRows.map((item) => `${item.row || ''},${item.column || ''},${item.value || 0},${item.recordCount || 0}`)
       const blob = new Blob([[header].concat(rows).join('\n')], { type: 'text/csv;charset=utf-8;' })
       const link = document.createElement('a')
       link.href = URL.createObjectURL(blob)
       link.download = 'tenant-pivot-report.csv'
       link.click()
       URL.revokeObjectURL(link.href)
+    },
+    // 打开交叉分析单元格明细，目标列表继续由后端按权限和筛选重新查询。
+    async openPivotDetail(row) {
+      const detailContext = row.detailContext || {}
+      const response = await fetchTenantReportDrillDetail(
+        this.reportTypeForPivotDetail(detailContext),
+        {
+          sourceType: 'pivot',
+          metricCode: detailContext.metricType || this.pivotForm.metricType,
+          objectType: detailContext.objectType,
+          rowDimension: detailContext.rowDimension,
+          rowValue: detailContext.rowValue,
+          columnDimension: detailContext.columnDimension,
+          columnValue: detailContext.columnValue,
+          page: 1,
+          pageSize: 50
+        }
+      )
+      this.pivotDetailMeta = response.data.data || {}
+      this.pivotDetailRows = this.pivotDetailMeta.rows || []
+    },
+    // 根据交叉分析上下文选择钻取报表类型，销售过程对象必须落到过程指标报表。
+    reportTypeForPivotDetail(detailContext) {
+      if (detailContext.objectType === 'sales_process') {
+        return 'sales_process'
+      }
+      return detailContext.objectType === 'opportunity' ? 'sales' : 'customer_success'
     },
     // 生成治理任务后刷新数据质量指标，让管理员看到本次任务覆盖范围。
     async createDataQualityTasks() {
@@ -316,6 +462,26 @@ export default {
   computed: {
     normalizedReportFilterText() {
       return `${this.reportFilters.startDate || '-'} 至 ${this.reportFilters.endDate || '-'} · ${this.reportFilters.allOwners ? '全员' : '当前成员'}`
+    },
+    pivotMetricLabel() {
+      return this.pivotMeta.metricLabel || '数量'
+    },
+    pivotDimensionOptions() {
+      if (this.pivotForm.objectType === 'opportunity') {
+        return [
+          { label: '阶段', value: 'stage' },
+          { label: '状态', value: 'status' },
+          { label: '负责人', value: 'ownerUserId' },
+          { label: '管道', value: 'pipelineCode' }
+        ]
+      }
+      return [
+        { label: '来源', value: 'source' },
+        { label: '生命周期', value: 'lifecycleStage' },
+        { label: '地区', value: 'region' },
+        { label: '行业', value: 'industry' },
+        { label: '负责人', value: 'ownerUserId' }
+      ]
     }
   }
 }
@@ -347,6 +513,15 @@ export default {
 .filter-head span {
   color: #64748b;
   font-size: 13px;
+}
+
+.pivot-form {
+  margin-bottom: 12px;
+}
+
+.snapshot-form,
+.snapshot-table {
+  margin-top: 12px;
 }
 
 .report-metrics,

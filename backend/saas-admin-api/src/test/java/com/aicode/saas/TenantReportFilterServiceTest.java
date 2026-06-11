@@ -56,6 +56,19 @@ class TenantReportFilterServiceTest {
         assertTrue(Boolean.TRUE.equals(filter.get("allOwners")));
     }
 
+    /**
+     * 验证历史租户管理员角色按管理范围处理，避免报表钻取被错误收敛到本人。
+     */
+    @Test
+    void shouldTreatTenantAdminAsManagerRole() {
+        TenantReportFilterService service = new TenantReportFilterService();
+
+        Map<String, Object> filter = service.normalizeFilters(88L, 10L, "tenant_admin", map());
+
+        assertTrue(Boolean.TRUE.equals(filter.get("allOwners")));
+        assertEquals(null, filter.get("ownerUserId"));
+    }
+
     private Map<String, Object> map(Object... values) {
         java.util.Map<String, Object> data = new java.util.LinkedHashMap<>();
         for (int i = 0; i < values.length; i += 2) {

@@ -18,6 +18,13 @@ public class ReportSnapshot {
     private String reportType;
     private String filterConfig;
     private String metricResultJson;
+    private String periodType;
+    private String periodKey;
+    private String metricCode;
+    private String calcVersion;
+    private String snapshotStatus;
+    private String generationType;
+    private String safeSummary;
     private LocalDateTime generatedAt;
 
     /**
@@ -31,6 +38,17 @@ public class ReportSnapshot {
      */
     public ReportSnapshot(Long id, Long tenantId, Long createdByUserId, String snapshotName,
                           String reportType, String filterConfig, String metricResultJson) {
+        this(id, tenantId, createdByUserId, snapshotName, reportType, filterConfig, metricResultJson,
+                "month", "", "manual", "p2-v1", "generated", "manual", null);
+    }
+
+    /**
+     * 创建周期指标快照，保存周期、指标编码、计算口径版本和安全摘要。
+     */
+    public ReportSnapshot(Long id, Long tenantId, Long createdByUserId, String snapshotName,
+                          String reportType, String filterConfig, String metricResultJson,
+                          String periodType, String periodKey, String metricCode, String calcVersion,
+                          String snapshotStatus, String generationType, String safeSummary) {
         this.id = id;
         this.tenantId = tenantId;
         this.createdByUserId = createdByUserId;
@@ -38,6 +56,13 @@ public class ReportSnapshot {
         this.reportType = reportType;
         this.filterConfig = filterConfig;
         this.metricResultJson = metricResultJson;
+        this.periodType = periodType;
+        this.periodKey = periodKey;
+        this.metricCode = metricCode;
+        this.calcVersion = calcVersion;
+        this.snapshotStatus = snapshotStatus;
+        this.generationType = generationType;
+        this.safeSummary = safeSummary;
         this.generatedAt = LocalDateTime.now();
     }
 
@@ -48,5 +73,12 @@ public class ReportSnapshot {
     public String getReportType() { return reportType; }
     public String getFilterConfig() { return filterConfig; }
     public String getMetricResultJson() { return metricResultJson; }
+    public String getPeriodType() { return periodType; }
+    public String getPeriodKey() { return periodKey; }
+    public String getMetricCode() { return metricCode; }
+    public String getCalcVersion() { return calcVersion; }
+    public String getSnapshotStatus() { return snapshotStatus; }
+    public String getGenerationType() { return generationType; }
+    public String getSafeSummary() { return safeSummary; }
     public LocalDateTime getGeneratedAt() { return generatedAt; }
 }

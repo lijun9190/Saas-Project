@@ -72,7 +72,7 @@
         <div class="owner-load-unassigned">未分配 {{ ownerLoads.unassignedCount }}</div>
       </div>
     </div>
-    <el-table :data="leads" stripe v-loading="loading" @selection-change="handleLeadSelectionChange">
+    <el-table class="lead-table-desktop" :data="leads" stripe v-loading="loading" @selection-change="handleLeadSelectionChange">
       <el-table-column type="selection" width="48" />
       <el-table-column prop="name" label="线索名称" />
       <el-table-column prop="source" label="来源" />
@@ -130,6 +130,45 @@
         </template>
       </el-table-column>
     </el-table>
+    <div v-if="leads.length" v-loading="loading" class="mobile-lead-list">
+      <article v-for="lead in leads" :key="lead.id" class="mobile-lead-card">
+        <div class="mobile-lead-card__head">
+          <div>
+            <strong>{{ lead.name }}</strong>
+            <span>{{ lead.source || '-' }} · {{ lead.owner || lead.ownerUserId || '未分配' }}</span>
+          </div>
+          <el-tag size="small" :type="nurtureStageTagType(lead.nurtureStage)">
+            {{ nurtureStageLabel(lead.nurtureStage) }}
+          </el-tag>
+        </div>
+        <div class="mobile-lead-card__meta">
+          <span>评分 {{ formatLeadScore(lead.leadScore) }}</span>
+          <span>{{ lead.lastFollowAt || '未跟进' }}</span>
+          <span>{{ formatUnfollowedDays(lead) }}</span>
+        </div>
+        <div class="mobile-lead-card__contact">
+          <span>{{ lead.phone || '无电话' }}</span>
+          <span>{{ lead.email || '无邮箱' }}</span>
+        </div>
+        <div class="mobile-lead-bottom-actions">
+          <el-button size="mini" @click="openLeadDetail(lead)">详情</el-button>
+          <el-button size="mini" @click="openEditDialog(lead)">编辑</el-button>
+          <el-button type="primary" size="mini" @click="openFollowDialog(lead)">跟进</el-button>
+          <el-button
+            v-if="lead.status === 'new'"
+            size="mini"
+            @click="markLeadFollowing(lead)"
+          >跟进中</el-button>
+          <el-button v-if="canUseTenantButton('crm.lead.assign')" size="mini" @click="openAssignDialog(lead)">分配</el-button>
+          <el-button
+            v-if="canUseTenantButton('crm.lead.convert')"
+            size="mini"
+            :disabled="lead.status === 'converted'"
+            @click="openConvertDialog(lead)"
+          >转客户</el-button>
+        </div>
+      </article>
+    </div>
     <div v-if="!loading && !leads.length" class="lead-empty-state empty-action-panel">
       <strong>先导入或新增第一批线索</strong>
       <span>线索池可用于分配、跟进、转客户和来源转化分析。</span>
@@ -149,7 +188,7 @@
       @current-change="handlePageChange"
       @size-change="handlePageSizeChange"
     />
-    <el-dialog :title="leadDialogTitle" :visible.sync="leadDialog.visible" width="520px">
+    <el-dialog :title="leadDialogTitle" :visible.sync="leadDialog.visible" width="520px" custom-class="mobile-lead-dialog">
       <el-form ref="leadForm" :model="leadDialog.form" :rules="leadRules" label-width="88px">
         <el-form-item label="线索名称" prop="name">
           <el-input v-model.trim="leadDialog.form.name" maxlength="64" placeholder="请输入线索名称" />
@@ -218,12 +257,23 @@
           <el-input v-model.trim="leadDialog.form.invalidReason" maxlength="160" placeholder="请输入无效原因" />
         </el-form-item>
       </el-form>
-      <span slot="footer">
-        <el-button @click="leadDialog.visible = false">取消</el-button>
+      <el-alert
+        v-if="leadDraftRetry.visible"
+        class="mobile-draft-alert mobile-safe-break"
+        title="冲突提示"
+        :description="leadDraftRetry.message"
+        type="warning"
+        show-icon
+        :closable="false"
+      />
+      <span slot="footer" class="mobile-draft-footer-actions">
+        <el-button @click="saveLeadDraftManually">暂存草稿</el-button>
+        <el-button @click="discardLeadDraft">放弃草稿</el-button>
+        <el-button v-if="leadDraftRetry.visible" type="warning" @click="retrySubmitLeadDraft">重试提交</el-button>
         <el-button type="primary" :loading="leadDialog.saving" @click="saveLead">保存</el-button>
       </span>
     </el-dialog>
-    <el-dialog title="导入线索" :visible.sync="importDialog.visible" width="560px">
+    <el-dialog title="导入线索" :visible.sync="importDialog.visible" width="560px" custom-class="mobile-lead-dialog">
       <el-alert
         class="import-tip"
         type="info"
@@ -320,7 +370,7 @@
         >确认导入</el-button>
       </span>
     </el-dialog>
-    <el-dialog title="疑似重复线索" :visible.sync="duplicateDialog.visible" width="860px" custom-class="duplicate-dialog">
+    <el-dialog title="疑似重复线索" :visible.sync="duplicateDialog.visible" width="860px" custom-class="duplicate-dialog mobile-lead-dialog">
       <el-alert
         class="duplicate-tip"
         type="warning"
@@ -409,6 +459,7 @@
       :title="assignDialog.mode === 'batch' ? `批量分配 ${selectedLeads.length} 条线索` : (assignDialog.lead ? `分配线索：${assignDialog.lead.name}` : '分配线索')"
       :visible.sync="assignDialog.visible"
       width="420px"
+      custom-class="mobile-lead-dialog"
     >
       <el-form ref="assignForm" :model="assignDialog.form" :rules="assignRules" label-width="88px">
         <el-form-item label="负责人" prop="ownerUserId">
@@ -445,6 +496,7 @@
       :title="convertDialog.lead ? `转为客户：${convertDialog.lead.name}` : '转为客户'"
       :visible.sync="convertDialog.visible"
       width="420px"
+      custom-class="mobile-lead-dialog"
     >
       <el-alert
         v-if="convertDialog.lead"
@@ -468,9 +520,9 @@
       :visible.sync="followDialog.visible"
       :title="followDialog.lead ? `跟进记录：${followDialog.lead.name}` : '跟进记录'"
       width="90%"
-      custom-class="follow-dialog"
+      custom-class="follow-dialog mobile-lead-dialog"
     >
-      <div v-loading="followDialog.loading">
+      <div v-loading="followDialog.loading" class="mobile-follow-dialog-body">
         <div v-if="followDialog.records.length" class="follow-list">
           <div v-for="record in followDialog.records" :key="record.id" class="follow-record">
             <div class="follow-record__meta">
@@ -511,8 +563,19 @@
           </el-form-item>
         </el-form>
       </div>
-      <span slot="footer">
-        <el-button @click="followDialog.visible = false">关闭</el-button>
+      <el-alert
+        v-if="followDraftRetry.visible"
+        class="mobile-draft-alert mobile-safe-break"
+        title="冲突提示"
+        :description="followDraftRetry.message"
+        type="warning"
+        show-icon
+        :closable="false"
+      />
+      <span slot="footer" class="mobile-follow-form-actions mobile-draft-footer-actions">
+        <el-button @click="saveFollowDraftManually">暂存草稿</el-button>
+        <el-button @click="discardFollowDraft">放弃草稿</el-button>
+        <el-button v-if="followDraftRetry.visible" type="warning" @click="retrySubmitFollowDraft">重试提交</el-button>
         <el-button type="primary" :loading="followDialog.submitting" @click="submitFollowRecord">保存跟进</el-button>
       </span>
     </el-dialog>
@@ -520,8 +583,8 @@
       class="lead-detail-drawer"
       title="线索详情"
       :visible.sync="leadDetail.visible"
-      size="420px"
-      custom-class="lead-detail-drawer"
+      size="min(420px, 92vw)"
+      custom-class="lead-detail-drawer mobile-lead-detail-drawer"
     >
       <div v-if="leadDetail.lead" class="lead-detail-content">
         <div class="lead-detail-title">
@@ -552,6 +615,7 @@
       title="客户已创建"
       :visible.sync="convertNextDialog.visible"
       width="420px"
+      custom-class="mobile-lead-dialog"
     >
       <p class="convert-next-text">
         {{ convertNextDialog.customerName }} 已进入客户库，接下来可以继续补联系人或创建首个商机。
@@ -589,6 +653,8 @@ import {
 } from '../api/tenant'
 import buttonPermissionHelper from '../utils/buttonPermissions'
 import { downloadCsvFile } from '../utils/csvDownload'
+import { discardMobileFormDraft, restoreMobileFormDraft, saveMobileFormDraft } from '../utils/mobileDraftStorage'
+import { buildMobileDraftRetryState } from '../utils/mobileDraftRetry'
 import { buildPlanLimitMessageFromError } from '../utils/planLimitMessages'
 import LeadFilterToolbar from './tenant-leads/LeadFilterToolbar.vue'
 
@@ -643,6 +709,12 @@ export default {
           firstResponseAt: '',
           invalidReason: ''
         }
+      },
+      leadDraftRetry: {
+        visible: false,
+        status: '',
+        message: '',
+        failedAt: ''
       },
       leadDetail: {
         visible: false,
@@ -724,6 +796,12 @@ export default {
           nextFollowAt: ''
         }
       },
+      followDraftRetry: {
+        visible: false,
+        status: '',
+        message: '',
+        failedAt: ''
+      },
       exporting: false,
       autoAssigning: false,
       loading: false,
@@ -798,6 +876,113 @@ export default {
         this.$store.state.tenantPermissions,
         this.$store.state.tenantCommercialEntitlements
       )
+    },
+    // 构造离线草稿公共作用域，按租户、用户、对象和页面隔离手机端临时输入。
+    mobileDraftBaseScope(objectType, objectId) {
+      const user = (this.$store && this.$store.state && this.$store.state.user) || {}
+      const tenant = (this.$store && this.$store.state && this.$store.state.tenant) || {}
+      return {
+        tenantId: user.tenantId || tenant.id || tenant.name || 'tenant',
+        userId: user.userId || user.id || user.username || 'user',
+        objectType,
+        objectId: objectId || 'new',
+        sourcePage: this.$route ? this.$route.path : 'tenant-leads'
+      }
+    },
+    // 生成线索表单草稿作用域，新增和编辑线索互不覆盖。
+    leadDraftScope() {
+      return this.mobileDraftBaseScope('lead', this.leadDialog.form.id || 'new')
+    },
+    // 打开线索表单时恢复本机未提交草稿，保留后端返回字段作为默认值。
+    restoreLeadDraftIfPresent() {
+      const draft = restoreMobileFormDraft(this.leadDraftScope())
+      if (draft && draft.payload) {
+        this.leadDialog.form = Object.assign({}, this.leadDialog.form, draft.payload)
+        this.$message.info('已恢复本机线索草稿')
+      }
+    },
+    // 表单校验或提交失败时保存线索草稿，便于手机端重新打开继续填写。
+    saveLeadDraft() {
+      saveMobileFormDraft(this.leadDraftScope(), this.leadDialog.form)
+    },
+    // 用户主动暂存线索草稿时给出明确反馈，但不关闭当前弹窗。
+    saveLeadDraftManually() {
+      this.saveLeadDraft()
+      this.$message.success('线索草稿已暂存')
+    },
+    // 线索提交成功后清理对应草稿，避免旧内容再次覆盖新表单。
+    clearLeadDraft() {
+      discardMobileFormDraft(this.leadDraftScope())
+      this.leadDraftRetry = {
+        visible: false,
+        status: '',
+        message: '',
+        failedAt: ''
+      }
+    },
+    // 用户放弃线索草稿时同时关闭弹窗，避免旧草稿再次恢复。
+    discardLeadDraft() {
+      this.clearLeadDraft()
+      this.leadDialog.visible = false
+      this.$message.info('线索草稿已放弃')
+    },
+    // 记录线索提交失败状态，保留草稿并展示权限、冲突或必填校验提示。
+    registerLeadDraftFailure(error) {
+      this.saveLeadDraft()
+      this.leadDraftRetry = buildMobileDraftRetryState(error, '线索提交失败，草稿已保留')
+    },
+    // 重试线索草稿提交时仍走原保存入口，由后端重新校验租户、权限和对象状态。
+    retrySubmitLeadDraft() {
+      this.leadDraftRetry.visible = false
+      this.saveLead()
+    },
+    // 生成线索跟进草稿作用域，按线索编号隔离不同客户沟通内容。
+    followDraftScope() {
+      const lead = this.followDialog.lead || {}
+      return this.mobileDraftBaseScope('lead-follow', lead.id || 'new')
+    },
+    // 打开线索跟进弹窗时恢复未提交跟进内容。
+    restoreFollowDraftIfPresent() {
+      const draft = restoreMobileFormDraft(this.followDraftScope())
+      if (draft && draft.payload) {
+        this.followDialog.form = Object.assign({}, this.followDialog.form, draft.payload)
+        this.$message.info('已恢复本机跟进草稿')
+      }
+    },
+    // 跟进内容为空或提交中断时保存草稿，避免移动端切走页面后丢失输入。
+    saveFollowDraft() {
+      saveMobileFormDraft(this.followDraftScope(), this.followDialog.form)
+    },
+    // 用户主动暂存线索跟进草稿时保留弹窗上下文，方便继续查看历史记录。
+    saveFollowDraftManually() {
+      this.saveFollowDraft()
+      this.$message.success('跟进草稿已暂存')
+    },
+    // 跟进保存成功后清理当前线索草稿。
+    clearFollowDraft() {
+      discardMobileFormDraft(this.followDraftScope())
+      this.followDraftRetry = {
+        visible: false,
+        status: '',
+        message: '',
+        failedAt: ''
+      }
+    },
+    // 用户放弃线索跟进草稿时关闭跟进弹窗。
+    discardFollowDraft() {
+      this.clearFollowDraft()
+      this.followDialog.visible = false
+      this.$message.info('跟进草稿已放弃')
+    },
+    // 记录线索跟进提交失败状态，让用户可以直接重试或放弃草稿。
+    registerFollowDraftFailure(error) {
+      this.saveFollowDraft()
+      this.followDraftRetry = buildMobileDraftRetryState(error, '跟进提交失败，草稿已保留')
+    },
+    // 重试线索跟进提交时复用原接口，由服务端重新校验线索状态和必填内容。
+    retrySubmitFollowDraft() {
+      this.followDraftRetry.visible = false
+      this.submitFollowRecord()
     },
     // 线索筛选对象由父页面维护，子组件只回传字段变更。
     updateLeadFilter({ key, value }) {
@@ -1151,6 +1336,7 @@ export default {
         invalidReason: ''
       }
       this.loadCampaignOptions()
+      this.restoreLeadDraftIfPresent()
       this.$nextTick(() => {
         if (this.$refs.leadForm) {
           this.$refs.leadForm.clearValidate()
@@ -1175,6 +1361,7 @@ export default {
         invalidReason: lead.invalidReason || ''
       }
       this.loadCampaignOptions()
+      this.restoreLeadDraftIfPresent()
       this.$nextTick(() => {
         if (this.$refs.leadForm) {
           this.$refs.leadForm.clearValidate()
@@ -1185,6 +1372,9 @@ export default {
     async saveLead() {
       const valid = await this.validateForm('leadForm')
       if (!valid) {
+        this.registerLeadDraftFailure({
+          response: { status: 422, data: { message: '必填字段缺失' } }
+        })
         return
       }
       this.leadDialog.saving = true
@@ -1197,12 +1387,14 @@ export default {
           await createTenantLead(this.saveLeadPayload())
           this.$message.success('线索已新增')
         }
+        this.clearLeadDraft()
         this.leadDialog.visible = false
         await this.loadLeadQualitySummary()
         await this.loadOwnerLoads()
         await this.searchLeads()
       } catch (error) {
-        this.showPlanLimitError(error, '线索新增失败')
+        this.registerLeadDraftFailure(error)
+        this.$message.error(this.leadDraftRetry.message)
       } finally {
         this.leadDialog.saving = false
       }
@@ -1457,6 +1649,7 @@ export default {
         content: '',
         nextFollowAt: ''
       }
+      this.restoreFollowDraftIfPresent()
       await this.loadFollowRecords()
     },
     // 读取跟进记录时只传线索编号，租户边界由后端登录态和线索归属共同校验。
@@ -1476,6 +1669,9 @@ export default {
     async submitFollowRecord() {
       const content = this.followDialog.form.content.trim()
       if (!content) {
+        this.registerFollowDraftFailure({
+          response: { status: 422, data: { message: '跟进内容不能为空' } }
+        })
         this.$message.warning('请输入跟进内容')
         return
       }
@@ -1490,8 +1686,12 @@ export default {
         this.$message.success(nextFollowAt ? '跟进记录已保存，待办已同步' : '跟进记录已保存')
         this.followDialog.form.content = ''
         this.followDialog.form.nextFollowAt = ''
+        this.clearFollowDraft()
         await this.loadFollowRecords()
         await this.loadLeads()
+      } catch (error) {
+        this.registerFollowDraftFailure(error)
+        this.$message.error(this.followDraftRetry.message)
       } finally {
         this.followDialog.submitting = false
       }
@@ -1916,6 +2116,85 @@ export default {
   max-width: 560px;
 }
 
+.mobile-lead-list {
+  display: none;
+}
+
+.mobile-lead-card {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.mobile-lead-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mobile-lead-card__head div {
+  min-width: 0;
+}
+
+.mobile-lead-card__head strong,
+.mobile-lead-card__head span,
+.mobile-lead-card__meta span,
+.mobile-lead-card__contact span {
+  display: block;
+}
+
+.mobile-lead-card__head strong {
+  overflow-wrap: anywhere;
+  color: #111827;
+  font-size: 15px;
+}
+
+.mobile-lead-card__head span,
+.mobile-lead-card__meta,
+.mobile-lead-card__contact {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.mobile-lead-card__meta,
+.mobile-lead-card__contact {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.mobile-lead-card__contact {
+  grid-template-columns: 1fr;
+}
+
+.mobile-lead-bottom-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mobile-lead-bottom-actions .el-button {
+  flex: 1 1 68px;
+  min-height: 30px;
+  margin-left: 0;
+}
+
+.mobile-safe-break {
+  overflow-wrap: anywhere;
+}
+
+.mobile-draft-alert {
+  margin-top: 8px;
+}
+
+::v-deep .mobile-lead-dialog {
+  max-width: calc(100vw - 24px);
+}
+
 @media (max-width: 720px) {
   .page-actions {
     width: 100%;
@@ -1939,6 +2218,15 @@ export default {
     grid-template-columns: 1fr;
   }
 
+  .lead-table-desktop {
+    display: none;
+  }
+
+  .mobile-lead-list {
+    display: grid;
+    gap: 10px;
+  }
+
   .import-summary__stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1956,6 +2244,82 @@ export default {
 
   .pagination {
     text-align: left;
+  }
+
+  .lead-toolbar,
+  .lead-toolbar .el-radio-group,
+  .lead-toolbar .el-radio-button,
+  .lead-toolbar .el-radio-button__inner {
+    width: 100%;
+  }
+
+  .lead-toolbar .el-button {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .mobile-lead-card__meta {
+    grid-template-columns: 1fr;
+  }
+
+  ::v-deep .mobile-lead-dialog {
+    width: calc(100vw - 24px) !important;
+    margin-top: 8vh !important;
+  }
+
+  ::v-deep .mobile-lead-dialog .el-dialog__body {
+    max-height: 68vh;
+    overflow-y: auto;
+    padding: 14px;
+  }
+
+  ::v-deep .mobile-lead-dialog .el-dialog__footer {
+    padding: 10px 14px 14px;
+  }
+
+  ::v-deep .mobile-lead-dialog .el-dialog__footer .el-button {
+    width: 100%;
+    margin: 0 0 8px;
+  }
+
+  ::v-deep .mobile-lead-dialog .el-dialog__footer .el-button:last-child {
+    margin-bottom: 0;
+  }
+
+  ::v-deep .mobile-lead-detail-drawer {
+    width: 92vw !important;
+  }
+
+  .mobile-follow-dialog-body {
+    display: grid;
+    gap: 10px;
+  }
+
+  .mobile-follow-dialog-body .follow-type-select,
+  .mobile-follow-dialog-body .next-follow-picker {
+    width: 100%;
+  }
+
+  .mobile-follow-form-actions {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .mobile-follow-form-actions .el-button {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .drawer-actions {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .drawer-actions .el-button {
+    width: 100%;
+    margin-left: 0;
   }
 }
 </style>

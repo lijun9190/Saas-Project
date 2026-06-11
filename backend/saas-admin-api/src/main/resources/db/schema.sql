@@ -1163,6 +1163,23 @@ CREATE TABLE crm_visit_result (
   INDEX idx_tenant_visit_result_customer (tenant_id, customer_id, created_at)
 ) COMMENT='CRM拜访结果表';
 
+CREATE TABLE crm_offline_draft (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '离线草稿ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  user_id BIGINT NOT NULL COMMENT '用户ID',
+  object_type VARCHAR(32) NOT NULL COMMENT '草稿对象类型：lead客户线索，customer客户，opportunity商机，visit拜访，follow跟进',
+  object_id BIGINT NULL COMMENT '关联对象ID，新建对象可为空',
+  source_page VARCHAR(128) NOT NULL COMMENT '来源页面',
+  draft_content_json TEXT NOT NULL COMMENT '草稿业务内容JSON',
+  submit_status VARCHAR(32) NOT NULL DEFAULT 'draft' COMMENT '提交状态：draft草稿，submitting提交中，failed失败，submitted已提交，discarded已放弃',
+  failure_reason VARCHAR(500) NULL COMMENT '失败原因摘要',
+  last_edited_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '最后编辑时间',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  INDEX idx_offline_draft_tenant_user_status (tenant_id, user_id, submit_status, last_edited_at),
+  INDEX idx_offline_draft_object (tenant_id, object_type, object_id, submit_status)
+) COMMENT='CRM离线草稿表';
+
 CREATE TABLE integration_api_key (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT 'API Key ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',
@@ -1833,11 +1850,20 @@ CREATE TABLE crm_report_view (
   group_config TEXT NULL COMMENT '分组配置JSON',
   sort_config TEXT NULL COMMENT '排序配置JSON',
   field_config TEXT NULL COMMENT '字段偏好JSON',
+  dimension_config TEXT NULL COMMENT '维度配置JSON',
+  metric_config TEXT NULL COMMENT '指标配置JSON',
+  column_config TEXT NULL COMMENT '列配置JSON',
+  share_scope VARCHAR(32) NOT NULL DEFAULT 'private' COMMENT '共享范围：private个人，team团队，tenant全租户',
+  default_view TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否默认视图',
+  copied_from_view_id BIGINT NULL COMMENT '复制来源视图ID',
   shared TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否团队共享',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   INDEX idx_tenant_report_view (tenant_id, user_id, report_type),
-  INDEX idx_tenant_report_shared (tenant_id, shared)
+  INDEX idx_tenant_report_shared (tenant_id, shared),
+  INDEX idx_report_view_tenant_user_type (tenant_id, user_id, report_type, default_view),
+  INDEX idx_report_view_scope (tenant_id, report_type, share_scope, updated_at),
+  INDEX idx_report_view_copy_source (tenant_id, copied_from_view_id)
 ) COMMENT='CRM报表视图表';
 
 CREATE TABLE crm_business_goal (
@@ -1880,8 +1906,17 @@ CREATE TABLE crm_report_snapshot (
   report_type VARCHAR(64) NOT NULL COMMENT '报表类型',
   filter_config TEXT NULL COMMENT '筛选配置JSON',
   metric_result_json TEXT NULL COMMENT '指标结果JSON',
+  period_type VARCHAR(16) NOT NULL DEFAULT 'month' COMMENT '快照周期类型：day日，week周，month月',
+  period_key VARCHAR(16) NOT NULL DEFAULT '' COMMENT '快照周期键',
+  metric_code VARCHAR(64) NOT NULL DEFAULT 'manual' COMMENT '指标编码',
+  calc_version VARCHAR(32) NOT NULL DEFAULT 'p2-v1' COMMENT '计算口径版本',
+  snapshot_status VARCHAR(32) NOT NULL DEFAULT 'generated' COMMENT '快照状态：generated已生成，failed失败',
+  generation_type VARCHAR(32) NOT NULL DEFAULT 'manual' COMMENT '生成方式：manual站内手动，scheduled站内调度',
+  safe_summary VARCHAR(500) NULL COMMENT '安全摘要',
   generated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '生成时间',
-  INDEX idx_tenant_snapshot_generated (tenant_id, report_type, generated_at)
+  INDEX idx_tenant_snapshot_generated (tenant_id, report_type, generated_at),
+  INDEX idx_report_snapshot_period (tenant_id, period_type, period_key, metric_code),
+  INDEX idx_report_snapshot_status (tenant_id, snapshot_status, generated_at)
 ) COMMENT='CRM报表快照表';
 
 CREATE TABLE crm_recycle_bin_record (

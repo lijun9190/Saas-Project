@@ -111,6 +111,31 @@ public class TenantReportMetricService {
                 fields("crm_follow_task"),
                 fields("timeRange", "departmentId", "ownerUserId", "customerLevel", "followStatus"),
                 fields("crm.report.view", "crm.follow.view")));
+        definitions.add(coreMetric("stage_stay_duration", "阶段停留时长",
+                "基于商机当前阶段和阶段历史，统计当前筛选范围内商机在当前阶段的平均停留天数。",
+                fields("crm_opportunity", "crm_opportunity_stage_history"),
+                fields("timeRange", "departmentId", "ownerUserId", "opportunityStage"),
+                fields("crm.report.view", "crm.opportunity.view")));
+        definitions.add(coreMetric("activity_completion_rate", "活动完成率",
+                "基于统一活动读模型的活动状态，统计筛选范围内已完成活动占全部应处理活动的比例。",
+                fields("crm_activity"),
+                fields("timeRange", "departmentId", "ownerUserId", "activityStatus"),
+                fields("crm.report.view", "crm.follow.view")));
+        definitions.add(coreMetric("lead_response_duration", "线索响应时长",
+                "基于线索创建时间和首次响应时间，统计当前筛选范围内已响应线索的平均响应分钟数。",
+                fields("crm_lead"),
+                fields("timeRange", "departmentId", "ownerUserId", "leadSource"),
+                fields("crm.report.view", "crm.lead.view")));
+        definitions.add(coreMetric("quote_approval_rate", "报价通过率",
+                "基于报价单状态，统计当前筛选范围内已确认报价占全部报价的比例。",
+                fields("crm_quote"),
+                fields("timeRange", "departmentId", "ownerUserId", "opportunityStage"),
+                fields("crm.report.view", "crm.quote.view")));
+        definitions.add(coreMetric("renewal_progress_rate", "续约推进率",
+                "基于续约商机来源合同和当前阶段，统计已离开续约核查阶段的续约商机占比。",
+                fields("crm_opportunity", "crm_contract"),
+                fields("timeRange", "departmentId", "ownerUserId", "opportunityStage"),
+                fields("crm.report.view", "crm.contract.view", "crm.opportunity.view")));
         return definitions;
     }
 

@@ -13,6 +13,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -94,6 +95,66 @@ class TenantReportExportAuditServiceTest {
         assertEquals(1, memberTasks.size());
         assertEquals(10L, memberTasks.get(0).get("actorUserId"));
         assertEquals(2, adminTasks.size());
+    }
+
+    /**
+     * 验证成功任务带任务编号、过期时间和下载状态，便于前端站内任务列表按任务下载。
+     */
+    @Test
+    void shouldRecordDownloadableTaskMetadata() {
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantReportExportAuditService service = new TenantReportExportAuditService(provider(auditLogMapper));
+
+        Map<String, Object> task = service.recordSuccess(88L, 10L, "sales", "本月",
+                "sales.csv", 1, Arrays.asList("amountCent"), "csv-content");
+
+        assertTrue(String.valueOf(task.get("taskId")).startsWith("report-export-88-"));
+        assertEquals("ready", task.get("downloadStatus"));
+        assertEquals(null, task.get("downloadedAt"));
+        assertTrue(String.valueOf(task.get("expiresAt")).length() >= 19);
+        assertEquals(false, task.get("expired"));
+        assertFalse(task.containsKey("content"));
+    }
+
+    /**
+     * 验证下载导出任务时校验租户、创建人和过期时间，并写入下载审计。
+     */
+    @Test
+    void shouldDownloadTaskWithinScopeAndWriteAudit() {
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantReportExportAuditService service = new TenantReportExportAuditService(provider(auditLogMapper));
+        Map<String, Object> task = service.recordSuccess(88L, 10L, "sales", "本月",
+                "sales.csv", 1, Arrays.asList("amountCent"), "csv-content");
+
+        Map<String, Object> downloaded = service.downloadTask(88L, 10L, "member",
+                String.valueOf(task.get("taskId")));
+
+        assertEquals("sales.csv", downloaded.get("filename"));
+        assertEquals("csv-content", downloaded.get("content"));
+        assertEquals("downloaded", downloaded.get("downloadStatus"));
+        ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogMapper, org.mockito.Mockito.times(2)).insert(auditCaptor.capture());
+        AuditLog downloadLog = auditCaptor.getAllValues().get(1);
+        assertEquals("tenant_report.export_downloaded", downloadLog.getAction());
+        assertEquals("report_export", downloadLog.getObjectType());
+        assertTrue(downloadLog.getDetail().contains(String.valueOf(task.get("taskId"))));
+    }
+
+    /**
+     * 验证普通成员不能下载他人任务，过期任务也不能继续下载。
+     */
+    @Test
+    void shouldRejectOutOfScopeOrExpiredDownloadTask() {
+        AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
+        TenantReportExportAuditService service = new TenantReportExportAuditService(provider(auditLogMapper));
+        Map<String, Object> task = service.recordSuccess(88L, 10L, "sales", "本月",
+                "sales.csv", 1, Arrays.asList("amountCent"), "csv-content");
+
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> service.downloadTask(88L, 20L, "member", String.valueOf(task.get("taskId"))));
+        service.expireTaskForTest(String.valueOf(task.get("taskId")));
+        assertThrows(IllegalStateException.class,
+                () -> service.downloadTask(88L, 10L, "member", String.valueOf(task.get("taskId"))));
     }
 
     @SuppressWarnings("unchecked")
