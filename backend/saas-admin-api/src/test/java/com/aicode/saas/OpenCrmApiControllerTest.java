@@ -9,6 +9,8 @@ import com.aicode.saas.module.integration.mapper.ApiUsageLogMapper;
 import com.aicode.saas.module.integration.model.ApiUsageLog;
 import com.aicode.saas.module.integration.model.ApiKey;
 import com.aicode.saas.service.OpenCrmApiService;
+import com.aicode.saas.service.ExternalTenantStatusGuard;
+import com.aicode.saas.service.TenantSqlScopeExecutor;
 import com.aicode.saas.security.TenantSqlContext;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
@@ -27,6 +29,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.never;
 
 /**
  * 开放 CRM API 服务测试，验证 API Key 权限约束、查询脱敏和写入复用租户边界。
@@ -206,6 +209,55 @@ class OpenCrmApiControllerTest {
         assertThrows(IllegalStateException.class,
                 () -> service.create("ak_read", "lead", map("name", "开放线索", "source", "key=secret")));
         verify(usageLogMapper).insert(any(ApiUsageLog.class));
+    }
+
+    /**
+     * 验证 active API Key 所属租户停用时读写均拒绝，并且不访问客户或线索数据。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectInactiveTenantBeforeOpenApiDataAccess() {
+        ApiKeyMapper apiKeyMapper = mock(ApiKeyMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        ExternalTenantStatusGuard tenantStatusGuard = mock(ExternalTenantStatusGuard.class);
+        ApiKey key = new ApiKey(1L, 88L, "停用企业密钥", OpenCrmApiService.hashKey("ak_inactive"),
+                "[\"customer:read\",\"lead:write\"]", "active", 10L);
+        when(apiKeyMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(key));
+        org.mockito.Mockito.doThrow(new IllegalStateException("企业已停用，请联系平台运营"))
+                .when(tenantStatusGuard).requireActive(88L);
+        OpenCrmApiService service = new OpenCrmApiService(provider(apiKeyMapper), provider(customerMapper),
+                provider(leadMapper), missingProvider(), new TenantSqlScopeExecutor(), tenantStatusGuard);
+
+        assertThrows(IllegalStateException.class,
+                () -> service.query("ak_inactive", "customer", Collections.emptyMap()));
+        assertThrows(IllegalStateException.class,
+                () -> service.create("ak_inactive", "lead", map("name", "线索", "source", "open_api")));
+
+        verify(customerMapper, never()).selectList(any(QueryWrapper.class));
+        verify(leadMapper, never()).insert(any(Lead.class));
+        verify(apiKeyMapper, never()).updateById(any(ApiKey.class));
+    }
+
+    /**
+     * 验证开放写入组件缺失时明确失败，禁止返回未落库的成功结果。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectLeadWriteWhenMapperUnavailable() {
+        ApiKeyMapper apiKeyMapper = mock(ApiKeyMapper.class);
+        ExternalTenantStatusGuard tenantStatusGuard = mock(ExternalTenantStatusGuard.class);
+        ApiKey key = new ApiKey(1L, 88L, "写线索", OpenCrmApiService.hashKey("ak_write_missing"),
+                "[\"lead:write\"]", "active", 10L);
+        when(apiKeyMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(key));
+        OpenCrmApiService service = new OpenCrmApiService(provider(apiKeyMapper), missingProvider(),
+                missingProvider(), missingProvider(), new TenantSqlScopeExecutor(), tenantStatusGuard);
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.create("ak_write_missing", "lead",
+                        map("name", "开放线索", "source", "open_api")));
+
+        assertEquals("线索组件不可用", error.getMessage());
     }
 
     @SuppressWarnings("unchecked")

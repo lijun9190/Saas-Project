@@ -27,6 +27,7 @@ public class PublicLeadCaptureService {
     private final ObjectProvider<TenantLeadFormMapper> tenantLeadFormMapperProvider;
     private final ObjectProvider<LeadMapper> leadMapperProvider;
     private final TenantSqlScopeExecutor tenantSqlScopeExecutor;
+    private final ExternalTenantStatusGuard externalTenantStatusGuard;
     private final Map<String, RateWindow> rateWindows = new ConcurrentHashMap<>();
 
     /**
@@ -34,7 +35,8 @@ public class PublicLeadCaptureService {
      */
     public PublicLeadCaptureService(ObjectProvider<TenantLeadFormMapper> tenantLeadFormMapperProvider,
                                     ObjectProvider<LeadMapper> leadMapperProvider) {
-        this(tenantLeadFormMapperProvider, leadMapperProvider, new TenantSqlScopeExecutor());
+        this(tenantLeadFormMapperProvider, leadMapperProvider, new TenantSqlScopeExecutor(),
+                ExternalTenantStatusGuard.testBypass());
     }
 
     /**
@@ -43,11 +45,13 @@ public class PublicLeadCaptureService {
     @Autowired
     public PublicLeadCaptureService(ObjectProvider<TenantLeadFormMapper> tenantLeadFormMapperProvider,
                                     ObjectProvider<LeadMapper> leadMapperProvider,
-                                    TenantSqlScopeExecutor tenantSqlScopeExecutor) {
+                                    TenantSqlScopeExecutor tenantSqlScopeExecutor,
+                                    ExternalTenantStatusGuard externalTenantStatusGuard) {
         this.tenantLeadFormMapperProvider = tenantLeadFormMapperProvider;
         this.leadMapperProvider = leadMapperProvider;
         this.tenantSqlScopeExecutor = tenantSqlScopeExecutor == null
                 ? new TenantSqlScopeExecutor() : tenantSqlScopeExecutor;
+        this.externalTenantStatusGuard = externalTenantStatusGuard;
     }
 
     /**
@@ -55,6 +59,7 @@ public class PublicLeadCaptureService {
      */
     public Map<String, Object> submitPublicLead(String formKey, String clientIp, Map<String, Object> body) {
         TenantLeadForm form = loadActiveForm(formKey);
+        requireExternalTenantActive(form.getTenantId());
         checkRateLimit(form.getFormKey(), clientIp);
         String name = stringValue(body.get("name"), "线索名称不能为空");
         String source = optionalString(body.get("source"));
@@ -72,6 +77,16 @@ public class PublicLeadCaptureService {
                 optionalString(body.get("utmTerm")));
         tenantSqlScopeExecutor.withTenant(form.getTenantId(), () -> requireLeadMapper().insert(lead));
         return row("tenantId", form.getTenantId(), "name", lead.getName(), "source", lead.getSource());
+    }
+
+    /**
+     * 在限流和业务写入前校验表单所属企业状态，停用企业不能继续占用配额或新增线索。
+     */
+    private void requireExternalTenantActive(Long tenantId) {
+        if (externalTenantStatusGuard == null) {
+            throw new IllegalStateException("企业状态组件不可用");
+        }
+        externalTenantStatusGuard.requireActive(tenantId);
     }
 
     /**

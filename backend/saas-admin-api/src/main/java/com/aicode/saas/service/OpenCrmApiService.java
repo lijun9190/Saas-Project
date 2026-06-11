@@ -34,6 +34,7 @@ public class OpenCrmApiService {
     private final ObjectProvider<LeadMapper> leadMapperProvider;
     private final ObjectProvider<ApiUsageLogMapper> apiUsageLogMapperProvider;
     private final TenantSqlScopeExecutor tenantSqlScopeExecutor;
+    private final ExternalTenantStatusGuard externalTenantStatusGuard;
 
     /**
      * 注入开放 API 依赖，所有数据读写都从 API Key 所属租户推导边界。
@@ -43,7 +44,8 @@ public class OpenCrmApiService {
                              ObjectProvider<LeadMapper> leadMapperProvider,
                              ObjectProvider<ApiUsageLogMapper> apiUsageLogMapperProvider) {
         this(apiKeyMapperProvider, customerMapperProvider, leadMapperProvider,
-                apiUsageLogMapperProvider, new TenantSqlScopeExecutor());
+                apiUsageLogMapperProvider, new TenantSqlScopeExecutor(),
+                ExternalTenantStatusGuard.testBypass());
     }
 
     /**
@@ -54,13 +56,15 @@ public class OpenCrmApiService {
                              ObjectProvider<CustomerMapper> customerMapperProvider,
                              ObjectProvider<LeadMapper> leadMapperProvider,
                              ObjectProvider<ApiUsageLogMapper> apiUsageLogMapperProvider,
-                             TenantSqlScopeExecutor tenantSqlScopeExecutor) {
+                             TenantSqlScopeExecutor tenantSqlScopeExecutor,
+                             ExternalTenantStatusGuard externalTenantStatusGuard) {
         this.apiKeyMapperProvider = apiKeyMapperProvider;
         this.customerMapperProvider = customerMapperProvider;
         this.leadMapperProvider = leadMapperProvider;
         this.apiUsageLogMapperProvider = apiUsageLogMapperProvider;
         this.tenantSqlScopeExecutor = tenantSqlScopeExecutor == null
                 ? new TenantSqlScopeExecutor() : tenantSqlScopeExecutor;
+        this.externalTenantStatusGuard = externalTenantStatusGuard;
     }
 
     /**
@@ -72,6 +76,7 @@ public class OpenCrmApiService {
         String path = "/open-api/crm/" + objectType;
         try {
             key = authenticate(plainKey);
+            requireExternalTenantActive(key.getTenantId());
             ApiKeyScopePolicy.ResolvedScopes scopes = resolveScopes(key);
             ensureWithinLimit(key);
             requireScope(scopes.getScopes(), objectType + ":read");
@@ -107,6 +112,7 @@ public class OpenCrmApiService {
         String path = "/open-api/crm/" + objectType;
         try {
             key = authenticate(plainKey);
+            requireExternalTenantActive(key.getTenantId());
             ApiKeyScopePolicy.ResolvedScopes scopes = resolveScopes(key);
             ensureWithinLimit(key);
             requireScope(scopes.getScopes(), objectType + ":write");
@@ -114,10 +120,8 @@ public class OpenCrmApiService {
                 final Long tenantId = key.getTenantId();
                 Lead lead = new Lead(null, key.getTenantId(), required(body.get("name"), "线索名称不能为空"),
                         required(body.get("source"), "线索来源不能为空"), key.getCreatedByUserId());
-                LeadMapper mapper = leadMapperProvider == null ? null : leadMapperProvider.getIfAvailable();
-                if (mapper != null) {
-                    tenantSqlScopeExecutor.withTenant(tenantId, () -> mapper.insert(lead));
-                }
+                LeadMapper mapper = requireLeadMapper();
+                tenantSqlScopeExecutor.withTenant(tenantId, () -> mapper.insert(lead));
                 Map<String, Object> result = row("id", lead.getId(), "tenantId", lead.getTenantId(), "name", lead.getName(), "source", lead.getSource());
                 recordUsage(key, path, 200, startedAt, null);
                 return result;
@@ -243,6 +247,27 @@ public class OpenCrmApiService {
             throw new IllegalStateException("客户组件不可用");
         }
         return mapper;
+    }
+
+    /**
+     * 获取线索 Mapper，开放写入必须真实落库，组件缺失时禁止返回假成功。
+     */
+    private LeadMapper requireLeadMapper() {
+        LeadMapper mapper = leadMapperProvider == null ? null : leadMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("线索组件不可用");
+        }
+        return mapper;
+    }
+
+    /**
+     * 在 scope、限流和对象访问前校验 API Key 所属企业状态。
+     */
+    private void requireExternalTenantActive(Long tenantId) {
+        if (externalTenantStatusGuard == null) {
+            throw new IllegalStateException("企业状态组件不可用");
+        }
+        externalTenantStatusGuard.requireActive(tenantId);
     }
 
     private ApiUsageLogMapper optionalApiUsageLogMapper() {

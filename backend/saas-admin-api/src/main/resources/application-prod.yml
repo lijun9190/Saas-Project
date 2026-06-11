@@ -15,6 +15,14 @@ saas:
     # JWT 密钥必须从外部注入，避免在默认配置中固化任何生产或共享环境密钥。
     jwt-secret: ${JWT_SECRET_KEY}
     expose-password-reset-token: false
+    cookie:
+      secure: true
+      same-site: Lax
+    cors:
+      allowed-origin-patterns: ${SAAS_CORS_ALLOWED_ORIGINS}
+      allowed-headers: Content-Type,Authorization,X-Requested-With,Accept,X-CSRF-Token,X-API-Key
+    csp:
+      connect-src: "'self'"
   demo:
     seed:
       enabled: ${SAAS_DEMO_SEED_ENABLED:false}

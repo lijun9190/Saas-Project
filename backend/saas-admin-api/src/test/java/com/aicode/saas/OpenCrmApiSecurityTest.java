@@ -4,6 +4,7 @@ import com.aicode.saas.api.OpenCrmApiController;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.security.JwtTokenInvalidationService;
 import com.aicode.saas.security.JwtTokenService;
+import com.aicode.saas.security.PlatformPermissionGuard;
 import com.aicode.saas.security.SecurityConfig;
 import com.aicode.saas.service.OpenCrmApiService;
 import org.junit.jupiter.api.Test;
@@ -39,6 +40,8 @@ class OpenCrmApiSecurityTest {
     private JwtTokenInvalidationService jwtTokenInvalidationService;
     @MockBean
     private UserAccountMapper userAccountMapper;
+    @MockBean
+    private PlatformPermissionGuard platformPermissionGuard;
 
     /**
      * 验证开放 CRM API 只携带 API Key 时能进入业务层，不应先被 JWT 安全链拦截。

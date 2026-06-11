@@ -30,6 +30,10 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
     private final UserAccountMapper userAccountMapper;
     @Value("${saas.security.cors.allowed-origin-patterns:http://localhost:*,http://127.0.0.1:*}")
     private String allowedOriginPatterns = "http://localhost:*,http://127.0.0.1:*";
+    @Value("${saas.security.cors.allowed-headers:Content-Type,Authorization,X-Requested-With,Accept,X-CSRF-Token,X-API-Key}")
+    private String allowedHeaders = "Content-Type,Authorization,X-Requested-With,Accept,X-CSRF-Token,X-API-Key";
+    @Value("${saas.security.csp.connect-src:'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*}")
+    private String cspConnectSrc = "'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*";
 
     /**
      * 注入 JWT 服务和失效登记服务，用于注册认证过滤器。
@@ -61,7 +65,7 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
                 .csrf().disable()
                 .headers()
                 // CSP 复用浏览器响应头策略，确保 API、HTML 和静态资源使用同一来源白名单。
-                .contentSecurityPolicy(BrowserSecurityHeadersFilter.CONTENT_SECURITY_POLICY)
+                .contentSecurityPolicy(BrowserSecurityHeadersFilter.contentSecurityPolicy(cspConnectSrc))
                 .and()
                 .frameOptions().deny()
                 .contentTypeOptions()
@@ -115,7 +119,7 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
         // 生产环境必须通过配置显式收紧域名，本地默认值仅服务 Vue 开发端口切换。
         configuration.setAllowedOriginPatterns(parseAllowedOriginPatterns());
         configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        configuration.setAllowedHeaders(Collections.singletonList("*"));
+        configuration.setAllowedHeaders(parseCommaSeparated(allowedHeaders));
         configuration.setExposedHeaders(Collections.singletonList("Authorization"));
         configuration.setAllowCredentials(true);
         configuration.setMaxAge(3600L);
@@ -128,7 +132,14 @@ public class SecurityConfig extends WebSecurityConfigurerAdapter {
      * 解析跨域来源配置，过滤空白项，避免生产环境只能修改代码才能收紧 CORS。
      */
     private List<String> parseAllowedOriginPatterns() {
-        return Arrays.stream(allowedOriginPatterns.split(","))
+        return parseCommaSeparated(allowedOriginPatterns);
+    }
+
+    /**
+     * 解析逗号分隔安全配置并过滤空白项，供来源和请求头白名单复用。
+     */
+    private List<String> parseCommaSeparated(String value) {
+        return Arrays.stream(value.split(","))
                 .map(String::trim)
                 .filter(item -> !item.isEmpty())
                 .collect(Collectors.toList());

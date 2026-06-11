@@ -7,6 +7,7 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -45,5 +46,20 @@ class BrowserSecurityHeadersFilterTest {
         assertEquals("nosniff", response.getHeader("X-Content-Type-Options"));
         assertEquals("strict-origin-when-cross-origin", response.getHeader("Referrer-Policy"));
         assertTrue(response.getHeader("Content-Security-Policy").contains("script-src 'self'"));
+    }
+
+    /**
+     * 验证生产过滤器使用外部注入的连接来源，不会继续下发本地开发地址。
+     */
+    @Test
+    void shouldAttachProductionContentSecurityPolicy() throws Exception {
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        new BrowserSecurityHeadersFilter("'self' https://api.example.test").doFilter(
+                new MockHttpServletRequest("GET", "/index.html"), response, new MockFilterChain());
+
+        String policy = response.getHeader("Content-Security-Policy");
+        assertTrue(policy.contains("connect-src 'self' https://api.example.test"));
+        assertFalse(policy.contains("localhost"));
     }
 }

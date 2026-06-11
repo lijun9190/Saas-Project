@@ -17,6 +17,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import javax.servlet.http.Cookie;
+import java.util.List;
 
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -150,6 +151,31 @@ class CookieSessionSecurityTest {
                 () -> sessionService.refreshSessionCookies(request, new MockHttpServletResponse()));
 
         Assertions.assertEquals("当前账号状态无效，请重新登录", error.getMessage());
+    }
+
+    /**
+     * 验证生产配置下 access、refresh 和 CSRF Cookie 均携带 Secure 属性。
+     */
+    @Test
+    void shouldIssueSecureProductionCookies() {
+        JwtTokenService tokenService = new JwtTokenService(TEST_SECRET);
+        CookieSessionService sessionService = new CookieSessionService(tokenService,
+                neverInvalidatedTokenService(), mock(UserAccountMapper.class), true, "Lax");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        sessionService.issueSessionCookies(response, new LoginUser(10L, 20L,
+                "tenant-user@example.com", "tenant", "owner", 1L));
+
+        List<String> cookieHeaders = response.getHeaders("Set-Cookie");
+        Assertions.assertEquals(3, cookieHeaders.size());
+        Assertions.assertTrue(cookieHeaders.stream().allMatch(header -> header.contains("Secure")));
+        Assertions.assertTrue(cookieHeaders.stream()
+                .filter(header -> header.startsWith("SAAS_ACCESS_TOKEN=")
+                        || header.startsWith("SAAS_REFRESH_TOKEN="))
+                .allMatch(header -> header.contains("HttpOnly")));
+        Assertions.assertTrue(cookieHeaders.stream()
+                .filter(header -> header.startsWith("SAAS_CSRF_TOKEN="))
+                .noneMatch(header -> header.contains("HttpOnly")));
     }
 
     private JwtTokenInvalidationService neverInvalidatedTokenService() {

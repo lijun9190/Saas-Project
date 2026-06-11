@@ -6,6 +6,8 @@ import com.aicode.saas.module.crm.mapper.TenantLeadFormMapper;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.TenantLeadForm;
 import com.aicode.saas.service.PublicLeadCaptureService;
+import com.aicode.saas.service.ExternalTenantStatusGuard;
+import com.aicode.saas.service.TenantSqlScopeExecutor;
 import com.aicode.saas.security.TenantSqlContext;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -176,6 +178,30 @@ class PublicLeadCaptureServiceTest {
 
         assertEquals(1, rateWindowSize(service));
         verify(leadMapper).insert(any(Lead.class));
+    }
+
+    /**
+     * 验证表单启用但所属租户停用时拒绝写入，并且不会占用公开入口限流窗口。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectInactiveTenantBeforeRateLimitAndInsert() throws Exception {
+        TenantLeadFormMapper formMapper = mock(TenantLeadFormMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        ExternalTenantStatusGuard tenantStatusGuard = mock(ExternalTenantStatusGuard.class);
+        when(formMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantLeadForm(101L, 88L,
+                "form-public-key", "官网表单", "load", null, "active"));
+        org.mockito.Mockito.doThrow(new IllegalStateException("企业已停用，请联系平台运营"))
+                .when(tenantStatusGuard).requireActive(88L);
+        PublicLeadCaptureService service = new PublicLeadCaptureService(provider(formMapper), provider(leadMapper),
+                new TenantSqlScopeExecutor(), tenantStatusGuard);
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.submitPublicLead("form-public-key", "203.0.113.10", map("name", "公开线索")));
+
+        assertEquals("企业已停用，请联系平台运营", error.getMessage());
+        assertEquals(0, rateWindowSize(service));
+        verify(leadMapper, never()).insert(any(Lead.class));
     }
 
     @SuppressWarnings("unchecked")
