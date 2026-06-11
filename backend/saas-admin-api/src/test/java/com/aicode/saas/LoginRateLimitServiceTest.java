@@ -6,6 +6,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /**
  * 登录限速服务测试，验证失败计数窗口的边界和清理行为。
@@ -48,5 +53,57 @@ class LoginRateLimitServiceTest {
         Assertions.assertEquals(0, service.failureCount("first@example.com"));
         Assertions.assertEquals(1, service.failureCount("second@example.com"));
         Assertions.assertEquals(1, service.failureCount("third@example.com"));
+    }
+
+    /**
+     * 验证同一账号并发失败不会丢计数。
+     */
+    @Test
+    void shouldKeepConcurrentFailureCountStableForSameAccount() throws Exception {
+        LoginRateLimitService service = new LoginRateLimitService(100);
+        ExecutorService executor = Executors.newFixedThreadPool(12);
+        try {
+            List<Future<?>> futures = new ArrayList<>();
+            for (int index = 0; index < 64; index++) {
+                futures.add(executor.submit(() -> service.recordFailure("parallel@example.com")));
+            }
+            for (Future<?> future : futures) {
+                future.get();
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+
+        Assertions.assertEquals(64, service.failureCount("parallel@example.com"));
+        Assertions.assertTrue(service.isLimited("parallel@example.com"));
+    }
+
+    /**
+     * 验证并发新账号压力下计数器容量始终有界。
+     */
+    @Test
+    void shouldKeepLoginCounterCapacityBoundedConcurrently() throws Exception {
+        LoginRateLimitService service = new LoginRateLimitService(16);
+        ExecutorService executor = Executors.newFixedThreadPool(16);
+        try {
+            List<Future<?>> futures = new ArrayList<>();
+            for (int index = 0; index < 200; index++) {
+                final int accountIndex = index;
+                futures.add(executor.submit(() -> service.recordFailure("user-" + accountIndex + "@example.com")));
+            }
+            for (Future<?> future : futures) {
+                future.get();
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+
+        int retained = 0;
+        for (int index = 0; index < 200; index++) {
+            if (service.failureCount("user-" + index + "@example.com") > 0) {
+                retained++;
+            }
+        }
+        Assertions.assertTrue(retained <= 16);
     }
 }

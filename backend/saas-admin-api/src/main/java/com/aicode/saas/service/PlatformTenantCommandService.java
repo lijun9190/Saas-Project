@@ -26,6 +26,7 @@ public class PlatformTenantCommandService {
     private final ObjectProvider<TenantInitializationTemplateService> initializationTemplateServiceProvider;
     private final List<Map<String, Object>> demoTenants;
     private final AtomicLong tenantIdGenerator;
+    private final PlatformTenantDemoDataService demoDataService;
 
     /**
      * 注入租户写操作依赖，状态变更后复用查询服务生成原有平台租户响应结构。
@@ -34,7 +35,7 @@ public class PlatformTenantCommandService {
                                         ObjectProvider<AuditLogMapper> auditLogMapperProvider,
                                         PlatformTenantQueryService platformTenantQueryService) {
         this(tenantMapperProvider, auditLogMapperProvider, platformTenantQueryService,
-                null, new ArrayList<>(), new AtomicLong(2L), null);
+                null, new ArrayList<>(), new AtomicLong(2L), null, null);
     }
 
     /**
@@ -46,7 +47,7 @@ public class PlatformTenantCommandService {
                                         PlatformPlanQueryService platformPlanQueryService,
                                         PlatformTenantDemoDataService demoDataService) {
         this(tenantMapperProvider, auditLogMapperProvider, platformTenantQueryService, platformPlanQueryService,
-                demoDataService.demoTenants(), demoDataService.tenantIdGenerator(), null);
+                null, null, null, demoDataService);
     }
 
     /**
@@ -60,7 +61,7 @@ public class PlatformTenantCommandService {
                                         PlatformTenantDemoDataService demoDataService,
                                         ObjectProvider<TenantInitializationTemplateService> initializationTemplateServiceProvider) {
         this(tenantMapperProvider, auditLogMapperProvider, platformTenantQueryService, platformPlanQueryService,
-                demoDataService.demoTenants(), demoDataService.tenantIdGenerator(), initializationTemplateServiceProvider);
+                null, null, initializationTemplateServiceProvider, demoDataService);
     }
 
     /**
@@ -73,7 +74,7 @@ public class PlatformTenantCommandService {
                                         List<Map<String, Object>> demoTenants,
                                         AtomicLong tenantIdGenerator) {
         this(tenantMapperProvider, auditLogMapperProvider, platformTenantQueryService, platformPlanQueryService,
-                demoTenants, tenantIdGenerator, null);
+                demoTenants, tenantIdGenerator, null, null);
     }
 
     /**
@@ -86,6 +87,21 @@ public class PlatformTenantCommandService {
                                         List<Map<String, Object>> demoTenants,
                                         AtomicLong tenantIdGenerator,
                                         ObjectProvider<TenantInitializationTemplateService> initializationTemplateServiceProvider) {
+        this(tenantMapperProvider, auditLogMapperProvider, platformTenantQueryService, platformPlanQueryService,
+                demoTenants, tenantIdGenerator, initializationTemplateServiceProvider, null);
+    }
+
+    /**
+     * 初始化平台租户命令依赖，并区分共享演示状态服务与旧版测试兼容状态。
+     */
+    private PlatformTenantCommandService(ObjectProvider<TenantMapper> tenantMapperProvider,
+                                         ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                         PlatformTenantQueryService platformTenantQueryService,
+                                         PlatformPlanQueryService platformPlanQueryService,
+                                         List<Map<String, Object>> demoTenants,
+                                         AtomicLong tenantIdGenerator,
+                                         ObjectProvider<TenantInitializationTemplateService> initializationTemplateServiceProvider,
+                                         PlatformTenantDemoDataService demoDataService) {
         this.tenantMapperProvider = tenantMapperProvider;
         this.platformTenantQueryService = platformTenantQueryService;
         this.platformPlanQueryService = platformPlanQueryService;
@@ -93,6 +109,7 @@ public class PlatformTenantCommandService {
         this.initializationTemplateServiceProvider = initializationTemplateServiceProvider;
         this.demoTenants = demoTenants == null ? new ArrayList<>() : demoTenants;
         this.tenantIdGenerator = tenantIdGenerator == null ? new AtomicLong(2L) : tenantIdGenerator;
+        this.demoDataService = demoDataService;
     }
 
     /**
@@ -123,16 +140,32 @@ public class PlatformTenantCommandService {
                 .filter(item -> normalizedPlanCode.equals(item.get("code")))
                 .findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("套餐不存在"));
+        if (demoDataService != null) {
+            return demoDataService.createTenant(tenantId ->
+                    buildDemoTenant(tenantId, tenantName, normalizedPlanCode, plan));
+        }
+        synchronized (demoTenants) {
+            Long tenantId = tenantIdGenerator.incrementAndGet();
+            Map<String, Object> tenant = buildDemoTenant(tenantId, tenantName, normalizedPlanCode, plan);
+            demoTenants.add(tenant);
+            return tenant;
+        }
+    }
+
+    /**
+     * 构造并初始化演示租户数据行，编号由外层原子状态边界提供。
+     */
+    private Map<String, Object> buildDemoTenant(Long tenantId, String tenantName, String planCode,
+                                                Map<String, Object> plan) {
         Map<String, Object> tenant = row(
-                "tenantId", tenantIdGenerator.incrementAndGet(),
+                "tenantId", tenantId,
                 "name", tenantName,
-                "planCode", normalizedPlanCode,
+                "planCode", planCode,
                 "planName", plan.get("name"),
                 "status", "active",
                 "usage", "0/" + plan.get("customerLimit")
         );
         appendInitializationStatus(tenant);
-        demoTenants.add(tenant);
         return tenant;
     }
 

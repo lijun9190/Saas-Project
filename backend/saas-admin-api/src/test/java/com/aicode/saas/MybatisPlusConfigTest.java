@@ -1,6 +1,7 @@
 package com.aicode.saas;
 
 import com.aicode.saas.config.MybatisPlusConfig;
+import com.aicode.saas.config.TenantTableRegistry;
 import com.aicode.saas.security.TenantSqlContext;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
@@ -37,10 +38,10 @@ class MybatisPlusConfigTest {
     }
 
     /**
-     * 验证租户拦截器先于分页插件注册，并只灰度保护首批高风险 CRM 表。
+     * 验证租户拦截器先于分页插件注册，并默认保护各核心租户业务模块。
      */
     @Test
-    void shouldRegisterTenantInterceptorBeforePaginationForPilotTables() {
+    void shouldRegisterTenantInterceptorBeforePaginationForTenantTables() {
         MybatisPlusInterceptor interceptor = new MybatisPlusConfig().mybatisPlusInterceptor();
 
         assertTrue(interceptor.getInterceptors().get(0) instanceof TenantLineInnerInterceptor);
@@ -50,7 +51,13 @@ class MybatisPlusConfigTest {
         assertFalse(tenantInterceptor.getTenantLineHandler().ignoreTable("crm_customer"));
         assertFalse(tenantInterceptor.getTenantLineHandler().ignoreTable("crm_lead"));
         assertFalse(tenantInterceptor.getTenantLineHandler().ignoreTable("crm_ticket"));
-        assertTrue(tenantInterceptor.getTenantLineHandler().ignoreTable("billing_order"));
+        assertFalse(tenantInterceptor.getTenantLineHandler().ignoreTable("crm_quote"));
+        assertFalse(tenantInterceptor.getTenantLineHandler().ignoreTable("integration_api_key"));
+        assertFalse(tenantInterceptor.getTenantLineHandler().ignoreTable("billing_order"));
+        assertFalse(tenantInterceptor.getTenantLineHandler().ignoreTable("tenant_department"));
+        assertTrue(tenantInterceptor.getTenantLineHandler().ignoreTable("sys_user"));
+        assertTrue(tenantInterceptor.getTenantLineHandler().ignoreTable("tenant_member"));
+        assertTrue(tenantInterceptor.getTenantLineHandler().ignoreTable("crm_tenant_business_config"));
     }
 
     /**
@@ -68,5 +75,27 @@ class MybatisPlusConfigTest {
         try (TenantSqlContext.Scope ignored = TenantSqlContext.openBypass("platform-test")) {
             assertTrue(tenantInterceptor.getTenantLineHandler().ignoreTable("crm_customer"));
         }
+    }
+
+    /**
+     * 验证新 CRM 业务表默认进入保护，而平台默认配置和认证引导表保持显式豁免。
+     */
+    @Test
+    void shouldDefaultProtectNewTenantTablesAndKeepExplicitExemptions() {
+        assertTrue(TenantTableRegistry.isTenantScoped("crm_future_business_object"));
+        assertTrue(TenantTableRegistry.isTenantScoped("integration_webhook_subscription"));
+        assertTrue(TenantTableRegistry.isTenantScoped("billing_subscription"));
+        assertFalse(TenantTableRegistry.isTenantScoped("crm_industry_template"));
+        assertFalse(TenantTableRegistry.isTenantScoped("auth_password_reset_token"));
+        assertFalse(TenantTableRegistry.isTenantScoped("audit_log"));
+        assertThrowsUnsupportedMutation();
+    }
+
+    /**
+     * 验证豁免集合不可在运行时被修改，避免隔离边界被业务代码动态放宽。
+     */
+    private void assertThrowsUnsupportedMutation() {
+        org.junit.jupiter.api.Assertions.assertThrows(UnsupportedOperationException.class,
+                () -> TenantTableRegistry.globalOrBootstrapTables().add("crm_customer"));
     }
 }

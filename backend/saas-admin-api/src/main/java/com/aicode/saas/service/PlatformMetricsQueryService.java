@@ -491,7 +491,7 @@ public class PlatformMetricsQueryService {
      * 复制共享演示租户列表作为统计兜底输入，避免指标计算过程修改共享状态。
      */
     private List<Map<String, Object>> fallbackTenants() {
-        return new ArrayList<>(demoDataService.demoTenants());
+        return demoDataService.snapshot();
     }
 
     /**
@@ -516,7 +516,7 @@ public class PlatformMetricsQueryService {
             }
             return tenant.getStatus();
         }
-        for (Map<String, Object> tenant : demoDataService.demoTenants()) {
+        for (Map<String, Object> tenant : demoDataService.snapshot()) {
             if (tenantId != null && tenantId.equals(safeNullableLong(tenant.get("tenantId")))) {
                 return safeText(tenant.get("status"), "unknown");
             }

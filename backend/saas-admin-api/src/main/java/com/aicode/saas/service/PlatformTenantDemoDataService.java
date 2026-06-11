@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 
 /**
  * 平台租户演示数据服务，集中保存无数据库场景下的平台租户兜底列表和临时编号状态。
@@ -15,6 +16,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public class PlatformTenantDemoDataService {
     private final AtomicLong tenantIdGenerator = new AtomicLong(2L);
     private final List<Map<String, Object>> demoTenants = new ArrayList<>();
+    private final Object stateLock = new Object();
 
     /**
      * 初始化平台后台默认演示租户，供查询、创建和统计兜底流程共享同一份内存状态。
@@ -27,17 +29,36 @@ public class PlatformTenantDemoDataService {
     }
 
     /**
-     * 返回共享演示租户列表引用，命令服务需要写入新租户，查询服务需要立即读取同一份状态。
+     * 返回演示租户深拷贝快照，调用方不能修改服务内部集合或数据行。
      */
-    public List<Map<String, Object>> demoTenants() {
-        return demoTenants;
+    public List<Map<String, Object>> snapshot() {
+        synchronized (stateLock) {
+            List<Map<String, Object>> snapshot = new ArrayList<>();
+            for (Map<String, Object> tenant : demoTenants) {
+                snapshot.add(new LinkedHashMap<>(tenant));
+            }
+            return snapshot;
+        }
     }
 
     /**
-     * 返回共享租户编号生成器，确保演示租户创建不会在不同服务实例间重复编号。
+     * 在单一同步边界内生成编号并追加租户，保证并发创建不重复、不丢失。
      */
-    public AtomicLong tenantIdGenerator() {
-        return tenantIdGenerator;
+    public Map<String, Object> createTenant(Function<Long, Map<String, Object>> tenantFactory) {
+        if (tenantFactory == null) {
+            throw new IllegalArgumentException("演示租户创建器不能为空");
+        }
+        synchronized (stateLock) {
+            Long tenantId = tenantIdGenerator.incrementAndGet();
+            Map<String, Object> tenant = tenantFactory.apply(tenantId);
+            if (tenant == null) {
+                throw new IllegalStateException("演示租户创建结果不能为空");
+            }
+            Map<String, Object> stored = new LinkedHashMap<>(tenant);
+            stored.put("tenantId", tenantId);
+            demoTenants.add(stored);
+            return new LinkedHashMap<>(stored);
+        }
     }
 
     /**

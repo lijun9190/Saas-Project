@@ -33,7 +33,6 @@ import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.Product;
 import com.aicode.saas.module.crm.model.Quote;
 import com.aicode.saas.module.notification.mapper.NotificationMapper;
-import com.aicode.saas.security.TenantSqlContext;
 import com.aicode.saas.module.notification.model.Notification;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
@@ -111,6 +110,7 @@ public class DemoTenantSeedService implements ApplicationRunner {
     private DataSourceProperties dataSourceProperties;
     private final AtomicBoolean seedCompleted = new AtomicBoolean(false);
     private final AtomicBoolean seedRunning = new AtomicBoolean(false);
+    private final TenantSqlScopeExecutor tenantSqlScopeExecutor = new TenantSqlScopeExecutor();
     private final boolean seedEnabled;
     private final String defaultPassword;
     private final String platformAdminEmail = "platform-admin@example.com";
@@ -190,9 +190,9 @@ public class DemoTenantSeedService implements ApplicationRunner {
         if (!isDemoSeedDatabaseReachable()) {
             return;
         }
-        try (TenantSqlContext.Scope ignored = TenantSqlContext.openBypass("demo-seed")) {
-            // 演示种子需要创建多个固定租户，必须使用有原因的跨租户作用域而不是静默跳过。
-            seedDemoTenants();
+        try {
+            // 演示种子需要创建多个固定租户，必须通过统一执行器声明跨租户原因。
+            tenantSqlScopeExecutor.withBypass("demo-seed", this::seedDemoTenants);
             seedCompleted.set(true);
         } catch (RuntimeException ex) {
             log.warn("演示租户种子初始化失败: errorType={}, message={}",

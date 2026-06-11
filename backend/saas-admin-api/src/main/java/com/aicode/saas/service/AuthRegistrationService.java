@@ -29,6 +29,7 @@ public class AuthRegistrationService {
     private final ObjectProvider<TenantMapper> tenantMapperProvider;
     private final ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
     private final ObjectProvider<SubscriptionMapper> subscriptionMapperProvider;
+    private final TenantSqlScopeExecutor tenantSqlScopeExecutor = new TenantSqlScopeExecutor();
 
     /**
      * 注入注册所需依赖，注册必须走真实落库，不再创建内存账号。
@@ -78,7 +79,8 @@ public class AuthRegistrationService {
         tenantMemberMapper.insert(ownerMember);
 
         Subscription subscription = new Subscription(null, tenant.getId(), "free", "system_default");
-        subscriptionMapper.insert(subscription);
+        // 注册请求尚未建立 JWT 上下文，订阅写入必须使用刚创建的可信租户编号建立 SQL 作用域。
+        tenantSqlScopeExecutor.withTenant(tenant.getId(), () -> subscriptionMapper.insert(subscription));
 
         return new SecurityUserRecord(account.getId(), tenant.getId(), account.getEmail(), account.getName(),
                 "tenant", "owner", account.getPasswordHash());

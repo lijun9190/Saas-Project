@@ -47,6 +47,7 @@ public class PlatformTenantQueryService {
     private final ConsoleDisplayNameResolver displayNameResolver;
     private final PlatformAuditWriter platformAuditWriter;
     private final List<Map<String, Object>> fallbackTenants;
+    private final PlatformTenantDemoDataService demoDataService;
 
     /**
      * 注入平台租户查询所需 Mapper 和共享展示名称解析组件。
@@ -62,7 +63,7 @@ public class PlatformTenantQueryService {
                                       ConsoleDisplayNameResolver displayNameResolver) {
         this(planMapperProvider, tenantMapperProvider, tenantMemberMapperProvider, subscriptionMapperProvider,
                 customerMapperProvider, leadMapperProvider, auditLogMapperProvider,
-                orderMapperProvider, displayNameResolver, defaultFallbackTenants());
+                orderMapperProvider, displayNameResolver, defaultFallbackTenants(), null);
     }
 
     /**
@@ -81,7 +82,7 @@ public class PlatformTenantQueryService {
                                       PlatformTenantDemoDataService demoDataService) {
         this(planMapperProvider, tenantMapperProvider, tenantMemberMapperProvider, subscriptionMapperProvider,
                 customerMapperProvider, leadMapperProvider, auditLogMapperProvider, orderMapperProvider,
-                displayNameResolver, demoDataService.demoTenants());
+                displayNameResolver, demoDataService.snapshot(), demoDataService);
     }
 
     /**
@@ -97,6 +98,25 @@ public class PlatformTenantQueryService {
                                       ObjectProvider<OrderMapper> orderMapperProvider,
                                       ConsoleDisplayNameResolver displayNameResolver,
                                       List<Map<String, Object>> fallbackTenants) {
+        this(planMapperProvider, tenantMapperProvider, tenantMemberMapperProvider, subscriptionMapperProvider,
+                customerMapperProvider, leadMapperProvider, auditLogMapperProvider, orderMapperProvider,
+                displayNameResolver, fallbackTenants, null);
+    }
+
+    /**
+     * 初始化平台租户查询依赖，并按注入方式选择共享快照服务或旧版列表兼容路径。
+     */
+    private PlatformTenantQueryService(ObjectProvider<PlanMapper> planMapperProvider,
+                                       ObjectProvider<TenantMapper> tenantMapperProvider,
+                                       ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
+                                       ObjectProvider<SubscriptionMapper> subscriptionMapperProvider,
+                                       ObjectProvider<CustomerMapper> customerMapperProvider,
+                                       ObjectProvider<LeadMapper> leadMapperProvider,
+                                       ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                       ObjectProvider<OrderMapper> orderMapperProvider,
+                                       ConsoleDisplayNameResolver displayNameResolver,
+                                       List<Map<String, Object>> fallbackTenants,
+                                       PlatformTenantDemoDataService demoDataService) {
         this.planMapperProvider = planMapperProvider;
         this.tenantMapperProvider = tenantMapperProvider;
         this.tenantMemberMapperProvider = tenantMemberMapperProvider;
@@ -108,6 +128,7 @@ public class PlatformTenantQueryService {
         this.displayNameResolver = displayNameResolver;
         this.platformAuditWriter = new PlatformAuditWriter(auditLogMapperProvider);
         this.fallbackTenants = fallbackTenants == null ? defaultFallbackTenants() : fallbackTenants;
+        this.demoDataService = demoDataService;
     }
 
     /**
@@ -125,7 +146,14 @@ public class PlatformTenantQueryService {
                 return rows;
             }
         }
-        return new ArrayList<>(fallbackTenants);
+        return fallbackTenantSnapshot();
+    }
+
+    /**
+     * 读取演示租户安全快照，旧构造器继续复制调用方提供的兼容列表。
+     */
+    private List<Map<String, Object>> fallbackTenantSnapshot() {
+        return demoDataService == null ? new ArrayList<>(fallbackTenants) : demoDataService.snapshot();
     }
 
     /**

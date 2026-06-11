@@ -8,7 +8,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 认证高风险动作限流服务，用于注册、找回密码等公开接口的短窗口频率控制。
+ * 认证高风险动作限流服务，用于公开接口短窗口控制；多副本部署需迁移到集中限流设施。
  */
 @Service
 public class AuthActionRateLimitService {
@@ -19,6 +19,7 @@ public class AuthActionRateLimitService {
     private final Map<String, ActionCounter> counters = new ConcurrentHashMap<>();
     private final AtomicInteger cleanupTicker = new AtomicInteger();
     private final int maxCounters;
+    private final Object counterLock = new Object();
 
     /**
      * 使用生产默认容量限制，避免公开认证动作被大量伪造维度撑爆内存。
@@ -55,8 +56,10 @@ public class AuthActionRateLimitService {
      * 返回当前计数器数量，仅用于测试容量淘汰行为，不包含账号、IP 或请求明细。
      */
     public int counterCount() {
-        cleanupExpiredCounters();
-        return counters.size();
+        synchronized (counterLock) {
+            cleanupExpiredCounters();
+            return counters.size();
+        }
     }
 
     /**
@@ -64,17 +67,19 @@ public class AuthActionRateLimitService {
      */
     private void incrementAndCheck(String key) {
         LocalDateTime now = LocalDateTime.now();
-        ensureCapacityFor(key, now);
-        ActionCounter counter = counters.compute(key, (ignored, existing) -> {
-            ActionCounter current = existing;
-            if (current == null || current.firstAttemptAt.plusMinutes(WINDOW_MINUTES).isBefore(now)) {
-                current = new ActionCounter(now);
+        synchronized (counterLock) {
+            ensureCapacityFor(key, now);
+            ActionCounter counter = counters.compute(key, (ignored, existing) -> {
+                ActionCounter current = existing;
+                if (current == null || current.firstAttemptAt.plusMinutes(WINDOW_MINUTES).isBefore(now)) {
+                    current = new ActionCounter(now);
+                }
+                current.attemptCount += 1;
+                return current;
+            });
+            if (counter.attemptCount > MAX_ATTEMPTS) {
+                throw new RateLimitExceededException("操作过于频繁，请稍后再试");
             }
-            current.attemptCount += 1;
-            return current;
-        });
-        if (counter.attemptCount > MAX_ATTEMPTS) {
-            throw new RateLimitExceededException("操作过于频繁，请稍后再试");
         }
     }
 
@@ -92,7 +97,9 @@ public class AuthActionRateLimitService {
         if (cleanupTicker.incrementAndGet() % CLEANUP_INTERVAL_CALLS != 0) {
             return;
         }
-        cleanupExpiredCounters();
+        synchronized (counterLock) {
+            cleanupExpiredCounters();
+        }
     }
 
     /**

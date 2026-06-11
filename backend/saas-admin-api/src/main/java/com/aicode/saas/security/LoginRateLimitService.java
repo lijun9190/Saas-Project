@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 登录失败限流服务，按归一化账号记录短窗口失败次数，降低密码爆破和高频撞库风险。
+ * 登录失败限流服务，按归一化账号记录短窗口失败次数；当前内存状态仅保证单 JVM 实例内一致。
  */
 @Service
 public class LoginRateLimitService {
@@ -17,6 +17,7 @@ public class LoginRateLimitService {
     private static final int DEFAULT_MAX_COUNTERS = 100_000;
     private final Map<String, LoginFailureCounter> counters = new ConcurrentHashMap<>();
     private final int maxCounters;
+    private final Object counterLock = new Object();
 
     /**
      * 使用生产默认容量限制，避免登录失败计数器在攻击流量下无界增长。
@@ -38,10 +39,12 @@ public class LoginRateLimitService {
     public boolean isLimited(String email) {
         String key = normalizeKey(email);
         LocalDateTime now = LocalDateTime.now();
-        LoginFailureCounter counter = counters.computeIfPresent(key, (ignored, existing) ->
-                existing.lastFailedAt == null || existing.lastFailedAt.plusMinutes(WINDOW_MINUTES).isBefore(now)
-                        ? null : existing);
-        return counter != null && counter.lockedUntil != null && counter.lockedUntil.isAfter(now);
+        synchronized (counterLock) {
+            LoginFailureCounter counter = counters.computeIfPresent(key, (ignored, existing) ->
+                    existing.lastFailedAt == null || existing.lastFailedAt.plusMinutes(WINDOW_MINUTES).isBefore(now)
+                            ? null : existing);
+            return counter != null && counter.lockedUntil != null && counter.lockedUntil.isAfter(now);
+        }
     }
 
     /**
@@ -50,35 +53,41 @@ public class LoginRateLimitService {
     public void recordFailure(String email) {
         String key = normalizeKey(email);
         LocalDateTime now = LocalDateTime.now();
-        ensureCapacityFor(key, now);
-        counters.compute(key, (ignored, existing) -> {
-            LoginFailureCounter counter = existing;
-            if (counter == null || counter.lastFailedAt == null
-                    || counter.lastFailedAt.plusMinutes(WINDOW_MINUTES).isBefore(now)) {
-                counter = new LoginFailureCounter();
-            }
-            counter.failureCount += 1;
-            counter.lastFailedAt = now;
-            if (counter.failureCount >= MAX_FAILURES) {
-                counter.lockedUntil = now.plusMinutes(LOCK_MINUTES);
-            }
-            return counter;
-        });
+        synchronized (counterLock) {
+            ensureCapacityFor(key, now);
+            counters.compute(key, (ignored, existing) -> {
+                LoginFailureCounter counter = existing;
+                if (counter == null || counter.lastFailedAt == null
+                        || counter.lastFailedAt.plusMinutes(WINDOW_MINUTES).isBefore(now)) {
+                    counter = new LoginFailureCounter();
+                }
+                counter.failureCount += 1;
+                counter.lastFailedAt = now;
+                if (counter.failureCount >= MAX_FAILURES) {
+                    counter.lockedUntil = now.plusMinutes(LOCK_MINUTES);
+                }
+                return counter;
+            });
+        }
     }
 
     /**
      * 登录成功后清空失败计数，避免用户输对密码后仍被旧失败次数阻断。
      */
     public void recordSuccess(String email) {
-        counters.remove(normalizeKey(email));
+        synchronized (counterLock) {
+            counters.remove(normalizeKey(email));
+        }
     }
 
     /**
      * 返回当前失败次数，仅用于测试和后续平台安全观测，不包含账号原文。
      */
     public int failureCount(String email) {
-        LoginFailureCounter counter = counters.get(normalizeKey(email));
-        return counter == null ? 0 : counter.failureCount;
+        synchronized (counterLock) {
+            LoginFailureCounter counter = counters.get(normalizeKey(email));
+            return counter == null ? 0 : counter.failureCount;
+        }
     }
 
     /**

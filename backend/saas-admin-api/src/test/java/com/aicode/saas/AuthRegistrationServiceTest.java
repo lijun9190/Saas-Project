@@ -10,6 +10,7 @@ import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.Tenant;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.aicode.saas.security.SecurityUserRecord;
+import com.aicode.saas.security.TenantSqlContext;
 import com.aicode.saas.service.AuthRegistrationService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -66,7 +67,10 @@ class AuthRegistrationServiceTest {
             return 1;
         }).when(tenantMapper).insert(any(Tenant.class));
         doAnswer(invocation -> 1).when(tenantMemberMapper).insert(any(TenantMember.class));
-        doAnswer(invocation -> 1).when(subscriptionMapper).insert(any(Subscription.class));
+        doAnswer(invocation -> {
+            assertEquals(201L, TenantSqlContext.requireTenantId());
+            return 1;
+        }).when(subscriptionMapper).insert(any(Subscription.class));
         AuthRegistrationService registrationService = new AuthRegistrationService(passwordEncoder,
                 userMapperProvider, tenantMapperProvider, memberMapperProvider, subscriptionMapperProvider);
 
@@ -80,6 +84,7 @@ class AuthRegistrationServiceTest {
         assertEquals("tenant", record.getUserType());
         assertEquals("owner", record.getRoleCode());
         assertTrue(passwordEncoder.matches("12345678", savedAccount[0].getPasswordHash()));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, TenantSqlContext::requireTenantId);
     }
 
     /**
