@@ -3916,6 +3916,24 @@ class DatabaseSchemaTest {
     }
 
     /**
+     * 验证集中限流表只保存摘要、计数和窗口时间，并提供幂等建表补丁。
+     */
+    @Test
+    void shouldDefineCentralRateLimitCounterSchema() throws IOException {
+        String definition = tableDefinition("security_rate_limit_counter", "多副本集中限流计数表");
+        String patchSql = resourceSql("db/security_rate_limit_counter_schema_patch.sql");
+        String migrationSql = resourceSql("db/migration/V4__central_rate_limit_counter.sql");
+
+        assertTrue(definition.contains("counter_key VARCHAR(64) PRIMARY KEY"));
+        assertTrue(definition.contains("counter_value INT NOT NULL DEFAULT 0"));
+        assertTrue(definition.contains("expires_at DATETIME NOT NULL"));
+        assertFalse(definition.toLowerCase().contains("email"));
+        assertFalse(definition.toLowerCase().contains("ip_address"));
+        assertTrue(patchSql.contains("CREATE TABLE IF NOT EXISTS security_rate_limit_counter"));
+        assertTrue(migrationSql.contains("CREATE TABLE IF NOT EXISTS security_rate_limit_counter"));
+    }
+
+    /**
      * 截取租户表定义块，让测试只约束 tenant，避免其他表的状态字段干扰。
      */
     private String tenantDefinition() throws IOException {

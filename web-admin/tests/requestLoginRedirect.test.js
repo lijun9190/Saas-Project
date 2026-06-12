@@ -20,13 +20,14 @@ async function runTests() {
   }
 }
 
-function loadRequestApi({ axios, message, router, cookie = '' }) {
+function loadRequestApi({ axios, message, router, cookie = '', clearDrafts }) {
   const sourcePath = path.resolve(__dirname, '../src/api/request.js')
   const source = fs.readFileSync(sourcePath, 'utf8')
     .replace(/import axios from 'axios'\r?\n/, '')
     .replace(/import \{ Message \} from 'element-ui'\r?\n/, '')
     .replace(/import router from '..\/router'\r?\n/, '')
     .replace(/import \{ handleNavigationPromise \} from '..\/utils\/expectedErrors'\r?\n/, '')
+    .replace(/import \{ clearMobileFormDraftsForStoredIdentity \} from '..\/utils\/mobileDraftStorage'\r?\n/, '')
     .replace(/export default request\r?\n?/, 'return request')
 
   const window = {
@@ -49,8 +50,11 @@ function loadRequestApi({ axios, message, router, cookie = '' }) {
     }
   }
   const factory = new Function('axios', 'Message', 'router', 'window', 'document',
-    'handleNavigationPromise', source)
-  return factory(axios, message, router, window, document, handleNavigationPromise)
+    'handleNavigationPromise', 'clearMobileFormDraftsForStoredIdentity', source)
+  return factory(axios, message, router, window, document, handleNavigationPromise,
+    clearDrafts || (() => {
+      window.localStorage.removeItem('saas-mobile-form-drafts')
+    }))
 }
 
 function createAxiosStub() {
@@ -270,10 +274,14 @@ test('非登录页收到 401 且刷新失败时 reject 认证过期错误并执�
   const replaceCalls = []
   const messageCalls = []
   const axiosStub = createAxiosStub()
+  let draftClearCount = 0
   axiosStub.handlers.nextResults.push(Promise.reject(new Error('refresh failed')))
   loadRequestApi({
     axios: axiosStub.axios,
     message: { error(message) { messageCalls.push(message) } },
+    clearDrafts() {
+      draftClearCount += 1
+    },
     router: {
       currentRoute: { path: '/tenant/dashboard', query: {} },
       replace(target) {
@@ -296,6 +304,41 @@ test('非登录页收到 401 且刷新失败时 reject 认证过期错误并执�
   assert.strictEqual(settled.state, 'rejected')
   assert.strictEqual(settled.finallyRan, true)
   assert.strictEqual(settled.error.isAuthExpired, true)
+  assert.strictEqual(draftClearCount, 1)
+})
+
+test('租户停用响应清理当前身份草稿并跳转带原因登录页', async () => {
+  const replaceCalls = []
+  const axiosStub = createAxiosStub()
+  let draftClearCount = 0
+  loadRequestApi({
+    axios: axiosStub.axios,
+    message: { error() {} },
+    clearDrafts() {
+      draftClearCount += 1
+    },
+    router: {
+      currentRoute: { path: '/tenant/dashboard', query: {} },
+      replace(target) {
+        replaceCalls.push(target)
+      }
+    }
+  })
+
+  const result = axiosStub.handlers.responseError({
+    response: {
+      status: 400,
+      config: { url: '/api/tenant/dashboard' },
+      data: { message: '企业已停用，请联系平台运营' }
+    }
+  })
+  await result.catch(() => {})
+
+  assert.strictEqual(draftClearCount, 1)
+  assert.deepStrictEqual(replaceCalls, [{
+    path: '/login',
+    query: { reason: 'tenant-inactive' }
+  }])
 })
 
 test('非登录页收到 401 时刷新 Cookie 会话并重试原请求', async () => {

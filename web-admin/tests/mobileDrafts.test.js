@@ -42,6 +42,7 @@ function loadDraftStorage(localStorage) {
     'restoreMobileFormDraft',
     'discardMobileFormDraft',
     'clearMobileFormDraftsForIdentity',
+    'clearMobileFormDraftsForStoredIdentity',
     'sanitizeDraftPayload'
   ]
   return new Function('window', 'TextEncoder', `${source}\nreturn { ${exportedNames.join(', ')} }`)(
@@ -65,6 +66,27 @@ test('草稿按租户和账号隔离并清理指定身份', () => {
   assert.strictEqual(storage.clearMobileFormDraftsForIdentity({ tenantId: 88, userId: 10 }), 1)
   assert.strictEqual(storage.restoreMobileFormDraft(scope(88, 10)), null)
   assert.strictEqual(storage.restoreMobileFormDraft(scope(88, 20)).payload.name, '账号乙草稿')
+})
+
+test('草稿缺少真实身份时拒绝写入共享默认桶', () => {
+  const localStorage = createLocalStorage()
+  const storage = loadDraftStorage(localStorage)
+
+  assert.strictEqual(storage.saveMobileFormDraft(scope(null, null), { name: '不应保存' }), null)
+  assert.strictEqual(storage.restoreMobileFormDraft(scope(null, null)), null)
+  assert.strictEqual(localStorage.getItem(storage.MOBILE_DRAFT_STORAGE_KEY), null)
+})
+
+test('会话失效按本地用户摘要清理当前身份且保留其他账号', () => {
+  const localStorage = createLocalStorage()
+  const storage = loadDraftStorage(localStorage)
+  storage.saveMobileFormDraft(scope(88, 10), { name: '当前账号' })
+  storage.saveMobileFormDraft(scope(88, 20), { name: '其他账号' })
+  localStorage.setItem('saas_user', JSON.stringify({ tenantId: 88, userId: 10 }))
+
+  assert.strictEqual(storage.clearMobileFormDraftsForStoredIdentity(), 1)
+  assert.strictEqual(storage.restoreMobileFormDraft(scope(88, 10)), null)
+  assert.strictEqual(storage.restoreMobileFormDraft(scope(88, 20)).payload.name, '其他账号')
 })
 
 test('草稿读取自动清理过期记录和损坏 JSON', () => {
@@ -116,6 +138,14 @@ test('草稿保存递归剔除敏感字段和本机路径', () => {
     name: '安全草稿',
     nested: { attachmentPath: '[REDACTED_PATH]' }
   })
+})
+
+test('销售工作台不再维护固定共享草稿键', () => {
+  const sourcePath = path.resolve(__dirname, '../src/views/SalesWorkbench.vue')
+  const source = fs.readFileSync(sourcePath, 'utf8')
+
+  assert(!source.includes('saas-mobile-drafts'))
+  assert(!source.includes('mobileDrafts'))
 })
 
 for (const item of tests) {

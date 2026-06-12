@@ -2,6 +2,7 @@ import axios from 'axios'
 import { Message } from 'element-ui'
 import router from '../router'
 import { handleNavigationPromise } from '../utils/expectedErrors'
+import { clearMobileFormDraftsForStoredIdentity } from '../utils/mobileDraftStorage'
 
 // API 模块的路径已包含 /api 前缀，未配置后端地址时保持同源相对请求。
 const apiBaseUrl = process.env.VUE_APP_API_BASE || ''
@@ -42,6 +43,7 @@ request.interceptors.response.use(
       return rejectExpiredSession(error)
     }
     if (isInactiveTenantError(error)) {
+      clearMobileFormDraftsForStoredIdentity()
       window.localStorage.removeItem('saas_user')
       Message.error('企业已停用，请联系平台运营')
       replaceLoginRoute({ path: '/login', query: { reason: 'tenant-inactive' } })
@@ -64,6 +66,7 @@ function isRefreshRequest(error) {
 
 // 会话刷新失败或重试后仍未认证时，清理页面可见身份并跳回登录页。
 function rejectExpiredSession(error) {
+  clearMobileFormDraftsForStoredIdentity()
   window.localStorage.removeItem('saas_user')
   replaceLoginRoute('/login')
   // 标记认证过期后继续 reject，让页面 finally 恢复 loading，同时可基于标识避免重复 toast。

@@ -31,6 +31,9 @@ class ProductionSecurityConfigurationValidatorTest {
     void shouldAllowSafeProductionConfiguration() {
         assertDoesNotThrow(() -> validator(new String[]{"prod"}, true, false,
                 "https://admin.example.test", "'self' https://api.example.test").validate());
+        assertDoesNotThrow(() -> validator(new String[]{"prod"}, true, false,
+                "https://admin.example.test", "'self' https://api.example.test",
+                "real", "database", 3).validate());
     }
 
     /**
@@ -83,6 +86,16 @@ class ProductionSecurityConfigurationValidatorTest {
     }
 
     /**
+     * 验证生产声明多副本时不能继续使用单 JVM 限流存储。
+     */
+    @Test
+    void shouldRejectLocalRateLimitForMultipleProductionReplicas() {
+        assertMessage("生产多副本必须使用集中限流存储",
+                validator(new String[]{"prod"}, true, false,
+                        "https://admin.example.test", "'self'", "real", "local", 2));
+    }
+
+    /**
      * 创建指定配置的校验器。
      */
     private ProductionSecurityConfigurationValidator validator(String[] profiles, boolean secureCookie,
@@ -101,6 +114,19 @@ class ProductionSecurityConfigurationValidatorTest {
         when(environment.getActiveProfiles()).thenReturn(profiles);
         return new ProductionSecurityConfigurationValidator(environment, secureCookie, demoSeedEnabled,
                 origins, connectSrc, runtimeMode);
+    }
+
+    /**
+     * 创建带部署副本和限流模式的生产校验器。
+     */
+    private ProductionSecurityConfigurationValidator validator(String[] profiles, boolean secureCookie,
+                                                               boolean demoSeedEnabled, String origins,
+                                                               String connectSrc, String runtimeMode,
+                                                               String rateLimitMode, int replicaCount) {
+        Environment environment = mock(Environment.class);
+        when(environment.getActiveProfiles()).thenReturn(profiles);
+        return new ProductionSecurityConfigurationValidator(environment, secureCookie, demoSeedEnabled,
+                origins, connectSrc, runtimeMode, rateLimitMode, replicaCount);
     }
 
     /**

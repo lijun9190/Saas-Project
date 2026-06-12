@@ -25,6 +25,10 @@ saas:
       allowed-headers: Content-Type,Authorization,X-Requested-With,Accept,X-CSRF-Token,X-API-Key
     csp:
       connect-src: "'self'"
+    rate-limit:
+      mode: ${SAAS_RATE_LIMIT_MODE:database}
+  deployment:
+    replica-count: ${SAAS_REPLICA_COUNT:1}
   demo:
     seed:
       enabled: ${SAAS_DEMO_SEED_ENABLED:false}

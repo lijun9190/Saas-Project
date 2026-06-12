@@ -5,15 +5,15 @@ import com.aicode.saas.module.crm.mapper.TenantLeadFormMapper;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.TenantLeadForm;
 import com.aicode.saas.security.RateLimitExceededException;
+import com.aicode.saas.security.LocalRateLimitStore;
+import com.aicode.saas.security.UnifiedRateLimitService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 公开线索提交服务，负责公开表单 key 校验、来源限流和线索落库。
@@ -29,7 +29,7 @@ public class PublicLeadCaptureService {
     private final ObjectProvider<LeadMapper> leadMapperProvider;
     private final TenantSqlScopeExecutor tenantSqlScopeExecutor;
     private final ExternalTenantStatusGuard externalTenantStatusGuard;
-    private final Map<String, RateWindow> rateWindows = new ConcurrentHashMap<>();
+    private final UnifiedRateLimitService rateLimitService;
 
     /**
      * 注入公开表单配置和线索 Mapper，公开入口只能通过表单 key 推导租户。
@@ -37,22 +37,37 @@ public class PublicLeadCaptureService {
     public PublicLeadCaptureService(ObjectProvider<TenantLeadFormMapper> tenantLeadFormMapperProvider,
                                     ObjectProvider<LeadMapper> leadMapperProvider) {
         this(tenantLeadFormMapperProvider, leadMapperProvider, new TenantSqlScopeExecutor(),
-                ExternalTenantStatusGuard.testBypass());
+                ExternalTenantStatusGuard.testBypass(),
+                new UnifiedRateLimitService(new LocalRateLimitStore(MAX_RATE_WINDOW_ENTRIES)));
     }
 
     /**
      * 注入公开表单、线索 Mapper 和租户 SQL 执行器，租户只能从已验证表单推导。
      */
-    @Autowired
     public PublicLeadCaptureService(ObjectProvider<TenantLeadFormMapper> tenantLeadFormMapperProvider,
                                     ObjectProvider<LeadMapper> leadMapperProvider,
                                     TenantSqlScopeExecutor tenantSqlScopeExecutor,
                                     ExternalTenantStatusGuard externalTenantStatusGuard) {
+        this(tenantLeadFormMapperProvider, leadMapperProvider, tenantSqlScopeExecutor,
+                externalTenantStatusGuard,
+                new UnifiedRateLimitService(new LocalRateLimitStore(MAX_RATE_WINDOW_ENTRIES)));
+    }
+
+    /**
+     * 注入统一限流服务，生产数据库模式在多副本间共享公开表单额度。
+     */
+    @Autowired
+    public PublicLeadCaptureService(ObjectProvider<TenantLeadFormMapper> tenantLeadFormMapperProvider,
+                                    ObjectProvider<LeadMapper> leadMapperProvider,
+                                    TenantSqlScopeExecutor tenantSqlScopeExecutor,
+                                    ExternalTenantStatusGuard externalTenantStatusGuard,
+                                    UnifiedRateLimitService rateLimitService) {
         this.tenantLeadFormMapperProvider = tenantLeadFormMapperProvider;
         this.leadMapperProvider = leadMapperProvider;
         this.tenantSqlScopeExecutor = tenantSqlScopeExecutor == null
                 ? new TenantSqlScopeExecutor() : tenantSqlScopeExecutor;
         this.externalTenantStatusGuard = externalTenantStatusGuard;
+        this.rateLimitService = rateLimitService;
     }
 
     /**
@@ -135,46 +150,14 @@ public class PublicLeadCaptureService {
     }
 
     /**
-     * 对同一表单和来源地址做内存限流，避免公开入口短时间刷入垃圾线索。
+     * 对同一表单和来源地址占用统一额度，可信远端地址由控制器提供。
      */
     private void checkRateLimit(String formKey, String clientIp) {
         String key = formKey + ":" + optionalString(clientIp);
-        LocalDateTime now = LocalDateTime.now();
-        cleanupExpiredRateWindows(now);
-        ensureRateWindowCapacity(key);
-        RateWindow window = rateWindows.compute(key, (ignored, oldWindow) -> {
-            if (oldWindow == null || oldWindow.startedAt.plusSeconds(RATE_LIMIT_WINDOW_SECONDS).isBefore(now)) {
-                return new RateWindow(now, 1);
-            }
-            oldWindow.count++;
-            return oldWindow;
-        });
-        if (window.count > MAX_SUBMISSIONS_PER_WINDOW) {
+        int count = rateLimitService.increment("public-lead", key, RATE_LIMIT_WINDOW_SECONDS);
+        if (count > MAX_SUBMISSIONS_PER_WINDOW) {
             throw new RateLimitExceededException("公开线索提交过于频繁");
         }
-    }
-
-    /**
-     * 清理已经过期的限流窗口，避免大量一次性来源长期占用进程内存。
-     */
-    private void cleanupExpiredRateWindows(LocalDateTime now) {
-        rateWindows.entrySet().removeIf(entry -> isRateWindowExpired(entry.getValue(), now));
-    }
-
-    /**
-     * 新增来源前检查窗口总量，超过上限时拒绝新来源但允许已有来源继续按频率限流。
-     */
-    private void ensureRateWindowCapacity(String key) {
-        if (!rateWindows.containsKey(key) && rateWindows.size() >= MAX_RATE_WINDOW_ENTRIES) {
-            throw new RateLimitExceededException("公开线索来源过多，请稍后再试");
-        }
-    }
-
-    /**
-     * 判断限流窗口是否已经过期，过期标准与重新计数逻辑保持一致。
-     */
-    private boolean isRateWindowExpired(RateWindow window, LocalDateTime now) {
-        return window.startedAt.plusSeconds(RATE_LIMIT_WINDOW_SECONDS).isBefore(now);
     }
 
     /**
@@ -251,16 +234,4 @@ public class PublicLeadCaptureService {
         return data;
     }
 
-    /**
-     * 公开提交限流窗口，按表单 key 和来源地址独立计数。
-     */
-    private static class RateWindow {
-        private final LocalDateTime startedAt;
-        private int count;
-
-        private RateWindow(LocalDateTime startedAt, int count) {
-            this.startedAt = startedAt;
-            this.count = count;
-        }
-    }
 }

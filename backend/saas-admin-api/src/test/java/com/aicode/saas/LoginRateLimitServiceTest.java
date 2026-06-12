@@ -1,11 +1,10 @@
 package com.aicode.saas;
 
 import com.aicode.saas.security.LoginRateLimitService;
+import com.aicode.saas.security.LocalRateLimitStore;
+import com.aicode.saas.security.UnifiedRateLimitService;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.util.ReflectionTestUtils;
-
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -18,25 +17,19 @@ import java.util.concurrent.Future;
 class LoginRateLimitServiceTest {
 
     /**
-     * 验证读取过期限流状态时会清理旧计数器，后续失败重新从 1 开始累计。
+     * 验证登录成功会清除统一存储中的失败计数。
      */
     @Test
-    void shouldClearExpiredCounterAtomicallyWhenCheckingLimit() {
+    void shouldClearFailureCounterAfterSuccessfulLogin() {
         LoginRateLimitService service = new LoginRateLimitService();
         for (int index = 0; index < 5; index++) {
             service.recordFailure("real-user@example.com");
         }
-        Object counter = ReflectionTestUtils.getField(service, "counters");
-        @SuppressWarnings("unchecked")
-        java.util.Map<String, Object> counters = (java.util.Map<String, Object>) counter;
-        Object snapshot = counters.get("real-user@example.com");
-        ReflectionTestUtils.setField(snapshot, "lastFailedAt", LocalDateTime.now().minusMinutes(20));
-        ReflectionTestUtils.setField(snapshot, "lockedUntil", LocalDateTime.now().minusMinutes(1));
+        Assertions.assertTrue(service.isLimited("real-user@example.com"));
+        service.recordSuccess("real-user@example.com");
 
         Assertions.assertFalse(service.isLimited("real-user@example.com"));
-        service.recordFailure("real-user@example.com");
-
-        Assertions.assertEquals(1, service.failureCount("real-user@example.com"));
+        Assertions.assertEquals(0, service.failureCount("real-user@example.com"));
     }
 
     /**

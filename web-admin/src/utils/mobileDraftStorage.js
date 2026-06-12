@@ -9,9 +9,12 @@ const UNIX_PATH_PATTERN = /^\/(?:Users|home|var|tmp|etc)\//i
 
 // 根据租户、用户、对象和来源页面生成草稿存储键，避免不同账号或表单互相覆盖。
 export function buildMobileDraftKey({ tenantId, userId, objectType, objectId, sourcePage }) {
+  if (!hasRealDraftIdentity({ tenantId, userId }) || !objectType || !sourcePage) {
+    return ''
+  }
   return [
-    tenantId || 'tenant',
-    userId || 'user',
+    tenantId,
+    userId,
     objectType || 'form',
     objectId || 'new',
     sourcePage || 'page'
@@ -24,6 +27,9 @@ export function saveMobileFormDraft(scope, payload) {
     return null
   }
   const key = buildMobileDraftKey(scope)
+  if (!key) {
+    return null
+  }
   const drafts = readDraftStore()
   drafts[key] = {
     scope: sanitizeDraftPayload(scope || {}),
@@ -40,8 +46,12 @@ export function restoreMobileFormDraft(scope) {
   if (!canUseLocalStorage()) {
     return null
   }
+  const key = buildMobileDraftKey(scope)
+  if (!key) {
+    return null
+  }
   const drafts = readDraftStore()
-  return drafts[buildMobileDraftKey(scope)] || null
+  return drafts[key] || null
 }
 
 // 提交成功或用户放弃草稿后移除对应记录，其他表单草稿不受影响。
@@ -50,6 +60,9 @@ export function discardMobileFormDraft(scope) {
     return
   }
   const key = buildMobileDraftKey(scope)
+  if (!key) {
+    return
+  }
   const drafts = readDraftStore()
   if (Object.prototype.hasOwnProperty.call(drafts, key)) {
     delete drafts[key]
@@ -81,6 +94,23 @@ export function clearMobileFormDraftsForIdentity(identity) {
     writeDraftStore(drafts)
   }
   return removedCount
+}
+
+// 从本地用户摘要中读取当前身份并清理草稿，供请求层会话失效路径复用。
+export function clearMobileFormDraftsForStoredIdentity() {
+  if (!canUseLocalStorage()) {
+    return 0
+  }
+  try {
+    const raw = window.localStorage.getItem('saas_user')
+    const user = raw ? JSON.parse(raw) : null
+    return clearMobileFormDraftsForIdentity({
+      tenantId: user && user.tenantId,
+      userId: user && (user.userId || user.id)
+    })
+  } catch (error) {
+    return 0
+  }
 }
 
 // 递归清理草稿载荷，避免把凭证字段或本机路径写入浏览器草稿。
@@ -174,6 +204,13 @@ function draftStoreBytes(drafts) {
 // 将身份字段规范化为可比较字符串，空值不参与批量清理。
 function normalizedIdentityValue(value) {
   return value === null || value === undefined || value === '' ? '' : String(value)
+}
+
+// 草稿只能绑定服务端登录态返回的正数租户和用户编号，禁止写入共享默认桶。
+function hasRealDraftIdentity(identity) {
+  const tenantId = Number(identity && identity.tenantId)
+  const userId = Number(identity && identity.userId)
+  return Number.isFinite(tenantId) && tenantId > 0 && Number.isFinite(userId) && userId > 0
 }
 
 // 判断当前运行环境是否允许访问浏览器本地存储，兼容测试和服务端渲染环境。

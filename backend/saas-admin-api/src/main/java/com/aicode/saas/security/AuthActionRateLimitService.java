@@ -1,161 +1,82 @@
 package com.aicode.saas.security;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-import java.time.LocalDateTime;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
-
 /**
- * 认证高风险动作限流服务，用于公开接口短窗口控制；多副本部署需迁移到集中限流设施。
+ * 认证高风险动作限流服务，通过统一存储控制注册、找回和重置请求。
  */
 @Service
 public class AuthActionRateLimitService {
     private static final int MAX_ATTEMPTS = 5;
-    private static final int WINDOW_MINUTES = 15;
-    private static final int DEFAULT_MAX_COUNTERS = 100_000;
-    private static final int CLEANUP_INTERVAL_CALLS = 256;
-    private final Map<String, ActionCounter> counters = new ConcurrentHashMap<>();
-    private final AtomicInteger cleanupTicker = new AtomicInteger();
-    private final int maxCounters;
-    private final Object counterLock = new Object();
+    private static final long WINDOW_SECONDS = 15 * 60L;
+    private final UnifiedRateLimitService rateLimitService;
 
     /**
-     * 使用生产默认容量限制，避免公开认证动作被大量伪造维度撑爆内存。
+     * 使用默认有界单机存储创建兼容实例。
      */
     public AuthActionRateLimitService() {
-        this(DEFAULT_MAX_COUNTERS);
+        this(100_000);
     }
 
     /**
-     * 注入计数器容量上限，测试可使用较小容量验证淘汰行为。
+     * 使用指定本地容量创建测试实例。
      */
     public AuthActionRateLimitService(int maxCounters) {
-        this.maxCounters = Math.max(1, maxCounters);
+        this(new UnifiedRateLimitService(new LocalRateLimitStore(maxCounters)));
     }
 
     /**
-     * 尝试占用一次动作额度，超过短窗口阈值时直接抛出业务异常。
+     * 注入统一限流服务，生产数据库模式在所有实例间共享动作额度。
+     */
+    @Autowired
+    public AuthActionRateLimitService(UnifiedRateLimitService rateLimitService) {
+        this.rateLimitService = rateLimitService;
+    }
+
+    /**
+     * 尝试占用一次动作额度，超过阈值时抛出统一业务异常。
      */
     public void checkAllowed(String action, String identity, String ip) {
-        cleanupExpiredCountersIfDue();
         String normalizedAction = normalize(action);
-        String key = normalizedAction + ":" + normalize(identity);
+        String dimension = normalize(identity);
         if (!isIdentityOnlyAction(normalizedAction)) {
-            key = key + ":" + normalize(ip);
+            dimension = dimension + ":" + normalize(ip);
         }
-        incrementAndCheck(key);
+        incrementAndCheck(normalizedAction, dimension);
         if ("register".equals(normalizedAction)) {
-            // 注册额外按 IP 总量限流，避免攻击者轮换邮箱绕过 email+IP 组合维度。
-            incrementAndCheck(normalizedAction + ":[ip]:" + normalize(ip));
+            incrementAndCheck(normalizedAction, "[ip]:" + normalize(ip));
         }
     }
 
     /**
-     * 返回当前计数器数量，仅用于测试容量淘汰行为，不包含账号、IP 或请求明细。
+     * 返回当前活跃计数器数量，仅用于容量测试。
      */
     public int counterCount() {
-        synchronized (counterLock) {
-            cleanupExpiredCounters();
-            return counters.size();
-        }
+        return rateLimitService.counterCount();
     }
 
     /**
-     * 对单个动作维度占用一次额度，超出短窗口阈值时抛出统一业务错误。
+     * 原子占用单个动作维度额度。
      */
-    private void incrementAndCheck(String key) {
-        LocalDateTime now = LocalDateTime.now();
-        synchronized (counterLock) {
-            ensureCapacityFor(key, now);
-            ActionCounter counter = counters.compute(key, (ignored, existing) -> {
-                ActionCounter current = existing;
-                if (current == null || current.firstAttemptAt.plusMinutes(WINDOW_MINUTES).isBefore(now)) {
-                    current = new ActionCounter(now);
-                }
-                current.attemptCount += 1;
-                return current;
-            });
-            if (counter.attemptCount > MAX_ATTEMPTS) {
-                throw new RateLimitExceededException("操作过于频繁，请稍后再试");
-            }
+    private void incrementAndCheck(String action, String dimension) {
+        int count = rateLimitService.increment("auth-action-" + action, dimension, WINDOW_SECONDS);
+        if (count > MAX_ATTEMPTS) {
+            throw new RateLimitExceededException("操作过于频繁，请稍后再试");
         }
     }
 
     /**
-     * 密码找回和确认重置必须按账号维度限流，避免攻击者轮换 IP 获得新配额。
+     * 密码找回和确认重置按账号共享额度，轮换 IP 不能绕过。
      */
     private boolean isIdentityOnlyAction(String action) {
         return "password-forgot".equals(action) || "password-reset".equals(action);
     }
 
     /**
-     * 惰性清理过期窗口，防止攻击者构造大量 identity/IP 组合造成计数器无界增长。
-     */
-    private void cleanupExpiredCountersIfDue() {
-        if (cleanupTicker.incrementAndGet() % CLEANUP_INTERVAL_CALLS != 0) {
-            return;
-        }
-        synchronized (counterLock) {
-            cleanupExpiredCounters();
-        }
-    }
-
-    /**
-     * 执行一次过期窗口清理，测试统计和容量兜底场景可直接复用。
-     */
-    private void cleanupExpiredCounters() {
-        LocalDateTime now = LocalDateTime.now();
-        counters.entrySet().removeIf(entry ->
-                entry.getValue().firstAttemptAt.plusMinutes(WINDOW_MINUTES).isBefore(now));
-    }
-
-    /**
-     * 写入新动作维度前先清理过期记录，容量仍满时淘汰最早窗口记录。
-     */
-    private void ensureCapacityFor(String key, LocalDateTime now) {
-        if (counters.containsKey(key) || counters.size() < maxCounters) {
-            return;
-        }
-        counters.entrySet().removeIf(entry ->
-                entry.getValue().firstAttemptAt.plusMinutes(WINDOW_MINUTES).isBefore(now));
-        if (counters.size() < maxCounters) {
-            return;
-        }
-        String oldestKey = null;
-        LocalDateTime oldestAt = null;
-        for (Map.Entry<String, ActionCounter> entry : counters.entrySet()) {
-            LocalDateTime firstAttemptAt = entry.getValue().firstAttemptAt;
-            if (oldestAt == null || firstAttemptAt.isBefore(oldestAt)) {
-                oldestAt = firstAttemptAt;
-                oldestKey = entry.getKey();
-            }
-        }
-        if (oldestKey != null) {
-            counters.remove(oldestKey);
-        }
-    }
-
-    /**
-     * 归一化限流维度，空值统一进入匿名桶，避免缺失字段绕过限流。
+     * 归一化动作和身份维度。
      */
     private String normalize(String value) {
-        if (value == null || value.trim().isEmpty()) {
-            return "[empty]";
-        }
-        return value.trim().toLowerCase();
-    }
-
-    /**
-     * 单个公开动作在短窗口内的调用计数，只保存次数和起始时间，不保存密码或 Token。
-     */
-    private static class ActionCounter {
-        private final LocalDateTime firstAttemptAt;
-        private int attemptCount;
-
-        private ActionCounter(LocalDateTime firstAttemptAt) {
-            this.firstAttemptAt = firstAttemptAt;
-        }
+        return value == null || value.trim().isEmpty() ? "[empty]" : value.trim().toLowerCase();
     }
 }

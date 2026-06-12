@@ -9,15 +9,14 @@ import com.aicode.saas.service.PublicLeadCaptureService;
 import com.aicode.saas.service.ExternalTenantStatusGuard;
 import com.aicode.saas.service.TenantSqlScopeExecutor;
 import com.aicode.saas.security.TenantSqlContext;
+import com.aicode.saas.security.LocalRateLimitStore;
+import com.aicode.saas.security.UnifiedRateLimitService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.mock.web.MockHttpServletRequest;
 
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
-import java.time.LocalDateTime;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -34,8 +33,6 @@ import static org.mockito.Mockito.when;
  * 公开线索提交服务测试，验证公开表单 key 校验、限流和归因字段保存。
  */
 class PublicLeadCaptureServiceTest {
-    private static final int TEST_RATE_WINDOW_CAPACITY = 10000;
-
     /**
      * 验证有效公开表单 key 可创建线索，并保存默认来源和 UTM 归因。
      */
@@ -137,49 +134,24 @@ class PublicLeadCaptureServiceTest {
     }
 
     /**
-     * 验证活跃限流来源达到上限后拒绝新增来源，避免公开入口内存无限增长。
+     * 验证公开入口使用统一有界存储，伪造大量来源时计数器不会无限增长。
      */
     @Test
     @SuppressWarnings("unchecked")
-    void shouldRejectNewSourceWhenRateWindowCapacityIsFull() throws Exception {
+    void shouldKeepPublicLeadRateLimitCapacityBounded() {
         TenantLeadFormMapper formMapper = mock(TenantLeadFormMapper.class);
         LeadMapper leadMapper = mock(LeadMapper.class);
         when(formMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantLeadForm(101L, 88L,
                 "form-public-key", "官网表单", "load", null, "active"));
-        PublicLeadCaptureService service = new PublicLeadCaptureService(provider(formMapper), provider(leadMapper));
-        LocalDateTime now = LocalDateTime.now();
-        for (int i = 0; i < TEST_RATE_WINDOW_CAPACITY; i++) {
-            putRateWindow(service, "form-public-key:198.51.100." + i, now, 1);
+        UnifiedRateLimitService rateLimitService = new UnifiedRateLimitService(new LocalRateLimitStore(16));
+        PublicLeadCaptureService service = new PublicLeadCaptureService(provider(formMapper), provider(leadMapper),
+                new TenantSqlScopeExecutor(), ExternalTenantStatusGuard.testBypass(), rateLimitService);
+
+        for (int i = 0; i < 40; i++) {
+            service.submitPublicLead("form-public-key", "198.51.100." + i, map("name", "公开线索" + i));
         }
 
-        com.aicode.saas.security.RateLimitExceededException error = assertThrows(
-                com.aicode.saas.security.RateLimitExceededException.class,
-                () -> service.submitPublicLead("form-public-key", "203.0.113.10", map("name", "公开线索")));
-
-        assertEquals("公开线索来源过多，请稍后再试", error.getMessage());
-        verify(leadMapper, never()).insert(any(Lead.class));
-    }
-
-    /**
-     * 验证新增来源前会主动清理过期限流窗口，避免过期 key 长期滞留。
-     */
-    @Test
-    @SuppressWarnings("unchecked")
-    void shouldCleanupExpiredRateWindowsBeforeAddingNewSource() throws Exception {
-        TenantLeadFormMapper formMapper = mock(TenantLeadFormMapper.class);
-        LeadMapper leadMapper = mock(LeadMapper.class);
-        when(formMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantLeadForm(101L, 88L,
-                "form-public-key", "官网表单", "load", null, "active"));
-        PublicLeadCaptureService service = new PublicLeadCaptureService(provider(formMapper), provider(leadMapper));
-        LocalDateTime expiredAt = LocalDateTime.now().minusSeconds(301);
-        for (int i = 0; i < TEST_RATE_WINDOW_CAPACITY; i++) {
-            putRateWindow(service, "form-public-key:198.51.100." + i, expiredAt, 1);
-        }
-
-        service.submitPublicLead("form-public-key", "203.0.113.10", map("name", "公开线索"));
-
-        assertEquals(1, rateWindowSize(service));
-        verify(leadMapper).insert(any(Lead.class));
+        assertEquals(16, rateLimitService.counterCount());
     }
 
     /**
@@ -187,7 +159,7 @@ class PublicLeadCaptureServiceTest {
      */
     @Test
     @SuppressWarnings("unchecked")
-    void shouldRejectInactiveTenantBeforeRateLimitAndInsert() throws Exception {
+    void shouldRejectInactiveTenantBeforeRateLimitAndInsert() {
         TenantLeadFormMapper formMapper = mock(TenantLeadFormMapper.class);
         LeadMapper leadMapper = mock(LeadMapper.class);
         ExternalTenantStatusGuard tenantStatusGuard = mock(ExternalTenantStatusGuard.class);
@@ -195,14 +167,15 @@ class PublicLeadCaptureServiceTest {
                 "form-public-key", "官网表单", "load", null, "active"));
         org.mockito.Mockito.doThrow(new IllegalStateException("企业已停用，请联系平台运营"))
                 .when(tenantStatusGuard).requireActive(88L);
+        UnifiedRateLimitService rateLimitService = new UnifiedRateLimitService(new LocalRateLimitStore());
         PublicLeadCaptureService service = new PublicLeadCaptureService(provider(formMapper), provider(leadMapper),
-                new TenantSqlScopeExecutor(), tenantStatusGuard);
+                new TenantSqlScopeExecutor(), tenantStatusGuard, rateLimitService);
 
         IllegalStateException error = assertThrows(IllegalStateException.class,
                 () -> service.submitPublicLead("form-public-key", "203.0.113.10", map("name", "公开线索")));
 
         assertEquals("企业已停用，请联系平台运营", error.getMessage());
-        assertEquals(0, rateWindowSize(service));
+        assertEquals(0, rateLimitService.counterCount());
         verify(leadMapper, never()).insert(any(Lead.class));
     }
 
@@ -241,34 +214,4 @@ class PublicLeadCaptureServiceTest {
         return data;
     }
 
-    /**
-     * 直接写入限流窗口状态，用于构造容量边界场景而不产生大量业务落库调用。
-     */
-    @SuppressWarnings("unchecked")
-    private void putRateWindow(PublicLeadCaptureService service, String key, LocalDateTime startedAt, int count)
-            throws Exception {
-        Map<String, Object> windows = (Map<String, Object>) rateWindowField().get(service);
-        Class<?> windowClass = Class.forName("com.aicode.saas.service.PublicLeadCaptureService$RateWindow");
-        Constructor<?> constructor = windowClass.getDeclaredConstructor(LocalDateTime.class, int.class);
-        constructor.setAccessible(true);
-        windows.put(key, constructor.newInstance(startedAt, count));
-    }
-
-    /**
-     * 读取限流窗口数量，用于验证过期窗口已经从内存状态中移除。
-     */
-    @SuppressWarnings("unchecked")
-    private int rateWindowSize(PublicLeadCaptureService service) throws Exception {
-        Map<String, Object> windows = (Map<String, Object>) rateWindowField().get(service);
-        return windows.size();
-    }
-
-    /**
-     * 获取限流窗口字段，测试只读取内存状态，不修改生产可见接口。
-     */
-    private Field rateWindowField() throws Exception {
-        Field field = PublicLeadCaptureService.class.getDeclaredField("rateWindows");
-        field.setAccessible(true);
-        return field;
-    }
 }

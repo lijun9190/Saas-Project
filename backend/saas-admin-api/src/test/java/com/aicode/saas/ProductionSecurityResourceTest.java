@@ -25,6 +25,8 @@ class ProductionSecurityResourceTest {
         assertTrue(source.contains("${SAAS_CORS_ALLOWED_ORIGINS}"));
         assertTrue(source.contains("allowed-headers: Content-Type,Authorization,X-Requested-With,Accept,X-CSRF-Token,X-API-Key"));
         assertTrue(source.contains("connect-src: \"'self'\""));
+        assertTrue(source.contains("mode: ${SAAS_RATE_LIMIT_MODE:database}"));
+        assertTrue(source.contains("replica-count: ${SAAS_REPLICA_COUNT:1}"));
         assertFalse(source.contains("localhost"));
         assertFalse(source.contains("127.0.0.1"));
     }

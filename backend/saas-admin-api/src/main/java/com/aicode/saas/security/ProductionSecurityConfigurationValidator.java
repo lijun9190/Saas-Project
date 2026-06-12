@@ -21,6 +21,8 @@ public class ProductionSecurityConfigurationValidator implements SmartInitializi
     private final String allowedOriginPatterns;
     private final String cspConnectSrc;
     private final String runtimeMode;
+    private final String rateLimitMode;
+    private final int replicaCount;
 
     /**
      * 注入 profile 与安全配置，非 prod 环境保持现有本地开发体验。
@@ -31,11 +33,26 @@ public class ProductionSecurityConfigurationValidator implements SmartInitializi
             boolean demoSeedEnabled,
             String allowedOriginPatterns,
             String cspConnectSrc) {
-        this(environment, secureCookie, demoSeedEnabled, allowedOriginPatterns, cspConnectSrc, "real");
+        this(environment, secureCookie, demoSeedEnabled, allowedOriginPatterns, cspConnectSrc, "real",
+                "local", 1);
     }
 
     /**
      * 注入 profile、安全配置和运行模式，生产环境必须固定使用 real 模式。
+     */
+    public ProductionSecurityConfigurationValidator(
+            Environment environment,
+            @Value("${saas.security.cookie.secure:false}") boolean secureCookie,
+            @Value("${saas.demo.seed.enabled:false}") boolean demoSeedEnabled,
+            @Value("${saas.security.cors.allowed-origin-patterns:}") String allowedOriginPatterns,
+            @Value("${saas.security.csp.connect-src:}") String cspConnectSrc,
+            @Value("${saas.runtime.mode:real}") String runtimeMode) {
+        this(environment, secureCookie, demoSeedEnabled, allowedOriginPatterns, cspConnectSrc, runtimeMode,
+                "local", 1);
+    }
+
+    /**
+     * 注入生产副本数和限流模式，多副本必须使用集中存储。
      */
     @Autowired
     public ProductionSecurityConfigurationValidator(
@@ -44,13 +61,17 @@ public class ProductionSecurityConfigurationValidator implements SmartInitializi
             @Value("${saas.demo.seed.enabled:false}") boolean demoSeedEnabled,
             @Value("${saas.security.cors.allowed-origin-patterns:}") String allowedOriginPatterns,
             @Value("${saas.security.csp.connect-src:}") String cspConnectSrc,
-            @Value("${saas.runtime.mode:real}") String runtimeMode) {
+            @Value("${saas.runtime.mode:real}") String runtimeMode,
+            @Value("${saas.security.rate-limit.mode:local}") String rateLimitMode,
+            @Value("${saas.deployment.replica-count:1}") int replicaCount) {
         this.environment = environment;
         this.secureCookie = secureCookie;
         this.demoSeedEnabled = demoSeedEnabled;
         this.allowedOriginPatterns = allowedOriginPatterns == null ? "" : allowedOriginPatterns;
         this.cspConnectSrc = cspConnectSrc == null ? "" : cspConnectSrc;
         this.runtimeMode = runtimeMode == null ? "" : runtimeMode.trim().toLowerCase();
+        this.rateLimitMode = rateLimitMode == null ? "" : rateLimitMode.trim().toLowerCase();
+        this.replicaCount = Math.max(1, replicaCount);
     }
 
     /**
@@ -79,6 +100,9 @@ public class ProductionSecurityConfigurationValidator implements SmartInitializi
         }
         if (!"real".equals(runtimeMode)) {
             throw new IllegalStateException("生产环境必须使用 saas.runtime.mode=real");
+        }
+        if (replicaCount > 1 && !"database".equals(rateLimitMode)) {
+            throw new IllegalStateException("生产多副本必须使用集中限流存储");
         }
         validateProductionOrigins();
         validateProductionCsp();
