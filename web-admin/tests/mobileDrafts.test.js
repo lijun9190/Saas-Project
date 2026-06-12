@@ -2,157 +2,128 @@ const assert = require('assert')
 const fs = require('fs')
 const path = require('path')
 
+const tests = []
+
+// 注册同步行为测试，统一在文件末尾执行并输出稳定结果。
 function test(name, fn) {
-  try {
-    fn()
-    console.log(`PASS ${name}`)
-  } catch (error) {
-    console.error(`FAIL ${name}`)
-    throw error
+  tests.push({ name, fn })
+}
+
+// 构造内存 localStorage，测试直接观察草稿命名空间的读写和清理。
+function createLocalStorage(initialValues = {}) {
+  const data = Object.assign({}, initialValues)
+  return {
+    getItem(key) {
+      return Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null
+    },
+    setItem(key, value) {
+      data[key] = String(value)
+    },
+    removeItem(key) {
+      delete data[key]
+    }
   }
 }
 
-function readProjectFile(relativePath) {
-  return fs.readFileSync(path.join(__dirname, '..', relativePath), 'utf8')
+// 加载真实草稿模块源码，保留导出函数实现并注入可控浏览器存储。
+function loadDraftStorage(localStorage) {
+  global.window = { localStorage }
+  const sourcePath = path.resolve(__dirname, '../src/utils/mobileDraftStorage.js')
+  const source = fs.readFileSync(sourcePath, 'utf8')
+    .replace(/export const /g, 'const ')
+    .replace(/export function /g, 'function ')
+  const exportedNames = [
+    'MOBILE_DRAFT_STORAGE_KEY',
+    'MOBILE_DRAFT_TTL_MS',
+    'MOBILE_DRAFT_MAX_ENTRIES',
+    'MOBILE_DRAFT_MAX_BYTES',
+    'buildMobileDraftKey',
+    'saveMobileFormDraft',
+    'restoreMobileFormDraft',
+    'discardMobileFormDraft',
+    'clearMobileFormDraftsForIdentity',
+    'sanitizeDraftPayload'
+  ]
+  return new Function('window', 'TextEncoder', `${source}\nreturn { ${exportedNames.join(', ')} }`)(
+    global.window,
+    global.TextEncoder
+  )
 }
 
-test('销售工作台支持移动端离线草稿且不保存敏感 Token', () => {
-  const source = readProjectFile('src/views/SalesWorkbench.vue')
+// 创建完整身份作用域，便于各测试只调整业务对象或账号编号。
+function scope(tenantId, userId, objectId = 'new') {
+  return { tenantId, userId, objectType: 'lead', objectId, sourcePage: '/tenant/crm/leads' }
+}
 
-  assert(source.includes('mobileDrafts'))
-  assert(source.includes('saveMobileDraft'))
-  assert(source.includes('restoreMobileDraft'))
-  assert(source.includes('localStorage'))
-  assert(!source.includes('token'))
+test('草稿按租户和账号隔离并清理指定身份', () => {
+  const localStorage = createLocalStorage()
+  const storage = loadDraftStorage(localStorage)
+  storage.saveMobileFormDraft(scope(88, 10), { name: '账号甲草稿' })
+  storage.saveMobileFormDraft(scope(88, 20), { name: '账号乙草稿' })
+
+  assert.strictEqual(storage.restoreMobileFormDraft(scope(88, 10)).payload.name, '账号甲草稿')
+  assert.strictEqual(storage.clearMobileFormDraftsForIdentity({ tenantId: 88, userId: 10 }), 1)
+  assert.strictEqual(storage.restoreMobileFormDraft(scope(88, 10)), null)
+  assert.strictEqual(storage.restoreMobileFormDraft(scope(88, 20)).payload.name, '账号乙草稿')
 })
 
-test('移动端离线草稿使用统一安全存储工具并覆盖核心表单', () => {
-  const draftUtil = readProjectFile('src/utils/mobileDraftStorage.js')
-  const leads = readProjectFile('src/views/TenantLeads.vue')
-  const customers = readProjectFile('src/views/TenantCustomers.vue')
-  const opportunities = readProjectFile('src/views/TenantOpportunities.vue')
+test('草稿读取自动清理过期记录和损坏 JSON', () => {
+  const localStorage = createLocalStorage()
+  const storage = loadDraftStorage(localStorage)
+  const expiredKey = storage.buildMobileDraftKey(scope(88, 10))
+  localStorage.setItem(storage.MOBILE_DRAFT_STORAGE_KEY, JSON.stringify({
+    [expiredKey]: {
+      scope: scope(88, 10),
+      payload: { name: '过期草稿' },
+      savedAt: new Date(Date.now() - storage.MOBILE_DRAFT_TTL_MS - 1).toISOString()
+    }
+  }))
 
-  assert(draftUtil.includes('MOBILE_DRAFT_STORAGE_KEY'))
-  assert(draftUtil.includes('buildMobileDraftKey'))
-  assert(draftUtil.includes('saveMobileFormDraft'))
-  assert(draftUtil.includes('restoreMobileFormDraft'))
-  assert(draftUtil.includes('discardMobileFormDraft'))
-  assert(draftUtil.includes('sanitizeDraftPayload'))
-  assert(!draftUtil.includes('storageKey'))
+  assert.strictEqual(storage.restoreMobileFormDraft(scope(88, 10)), null)
+  assert.strictEqual(localStorage.getItem(storage.MOBILE_DRAFT_STORAGE_KEY), null)
 
-  assert(leads.includes('saveMobileFormDraft'))
-  assert(leads.includes('restoreMobileFormDraft'))
-  assert(leads.includes('discardMobileFormDraft'))
-  assert(leads.includes('restoreLeadDraftIfPresent'))
-  assert(leads.includes('clearLeadDraft'))
-  assert(leads.includes('saveLeadDraftManually'))
-  assert(leads.includes('discardLeadDraft'))
-  assert(leads.includes('restoreFollowDraftIfPresent'))
-  assert(leads.includes('clearFollowDraft'))
-  assert(leads.includes('saveFollowDraftManually'))
-  assert(leads.includes('discardFollowDraft'))
-
-  assert(customers.includes('saveMobileFormDraft'))
-  assert(customers.includes('restoreMobileFormDraft'))
-  assert(customers.includes('discardMobileFormDraft'))
-  assert(customers.includes('restoreCustomerDraftIfPresent'))
-  assert(customers.includes('clearCustomerDraft'))
-  assert(customers.includes('saveCustomerDraftManually'))
-  assert(customers.includes('discardCustomerDraft'))
-  assert(customers.includes('restoreVisitDraftIfPresent'))
-  assert(customers.includes('clearVisitDraft'))
-  assert(customers.includes('saveVisitPlanDraftManually'))
-  assert(customers.includes('discardVisitPlanDraft'))
-  assert(customers.includes('saveVisitCheckinDraftManually'))
-  assert(customers.includes('discardVisitCheckinDraft'))
-
-  assert(opportunities.includes('saveMobileFormDraft'))
-  assert(opportunities.includes('restoreMobileFormDraft'))
-  assert(opportunities.includes('discardMobileFormDraft'))
-  assert(opportunities.includes('restoreOpportunityDraftIfPresent'))
-  assert(opportunities.includes('clearOpportunityDraft'))
-  assert(opportunities.includes('saveOpportunityDraftManually'))
-  assert(opportunities.includes('discardOpportunityDraft'))
-  assert(opportunities.includes('restoreOpportunityFollowDraftIfPresent'))
-  assert(opportunities.includes('clearOpportunityFollowDraft'))
-  assert(opportunities.includes('saveOpportunityFollowDraftManually'))
-  assert(opportunities.includes('discardOpportunityFollowDraft'))
-
-  assert(leads.includes('暂存草稿'))
-  assert(customers.includes('暂存草稿'))
-  assert(opportunities.includes('暂存草稿'))
-  assert(leads.includes('放弃草稿'))
-  assert(customers.includes('放弃草稿'))
-  assert(opportunities.includes('放弃草稿'))
+  localStorage.setItem(storage.MOBILE_DRAFT_STORAGE_KEY, '{broken')
+  assert.strictEqual(storage.restoreMobileFormDraft(scope(88, 10)), null)
+  assert.strictEqual(localStorage.getItem(storage.MOBILE_DRAFT_STORAGE_KEY), null)
 })
 
-test('移动端离线草稿提交失败后支持重试和冲突提示', () => {
-  const retryUtil = readProjectFile('src/utils/mobileDraftRetry.js')
-  const leads = readProjectFile('src/views/TenantLeads.vue')
-  const customers = readProjectFile('src/views/TenantCustomers.vue')
-  const opportunities = readProjectFile('src/views/TenantOpportunities.vue')
+test('草稿数量和总容量保持在上限内并优先保留最新记录', () => {
+  const localStorage = createLocalStorage()
+  const storage = loadDraftStorage(localStorage)
+  for (let index = 0; index < storage.MOBILE_DRAFT_MAX_ENTRIES + 5; index += 1) {
+    storage.saveMobileFormDraft(scope(88, 10, index), { name: `草稿-${index}` })
+  }
+  const storedDrafts = JSON.parse(localStorage.getItem(storage.MOBILE_DRAFT_STORAGE_KEY))
+  assert.strictEqual(Object.keys(storedDrafts).length, storage.MOBILE_DRAFT_MAX_ENTRIES)
 
-  assert(retryUtil.includes('MOBILE_DRAFT_RETRY_STATUS'))
-  assert(retryUtil.includes('classifyMobileDraftSubmitError'))
-  assert(retryUtil.includes('buildMobileDraftRetryState'))
-  assert(retryUtil.includes('buildMobileDraftRetryMessage'))
-  assert(retryUtil.includes('permission'))
-  assert(retryUtil.includes('conflict'))
-  assert(retryUtil.includes('validation'))
-
-  assert(leads.includes('leadDraftRetry'))
-  assert(leads.includes('followDraftRetry'))
-  assert(leads.includes('registerLeadDraftFailure'))
-  assert(leads.includes('retrySubmitLeadDraft'))
-  assert(leads.includes('registerFollowDraftFailure'))
-  assert(leads.includes('retrySubmitFollowDraft'))
-
-  assert(customers.includes('customerDraftRetry'))
-  assert(customers.includes('visitPlanDraftRetry'))
-  assert(customers.includes('visitCheckinDraftRetry'))
-  assert(customers.includes('customerFollowDraftRetry'))
-  assert(customers.includes('retrySubmitCustomerDraft'))
-  assert(customers.includes('retrySubmitVisitPlanDraft'))
-  assert(customers.includes('retrySubmitVisitCheckinDraft'))
-  assert(customers.includes('retrySubmitCustomerFollowDraft'))
-
-  assert(opportunities.includes('opportunityDraftRetry'))
-  assert(opportunities.includes('opportunityFollowDraftRetry'))
-  assert(opportunities.includes('registerOpportunityDraftFailure'))
-  assert(opportunities.includes('retrySubmitOpportunityDraft'))
-  assert(opportunities.includes('registerOpportunityFollowDraftFailure'))
-  assert(opportunities.includes('retrySubmitOpportunityFollowDraft'))
-
-  assert(leads.includes('重试提交'))
-  assert(customers.includes('重试提交'))
-  assert(opportunities.includes('重试提交'))
-  assert(leads.includes('冲突提示'))
-  assert(customers.includes('冲突提示'))
-  assert(opportunities.includes('冲突提示'))
+  storage.saveMobileFormDraft(scope(88, 10, 'large'), { content: '中'.repeat(storage.MOBILE_DRAFT_MAX_BYTES) })
+  const limitedDrafts = JSON.parse(localStorage.getItem(storage.MOBILE_DRAFT_STORAGE_KEY))
+  assert(Buffer.byteLength(JSON.stringify(limitedDrafts), 'utf8') <= storage.MOBILE_DRAFT_MAX_BYTES)
+  assert.strictEqual(storage.restoreMobileFormDraft(scope(88, 10, 'large')), null)
 })
 
-test('移动端离线草稿安全隔离并避免保存敏感内容', () => {
-  const draftUtil = readProjectFile('src/utils/mobileDraftStorage.js')
-  const retryUtil = readProjectFile('src/utils/mobileDraftRetry.js')
+test('草稿保存递归剔除敏感字段和本机路径', () => {
+  const localStorage = createLocalStorage()
+  const storage = loadDraftStorage(localStorage)
+  storage.saveMobileFormDraft(scope(88, 10), {
+    name: '安全草稿',
+    password: 'not-stored',
+    nested: { apiKey: 'not-stored', attachmentPath: 'C:\\private\\file.txt' }
+  })
 
-  assert(draftUtil.includes('tenantId'))
-  assert(draftUtil.includes('userId'))
-  assert(draftUtil.includes('objectType'))
-  assert(draftUtil.includes('objectId'))
-  assert(draftUtil.includes('sourcePage'))
-  assert(draftUtil.includes('encodeURIComponent'))
-  assert(draftUtil.includes('SENSITIVE_KEY_PATTERN'))
-  assert(draftUtil.includes('password'))
-  assert(draftUtil.includes('private[_-]?key'))
-  assert(draftUtil.includes('connection[_-]?string'))
-  assert(draftUtil.includes('REDACTED_PATH'))
-  assert(draftUtil.includes('WINDOWS_PATH_PATTERN'))
-  assert(draftUtil.includes('UNIX_PATH_PATTERN'))
-
-  assert(retryUtil.includes('401'))
-  assert(retryUtil.includes('403'))
-  assert(retryUtil.includes('409'))
-  assert(retryUtil.includes('422'))
-  assert(retryUtil.includes('对象状态可能已变化'))
-  assert(retryUtil.includes('服务端接口重新校验权限和对象状态'))
+  const payload = storage.restoreMobileFormDraft(scope(88, 10)).payload
+  assert.deepStrictEqual(payload, {
+    name: '安全草稿',
+    nested: { attachmentPath: '[REDACTED_PATH]' }
+  })
 })
+
+for (const item of tests) {
+  try {
+    item.fn()
+    console.log(`PASS ${item.name}`)
+  } catch (error) {
+    console.error(`FAIL ${item.name}`)
+    throw error
+  }
+}

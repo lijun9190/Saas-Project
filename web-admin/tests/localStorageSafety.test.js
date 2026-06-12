@@ -56,11 +56,13 @@ function createLocalStorage(initialValues) {
 function loadStore(localStorage) {
   global.window = { localStorage }
   const utils = loadLocalStorageUtils()
+  const clearedIdentities = []
   const sourcePath = path.resolve(__dirname, '../src/store/index.js')
   const source = fs.readFileSync(sourcePath, 'utf8')
     .replace(/import Vue from 'vue'\r?\n/, '')
     .replace(/import Vuex from 'vuex'\r?\n/, '')
     .replace(/import \{[^}]+} from '..\/utils\/localStorage'\r?\n/, '')
+    .replace(/import \{ clearMobileFormDraftsForIdentity } from '..\/utils\/mobileDraftStorage'\r?\n/, '')
     .replace(/export default new Vuex.Store\(/, 'return new Vuex.Store(')
   const Vue = { use() {} }
   const Vuex = {
@@ -77,9 +79,10 @@ function loadStore(localStorage) {
     'isValidStringArray',
     'isValidButtonPermissions',
     'isValidCommercialEntitlements',
+    'clearMobileFormDraftsForIdentity',
     source
   )
-  return factory(
+  const store = factory(
     Vue,
     Vuex,
     { localStorage },
@@ -87,8 +90,11 @@ function loadStore(localStorage) {
     utils.isValidStoredUser,
     utils.isValidStringArray,
     utils.isValidButtonPermissions,
-    utils.isValidCommercialEntitlements
+    utils.isValidCommercialEntitlements,
+    identity => clearedIdentities.push(identity)
   )
+  store.clearedIdentities = clearedIdentities
+  return store
 }
 
 // 加载路由配置并暴露 beforeEach 守卫，便于直接验证缓存解析失败场景。
@@ -168,6 +174,21 @@ test('Vuex 初始化保留合法缓存摘要', () => {
   assert.deepStrictEqual(store.state.tenantButtonPermissions, { crm: ['crm.customer.export'] })
   assert.deepStrictEqual(store.state.tenantCommercialEntitlements, { enabledFeatureCodes: ['report.export'] })
   assert.deepStrictEqual(localStorage.removedKeys, [])
+})
+
+test('Vuex 退出和账号切换只清理旧身份草稿', () => {
+  const localStorage = createLocalStorage({
+    saas_user: '{"userType":"tenant","tenantId":88,"userId":10}'
+  })
+  const store = loadStore(localStorage)
+
+  store.mutations.setUser(store.state, { userType: 'tenant', tenantId: 99, userId: 20 })
+  store.mutations.clearUser(store.state)
+
+  assert.deepStrictEqual(store.clearedIdentities, [
+    { tenantId: 88, userId: 10 },
+    { tenantId: 99, userId: 20 }
+  ])
 })
 
 test('路由守卫在受保护页面通过 Cookie 会话恢复缺失用户缓存', async () => {

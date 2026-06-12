@@ -1,6 +1,7 @@
 import Vue from 'vue'
 import Vuex from 'vuex'
 import { safeParseLocalStorage, isValidStoredUser, isValidStringArray, isValidButtonPermissions, isValidCommercialEntitlements } from '../utils/localStorage'
+import { clearMobileFormDraftsForIdentity } from '../utils/mobileDraftStorage'
 
 Vue.use(Vuex)
 
@@ -21,11 +22,15 @@ export default new Vuex.Store({
   mutations: {
     // 保存登录用户信息，用于控制租户后台和平台后台菜单。
     setUser(state, user) {
+      if (state.user && !isSameDraftIdentity(state.user, user)) {
+        clearMobileFormDraftsForIdentity(draftIdentity(state.user))
+      }
       state.user = user
       window.localStorage.setItem('saas_user', JSON.stringify(user))
     },
     // 清理登录状态，用户退出或 Cookie 会话失效时回到登录页。
     clearUser(state) {
+      clearMobileFormDraftsForIdentity(draftIdentity(state.user))
       state.user = null
       state.tenantPermissions = []
       state.tenantButtonPermissions = null
@@ -56,3 +61,20 @@ export default new Vuex.Store({
     }
   }
 })
+
+// 提取草稿清理所需身份字段，兼容当前登录响应中的两组编号命名。
+function draftIdentity(user) {
+  const value = user || {}
+  return {
+    tenantId: value.tenantId,
+    userId: value.userId || value.id
+  }
+}
+
+// 判断新旧会话是否仍属于同一草稿身份，租户或用户变化都视为身份切换。
+function isSameDraftIdentity(previousUser, nextUser) {
+  const previous = draftIdentity(previousUser)
+  const next = draftIdentity(nextUser)
+  return String(previous.tenantId || '') === String(next.tenantId || '') &&
+    String(previous.userId || '') === String(next.userId || '')
+}

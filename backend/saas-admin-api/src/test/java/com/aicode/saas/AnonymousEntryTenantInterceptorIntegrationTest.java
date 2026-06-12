@@ -4,14 +4,21 @@ import com.aicode.saas.config.MybatisPlusConfig;
 import com.aicode.saas.module.crm.mapper.CustomerMapper;
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.mapper.TenantLeadFormMapper;
+import com.aicode.saas.module.billing.mapper.OrderMapper;
 import com.aicode.saas.module.integration.mapper.ApiKeyMapper;
 import com.aicode.saas.module.integration.mapper.ApiUsageLogMapper;
+import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
 import com.aicode.saas.security.TenantSqlContext;
 import com.aicode.saas.service.ExternalTenantStatusGuard;
 import com.aicode.saas.service.OpenCrmApiService;
+import com.aicode.saas.service.PlatformOrderQueryService;
 import com.aicode.saas.service.PublicLeadCaptureService;
+import com.aicode.saas.service.RuntimeModeGuard;
+import com.aicode.saas.service.TenantLeadService;
+import com.aicode.saas.service.TenantMemberService;
 import com.aicode.saas.service.TenantSqlScopeExecutor;
+import com.aicode.saas.service.support.ConsoleDisplayNameResolver;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import org.apache.ibatis.session.SqlSession;
@@ -123,6 +130,35 @@ class AnonymousEntryTenantInterceptorIntegrationTest {
     }
 
     /**
+     * 验证真实模式空库通过实际 Mapper 和租户拦截器返回空结果，不回落到固定演示数据。
+     */
+    @Test
+    void shouldReturnEmptyRealModeResultsThroughActualMappers() throws Exception {
+        TestDatabase database = createDatabase();
+
+        try (SqlSession session = database.sessionFactory.openSession(true)) {
+            TenantMemberService memberService = new TenantMemberService(
+                    provider(session.getMapper(TenantMemberMapper.class)),
+                    provider(null), provider(null), provider(null));
+            memberService.setRuntimeModeGuard(new RuntimeModeGuard(RuntimeModeGuard.REAL));
+            TenantLeadService leadService = new TenantLeadService(provider(session.getMapper(LeadMapper.class)));
+            leadService.setRuntimeModeGuard(new RuntimeModeGuard(RuntimeModeGuard.REAL));
+            PlatformOrderQueryService orderService = new PlatformOrderQueryService(
+                    provider(session.getMapper(OrderMapper.class)), provider(null), provider(null),
+                    provider(null), provider(null), provider(null),
+                    new ConsoleDisplayNameResolver(provider(null), provider(null)));
+            orderService.setRuntimeModeGuard(new RuntimeModeGuard(RuntimeModeGuard.REAL));
+            TenantSqlScopeExecutor executor = new TenantSqlScopeExecutor();
+
+            assertEquals(Collections.emptyList(), executor.withTenant(88L, () -> memberService.tenantMembers(88L)));
+            assertEquals(Collections.emptyList(), executor.withTenant(88L, () -> leadService.tenantLeads(88L)));
+            assertEquals(Collections.emptyList(), executor.withBypass(
+                    "default-gate-platform-order-empty-query",
+                    (java.util.function.Supplier<List<Map<String, Object>>>) orderService::platformOrders));
+        }
+    }
+
+    /**
      * 创建开放 API 服务并绑定同一真实 MyBatis 会话中的全部 Mapper。
      */
     private OpenCrmApiService openApiService(SqlSession session) {
@@ -153,6 +189,8 @@ class AnonymousEntryTenantInterceptorIntegrationTest {
         configuration.addMapper(CustomerMapper.class);
         configuration.addMapper(ApiKeyMapper.class);
         configuration.addMapper(ApiUsageLogMapper.class);
+        configuration.addMapper(TenantMemberMapper.class);
+        configuration.addMapper(OrderMapper.class);
         MybatisSqlSessionFactoryBean factory = new MybatisSqlSessionFactoryBean();
         factory.setDataSource(dataSource);
         factory.setConfiguration(configuration);
@@ -200,6 +238,14 @@ class AnonymousEntryTenantInterceptorIntegrationTest {
                 + "tenant_id BIGINT NOT NULL, api_key_id BIGINT NOT NULL, request_path VARCHAR(255), "
                 + "status_code INT, duration_ms BIGINT, error_message VARCHAR(500), "
                 + "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
+        jdbc.execute("CREATE TABLE tenant_member (id BIGINT AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT NOT NULL, "
+                + "user_id BIGINT NOT NULL, role_code VARCHAR(32), department_id BIGINT, status VARCHAR(32), "
+                + "joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
+        jdbc.execute("CREATE TABLE billing_order (id BIGINT AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT NOT NULL, "
+                + "order_no VARCHAR(64), plan_code VARCHAR(32), order_type VARCHAR(32), channel VARCHAR(32), "
+                + "amount_cent INT, status VARCHAR(32), provider_trade_no VARCHAR(128), failure_reason VARCHAR(255), "
+                + "handling_status VARCHAR(32), handling_note VARCHAR(255), handled_by BIGINT, handled_at TIMESTAMP, "
+                + "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, paid_at TIMESTAMP)");
     }
 
     /**

@@ -19,12 +19,12 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: web-admin/package-lock.json
-      - name: 后端测试与迁移结构校验
+      - name: 后端默认测试门禁
         run: mvn -f pom.xml test
       - name: 安装前端依赖
         working-directory: web-admin
         run: npm ci
-      - name: 前端产品测试
+      - name: 前端产品与 CRM 挂载测试
         working-directory: web-admin
         run: npm run test
       - name: 前端代码检查
