@@ -44,8 +44,10 @@ class PublicLeadCaptureServiceTest {
     void shouldCreateLeadWithValidFormKeyAndAttribution() {
         TenantLeadFormMapper formMapper = mock(TenantLeadFormMapper.class);
         LeadMapper leadMapper = mock(LeadMapper.class);
-        when(formMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantLeadForm(101L, 88L,
-                "form-public-key", "官网表单", "load", null, "active"));
+        when(formMapper.selectOne(any(QueryWrapper.class))).thenAnswer(invocation -> {
+            assertEquals("public-lead-form-key-bootstrap", TenantSqlContext.currentBypassReason());
+            return new TenantLeadForm(101L, 88L, "form-public-key", "官网表单", "load", null, "active");
+        });
         when(leadMapper.insert(any(Lead.class))).thenAnswer(invocation -> {
             assertEquals(88L, TenantSqlContext.requireTenantId());
             return 1;
@@ -202,6 +204,26 @@ class PublicLeadCaptureServiceTest {
         assertEquals("企业已停用，请联系平台运营", error.getMessage());
         assertEquals(0, rateWindowSize(service));
         verify(leadMapper, never()).insert(any(Lead.class));
+    }
+
+    /**
+     * 验证底层写入异常不会向匿名调用方暴露 SQL 或内部组件路径。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldHidePersistenceDiagnosticsFromPublicCaller() {
+        TenantLeadFormMapper formMapper = mock(TenantLeadFormMapper.class);
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        when(formMapper.selectOne(any(QueryWrapper.class))).thenReturn(new TenantLeadForm(101L, 88L,
+                "form-public-key", "官网表单", "load", null, "active"));
+        when(leadMapper.insert(any(Lead.class)))
+                .thenThrow(new IllegalStateException("INSERT INTO crm_lead failed at com.aicode.Mapper"));
+        PublicLeadCaptureService service = new PublicLeadCaptureService(provider(formMapper), provider(leadMapper));
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.submitPublicLead("form-public-key", "203.0.113.10", map("name", "公开线索")));
+
+        assertEquals("公开线索提交失败", error.getMessage());
     }
 
     @SuppressWarnings("unchecked")

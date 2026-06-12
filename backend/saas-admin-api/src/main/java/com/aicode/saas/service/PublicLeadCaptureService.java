@@ -20,6 +20,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 @Service
 public class PublicLeadCaptureService {
+    private static final String FORM_BOOTSTRAP_BYPASS_REASON = "public-lead-form-key-bootstrap";
     private static final int MAX_SUBMISSIONS_PER_WINDOW = 5;
     private static final long RATE_LIMIT_WINDOW_SECONDS = 300L;
     private static final int MAX_RATE_WINDOW_ENTRIES = 10000;
@@ -58,25 +59,49 @@ public class PublicLeadCaptureService {
      * 提交公开线索，表单 key 决定租户和默认来源，客户端 IP 只用于限流不写入业务表。
      */
     public Map<String, Object> submitPublicLead(String formKey, String clientIp, Map<String, Object> body) {
-        TenantLeadForm form = loadActiveForm(formKey);
-        requireExternalTenantActive(form.getTenantId());
-        checkRateLimit(form.getFormKey(), clientIp);
-        String name = stringValue(body.get("name"), "线索名称不能为空");
-        String source = optionalString(body.get("source"));
-        if (source == null) {
-            source = optionalString(form.getDefaultSource());
+        try {
+            TenantLeadForm form = loadActiveForm(formKey);
+            requireExternalTenantActive(form.getTenantId());
+            checkRateLimit(form.getFormKey(), clientIp);
+            String name = stringValue(body.get("name"), "线索名称不能为空");
+            String source = optionalString(body.get("source"));
+            if (source == null) {
+                source = optionalString(form.getDefaultSource());
+            }
+            if (source == null) {
+                source = "公开表单";
+            }
+            Lead lead = new Lead(null, form.getTenantId(), name, source, null);
+            lead.updateContactInfo(normalizeLeadPhone(body.get("phone")), normalizeLeadEmail(body.get("email")));
+            lead.updateAttribution(optionalString(body.get("channel")), optionalString(body.get("campaign")),
+                    optionalString(body.get("utmSource")), optionalString(body.get("utmMedium")),
+                    optionalString(body.get("utmCampaign")), optionalString(body.get("utmContent")),
+                    optionalString(body.get("utmTerm")));
+            tenantSqlScopeExecutor.withTenant(form.getTenantId(), () -> requireLeadMapper().insert(lead));
+            return row("tenantId", form.getTenantId(), "name", lead.getName(), "source", lead.getSource());
+        } catch (RuntimeException exception) {
+            throw safePublicException(exception);
         }
-        if (source == null) {
-            source = "公开表单";
+    }
+
+    /**
+     * 隐藏底层 SQL、JDBC 和内部类路径，仅向匿名调用方返回稳定的业务错误。
+     */
+    private RuntimeException safePublicException(RuntimeException exception) {
+        String message = exception == null ? null : exception.getMessage();
+        if (containsInternalDiagnostics(message)) {
+            return new IllegalStateException("公开线索提交失败");
         }
-        Lead lead = new Lead(null, form.getTenantId(), name, source, null);
-        lead.updateContactInfo(normalizeLeadPhone(body.get("phone")), normalizeLeadEmail(body.get("email")));
-        lead.updateAttribution(optionalString(body.get("channel")), optionalString(body.get("campaign")),
-                optionalString(body.get("utmSource")), optionalString(body.get("utmMedium")),
-                optionalString(body.get("utmCampaign")), optionalString(body.get("utmContent")),
-                optionalString(body.get("utmTerm")));
-        tenantSqlScopeExecutor.withTenant(form.getTenantId(), () -> requireLeadMapper().insert(lead));
-        return row("tenantId", form.getTenantId(), "name", lead.getName(), "source", lead.getSource());
+        return exception;
+    }
+
+    /**
+     * 判断异常消息是否包含不应暴露给匿名调用方的底层诊断信息。
+     */
+    private boolean containsInternalDiagnostics(String message) {
+        return message == null
+                || message.matches("(?is).*(select|insert|update|delete)\\s+.*")
+                || message.matches("(?is).*(jdbc:|java\\.|org\\.|com\\.aicode\\.|[/\\\\].*\\.java).*");
     }
 
     /**
@@ -98,9 +123,11 @@ public class PublicLeadCaptureService {
         if (mapper == null) {
             throw new IllegalStateException("公开表单组件不可用");
         }
-        TenantLeadForm form = mapper.selectOne(new QueryWrapper<TenantLeadForm>()
-                .eq("form_key", key)
-                .eq("status", "active"));
+        // 匿名请求只允许按服务端固定条件精确定位表单，取得租户后立即退出绕过作用域。
+        TenantLeadForm form = tenantSqlScopeExecutor.withBypass(FORM_BOOTSTRAP_BYPASS_REASON,
+                () -> mapper.selectOne(new QueryWrapper<TenantLeadForm>()
+                        .eq("form_key", key)
+                        .eq("status", "active")));
         if (form == null || !"active".equals(form.getStatus())) {
             throw new IllegalArgumentException("公开表单不可用");
         }

@@ -27,6 +27,7 @@ import java.util.Set;
  */
 @Service
 public class OpenCrmApiService {
+    private static final String API_KEY_BOOTSTRAP_BYPASS_REASON = "open-crm-api-key-hash-bootstrap";
     private static final int API_KEY_CALL_LIMIT = 60;
 
     private final ObjectProvider<ApiKeyMapper> apiKeyMapperProvider;
@@ -73,33 +74,35 @@ public class OpenCrmApiService {
     public List<Map<String, Object>> query(String plainKey, String objectType, Map<String, Object> params) {
         long startedAt = System.currentTimeMillis();
         ApiKey key = null;
-        String path = "/open-api/crm/" + objectType;
+        String path = usagePath(objectType);
         try {
             key = authenticate(plainKey);
-            requireExternalTenantActive(key.getTenantId());
-            ApiKeyScopePolicy.ResolvedScopes scopes = resolveScopes(key);
-            ensureWithinLimit(key);
-            requireScope(scopes.getScopes(), objectType + ":read");
-            if ("customer".equals(objectType)) {
-                final Long tenantId = key.getTenantId();
-                List<Map<String, Object>> rows = new ArrayList<>();
-                List<Customer> customers = tenantSqlScopeExecutor.withTenant(tenantId,
-                        () -> requireCustomerMapper().selectList(
-                                new QueryWrapper<Customer>().eq("tenant_id", tenantId)));
-                for (Customer customer : customers) {
-                    if (customer != null && key.getTenantId().equals(customer.getTenantId())) {
-                        rows.add(row("id", customer.getId(), "tenantId", customer.getTenantId(), "name", customer.getName(),
-                                "contactName", customer.getContactName(), "ownerUserId", customer.getOwnerUserId()));
+            final ApiKey authenticatedKey = key;
+            return tenantSqlScopeExecutor.withTenant(authenticatedKey.getTenantId(), () -> {
+                requireExternalTenantActive(authenticatedKey.getTenantId());
+                ApiKeyScopePolicy.ResolvedScopes scopes = resolveScopes(authenticatedKey);
+                ensureWithinLimit(authenticatedKey);
+                requireScope(scopes.getScopes(), objectType + ":read");
+                if ("customer".equals(objectType)) {
+                    List<Map<String, Object>> rows = new ArrayList<>();
+                    List<Customer> customers = requireCustomerMapper().selectList(
+                            new QueryWrapper<Customer>().eq("tenant_id", authenticatedKey.getTenantId()));
+                    for (Customer customer : customers) {
+                        if (customer != null && authenticatedKey.getTenantId().equals(customer.getTenantId())) {
+                            rows.add(row("id", customer.getId(), "tenantId", customer.getTenantId(),
+                                    "name", customer.getName(), "contactName", customer.getContactName(),
+                                    "ownerUserId", customer.getOwnerUserId()));
+                        }
                     }
+                    recordUsageSafely(authenticatedKey, path, 200, startedAt, null);
+                    return rows;
                 }
-                recordUsage(key, path, 200, startedAt, null);
-                return rows;
-            }
-            recordUsage(key, path, 200, startedAt, null);
-            return Collections.emptyList();
+                recordUsageSafely(authenticatedKey, path, 200, startedAt, null);
+                return Collections.emptyList();
+            });
         } catch (RuntimeException exception) {
-            recordUsage(key, path, statusCode(exception), startedAt, exception.getMessage());
-            throw exception;
+            recordUsageWithinTenantSafely(key, path, statusCode(exception), startedAt, exception.getMessage());
+            throw safeOpenApiException(exception);
         }
     }
 
@@ -109,27 +112,31 @@ public class OpenCrmApiService {
     public Map<String, Object> create(String plainKey, String objectType, Map<String, Object> body) {
         long startedAt = System.currentTimeMillis();
         ApiKey key = null;
-        String path = "/open-api/crm/" + objectType;
+        String path = usagePath(objectType);
         try {
             key = authenticate(plainKey);
-            requireExternalTenantActive(key.getTenantId());
-            ApiKeyScopePolicy.ResolvedScopes scopes = resolveScopes(key);
-            ensureWithinLimit(key);
-            requireScope(scopes.getScopes(), objectType + ":write");
-            if ("lead".equals(objectType)) {
-                final Long tenantId = key.getTenantId();
-                Lead lead = new Lead(null, key.getTenantId(), required(body.get("name"), "线索名称不能为空"),
-                        required(body.get("source"), "线索来源不能为空"), key.getCreatedByUserId());
-                LeadMapper mapper = requireLeadMapper();
-                tenantSqlScopeExecutor.withTenant(tenantId, () -> mapper.insert(lead));
-                Map<String, Object> result = row("id", lead.getId(), "tenantId", lead.getTenantId(), "name", lead.getName(), "source", lead.getSource());
-                recordUsage(key, path, 200, startedAt, null);
-                return result;
-            }
-            throw new IllegalArgumentException("开放写入对象不支持");
+            final ApiKey authenticatedKey = key;
+            return tenantSqlScopeExecutor.withTenant(authenticatedKey.getTenantId(), () -> {
+                requireExternalTenantActive(authenticatedKey.getTenantId());
+                ApiKeyScopePolicy.ResolvedScopes scopes = resolveScopes(authenticatedKey);
+                ensureWithinLimit(authenticatedKey);
+                requireScope(scopes.getScopes(), objectType + ":write");
+                if ("lead".equals(objectType)) {
+                    Lead lead = new Lead(null, authenticatedKey.getTenantId(),
+                            required(body.get("name"), "线索名称不能为空"),
+                            required(body.get("source"), "线索来源不能为空"),
+                            authenticatedKey.getCreatedByUserId());
+                    requireLeadMapper().insert(lead);
+                    Map<String, Object> result = row("id", lead.getId(), "tenantId", lead.getTenantId(),
+                            "name", lead.getName(), "source", lead.getSource());
+                    recordUsageSafely(authenticatedKey, path, 200, startedAt, null);
+                    return result;
+                }
+                throw new IllegalArgumentException("开放写入对象不支持");
+            });
         } catch (RuntimeException exception) {
-            recordUsage(key, path, statusCode(exception), startedAt, exception.getMessage());
-            throw exception;
+            recordUsageWithinTenantSafely(key, path, statusCode(exception), startedAt, exception.getMessage());
+            throw safeOpenApiException(exception);
         }
     }
 
@@ -142,7 +149,11 @@ public class OpenCrmApiService {
 
     private ApiKey authenticate(String plainKey) {
         String hash = hashKey(plainKey);
-        List<ApiKey> keys = requireApiKeyMapper().selectList(new QueryWrapper<ApiKey>().eq("key_hash", hash).eq("key_status", "active"));
+        // 匿名鉴权只按不可逆哈希和固定状态精确查询，不允许请求参数扩大跨租户范围。
+        List<ApiKey> keys = tenantSqlScopeExecutor.withBypass(API_KEY_BOOTSTRAP_BYPASS_REASON,
+                () -> requireApiKeyMapper().selectList(new QueryWrapper<ApiKey>()
+                        .eq("key_hash", hash)
+                        .eq("key_status", "active")));
         for (ApiKey key : keys) {
             if (key != null && hash.equals(key.getKeyHash()) && "active".equals(key.getKeyStatus())) {
                 return key;
@@ -220,13 +231,69 @@ public class OpenCrmApiService {
     }
 
     /**
-     * 把常见凭证形态替换为占位符，避免调用失败原因把 token、key 或 secret 写入审计表。
+     * 在当前租户作用域内尽力写入调用日志，审计组件故障不能覆盖原始业务结果。
+     */
+    private void recordUsageSafely(ApiKey key, String path, Integer statusCode, long startedAt,
+                                   String errorMessage) {
+        try {
+            recordUsage(key, path, statusCode, startedAt, errorMessage);
+        } catch (RuntimeException ignored) {
+            // 调用日志仅用于审计辅助，失败时不暴露 SQL、连接信息或内部路径。
+        }
+    }
+
+    /**
+     * 异常退出租户作用域后按已认证租户补写调用日志，无效密钥不会触发任何租户表操作。
+     */
+    private void recordUsageWithinTenantSafely(ApiKey key, String path, Integer statusCode, long startedAt,
+                                               String errorMessage) {
+        if (key == null || key.getTenantId() == null) {
+            return;
+        }
+        try {
+            tenantSqlScopeExecutor.withTenant(key.getTenantId(),
+                    () -> recordUsageSafely(key, path, statusCode, startedAt, errorMessage));
+        } catch (RuntimeException ignored) {
+            // 租户作用域或日志组件异常时保持失败关闭，并避免替换原始业务异常。
+        }
+    }
+
+    /**
+     * 把凭证形态和底层诊断细节替换为安全摘要，避免审计表保存密钥、SQL 或内部路径。
      */
     private String sanitize(String errorMessage) {
         if (errorMessage == null) {
             return null;
         }
-        return errorMessage.replaceAll("(?i)(token|key|secret)=\\S+", "$1=[REDACTED]");
+        String sanitized = errorMessage.replaceAll("(?i)(token|key|secret)=\\S+", "$1=[REDACTED]");
+        if (sanitized.matches("(?is).*(select|insert|update|delete)\\s+.*")
+                || sanitized.matches("(?is).*(jdbc:|java\\.|org\\.|com\\.aicode\\.).*")) {
+            return "开放 API 调用失败";
+        }
+        return sanitized.length() > 200 ? sanitized.substring(0, 200) : sanitized;
+    }
+
+    /**
+     * 只记录服务端支持的固定开放接口路径，避免把任意路由片段写入审计数据。
+     */
+    private String usagePath(String objectType) {
+        if ("customer".equals(objectType) || "lead".equals(objectType)) {
+            return "/open-api/crm/" + objectType;
+        }
+        return "/open-api/crm/unsupported";
+    }
+
+    /**
+     * 隐藏底层 SQL、JDBC 和内部类路径，保留既有稳定业务异常响应。
+     */
+    private RuntimeException safeOpenApiException(RuntimeException exception) {
+        String message = exception == null ? null : exception.getMessage();
+        if (message == null
+                || message.matches("(?is).*(select|insert|update|delete)\\s+.*")
+                || message.matches("(?is).*(jdbc:|java\\.|org\\.|com\\.aicode\\.|[/\\\\].*\\.java).*")) {
+            return new IllegalStateException("开放 API 调用失败");
+        }
+        return exception;
     }
 
     private int statusCode(RuntimeException exception) {

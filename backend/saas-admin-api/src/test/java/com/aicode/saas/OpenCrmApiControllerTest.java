@@ -47,12 +47,22 @@ class OpenCrmApiControllerTest {
         ApiUsageLogMapper usageLogMapper = mock(ApiUsageLogMapper.class);
         ApiKey key = new ApiKey(1L, 88L, "读客户", OpenCrmApiService.hashKey("ak_read"),
                 "customer:read", "active", 10L);
-        when(apiKeyMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(key));
+        when(apiKeyMapper.selectList(any(QueryWrapper.class))).thenAnswer(invocation -> {
+            assertEquals("open-crm-api-key-hash-bootstrap", TenantSqlContext.currentBypassReason());
+            return Collections.singletonList(key);
+        });
         when(customerMapper.selectList(any(QueryWrapper.class))).thenAnswer(invocation -> {
             assertEquals(88L, TenantSqlContext.requireTenantId());
             return Collections.singletonList(new Customer(501L, 88L, "开放客户", 10L, null, "陈总"));
         });
-        when(usageLogMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(usageLogMapper.selectCount(any(QueryWrapper.class))).thenAnswer(invocation -> {
+            assertEquals(88L, TenantSqlContext.requireTenantId());
+            return 0L;
+        });
+        when(usageLogMapper.insert(any(ApiUsageLog.class))).thenAnswer(invocation -> {
+            assertEquals(88L, TenantSqlContext.requireTenantId());
+            return 1;
+        });
         OpenCrmApiService service = new OpenCrmApiService(provider(apiKeyMapper), provider(customerMapper),
                 missingProvider(), provider(usageLogMapper));
 
@@ -258,6 +268,51 @@ class OpenCrmApiControllerTest {
                         map("name", "开放线索", "source", "open_api")));
 
         assertEquals("线索组件不可用", error.getMessage());
+    }
+
+    /**
+     * 验证调用日志写入失败不会覆盖已经完成的开放查询结果。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldKeepBusinessResultWhenUsageLogInsertFails() {
+        ApiKeyMapper apiKeyMapper = mock(ApiKeyMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ApiUsageLogMapper usageLogMapper = mock(ApiUsageLogMapper.class);
+        ApiKey key = new ApiKey(1L, 88L, "读客户", OpenCrmApiService.hashKey("ak_log_failure"),
+                "[\"customer:read\"]", "active", 10L);
+        when(apiKeyMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(key));
+        when(usageLogMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
+        when(customerMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(usageLogMapper.insert(any(ApiUsageLog.class)))
+                .thenThrow(new IllegalStateException("INSERT INTO integration_api_usage_log failed"));
+        OpenCrmApiService service = new OpenCrmApiService(provider(apiKeyMapper), provider(customerMapper),
+                missingProvider(), provider(usageLogMapper));
+
+        assertEquals(Collections.emptyList(),
+                service.query("ak_log_failure", "customer", Collections.emptyMap()));
+    }
+
+    /**
+     * 验证底层查询异常不会把 SQL、连接信息或内部类路径返回给开放 API 调用方。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldHidePersistenceDiagnosticsFromOpenApiCaller() {
+        ApiKeyMapper apiKeyMapper = mock(ApiKeyMapper.class);
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        ApiKey key = new ApiKey(1L, 88L, "读客户", OpenCrmApiService.hashKey("ak_sql_failure"),
+                "[\"customer:read\"]", "active", 10L);
+        when(apiKeyMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(key));
+        when(customerMapper.selectList(any(QueryWrapper.class)))
+                .thenThrow(new IllegalStateException("SELECT * FROM crm_customer jdbc:mysql://internal"));
+        OpenCrmApiService service = new OpenCrmApiService(provider(apiKeyMapper), provider(customerMapper),
+                missingProvider(), missingProvider());
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> service.query("ak_sql_failure", "customer", Collections.emptyMap()));
+
+        assertEquals("开放 API 调用失败", error.getMessage());
     }
 
     @SuppressWarnings("unchecked")
