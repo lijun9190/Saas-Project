@@ -10,6 +10,7 @@ import com.aicode.saas.service.CommercialLimitExceededException;
 import com.aicode.saas.service.CommercialLimitGuardService;
 import com.aicode.saas.service.CrmDataScopeResolver;
 import com.aicode.saas.service.PlanEntitlementService;
+import com.aicode.saas.service.RuntimeModeGuard;
 import com.aicode.saas.service.TenantMemberService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
@@ -17,6 +18,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -174,6 +176,52 @@ class TenantMemberServiceTest {
         assertEquals("active", members.get(0).get("status"));
         assertFalse(members.get(0).containsKey("passwordHash"));
         assertEquals("销售成员", members.get(1).get("name"));
+    }
+
+    /**
+     * 验证真实模式成员表为空时返回空集合，不再伪造固定成员。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldReturnEmptyMembersWhenRealDatabaseIsEmpty() {
+        TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
+        when(tenantMemberMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        TenantMemberService service = new TenantMemberService(provider(tenantMemberMapper),
+                missingProvider(), missingProvider(), missingProvider());
+        service.setRuntimeModeGuard(new RuntimeModeGuard("real"));
+
+        assertEquals(Collections.emptyList(), service.tenantMembers(88L));
+    }
+
+    /**
+     * 验证真实模式成员 Mapper 缺失时明确失败，不用固定成员掩盖装配故障。
+     */
+    @Test
+    void shouldRejectMissingMemberMapperInRealMode() {
+        TenantMemberService service = new TenantMemberService(missingProvider(),
+                missingProvider(), missingProvider(), missingProvider());
+        service.setRuntimeModeGuard(new RuntimeModeGuard("real"));
+
+        com.aicode.saas.common.RuntimeDependencyUnavailableException error = assertThrows(
+                com.aicode.saas.common.RuntimeDependencyUnavailableException.class,
+                () -> service.tenantMembers(88L));
+
+        assertEquals("租户成员数据源不可用", error.getMessage());
+    }
+
+    /**
+     * 验证显式演示模式在成员 Mapper 缺失时仍可使用受控固定成员。
+     */
+    @Test
+    void shouldKeepDemoMembersInExplicitDemoMode() {
+        TenantMemberService service = new TenantMemberService(missingProvider(),
+                missingProvider(), missingProvider(), missingProvider());
+        service.setRuntimeModeGuard(new RuntimeModeGuard("demo"));
+
+        List<Map<String, Object>> members = service.tenantMembers(88L);
+
+        assertEquals(2, members.size());
+        assertEquals("tenant-admin@example.com", members.get(0).get("email"));
     }
 
     /**

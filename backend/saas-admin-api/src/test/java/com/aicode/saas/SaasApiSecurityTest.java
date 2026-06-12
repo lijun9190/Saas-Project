@@ -3173,7 +3173,7 @@ class SaasApiSecurityTest {
     }
 
     /**
-     * 验证平台概览接口返回当前演示租户数量，平台首页不再写死统计值。
+     * 验证测试模式平台概览不再注入演示订单，租户统计仍沿用当前测试数据。
      */
     @Test
     void shouldReturnPlatformOverviewTenantCount() throws Exception {
@@ -3183,8 +3183,8 @@ class SaasApiSecurityTest {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.tenantCount").value(2))
-                .andExpect(jsonPath("$.data.paidOrderCount").value(1))
-                .andExpect(jsonPath("$.data.pendingOrderCount").value(1));
+                .andExpect(jsonPath("$.data.paidOrderCount").value(0))
+                .andExpect(jsonPath("$.data.pendingOrderCount").value(0));
     }
 
     /**
@@ -3228,7 +3228,7 @@ class SaasApiSecurityTest {
     }
 
     /**
-     * 验证租户后台接口始终使用 JWT 中的租户编号，前端不能通过请求参数切换租户。
+     * 验证真实空线索返回空集合，查询仍使用 JWT 租户编号而不是前端伪造参数。
      */
     @Test
     void shouldUseJwtTenantIdForTenantConsoleData() throws Exception {
@@ -3238,7 +3238,14 @@ class SaasApiSecurityTest {
                         .param("tenantId", "999")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].tenantId").value(1));
+                .andExpect(jsonPath("$.data").isEmpty());
+
+        org.mockito.ArgumentCaptor<QueryWrapper<Lead>> queryCaptor =
+                org.mockito.ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(leadMapper).selectList(queryCaptor.capture());
+        Assertions.assertTrue(queryCaptor.getValue().getSqlSegment().contains("tenant_id"));
+        Assertions.assertTrue(queryCaptor.getValue().getParamNameValuePairs().containsValue(1L));
+        Assertions.assertFalse(queryCaptor.getValue().getParamNameValuePairs().containsValue(999L));
     }
 
     /**

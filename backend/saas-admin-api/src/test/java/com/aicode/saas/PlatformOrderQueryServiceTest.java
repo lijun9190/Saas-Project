@@ -16,17 +16,20 @@ import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMapper;
 import com.aicode.saas.module.tenant.model.Tenant;
 import com.aicode.saas.service.PlatformOrderQueryService;
+import com.aicode.saas.service.RuntimeModeGuard;
 import com.aicode.saas.service.support.ConsoleDisplayNameResolver;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -76,6 +79,40 @@ class PlatformOrderQueryServiceTest {
         assertEquals("wechat", orders.get(0).get("channel"));
         assertEquals(29900, orders.get(0).get("amountCent"));
         assertEquals("pending", orders.get(0).get("status"));
+    }
+
+    /**
+     * 验证真实模式订单表为空时返回空集合，不再生成演示订单号。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldReturnEmptyOrdersWhenRealDatabaseIsEmpty() {
+        OrderMapper orderMapper = mock(OrderMapper.class);
+        ObjectProvider<OrderMapper> orderMapperProvider = mock(ObjectProvider.class);
+        when(orderMapperProvider.getIfAvailable()).thenReturn(orderMapper);
+        when(orderMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        PlatformOrderQueryService service = orderQueryService(orderMapperProvider, missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), null, null, null);
+        service.setRuntimeModeGuard(new RuntimeModeGuard("real"));
+
+        assertEquals(Collections.emptyList(), service.platformOrders());
+        assertEquals(Collections.emptyList(), service.fallbackPlatformOrders());
+    }
+
+    /**
+     * 验证真实模式订单 Mapper 缺失时明确失败，不用固定订单掩盖装配故障。
+     */
+    @Test
+    void shouldRejectMissingOrderMapperInRealMode() {
+        PlatformOrderQueryService service = orderQueryService(missingProvider(), missingProvider(),
+                missingProvider(), missingProvider(), missingProvider(), null, null, null);
+        service.setRuntimeModeGuard(new RuntimeModeGuard("real"));
+
+        com.aicode.saas.common.RuntimeDependencyUnavailableException error = assertThrows(
+                com.aicode.saas.common.RuntimeDependencyUnavailableException.class,
+                service::platformOrders);
+
+        assertEquals("订单数据服务不可用", error.getMessage());
     }
 
     /**
@@ -154,6 +191,7 @@ class PlatformOrderQueryServiceTest {
     void shouldProvideFallbackOrdersForPlatformMetrics() {
         PlatformOrderQueryService service = orderQueryService(missingProvider(), missingProvider(),
                 missingProvider(), missingProvider(), missingProvider(), null, null, null);
+        service.setRuntimeModeGuard(new RuntimeModeGuard("demo"));
 
         List<Map<String, Object>> orders = service.fallbackPlatformOrders();
 

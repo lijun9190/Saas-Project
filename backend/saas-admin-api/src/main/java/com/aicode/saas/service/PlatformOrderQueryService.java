@@ -36,6 +36,7 @@ public class PlatformOrderQueryService {
     private final RefundRecordMapper refundRecordMapper;
     private final OrderHandlingRecordMapper orderHandlingRecordMapper;
     private final ConsoleDisplayNameResolver displayNameResolver;
+    private RuntimeModeGuard runtimeModeGuard = new RuntimeModeGuard(RuntimeModeGuard.REAL);
 
     /**
      * 注入平台订单查询所需 Mapper，详情轨迹 Mapper 可缺省以兼容无数据库或旧测试场景。
@@ -75,6 +76,14 @@ public class PlatformOrderQueryService {
     }
 
     /**
+     * 注入统一运行模式守卫，固定订单只允许显式演示模式使用。
+     */
+    @Autowired
+    public void setRuntimeModeGuard(RuntimeModeGuard runtimeModeGuard) {
+        this.runtimeModeGuard = runtimeModeGuard;
+    }
+
+    /**
      * 查询平台订单列表，展示支付和订阅运营状态。
      */
     public List<Map<String, Object>> platformOrders() {
@@ -88,30 +97,35 @@ public class PlatformOrderQueryService {
         String normalizedStatus = optionalString(status);
         String normalizedHandlingStatus = optionalString(handlingStatus);
         OrderMapper orderMapper = orderMapperProvider.getIfAvailable();
-        if (orderMapper != null) {
-            QueryWrapper<Order> query = new QueryWrapper<Order>().orderByDesc("created_at");
-            if (normalizedStatus != null) {
-                query.eq("status", normalizedStatus);
-            }
-            if (normalizedHandlingStatus != null) {
-                query.eq("handling_status", normalizedHandlingStatus);
-            }
-            List<Order> persistedOrders = orderMapper.selectList(query);
-            if (persistedOrders != null && !persistedOrders.isEmpty()) {
-                List<Map<String, Object>> rows = new ArrayList<>();
-                for (Order order : persistedOrders) {
-                    rows.add(orderRow(order));
-                }
-                return filterPlatformOrders(rows, normalizedStatus, normalizedHandlingStatus);
-            }
+        if (orderMapper == null) {
+            requireRealDependency(orderMapper, "订单数据服务不可用");
+            return demoPlatformOrders(normalizedStatus, normalizedHandlingStatus);
         }
-        return demoPlatformOrders(normalizedStatus, normalizedHandlingStatus);
+        QueryWrapper<Order> query = new QueryWrapper<Order>().orderByDesc("created_at");
+        if (normalizedStatus != null) {
+            query.eq("status", normalizedStatus);
+        }
+        if (normalizedHandlingStatus != null) {
+            query.eq("handling_status", normalizedHandlingStatus);
+        }
+        List<Order> persistedOrders = orderMapper.selectList(query);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (persistedOrders == null) {
+            return rows;
+        }
+        for (Order order : persistedOrders) {
+            rows.add(orderRow(order));
+        }
+        return filterPlatformOrders(rows, normalizedStatus, normalizedHandlingStatus);
     }
 
     /**
-     * 返回平台统计使用的订单兜底数据，避免旧控制台门面继续保存订单演示数据。
+     * 返回平台统计使用的订单兜底数据，非 demo 模式一律返回空集合。
      */
     public List<Map<String, Object>> fallbackPlatformOrders() {
+        if (!runtimeModeGuard.isDemoMode()) {
+            return new ArrayList<>();
+        }
         return demoPlatformOrders(null, null);
     }
 
@@ -190,12 +204,27 @@ public class PlatformOrderQueryService {
      * 返回平台订单演示兜底数据，供订单列表和概览统计在无真实订单表时保持一致口径。
      */
     private List<Map<String, Object>> demoPlatformOrders(String status, String handlingStatus) {
+        requireDemoFallbackAllowed("真实运行模式禁止返回演示订单");
         List<Map<String, Object>> rows = new ArrayList<>();
         rows.add(row("orderNo", "SO-DEMO-001", "tenantName", "星河科技", "planName", "基础版",
                 "status", "pending", "handlingStatus", "pending", "handlingNote", null));
         rows.add(row("orderNo", "SO-DEMO-002", "tenantName", "北辰咨询", "planName", "专业版",
                 "status", "paid", "handlingStatus", "pending", "handlingNote", null));
         return filterPlatformOrders(rows, status, handlingStatus);
+    }
+
+    /**
+     * 真实模式校验订单 Mapper，依赖缺失时明确失败而不是伪造业务订单。
+     */
+    private void requireRealDependency(Object dependency, String message) {
+        runtimeModeGuard.requireDependency(dependency, message);
+    }
+
+    /**
+     * 仅允许显式 demo 模式生成固定订单。
+     */
+    private void requireDemoFallbackAllowed(String message) {
+        runtimeModeGuard.requireDemoFallbackAllowed(message);
     }
 
     /**

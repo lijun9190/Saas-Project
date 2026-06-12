@@ -33,9 +33,10 @@ public class TenantLeadService {
     private ObjectProvider<RbacPermissionService> rbacPermissionServiceProvider;
     private ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider;
     private ObjectProvider<TenantDepartmentMapper> tenantDepartmentMapperProvider;
+    private RuntimeModeGuard runtimeModeGuard = new RuntimeModeGuard(RuntimeModeGuard.REAL);
 
     /**
-     * 注入线索 Mapper，Mapper 不可用时仅保留列表演示兜底，分页和统计类入口必须真实查询。
+     * 注入线索 Mapper，真实模式列表、分页和统计入口都必须基于真实数据源。
      */
     public TenantLeadService(ObjectProvider<LeadMapper> leadMapperProvider) {
         this.leadMapperProvider = leadMapperProvider;
@@ -62,6 +63,14 @@ public class TenantLeadService {
     }
 
     /**
+     * 注入统一运行模式守卫，固定线索只允许显式演示模式使用。
+     */
+    @Autowired
+    public void setRuntimeModeGuard(RuntimeModeGuard runtimeModeGuard) {
+        this.runtimeModeGuard = runtimeModeGuard;
+    }
+
+    /**
      * 查询租户线索列表，优先从 crm_lead 表按当前租户读取，避免继续依赖固定演示数据。
      */
     public List<Map<String, Object>> tenantLeads(Long tenantId) {
@@ -81,24 +90,48 @@ public class TenantLeadService {
     public List<Map<String, Object>> tenantLeads(Long tenantId, String keyword,
                                                  Long currentUserId, String roleCode) {
         LeadMapper leadMapper = leadMapperProvider.getIfAvailable();
-        if (leadMapper != null) {
-            QueryWrapper<Lead> query = tenantLeadQuery(tenantId, keyword,
-                    effectiveCrmOwnerScope(tenantId, currentUserId, roleCode, null)).orderByDesc("created_at");
-            List<Lead> persistedLeads = leadMapper.selectList(query);
-            if (persistedLeads != null && !persistedLeads.isEmpty()) {
-                List<Map<String, Object>> rows = new ArrayList<>();
-                for (Lead lead : persistedLeads) {
-                    rows.add(leadRow(lead));
-                }
-                return rows;
-            }
+        if (leadMapper == null) {
+            requireRealDependency(leadMapper, "线索查询组件不可用");
+            return demoTenantLeads(tenantId);
         }
+        QueryWrapper<Lead> query = tenantLeadQuery(tenantId, keyword,
+                effectiveCrmOwnerScope(tenantId, currentUserId, roleCode, null)).orderByDesc("created_at");
+        List<Lead> persistedLeads = leadMapper.selectList(query);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (persistedLeads == null) {
+            return rows;
+        }
+        for (Lead lead : persistedLeads) {
+            rows.add(leadRow(lead));
+        }
+        return rows;
+    }
+
+    /**
+     * 返回显式演示模式使用的固定线索，真实空库不会进入该路径。
+     */
+    private List<Map<String, Object>> demoTenantLeads(Long tenantId) {
+        requireDemoFallbackAllowed("真实运行模式禁止返回演示线索");
         List<Map<String, Object>> rows = new ArrayList<>();
         rows.add(row("tenantId", tenantId, "id", 1L, "name", "海风制造", "source", "官网表单",
                 "owner", "林一", "status", "new"));
         rows.add(row("tenantId", tenantId, "id", 2L, "name", "云杉贸易", "source", "展会",
                 "owner", "销售A", "status", "following"));
         return rows;
+    }
+
+    /**
+     * 真实模式校验必需依赖，非 Spring 直接构造实例同样默认失败关闭。
+     */
+    private void requireRealDependency(Object dependency, String message) {
+        runtimeModeGuard.requireDependency(dependency, message);
+    }
+
+    /**
+     * 仅允许显式 demo 模式使用固定线索。
+     */
+    private void requireDemoFallbackAllowed(String message) {
+        runtimeModeGuard.requireDemoFallbackAllowed(message);
     }
 
     /**

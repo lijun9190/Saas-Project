@@ -2,6 +2,7 @@ package com.aicode.saas;
 
 import com.aicode.saas.module.crm.mapper.LeadMapper;
 import com.aicode.saas.module.crm.model.Lead;
+import com.aicode.saas.service.RuntimeModeGuard;
 import com.aicode.saas.service.TenantLeadService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -10,11 +11,13 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -25,6 +28,49 @@ import static org.mockito.Mockito.when;
  * 租户线索服务测试，验证线索查询、分页、质量摘要和重复检测从旧控制台门面迁入独立领域服务。
  */
 class TenantLeadServiceTest {
+
+    /**
+     * 验证真实模式线索表为空时返回空集合，不再回落固定线索。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldReturnEmptyLeadsWhenRealDatabaseIsEmpty() {
+        LeadMapper leadMapper = mock(LeadMapper.class);
+        when(leadMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        TenantLeadService service = new TenantLeadService(provider(leadMapper));
+        service.setRuntimeModeGuard(new RuntimeModeGuard("real"));
+
+        assertEquals(Collections.emptyList(), service.tenantLeads(88L));
+    }
+
+    /**
+     * 验证真实模式线索 Mapper 缺失时明确失败，不用固定 CRM 对象掩盖故障。
+     */
+    @Test
+    void shouldRejectMissingLeadMapperInRealMode() {
+        TenantLeadService service = new TenantLeadService(missingProvider());
+        service.setRuntimeModeGuard(new RuntimeModeGuard("real"));
+
+        com.aicode.saas.common.RuntimeDependencyUnavailableException error = assertThrows(
+                com.aicode.saas.common.RuntimeDependencyUnavailableException.class,
+                () -> service.tenantLeads(88L));
+
+        assertEquals("线索查询组件不可用", error.getMessage());
+    }
+
+    /**
+     * 验证显式演示模式在线索 Mapper 缺失时仍可使用受控固定线索。
+     */
+    @Test
+    void shouldKeepDemoLeadsInExplicitDemoMode() {
+        TenantLeadService service = new TenantLeadService(missingProvider());
+        service.setRuntimeModeGuard(new RuntimeModeGuard("demo"));
+
+        List<Map<String, Object>> leads = service.tenantLeads(88L);
+
+        assertEquals(2, leads.size());
+        assertEquals("海风制造", leads.get(0).get("name"));
+    }
 
     /**
      * 验证线索分页查询会保留租户隔离、关键字搜索、状态、来源和负责人筛选，并返回分页元数据。
@@ -239,6 +285,16 @@ class TenantLeadServiceTest {
     private <T> ObjectProvider<T> provider(T value) {
         ObjectProvider<T> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(value);
+        return provider;
+    }
+
+    /**
+     * 创建不提供线索 Mapper 的 Provider，用于验证运行模式下的依赖缺失语义。
+     */
+    @SuppressWarnings("unchecked")
+    private <T> ObjectProvider<T> missingProvider() {
+        ObjectProvider<T> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(null);
         return provider;
     }
 }

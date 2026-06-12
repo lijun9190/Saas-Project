@@ -27,9 +27,10 @@ public class TenantMemberService {
     private final ObjectProvider<PlanEntitlementService> planEntitlementServiceProvider;
     private ObjectProvider<CommercialLimitGuardService> commercialLimitGuardServiceProvider;
     private ObjectProvider<CrmDataScopeResolver> crmDataScopeResolverProvider;
+    private RuntimeModeGuard runtimeModeGuard = new RuntimeModeGuard(RuntimeModeGuard.REAL);
 
     /**
-     * 注入成员管理所需 Mapper 和套餐权益服务，Mapper 不可用时列表保留演示兜底。
+     * 注入成员管理所需 Mapper 和套餐权益服务，真实模式要求成员 Mapper 必须可用。
      */
     public TenantMemberService(ObjectProvider<TenantMemberMapper> tenantMemberMapperProvider,
                                ObjectProvider<UserAccountMapper> userAccountMapperProvider,
@@ -58,27 +59,59 @@ public class TenantMemberService {
     }
 
     /**
+     * 注入统一运行模式守卫，固定成员只允许显式演示模式使用。
+     */
+    @Autowired
+    public void setRuntimeModeGuard(RuntimeModeGuard runtimeModeGuard) {
+        this.runtimeModeGuard = runtimeModeGuard;
+    }
+
+    /**
      * 查询租户成员列表，优先从 tenant_member 表按当前租户读取，并补齐账号基础展示信息。
      */
     public List<Map<String, Object>> tenantMembers(Long tenantId) {
         TenantMemberMapper tenantMemberMapper = tenantMemberMapperProvider.getIfAvailable();
-        if (tenantMemberMapper != null) {
-            List<TenantMember> persistedMembers = tenantMemberMapper.selectList(tenantScope(tenantId).tenantMemberQuery()
-                    .orderByDesc("joined_at"));
-            if (persistedMembers != null && !persistedMembers.isEmpty()) {
-                List<Map<String, Object>> rows = new ArrayList<>();
-                for (TenantMember member : persistedMembers) {
-                    rows.add(tenantMemberRow(member));
-                }
-                return rows;
-            }
+        if (tenantMemberMapper == null) {
+            requireRealDependency(tenantMemberMapper, "租户成员数据源不可用");
+            return demoTenantMembers(tenantId);
         }
+        List<TenantMember> persistedMembers = tenantMemberMapper.selectList(tenantScope(tenantId).tenantMemberQuery()
+                .orderByDesc("joined_at"));
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (persistedMembers == null) {
+            return rows;
+        }
+        for (TenantMember member : persistedMembers) {
+            rows.add(tenantMemberRow(member));
+        }
+        return rows;
+    }
+
+    /**
+     * 返回显式演示模式使用的固定成员，真实空库不会进入该路径。
+     */
+    private List<Map<String, Object>> demoTenantMembers(Long tenantId) {
+        requireDemoFallbackAllowed("真实运行模式禁止返回演示租户成员");
         List<Map<String, Object>> rows = new ArrayList<>();
         rows.add(row("tenantId", tenantId, "name", "林一", "email", "tenant-admin@example.com",
                 "roleCode", "owner", "status", "active"));
         rows.add(row("tenantId", tenantId, "name", "销售A", "email", "sales-a@example.com",
                 "roleCode", "member", "status", "active"));
         return rows;
+    }
+
+    /**
+     * 真实模式校验必需依赖，非 Spring 直接构造实例同样默认失败关闭。
+     */
+    private void requireRealDependency(Object dependency, String message) {
+        runtimeModeGuard.requireDependency(dependency, message);
+    }
+
+    /**
+     * 仅允许显式 demo 模式使用固定成员。
+     */
+    private void requireDemoFallbackAllowed(String message) {
+        runtimeModeGuard.requireDemoFallbackAllowed(message);
     }
 
     /**
