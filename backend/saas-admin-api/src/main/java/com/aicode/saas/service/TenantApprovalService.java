@@ -14,6 +14,7 @@ import com.aicode.saas.module.crm.model.ApprovalInstance;
 import com.aicode.saas.module.crm.model.ApprovalNode;
 import com.aicode.saas.module.crm.model.Contract;
 import com.aicode.saas.module.crm.model.Quote;
+import com.aicode.saas.common.ConcurrentModificationException;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.springframework.beans.factory.ObjectProvider;
@@ -181,11 +182,13 @@ public class TenantApprovalService {
         ApprovalInstance instance = loadPendingInstance(tenantId, instanceId);
         int updated = requireInstanceMapper().update(null, new UpdateWrapper<ApprovalInstance>()
                 .set("instance_status", targetStatus)
+                .setSql("concurrency_version = concurrency_version + 1")
                 .eq("tenant_id", tenantId)
                 .eq("id", instanceId)
-                .eq("instance_status", "pending"));
+                .eq("instance_status", "pending")
+                .eq("concurrency_version", instance.getConcurrencyVersion()));
         if (updated <= 0) {
-            throw new IllegalArgumentException("审批实例已结束");
+            throw new ConcurrentModificationException("approval", instanceId);
         }
         ApprovalNodeMapper nodeMapper = nodeMapperProvider == null ? null : nodeMapperProvider.getIfAvailable();
         if (nodeMapper != null) {
@@ -238,17 +241,28 @@ public class TenantApprovalService {
 
     private void applyBusinessStatus(Long tenantId, String objectType, Long objectId, String approvalStatus) {
         if ("quote".equals(objectType)) {
-            requireQuoteMapper().update(null, new UpdateWrapper<Quote>()
+            int updated = requireQuoteMapper().update(null, new UpdateWrapper<Quote>()
                     .set("quote_status", "approved".equals(approvalStatus) ? "confirmed" : "rejected")
+                    .setSql("concurrency_version = concurrency_version + 1")
                     .eq("tenant_id", tenantId)
-                    .eq("id", objectId));
+                    .eq("id", objectId)
+                    .eq("quote_status", "submitted"));
+            if (updated != 1) {
+                throw new ConcurrentModificationException("quote", objectId);
+            }
             return;
         }
         if ("contract".equals(objectType)) {
-            requireContractMapper().update(null, new UpdateWrapper<Contract>()
+            int updated = requireContractMapper().update(null, new UpdateWrapper<Contract>()
                     .set("contract_status", "approved".equals(approvalStatus) ? "active" : "rejected")
+                    .set("approval_status", approvalStatus)
+                    .setSql("concurrency_version = concurrency_version + 1")
                     .eq("tenant_id", tenantId)
-                    .eq("id", objectId));
+                    .eq("id", objectId)
+                    .eq("contract_status", "pending_approval"));
+            if (updated != 1) {
+                throw new ConcurrentModificationException("contract", objectId);
+            }
         }
     }
 
@@ -295,6 +309,7 @@ public class TenantApprovalService {
                 "instanceStatus", instance.getInstanceStatus(),
                 "approvalStatus", instance.getInstanceStatus(),
                 "currentApproverRoleCode", instance.getCurrentApproverRoleCode(),
+                "concurrencyVersion", instance.getConcurrencyVersion(),
                 "objectSummary", instance.getObjectType() + " #" + instance.getObjectId(),
                 "overdue", isApprovalOverdue(instance),
                 "createdAt", instance.getCreatedAt(), "updatedAt", instance.getUpdatedAt());

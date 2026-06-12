@@ -1,6 +1,8 @@
 package com.aicode.saas.module.crm.model;
 
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 
 import java.time.LocalDate;
@@ -38,6 +40,8 @@ public class Contract {
     private Long createdByUserId;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private Integer concurrencyVersion;
 
     /**
      * 提供 MyBatis-Plus 反射实例化入口。
@@ -69,6 +73,7 @@ public class Contract {
         this.createdByUserId = createdByUserId;
         this.createdAt = LocalDateTime.now();
         this.updatedAt = this.createdAt;
+        this.concurrencyVersion = 1;
     }
 
     /**
@@ -126,4 +131,5 @@ public class Contract {
     public Long getCreatedByUserId() { return createdByUserId; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }
+    public Integer getConcurrencyVersion() { return concurrencyVersion == null ? 1 : concurrencyVersion; }
 }

@@ -246,6 +246,34 @@
     </el-card>
 
     <el-card shadow="never" class="settings-card developer-settings-card">
+      <div slot="header" class="card-head recycle-head">
+        <div>
+          <strong>业务回收站</strong>
+          <p>恢复客户、线索和商机主记录。恢复前请确认影响范围，关联对象需按依赖顺序分别恢复。</p>
+        </div>
+        <el-button type="text" :loading="recycleLoading" @click="loadRecycleBin">刷新</el-button>
+      </div>
+      <el-table :data="recycleRecords" size="small" border empty-text="暂无回收站记录" v-loading="recycleLoading">
+        <el-table-column prop="objectType" label="对象类型" width="110">
+          <template slot-scope="{ row }">{{ recycleTypeText(row.objectType) }}</template>
+        </el-table-column>
+        <el-table-column prop="objectSummary" label="对象摘要" min-width="150" />
+        <el-table-column prop="impactScope" label="恢复影响" min-width="280" />
+        <el-table-column prop="status" label="状态" width="100">
+          <template slot-scope="{ row }">{{ row.status === 'restored' ? '已恢复' : '待恢复' }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="100">
+          <template slot-scope="{ row }">
+            <el-button type="text" size="mini" :disabled="!row.restorable" @click="restoreRecycleRecord(row)">
+              恢复
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <p class="recycle-tip">若对象已存在、唯一编号冲突或商机关联客户尚未恢复，系统会阻止覆盖并保留待恢复状态，可在审计日志中查看冲突结果。</p>
+    </el-card>
+
+    <el-card shadow="never" class="settings-card developer-settings-card">
       <div slot="header" class="card-head">
         <div>
           <strong>开发者设置</strong>
@@ -274,7 +302,9 @@
 import {
   fetchTenantCurrent,
   fetchTenantCommercialSubscriptionSummary,
+  fetchTenantRecycleBinRecords,
   fetchTenantSalesProcess,
+  restoreTenantRecycleBinRecord,
   updateTenantCurrent,
   updateTenantSalesProcess
 } from '../api/tenant'
@@ -336,6 +366,8 @@ export default {
       },
       salesProcessLoading: false,
       salesProcessSaving: false,
+      recycleLoading: false,
+      recycleRecords: [],
       salesProcessForm: createDefaultSalesProcessForm(),
       activePipelineCode: 'default',
       rules: {
@@ -370,8 +402,38 @@ export default {
     await this.loadTenantProfile()
     await this.loadCommercialSubscriptionSummary()
     await this.loadSalesProcess()
+    await this.loadRecycleBin()
   },
   methods: {
+    // 加载回收站安全摘要，页面不展示对象快照原文。
+    async loadRecycleBin() {
+      this.recycleLoading = true
+      try {
+        const response = await fetchTenantRecycleBinRecords()
+        this.recycleRecords = response.data.data || []
+      } catch (error) {
+        this.recycleRecords = []
+      } finally {
+        this.recycleLoading = false
+      }
+    },
+    // 二次确认后恢复真实业务对象，冲突原因沿用后端错误提示。
+    async restoreRecycleRecord(row) {
+      try {
+        await this.$confirm(`将恢复${this.recycleTypeText(row.objectType)}“${row.objectSummary || row.objectId}”。${row.impactScope || ''}`, '确认恢复', { type: 'warning' })
+        await restoreTenantRecycleBinRecord(row.recordId)
+        this.$message.success('业务对象已恢复')
+        await this.loadRecycleBin()
+      } catch (error) {
+        if (error !== 'cancel' && error !== 'close') {
+          this.$message.error((error.response && error.response.data && error.response.data.message) || '恢复失败，请检查对象冲突和关联依赖')
+        }
+      }
+    },
+    // 将后端对象编码转换为页面可读名称。
+    recycleTypeText(objectType) {
+      return { customer: '客户', lead: '线索', opportunity: '商机' }[objectType] || objectType || '-'
+    },
     // 加载当前企业资料，用于初始化企业设置表单。
     async loadTenantProfile() {
       this.loading = true
@@ -637,6 +699,19 @@ export default {
 
 .developer-settings-card {
   margin-top: 16px;
+}
+
+.recycle-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.recycle-tip {
+  margin: 12px 0 0;
+  color: #92400e;
+  font-size: 12px;
+  line-height: 20px;
 }
 
 .developer-settings-grid {

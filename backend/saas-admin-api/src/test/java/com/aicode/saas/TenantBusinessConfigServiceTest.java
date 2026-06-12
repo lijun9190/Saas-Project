@@ -103,6 +103,7 @@ class TenantBusinessConfigServiceTest {
         when(configMapper.selectOne(any(QueryWrapper.class))).thenReturn(
                 new TenantBusinessConfig(8L, 88L, "integration", "api_secret", "old", true, 3, "tenant")
         );
+        when(configMapper.update(any(), any())).thenReturn(1);
         TenantBusinessConfigService service = new TenantBusinessConfigService(provider(configMapper),
                 provider(auditLogMapper), provider(actionPermissionService), provider(auditService),
                 provider(historyService));
@@ -115,13 +116,11 @@ class TenantBusinessConfigServiceTest {
                 "enabled", true
         ));
 
-        ArgumentCaptor<TenantBusinessConfig> configCaptor = ArgumentCaptor.forClass(TenantBusinessConfig.class);
         ArgumentCaptor<AuditLog> auditCaptor = ArgumentCaptor.forClass(AuditLog.class);
-        verify(configMapper).updateById(configCaptor.capture());
+        verify(configMapper).update(any(), any());
         verify(auditLogMapper).insert(auditCaptor.capture());
-        assertEquals(88L, configCaptor.getValue().getTenantId());
-        assertEquals(Integer.valueOf(4), configCaptor.getValue().getVersion());
-        assertEquals("tenant", configCaptor.getValue().getSource());
+        assertEquals(Integer.valueOf(4), row.get("version"));
+        assertEquals("tenant", row.get("source"));
         assertEquals("sk-live-should-not-appear", row.get("configValue"));
         assertEquals("tenant_config.updated", auditCaptor.getValue().getAction());
         assertFalse(auditCaptor.getValue().getDetail().contains("sk-live-should-not-appear"));
@@ -165,7 +164,9 @@ class TenantBusinessConfigServiceTest {
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
         TenantActionPermissionService actionPermissionService = mock(TenantActionPermissionService.class);
         when(configMapper.selectOne(any(QueryWrapper.class)))
-                .thenReturn(new TenantBusinessConfig(1L, null, "business_rule", "renewal_reminder_days", "30", true, 1, "platform"));
+                .thenReturn(new TenantBusinessConfig(1L, null, "business_rule", "renewal_reminder_days", "30", true, 1, "platform"))
+                .thenReturn(new TenantBusinessConfig(2L, 88L, "business_rule", "renewal_reminder_days", "45", true, 2, "tenant"));
+        when(configMapper.delete(any(QueryWrapper.class))).thenReturn(1);
         TenantBusinessConfigService service = new TenantBusinessConfigService(provider(configMapper),
                 provider(auditLogMapper), provider(actionPermissionService), provider(new TenantConfigAuditService(provider(auditLogMapper))));
 

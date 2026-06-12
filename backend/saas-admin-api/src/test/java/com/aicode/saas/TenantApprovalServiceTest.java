@@ -195,8 +195,10 @@ class TenantApprovalServiceTest {
         when(instanceMapper.selectOne(any(QueryWrapper.class))).thenReturn(
                 new ApprovalInstance(501L, 88L, 31L, "quote", 701L, 10L, "pending", "sales_manager"));
         when(instanceMapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
+        QuoteMapper quoteMapper = mock(QuoteMapper.class);
+        when(quoteMapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
         TenantApprovalService service = new TenantApprovalService(provider(definitionMapper), provider(instanceMapper),
-                provider(nodeMapper), provider(recordMapper), provider(mock(QuoteMapper.class)),
+                provider(nodeMapper), provider(recordMapper), provider(quoteMapper),
                 missingProvider(), missingProvider());
         service.setTenantNotificationService(notificationService);
 

@@ -434,7 +434,12 @@ export function moveTenantObjectToRecycleBin(data) {
   })
 }
 
-// 恢复当前租户回收站记录，恢复动作由后端记录操作者。
+// 查询当前租户回收站记录，后端返回安全摘要、影响范围和恢复状态。
+export function fetchTenantRecycleBinRecords() {
+  return request.get('/api/tenant/crm/recycle-bin')
+}
+
+// 恢复当前租户回收站记录，后端会重建真实业务对象并记录操作者。
 export function restoreTenantRecycleBinRecord(recordId) {
   return request.patch(`/api/tenant/crm/recycle-bin/${recordId}/restore`, {})
 }

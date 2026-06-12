@@ -1,0 +1,41 @@
+name: quality-gate
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web-admin/package-lock.json
+      - name: 后端测试与迁移结构校验
+        run: mvn -f pom.xml test
+      - name: 安装前端依赖
+        working-directory: web-admin
+        run: npm ci
+      - name: 前端产品测试
+        working-directory: web-admin
+        run: npm run test
+      - name: 前端代码检查
+        working-directory: web-admin
+        run: npm run lint
+      - name: 前端安全扫描
+        working-directory: web-admin
+        run: npm run security:xss
+      - name: 前端生产构建
+        working-directory: web-admin
+        run: npm run build
+      - name: 敏感信息与迁移命名检查
+        shell: pwsh
+        run: ./scripts/p3-quality-gate.ps1

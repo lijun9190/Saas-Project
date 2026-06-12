@@ -4,6 +4,8 @@ import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.crm.mapper.TenantBusinessConfigMapper;
 import com.aicode.saas.module.crm.model.TenantBusinessConfig;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.aicode.saas.common.ConcurrentModificationException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -105,8 +107,18 @@ public class TenantBusinessConfigService {
             saved = new TenantBusinessConfig(null, tenantId, category, key, value, enabled, 1, "tenant");
             mapper.insert(saved);
         } else {
+            Integer expectedVersion = existing.getVersion();
             existing.changeTenantValue(value, enabled);
-            mapper.updateById(existing);
+            int updated = mapper.update(null, new UpdateWrapper<TenantBusinessConfig>()
+                    .set("config_value", value)
+                    .set("enabled", enabled)
+                    .set("version", expectedVersion + 1)
+                    .eq("tenant_id", tenantId)
+                    .eq("id", existing.getId())
+                    .eq("version", expectedVersion));
+            if (updated != 1) {
+                throw new ConcurrentModificationException("tenant_config", existing.getId());
+            }
             saved = existing;
         }
         writeAudit(tenantId, actorUserId, "tenant_config.updated", category, key, beforeValue, value,
@@ -132,10 +144,19 @@ public class TenantBusinessConfigService {
             throw new IllegalArgumentException("平台默认配置不存在");
         }
         requireAction(tenantId, actorUserId, roleCode, "config.restore", null);
-        mapper.delete(new QueryWrapper<TenantBusinessConfig>()
+        TenantBusinessConfig override = mapper.selectOne(new QueryWrapper<TenantBusinessConfig>()
                 .eq("tenant_id", tenantId)
                 .eq("config_category", normalizedCategory)
                 .eq("config_key", normalizedKey));
+        if (override != null) {
+            int deleted = mapper.delete(new QueryWrapper<TenantBusinessConfig>()
+                    .eq("tenant_id", tenantId)
+                    .eq("id", override.getId())
+                    .eq("version", override.getVersion()));
+            if (deleted != 1) {
+                throw new ConcurrentModificationException("tenant_config", override.getId());
+            }
+        }
         writeAudit(tenantId, actorUserId, "tenant_config.restored", normalizedCategory, normalizedKey,
                 "租户覆盖", platformDefault.getConfigValue(), "平台默认", "恢复后影响当前租户后续配置读取");
         writeHistory(tenantId, actorUserId, normalizedCategory, normalizedKey, "restored",

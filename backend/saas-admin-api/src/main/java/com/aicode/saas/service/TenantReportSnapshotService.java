@@ -22,6 +22,7 @@ import java.util.Map;
 public class TenantReportSnapshotService {
     private final ObjectProvider<ReportSnapshotMapper> reportSnapshotMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
+    private BackgroundTaskService backgroundTaskService;
 
     /**
      * 注入快照和审计依赖，快照生成动作必须可追溯。
@@ -31,6 +32,14 @@ public class TenantReportSnapshotService {
                                        ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
         this.reportSnapshotMapperProvider = reportSnapshotMapperProvider;
         this.auditLogMapperProvider = auditLogMapperProvider;
+    }
+
+    /**
+     * 注入统一后台任务服务，计划快照和手工快照共享任务状态口径。
+     */
+    @Autowired(required = false)
+    public void setBackgroundTaskService(BackgroundTaskService backgroundTaskService) {
+        this.backgroundTaskService = backgroundTaskService;
     }
 
     /**
@@ -56,6 +65,11 @@ public class TenantReportSnapshotService {
                 generationType,
                 sanitizeText(optional(body.get("safeSummary"), null)));
         requireSnapshotMapper().insert(snapshot);
+        if (backgroundTaskService != null) {
+            backgroundTaskService.recordSuccess(tenantId, actorUserId, "report_snapshot",
+                    "snapshot-" + snapshot.getId(), "快照已生成：" + sanitizeText(snapshot.getSnapshotName()),
+                    null, null, null);
+        }
         writeAudit(tenantId, actorUserId, "report_snapshot.created", "生成报表快照 " + snapshot.getSnapshotName());
         return snapshotRow(snapshot, true);
     }

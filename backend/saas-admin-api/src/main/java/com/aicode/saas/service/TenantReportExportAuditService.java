@@ -2,34 +2,40 @@ package com.aicode.saas.service;
 
 import com.aicode.saas.module.audit.mapper.AuditLogMapper;
 import com.aicode.saas.module.audit.model.AuditLog;
+import com.aicode.saas.module.crm.mapper.BackgroundTaskMapper;
+import com.aicode.saas.module.crm.model.BackgroundTask;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.UUID;
 
 /**
- * 租户报表导出审计服务，负责生成导出任务摘要并写入不含明细敏感数据的审计日志。
+ * 租户报表导出审计服务，负责持久化导出结果并写入不含明细敏感数据的审计日志。
  */
 @Service
 public class TenantReportExportAuditService {
+    private static final String TASK_TYPE = "report_export";
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
-    private final List<Map<String, Object>> taskRecords = Collections.synchronizedList(new ArrayList<>());
-    private final AtomicLong sequence = new AtomicLong(1L);
+    private final ObjectProvider<BackgroundTaskMapper> taskMapperProvider;
+    private final BackgroundTaskService backgroundTaskService;
 
     /**
-     * 注入审计 Mapper，导出成功和失败都要形成可追踪但脱敏的审计记录。
+     * 注入审计和统一任务组件，导出结果不再依赖 JVM 内存保存。
      */
     @Autowired
-    public TenantReportExportAuditService(ObjectProvider<AuditLogMapper> auditLogMapperProvider) {
+    public TenantReportExportAuditService(ObjectProvider<AuditLogMapper> auditLogMapperProvider,
+                                          ObjectProvider<BackgroundTaskMapper> taskMapperProvider) {
         this.auditLogMapperProvider = auditLogMapperProvider;
+        this.taskMapperProvider = taskMapperProvider;
+        this.backgroundTaskService = new BackgroundTaskService(taskMapperProvider);
     }
 
     /**
@@ -43,14 +49,14 @@ public class TenantReportExportAuditService {
     }
 
     /**
-     * 记录可下载导出任务，任务内容只保存在服务端任务缓存中，不出现在任务列表摘要里。
+     * 持久化可下载导出任务，未过期内容在服务重启后仍可查询和下载。
      */
     public Map<String, Object> recordSuccess(Long tenantId, Long actorUserId, String reportType,
                                              String scopeDescription, String filename, int rowCount,
                                              List<String> maskedFields, String content) {
-        Map<String, Object> task = task("success", reportType, scopeDescription, filename, rowCount,
-                tenantId, actorUserId, maskedFields, null, content);
-        taskRecords.add(0, task);
+        String summary = summaryJson(reportType, scopeDescription, rowCount, maskedFields, null);
+        BackgroundTask task = backgroundTaskService.recordSuccess(tenantId, actorUserId, TASK_TYPE,
+                "export-" + UUID.randomUUID(), summary, content, filename, LocalDateTime.now().plusDays(7));
         writeAudit(tenantId, actorUserId, "tenant_report.exported",
                 "报表类型=" + safe(reportType) + "，范围=" + safe(scopeDescription)
                         + "，文件名=" + safe(filename) + "，行数=" + rowCount
@@ -59,18 +65,19 @@ public class TenantReportExportAuditService {
     }
 
     /**
-     * 记录导出失败任务，失败原因必须脱敏后再进入返回结构和审计日志。
+     * 记录导出失败任务，失败原因脱敏后同时写入任务表和审计日志。
      */
     public Map<String, Object> recordFailure(Long tenantId, Long actorUserId, String reportType,
                                              String scopeDescription, String reason) {
         String sanitizedReason = sanitizeText(reason);
-        Map<String, Object> task = task("failed", reportType, scopeDescription, null, 0,
-                tenantId, actorUserId, null, sanitizedReason, null);
-        taskRecords.add(0, task);
+        BackgroundTask task = backgroundTaskService.recordFailure(tenantId, actorUserId, TASK_TYPE,
+                "export-" + UUID.randomUUID(),
+                summaryJson(reportType, scopeDescription, 0, null, sanitizedReason),
+                LocalDateTime.now().plusDays(7));
         writeAudit(tenantId, actorUserId, "tenant_report.export_failed",
                 "报表类型=" + safe(reportType) + "，范围=" + safe(scopeDescription)
                         + "，失败原因=" + sanitizedReason, "high");
-        return task;
+        return publicTask(task);
     }
 
     /**
@@ -78,103 +85,113 @@ public class TenantReportExportAuditService {
      */
     public List<Map<String, Object>> exportTasks(Long tenantId, Long actorUserId, String roleCode) {
         List<Map<String, Object>> result = new ArrayList<>();
-        synchronized (taskRecords) {
-            for (Map<String, Object> task : taskRecords) {
-                if (!tenantId.equals(task.get("tenantId"))) {
-                    continue;
-                }
-                if (!canViewTenantTasks(roleCode) && !actorUserId.equals(task.get("actorUserId"))) {
-                    continue;
-                }
-                result.add(publicTask(task));
-            }
+        for (BackgroundTask task : backgroundTaskService.list(tenantId, actorUserId, roleCode, TASK_TYPE)) {
+            result.add(publicTask(task));
         }
         return result;
     }
 
     /**
-     * 下载导出任务内容，校验任务归属、过期状态和可下载状态后写入下载审计。
+     * 下载导出任务内容，校验任务归属、操作者范围、状态和过期时间后写入审计。
      */
     public Map<String, Object> downloadTask(Long tenantId, Long actorUserId, String roleCode, String taskId) {
-        synchronized (taskRecords) {
-            for (Map<String, Object> task : taskRecords) {
-                if (!String.valueOf(task.get("taskId")).equals(taskId)) {
-                    continue;
-                }
-                if (!tenantId.equals(task.get("tenantId"))) {
-                    throw new AccessDeniedException("无权下载该导出任务");
-                }
-                if (!canViewTenantTasks(roleCode) && !actorUserId.equals(task.get("actorUserId"))) {
-                    throw new AccessDeniedException("无权下载该导出任务");
-                }
-                if (!"success".equals(task.get("status")) || task.get("content") == null) {
-                    throw new IllegalStateException("导出任务暂不可下载");
-                }
-                if (isExpired(task)) {
-                    task.put("downloadStatus", "expired");
-                    task.put("expired", true);
-                    throw new IllegalStateException("导出任务已过期，请重新导出");
-                }
-                String downloadedAt = LocalDateTime.now().toString();
-                task.put("downloadedAt", downloadedAt);
-                task.put("downloadStatus", "downloaded");
-                writeAudit(tenantId, actorUserId, "tenant_report.export_downloaded",
-                        "下载导出任务 taskId=" + safe(taskId) + "，文件名=" + safe(String.valueOf(task.get("filename"))),
-                        "normal", "report_export");
-                return row("taskId", task.get("taskId"),
-                        "filename", task.get("filename"),
-                        "content", task.get("content"),
-                        "downloadStatus", task.get("downloadStatus"),
-                        "downloadedAt", downloadedAt,
-                        "expiresAt", task.get("expiresAt"));
-            }
+        BackgroundTask task = backgroundTaskService.requireTask(tenantId, taskId);
+        if (!canViewTenantTasks(roleCode) && !actorUserId.equals(task.getActorUserId())) {
+            throw new AccessDeniedException("无权下载该导出任务");
         }
-        throw new IllegalArgumentException("导出任务不存在");
+        if (!"success".equals(task.getStatus()) || task.getResultContent() == null) {
+            throw new IllegalStateException("导出任务暂不可下载");
+        }
+        if (isExpired(task)) {
+            throw new IllegalStateException("导出任务已过期，请重新导出");
+        }
+        writeAudit(tenantId, actorUserId, "tenant_report.export_downloaded",
+                "下载导出任务 taskId=" + safe(taskId) + "，文件名=" + safe(task.getFilename()),
+                "normal", "report_export");
+        return row("taskId", task.getTaskId(), "filename", task.getFilename(),
+                "content", task.getResultContent(), "downloadStatus", "downloaded",
+                "downloadedAt", LocalDateTime.now().toString(), "expiresAt", task.getExpiresAt());
     }
 
     /**
-     * 测试辅助方法，用于验证过期任务不能继续下载，生产代码不会主动调用。
+     * 测试辅助方法，将指定任务过期时间调整到当前时间之前。
      */
     public void expireTaskForTest(String taskId) {
-        synchronized (taskRecords) {
-            for (Map<String, Object> task : taskRecords) {
-                if (String.valueOf(task.get("taskId")).equals(taskId)) {
-                    task.put("expiresAt", LocalDateTime.now().minusSeconds(1).toString());
-                    task.put("expired", true);
-                    return;
-                }
-            }
-        }
+        requireTaskMapper().update(null, new UpdateWrapper<BackgroundTask>()
+                .eq("task_id", taskId).set("expires_at", LocalDateTime.now().minusSeconds(1)));
     }
 
     /**
-     * 查询平台健康检查可用的最近导出失败摘要，只返回状态和时间，不暴露租户、操作者、文件名或失败原文。
+     * 查询平台健康检查可用的最近导出失败摘要，不返回租户和失败原文。
      */
     public Map<String, Object> recentFailedTaskForPlatform() {
-        synchronized (taskRecords) {
-            for (Map<String, Object> task : taskRecords) {
-                if (!"failed".equals(task.get("status"))) {
-                    continue;
-                }
-                Map<String, Object> summary = new LinkedHashMap<>();
-                summary.put("status", task.get("status"));
-                summary.put("createdAt", task.get("createdAt"));
-                return summary;
-            }
+        BackgroundTaskMapper mapper = taskMapperProvider == null ? null : taskMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            return null;
         }
-        return null;
+        BackgroundTask task = mapper.selectOne(
+                new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<BackgroundTask>()
+                        .eq("task_type", TASK_TYPE).eq("status", "failed")
+                        .orderByDesc("created_at").last("LIMIT 1"));
+        return task == null ? null : row("status", task.getStatus(), "createdAt", task.getCreatedAt());
     }
 
-    /**
-     * 写入审计日志，缺少 Mapper 的单测或降级场景只返回任务记录不抛出额外异常。
-     */
+    private Map<String, Object> publicTask(BackgroundTask task) {
+        Map<String, String> summary = parseSummary(task.getResultSummary() == null
+                ? task.getFailureSummary() : task.getResultSummary());
+        boolean expired = isExpired(task);
+        return row("tenantId", task.getTenantId(), "actorUserId", task.getActorUserId(),
+                "taskId", task.getTaskId(), "reportType", summary.get("reportType"),
+                "scopeDescription", summary.get("scopeDescription"), "status", task.getStatus(),
+                "filename", task.getFilename(), "rowCount", number(summary.get("rowCount")),
+                "maskedFields", summary.get("maskedFields"), "errorMessage", summary.get("errorMessage"),
+                "createdAt", task.getCreatedAt(), "expiresAt", task.getExpiresAt(),
+                "downloadStatus", expired ? "expired" : "success".equals(task.getStatus()) ? "ready" : "unavailable",
+                "downloadedAt", null, "expired", expired);
+    }
+
+    private String summaryJson(String reportType, String scopeDescription, int rowCount,
+                               List<String> maskedFields, String errorMessage) {
+        return "reportType=" + safe(reportType) + "\nscopeDescription=" + safe(scopeDescription)
+                + "\nrowCount=" + rowCount + "\nmaskedFields=" + joinMaskedFields(maskedFields)
+                + "\nerrorMessage=" + safe(errorMessage);
+    }
+
+    private Map<String, String> parseSummary(String summary) {
+        Map<String, String> result = new LinkedHashMap<>();
+        if (summary == null) {
+            return result;
+        }
+        for (String line : summary.split("\\n")) {
+            int separator = line.indexOf('=');
+            if (separator > 0) {
+                result.put(line.substring(0, separator), line.substring(separator + 1));
+            }
+        }
+        return result;
+    }
+
+    private int number(String value) {
+        try {
+            return value == null ? 0 : Integer.parseInt(value);
+        } catch (NumberFormatException ex) {
+            return 0;
+        }
+    }
+
+    private boolean isExpired(BackgroundTask task) {
+        return task.getExpiresAt() != null && task.getExpiresAt().isBefore(LocalDateTime.now());
+    }
+
+    private boolean canViewTenantTasks(String roleCode) {
+        return "tenant_admin".equals(roleCode) || "tenant_manager".equals(roleCode)
+                || "owner".equals(roleCode) || "admin".equals(roleCode);
+    }
+
     private void writeAudit(Long tenantId, Long actorUserId, String action, String detail, String riskLevel) {
         writeAudit(tenantId, actorUserId, action, detail, riskLevel, "report");
     }
 
-    /**
-     * 写入指定对象类型的审计日志，下载动作需要和报表浏览对象区分，便于安全检索。
-     */
     private void writeAudit(Long tenantId, Long actorUserId, String action, String detail,
                             String riskLevel, String objectType) {
         AuditLogMapper mapper = auditLogMapperProvider == null ? null : auditLogMapperProvider.getIfAvailable();
@@ -185,68 +202,14 @@ public class TenantReportExportAuditService {
         }
     }
 
-    /**
-     * 构造导出任务摘要，摘要不包含导出明细原文。
-     */
-    private Map<String, Object> task(String status, String reportType, String scopeDescription, String filename,
-                                     int rowCount, Long tenantId, Long actorUserId, List<String> maskedFields,
-                                     String errorMessage, String content) {
-        Map<String, Object> task = new LinkedHashMap<>();
-        String createdAt = LocalDateTime.now().toString();
-        String taskId = "report-export-" + tenantId + "-" + sequence.getAndIncrement();
-        task.put("tenantId", tenantId);
-        task.put("actorUserId", actorUserId);
-        task.put("taskId", taskId);
-        task.put("reportType", reportType);
-        task.put("scopeDescription", sanitizeText(scopeDescription));
-        task.put("status", status);
-        task.put("filename", filename);
-        task.put("rowCount", rowCount);
-        task.put("maskedFields", maskedFields);
-        task.put("errorMessage", errorMessage);
-        task.put("createdAt", createdAt);
-        task.put("expiresAt", LocalDateTime.parse(createdAt).plusDays(7).toString());
-        task.put("downloadStatus", "success".equals(status) ? "ready" : "unavailable");
-        task.put("downloadedAt", null);
-        task.put("expired", false);
-        task.put("content", content);
-        return task;
-    }
-
-    /**
-     * 判断是否可查看租户内所有导出任务，第一版仅开放给租户管理员和租户经理。
-     */
-    private boolean canViewTenantTasks(String roleCode) {
-        return "tenant_admin".equals(roleCode) || "tenant_manager".equals(roleCode)
-                || "owner".equals(roleCode) || "admin".equals(roleCode);
-    }
-
-    private boolean isExpired(Map<String, Object> task) {
-        Object expiresAt = task.get("expiresAt");
-        return expiresAt != null && LocalDateTime.parse(String.valueOf(expiresAt)).isBefore(LocalDateTime.now());
-    }
-
-    private Map<String, Object> publicTask(Map<String, Object> task) {
-        Map<String, Object> data = new LinkedHashMap<>(task);
-        data.remove("content");
-        if (isExpired(task)) {
-            data.put("expired", true);
-            data.put("downloadStatus", "expired");
+    private BackgroundTaskMapper requireTaskMapper() {
+        BackgroundTaskMapper mapper = taskMapperProvider == null ? null : taskMapperProvider.getIfAvailable();
+        if (mapper == null) {
+            throw new IllegalStateException("后台任务持久化组件不可用");
         }
-        return data;
+        return mapper;
     }
 
-    private Map<String, Object> row(Object... values) {
-        Map<String, Object> data = new LinkedHashMap<>();
-        for (int i = 0; i < values.length; i += 2) {
-            data.put(String.valueOf(values[i]), values[i + 1]);
-        }
-        return data;
-    }
-
-    /**
-     * 脱敏自由文本，避免失败原因或范围摘要意外带入联系方式、密钥、storageKey 或本地路径。
-     */
     private String sanitizeText(String value) {
         if (value == null) {
             return "";
@@ -260,17 +223,19 @@ public class TenantReportExportAuditService {
         return text;
     }
 
-    /**
-     * 拼接脱敏字段摘要，空列表使用 none 便于审计检索。
-     */
     private String joinMaskedFields(List<String> maskedFields) {
         return maskedFields == null || maskedFields.isEmpty() ? "none" : String.join("|", maskedFields);
     }
 
-    /**
-     * 对摘要字段做通用脱敏和空值兜底。
-     */
     private String safe(String value) {
         return sanitizeText(value);
+    }
+
+    private Map<String, Object> row(Object... values) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        for (int i = 0; i < values.length; i += 2) {
+            data.put(String.valueOf(values[i]), values[i + 1]);
+        }
+        return data;
     }
 }

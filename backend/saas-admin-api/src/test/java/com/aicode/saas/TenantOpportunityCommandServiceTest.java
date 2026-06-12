@@ -26,6 +26,8 @@ import com.aicode.saas.service.TenantAutomationExecutionService;
 import com.aicode.saas.service.TenantNotificationService;
 import com.aicode.saas.service.TenantOpportunityCommandService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.AbstractWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
@@ -292,6 +294,7 @@ class TenantOpportunityCommandServiceTest {
         PlanMapper planMapper = mock(PlanMapper.class);
         SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
         OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        when(opportunityMapper.update(any(), any())).thenReturn(1);
         FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
         OpportunityStageHistoryMapper historyMapper = mock(OpportunityStageHistoryMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
@@ -332,7 +335,7 @@ class TenantOpportunityCommandServiceTest {
         verify(opportunityMapper).selectOne(opportunityReadCaptor.capture());
         assertTenantScoped(opportunityReadCaptor.getValue(), 88L);
         assertTrue(opportunityReadCaptor.getValue().getSqlSegment().contains("owner_user_id"));
-        ArgumentCaptor<QueryWrapper> opportunityUpdateCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        ArgumentCaptor<UpdateWrapper> opportunityUpdateCaptor = ArgumentCaptor.forClass(UpdateWrapper.class);
         verify(opportunityMapper).update(any(Opportunity.class), opportunityUpdateCaptor.capture());
         assertTenantScoped(opportunityUpdateCaptor.getValue(), 88L);
         assertTrue(opportunityUpdateCaptor.getValue().getParamNameValuePairs().containsValue(901L));
@@ -367,6 +370,7 @@ class TenantOpportunityCommandServiceTest {
         PlanMapper planMapper = mock(PlanMapper.class);
         SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
         OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        when(opportunityMapper.update(any(), any())).thenReturn(1);
         FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
         OpportunityStageHistoryMapper historyMapper = mock(OpportunityStageHistoryMapper.class);
         Opportunity opportunity = new Opportunity(901L, 88L, 501L, "专业版续费", 20L,
@@ -450,6 +454,7 @@ class TenantOpportunityCommandServiceTest {
         PlanMapper planMapper = mock(PlanMapper.class);
         SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
         OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        when(opportunityMapper.update(any(), any())).thenReturn(1);
         FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
         OpportunityStageHistoryMapper historyMapper = mock(OpportunityStageHistoryMapper.class);
         TenantNotificationService notificationService = mock(TenantNotificationService.class);
@@ -486,6 +491,7 @@ class TenantOpportunityCommandServiceTest {
         PlanMapper planMapper = mock(PlanMapper.class);
         SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
         OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        when(opportunityMapper.update(any(), any())).thenReturn(1);
         FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
         OpportunityStageHistoryMapper historyMapper = mock(OpportunityStageHistoryMapper.class);
         Opportunity opportunity = new Opportunity(901L, 88L, 501L, "团队商机", 21L,
@@ -511,7 +517,7 @@ class TenantOpportunityCommandServiceTest {
         verify(opportunityMapper).selectOne(readCaptor.capture());
         assertTenantScoped(readCaptor.getValue(), 88L);
         assertFalse(readCaptor.getValue().getParamNameValuePairs().containsValue(10L));
-        verify(opportunityMapper).update(any(Opportunity.class), any(QueryWrapper.class));
+        verify(opportunityMapper).update(any(Opportunity.class), any(UpdateWrapper.class));
         verify(historyMapper).insert(any(OpportunityStageHistory.class));
     }
 
@@ -524,6 +530,7 @@ class TenantOpportunityCommandServiceTest {
         PlanMapper planMapper = mock(PlanMapper.class);
         SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
         OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        when(opportunityMapper.update(any(), any())).thenReturn(1);
         FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
         OpportunityStageHistoryMapper historyMapper = mock(OpportunityStageHistoryMapper.class);
         TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
@@ -557,7 +564,7 @@ class TenantOpportunityCommandServiceTest {
         assertTenantScoped(readCaptor.getValue(), 88L);
         assertTrue(readCaptor.getValue().getSqlSegment().contains("owner_user_id"));
         assertTrue(readCaptor.getValue().getParamNameValuePairs().containsValue(21L));
-        verify(opportunityMapper).update(any(Opportunity.class), any(QueryWrapper.class));
+        verify(opportunityMapper).update(any(Opportunity.class), any(UpdateWrapper.class));
         verify(historyMapper).insert(any(OpportunityStageHistory.class));
     }
 
@@ -644,6 +651,7 @@ class TenantOpportunityCommandServiceTest {
         PlanMapper planMapper = mock(PlanMapper.class);
         SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
         OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        when(opportunityMapper.update(any(), any())).thenReturn(1);
         FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
         OpportunityStageHistoryMapper historyMapper = mock(OpportunityStageHistoryMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
@@ -675,7 +683,7 @@ class TenantOpportunityCommandServiceTest {
         ));
 
         ArgumentCaptor<Opportunity> opportunityCaptor = ArgumentCaptor.forClass(Opportunity.class);
-        ArgumentCaptor<QueryWrapper> opportunityUpdateCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        ArgumentCaptor<UpdateWrapper> opportunityUpdateCaptor = ArgumentCaptor.forClass(UpdateWrapper.class);
         verify(opportunityMapper).update(opportunityCaptor.capture(), opportunityUpdateCaptor.capture());
         Opportunity updated = opportunityCaptor.getValue();
         assertEquals(88L, updated.getTenantId());
@@ -743,6 +751,7 @@ class TenantOpportunityCommandServiceTest {
         PlanMapper planMapper = mock(PlanMapper.class);
         SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
         OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
+        when(opportunityMapper.update(any(), any())).thenReturn(1);
         FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
         Opportunity opportunity = new Opportunity(901L, 88L, 501L, "专业版续费", 20L,
                 128000, "proposal", LocalDate.now().plusDays(5), null);
@@ -778,7 +787,7 @@ class TenantOpportunityCommandServiceTest {
     /**
      * 断言查询或更新条件包含 tenant_id 及当前租户值，防止写操作退化为跨租户主键操作。
      */
-    private void assertTenantScoped(QueryWrapper<?> wrapper, Long tenantId) {
+    private void assertTenantScoped(AbstractWrapper<?, ?, ?> wrapper, Long tenantId) {
         assertTrue(wrapper.getSqlSegment().contains("tenant_id"));
         assertTrue(wrapper.getParamNameValuePairs().containsValue(tenantId));
     }

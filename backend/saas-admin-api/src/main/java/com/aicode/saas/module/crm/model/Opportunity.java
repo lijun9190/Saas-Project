@@ -1,6 +1,8 @@
 package com.aicode.saas.module.crm.model;
 
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 
 import java.time.LocalDate;
@@ -39,6 +41,8 @@ public class Opportunity {
     private LocalDateTime nextFollowAt;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private Integer concurrencyVersion;
 
     /**
      * 提供 MyBatis-Plus 反射实例化入口，查询 crm_opportunity 表时由框架填充字段。
@@ -64,6 +68,7 @@ public class Opportunity {
         this.nextFollowAt = nextFollowAt;
         this.createdAt = LocalDateTime.now();
         this.updatedAt = this.createdAt;
+        this.concurrencyVersion = 1;
     }
 
     /**
@@ -251,4 +256,5 @@ public class Opportunity {
     public LocalDateTime getNextFollowAt() { return nextFollowAt; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }
+    public Integer getConcurrencyVersion() { return concurrencyVersion == null ? 1 : concurrencyVersion; }
 }

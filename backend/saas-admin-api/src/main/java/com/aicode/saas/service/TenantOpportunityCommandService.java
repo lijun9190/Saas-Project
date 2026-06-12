@@ -13,6 +13,7 @@ import com.aicode.saas.module.crm.mapper.OpportunityStageHistoryMapper;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Opportunity;
+import com.aicode.saas.common.ConcurrentModificationException;
 import com.aicode.saas.module.crm.model.OpportunityStageHistory;
 import com.aicode.saas.service.TenantSalesProcessService.SalesStageDefinition;
 import com.aicode.saas.module.system.mapper.UserAccountMapper;
@@ -20,6 +21,7 @@ import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -505,7 +507,14 @@ public class TenantOpportunityCommandService {
      * 按当前租户和商机编号执行商机更新，避免阶段推进或资料编辑最终退化为只按主键更新。
      */
     private void updateTenantOpportunityWithinTenant(OpportunityMapper mapper, Long tenantId, Opportunity opportunity) {
-        mapper.update(opportunity, tenantScope(tenantId).opportunityQuery().eq("id", opportunity.getId()));
+        int updated = mapper.update(opportunity, new UpdateWrapper<Opportunity>()
+                .eq("tenant_id", tenantId)
+                .eq("id", opportunity.getId())
+                .eq("concurrency_version", opportunity.getConcurrencyVersion())
+                .setSql("concurrency_version = concurrency_version + 1"));
+        if (updated != 1) {
+            throw new ConcurrentModificationException("opportunity", opportunity.getId());
+        }
     }
 
     /**
@@ -731,7 +740,8 @@ public class TenantOpportunityCommandService {
                 "expectedCloseDate", opportunity.getExpectedCloseDate(),
                 "nextFollowAt", opportunity.getNextFollowAt(),
                 "createdAt", opportunity.getCreatedAt(),
-                "updatedAt", opportunity.getUpdatedAt()
+                "updatedAt", opportunity.getUpdatedAt(),
+                "concurrencyVersion", opportunity.getConcurrencyVersion()
         );
     }
 

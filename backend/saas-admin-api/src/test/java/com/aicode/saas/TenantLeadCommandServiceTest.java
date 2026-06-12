@@ -13,6 +13,7 @@ import com.aicode.saas.service.TenantAutomationExecutionService;
 import com.aicode.saas.service.TenantFieldRuleService;
 import com.aicode.saas.service.TenantLeadCommandService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
@@ -259,6 +260,7 @@ class TenantLeadCommandServiceTest {
     @SuppressWarnings("unchecked")
     void shouldUpdateTenantLeadWithinTenantAndCreateFollowTaskWhenStatusChanges() {
         LeadMapper leadMapper = mock(LeadMapper.class);
+        when(leadMapper.update(any(), any())).thenReturn(1);
         FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
         Lead lead = new Lead(301L, 88L, "未来科技", "官网", 20L);
@@ -275,7 +277,7 @@ class TenantLeadCommandServiceTest {
         ));
 
         assertEquals("following", result.get("status"));
-        ArgumentCaptor<QueryWrapper> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        ArgumentCaptor<UpdateWrapper> wrapperCaptor = ArgumentCaptor.forClass(UpdateWrapper.class);
         verify(leadMapper).update(any(Lead.class), wrapperCaptor.capture());
         String sqlSegment = wrapperCaptor.getValue().getSqlSegment();
         assertTrue(sqlSegment.contains("tenant_id"));
@@ -304,6 +306,7 @@ class TenantLeadCommandServiceTest {
     @SuppressWarnings("unchecked")
     void shouldUpdateCampaignNurtureFieldsWhenUpdatingLead() {
         LeadMapper leadMapper = mock(LeadMapper.class);
+        when(leadMapper.update(any(), any())).thenReturn(1);
         CampaignMapper campaignMapper = mock(CampaignMapper.class);
         AuditLogMapper auditLogMapper = mock(AuditLogMapper.class);
         Lead lead = new Lead(301L, 88L, "未来科技", "官网", 20L);
@@ -332,7 +335,7 @@ class TenantLeadCommandServiceTest {
         assertEquals("invalid", result.get("nurtureStage"));
         assertEquals("无预算", result.get("invalidReason"));
         ArgumentCaptor<Lead> leadCaptor = ArgumentCaptor.forClass(Lead.class);
-        verify(leadMapper).update(leadCaptor.capture(), any(QueryWrapper.class));
+        verify(leadMapper).update(leadCaptor.capture(), any(UpdateWrapper.class));
         assertEquals(501L, leadCaptor.getValue().getCampaignId());
         assertEquals("春季投放", leadCaptor.getValue().getCampaign());
         assertEquals("invalid", leadCaptor.getValue().getNurtureStage());

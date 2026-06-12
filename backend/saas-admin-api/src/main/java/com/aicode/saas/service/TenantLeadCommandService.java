@@ -10,7 +10,9 @@ import com.aicode.saas.module.crm.model.Campaign;
 import com.aicode.saas.module.crm.model.FollowTask;
 import com.aicode.saas.module.crm.model.Lead;
 import com.aicode.saas.module.crm.model.LeadFollowRecord;
+import com.aicode.saas.common.ConcurrentModificationException;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -293,6 +295,7 @@ public class TenantLeadCommandService {
                 "status", lead.getStatus(),
                 "convertedCustomerId", lead.getConvertedCustomerId(),
                 "createdAt", lead.getCreatedAt(),
+                "concurrencyVersion", lead.getConcurrencyVersion(),
                 "unassigned", lead.getOwnerUserId() == null
         );
         data.putAll(leadFollowSummary(lead));
@@ -338,7 +341,14 @@ public class TenantLeadCommandService {
      * 按当前租户和线索编号执行线索更新，避免前置读取之后又退化为只按主键写入。
      */
     private void updateTenantLeadWithinTenant(LeadMapper leadMapper, Long tenantId, Lead lead) {
-        leadMapper.update(lead, tenantScope(tenantId).leadQuery().eq("id", lead.getId()));
+        int updated = leadMapper.update(lead, new UpdateWrapper<Lead>()
+                .eq("tenant_id", tenantId)
+                .eq("id", lead.getId())
+                .eq("concurrency_version", lead.getConcurrencyVersion())
+                .setSql("concurrency_version = concurrency_version + 1"));
+        if (updated != 1) {
+            throw new ConcurrentModificationException("lead", lead.getId());
+        }
     }
 
     /**

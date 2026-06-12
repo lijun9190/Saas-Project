@@ -1,6 +1,8 @@
 package com.aicode.saas.module.crm.model;
 
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 
 import java.time.LocalDateTime;
@@ -40,6 +42,8 @@ public class Customer {
     private LocalDateTime publicPoolReviewedAt;
     private String publicPoolReviewRemark;
     private LocalDateTime createdAt;
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private Integer concurrencyVersion;
 
     /**
      * 提供 MyBatis-Plus 反射实例化入口，查询 crm_customer 表时由框架填充字段。
@@ -70,6 +74,7 @@ public class Customer {
         this.publicPoolStatus = ownerUserId == null ? "public_pool" : "owned";
         this.publicPoolReviewStatus = "none";
         this.createdAt = LocalDateTime.now();
+        this.concurrencyVersion = 1;
     }
 
     /**
@@ -225,4 +230,5 @@ public class Customer {
     public LocalDateTime getPublicPoolReviewedAt() { return publicPoolReviewedAt; }
     public String getPublicPoolReviewRemark() { return publicPoolReviewRemark; }
     public LocalDateTime getCreatedAt() { return createdAt; }
+    public Integer getConcurrencyVersion() { return concurrencyVersion == null ? 1 : concurrencyVersion; }
 }

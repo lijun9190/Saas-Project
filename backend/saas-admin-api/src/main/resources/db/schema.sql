@@ -424,6 +424,7 @@ CREATE TABLE crm_lead (
   assignment_review_remark VARCHAR(500) NULL COMMENT '分配复核备注',
   converted_customer_id BIGINT NULL COMMENT '转化客户ID',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  concurrency_version INT NOT NULL DEFAULT 1 COMMENT '并发控制版本',
   INDEX idx_tenant_owner (tenant_id, owner_user_id),
   INDEX idx_tenant_queue_status (tenant_id, queue_id, queue_status),
   INDEX idx_tenant_assignment_review (tenant_id, assignment_review_status),
@@ -477,6 +478,7 @@ CREATE TABLE crm_customer (
   public_pool_reviewed_at DATETIME NULL COMMENT '公海复核时间',
   public_pool_review_remark VARCHAR(500) NULL COMMENT '公海复核备注',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  concurrency_version INT NOT NULL DEFAULT 1 COMMENT '并发控制版本',
   UNIQUE KEY uk_tenant_customer_no (tenant_id, customer_no),
   INDEX idx_tenant_owner (tenant_id, owner_user_id),
   INDEX idx_tenant_parent_customer (tenant_id, parent_customer_id),
@@ -893,6 +895,7 @@ CREATE TABLE crm_quote (
   created_by_user_id BIGINT NOT NULL COMMENT '创建人用户ID',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  concurrency_version INT NOT NULL DEFAULT 1 COMMENT '并发控制版本',
   UNIQUE KEY uk_tenant_quote_no (tenant_id, quote_no),
   INDEX idx_tenant_opportunity_quote (tenant_id, opportunity_id, created_at),
   INDEX idx_tenant_quote_version (tenant_id, opportunity_id, version_no)
@@ -952,6 +955,7 @@ CREATE TABLE crm_contract (
   created_by_user_id BIGINT NOT NULL COMMENT '创建人用户ID',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  concurrency_version INT NOT NULL DEFAULT 1 COMMENT '并发控制版本',
   UNIQUE KEY uk_tenant_contract_no (tenant_id, contract_no),
   INDEX idx_tenant_customer_contract (tenant_id, customer_id, created_at),
   INDEX idx_tenant_opportunity_contract (tenant_id, opportunity_id),
@@ -995,6 +999,7 @@ CREATE TABLE crm_approval_instance (
   current_approver_role_code VARCHAR(64) NOT NULL COMMENT '当前审批角色编码',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  concurrency_version INT NOT NULL DEFAULT 1 COMMENT '并发控制版本',
   INDEX idx_tenant_object_approval (tenant_id, object_type, object_id, instance_status),
   INDEX idx_tenant_status_created (tenant_id, instance_status, created_at)
 ) COMMENT='CRM审批实例表';
@@ -1708,6 +1713,7 @@ CREATE TABLE crm_renewal_risk_handle_record (
   remark VARCHAR(500) NULL COMMENT '处理备注',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  concurrency_version INT NOT NULL DEFAULT 1 COMMENT '并发控制版本',
   UNIQUE KEY uk_tenant_customer_window (tenant_id, customer_id, risk_window_key),
   INDEX idx_tenant_status (tenant_id, status),
   INDEX idx_tenant_handled_at (tenant_id, handled_at)
@@ -2015,6 +2021,35 @@ CREATE TABLE crm_recycle_bin_record (
   INDEX idx_tenant_status_deleted (tenant_id, status, deleted_at),
   INDEX idx_tenant_object (tenant_id, object_type, object_id)
 ) COMMENT='CRM回收站记录表';
+
+CREATE TABLE system_background_task (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '后台任务主键',
+  task_id VARCHAR(96) NOT NULL COMMENT '公开任务标识',
+  task_type VARCHAR(64) NOT NULL COMMENT '任务类型',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  actor_user_id BIGINT NOT NULL COMMENT '操作人用户ID',
+  status VARCHAR(32) NOT NULL DEFAULT 'pending' COMMENT '状态：pending待执行，running执行中，retry_pending待重试，success成功，failed失败',
+  progress INT NOT NULL DEFAULT 0 COMMENT '任务进度0至100',
+  idempotency_key VARCHAR(160) NULL COMMENT '租户内任务幂等键',
+  claim_node VARCHAR(128) NULL COMMENT '认领节点',
+  claimed_at DATETIME NULL COMMENT '认领时间',
+  heartbeat_at DATETIME NULL COMMENT '最近心跳时间',
+  retry_count INT NOT NULL DEFAULT 0 COMMENT '已重试次数',
+  max_retries INT NOT NULL DEFAULT 2 COMMENT '最大重试次数',
+  failure_summary VARCHAR(500) NULL COMMENT '脱敏失败摘要',
+  result_summary TEXT NULL COMMENT '安全结果摘要',
+  result_content LONGTEXT NULL COMMENT '受控结果内容',
+  filename VARCHAR(255) NULL COMMENT '结果文件名',
+  expires_at DATETIME NULL COMMENT '任务结果过期时间',
+  available_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '可认领时间',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  finished_at DATETIME NULL COMMENT '完成时间',
+  UNIQUE KEY uk_background_task_id (task_id),
+  UNIQUE KEY uk_background_task_idempotency (tenant_id, task_type, idempotency_key),
+  INDEX idx_background_task_claim (status, available_at, heartbeat_at),
+  INDEX idx_background_task_tenant (tenant_id, task_type, created_at)
+) COMMENT='统一后台任务表';
 
 CREATE TABLE platform_usage_event (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '使用事件ID',

@@ -47,6 +47,15 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * 处理乐观并发冲突，返回 409 和稳定刷新重试建议。
+     */
+    @ExceptionHandler(ConcurrentModificationException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ApiResponse<?> handleConcurrentModification(ConcurrentModificationException exception) {
+        return ApiResponse.fail(409, exception.getMessage(), exception.toResponseData());
+    }
+
+    /**
      * 处理参数和业务状态异常，避免异常堆栈直接暴露给前端。
      */
     @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})

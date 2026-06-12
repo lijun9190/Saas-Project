@@ -20,6 +20,7 @@ import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -51,7 +52,7 @@ class PlatformSystemHealthServiceTest {
         TenantInitializationStatusMapper initializationStatusMapper = mock(TenantInitializationStatusMapper.class);
         StorageProperties storageProperties = new StorageProperties();
         storageProperties.setRootPath(storageRoot.toString());
-        TenantReportExportAuditService exportAuditService = new TenantReportExportAuditService(missingProvider());
+        TenantReportExportAuditService exportAuditService = mock(TenantReportExportAuditService.class);
 
         when(tenantMapper.selectCount(any(QueryWrapper.class))).thenReturn(3L);
         when(automationExecutionLogMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(
@@ -63,8 +64,8 @@ class PlatformSystemHealthServiceTest {
                         "jdbc:mysql://127.0.0.1/app?password=secret", "初始化失败"),
                 new TenantInitializationStatus(null, 99L, "crm-v1", "pending", 0, 0,
                         null, "等待初始化")));
-        exportAuditService.recordFailure(88L, 10L, "经营报表", "全部客户",
-                "导出失败 token=abc D:\\secret\\report.csv");
+        when(exportAuditService.recentFailedTaskForPlatform()).thenReturn(
+                row("status", "failed", "createdAt", LocalDateTime.of(2026, 6, 7, 9, 31)));
 
         PlatformSystemHealthService service = new PlatformSystemHealthService(provider(tenantMapper),
                 provider(automationExecutionLogMapper), provider(initializationStatusMapper), storageProperties,
@@ -191,6 +192,17 @@ class PlatformSystemHealthServiceTest {
                 .filter(row -> module.equals(row.get("module")))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("缺少健康检查模块: " + module));
+    }
+
+    /**
+     * 构造有序测试数据，避免健康检查替身依赖具体任务存储实现。
+     */
+    private Map<String, Object> row(Object... values) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        for (int index = 0; index < values.length; index += 2) {
+            data.put(String.valueOf(values[index]), values[index + 1]);
+        }
+        return data;
     }
 
     /**

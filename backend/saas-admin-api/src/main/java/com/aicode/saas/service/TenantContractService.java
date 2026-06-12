@@ -9,6 +9,7 @@ import com.aicode.saas.module.crm.mapper.OpportunityMapper;
 import com.aicode.saas.module.crm.mapper.QuoteMapper;
 import com.aicode.saas.module.crm.model.Contract;
 import com.aicode.saas.module.crm.model.ContractStatusHistory;
+import com.aicode.saas.common.ConcurrentModificationException;
 import com.aicode.saas.module.crm.model.Customer;
 import com.aicode.saas.module.crm.model.Opportunity;
 import com.aicode.saas.module.crm.model.Quote;
@@ -16,6 +17,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
@@ -175,7 +177,7 @@ public class TenantContractService {
                 actorUserId, 1, null, "new", optionalString(body.get("changeReason"), "赢单生成合同"),
                 null, approvalRequired ? "pending" : "approved",
                 optionalString(body.get("attachmentTemplateCode"), null));
-        requireContractMapper().insert(contract);
+        insertContractVersion(contract);
         recordContractStatusHistory(tenantId, contract.getId(), null, contract.getContractStatus(), actorUserId,
                 "创建合同：" + contract.getChangeReason());
         writeAudit(tenantId, actorUserId, "contract.created", "商机 " + opportunityId + " 生成合同 " + contract.getContractNo());
@@ -214,7 +216,7 @@ public class TenantContractService {
                 "active", actorUserId, versionNo, source.getId(), changeType,
                 stringValue(body.get("changeReason"), "合同变更原因不能为空"), null, "approved",
                 optionalString(body.get("attachmentTemplateCode"), source.getAttachmentTemplateCode()));
-        requireContractMapper().insert(contract);
+        insertContractVersion(contract);
         recordContractStatusHistory(tenantId, contract.getId(), null, "active", actorUserId,
                 contractChangeTypeText(changeType) + "：" + contract.getChangeReason());
         writeAudit(tenantId, actorUserId, "contract.version_created",
@@ -291,10 +293,13 @@ public class TenantContractService {
                 .set("approval_status", "pending_approval".equals(normalized) ? "pending" : "approved")
                 .set("terminate_reason", "terminated".equals(normalized) ? reason : contract.getTerminateReason())
                 .set("void_reason", "voided".equals(normalized) ? reason : contract.getVoidReason())
+                .setSql("concurrency_version = concurrency_version + 1")
                 .eq("tenant_id", tenantId)
-                .eq("id", contractId));
+                .eq("id", contractId)
+                .eq("contract_status", contract.getContractStatus())
+                .eq("concurrency_version", contract.getConcurrencyVersion()));
         if (updated <= 0) {
-            throw new IllegalArgumentException("合同不存在或不属于当前企业");
+            throw new ConcurrentModificationException("contract", contractId);
         }
         recordContractStatusHistory(tenantId, contractId, contract.getContractStatus(), normalized,
                 actorUserId, "合同状态更新：" + reason);
@@ -396,6 +401,7 @@ public class TenantContractService {
                 "changeType", contract.getChangeType(), "changeReason", contract.getChangeReason(),
                 "terminateReason", contract.getTerminateReason(), "voidReason", contract.getVoidReason(),
                 "approvalStatus", contract.getApprovalStatus(),
+                "concurrencyVersion", contract.getConcurrencyVersion(),
                 "attachmentTemplateCode", contract.getAttachmentTemplateCode(),
                 "createdByUserId", contract.getCreatedByUserId(), "createdAt", contract.getCreatedAt());
     }
@@ -440,6 +446,17 @@ public class TenantContractService {
             }
         }
         return maxVersion + 1;
+    }
+
+    /**
+     * 插入合同版本，唯一键竞争统一转换为可刷新重试的并发冲突。
+     */
+    private void insertContractVersion(Contract contract) {
+        try {
+            requireContractMapper().insert(contract);
+        } catch (DuplicateKeyException ex) {
+            throw new ConcurrentModificationException("contract_version", contract.getSourceContractId());
+        }
     }
 
     /**

@@ -3934,12 +3934,23 @@ public class TenantConsoleController {
     }
 
     /**
-     * 恢复当前租户回收站记录，恢复动作只改变回收站状态。
+     * 查询当前租户回收站记录，返回安全摘要、影响范围和可恢复状态。
+     */
+    @GetMapping("/crm/recycle-bin")
+    public ApiResponse<List<Map<String, Object>>> recycleBinRecords(Authentication authentication) {
+        TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.restore");
+        return ApiResponse.success(tenantRecycleBinService.records(context.getTenantId()));
+    }
+
+    /**
+     * 恢复当前租户回收站记录，后端会重建真实业务对象并记录高风险审计。
      */
     @PatchMapping("/crm/recycle-bin/{recordId}/restore")
     public ApiResponse<Map<String, Object>> restoreRecycleBin(Authentication authentication,
                                                               @PathVariable Long recordId) {
         TenantContext context = tenantContext(authentication);
+        requireTenantPermission(context, "crm.config.restore");
         return ApiResponse.success(tenantRecycleBinService.restore(context.getTenantId(), context.getUserId(),
                 recordId));
     }

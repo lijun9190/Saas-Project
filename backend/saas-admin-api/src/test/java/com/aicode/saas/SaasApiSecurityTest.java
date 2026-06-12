@@ -268,6 +268,10 @@ class SaasApiSecurityTest {
         when(customerSuccessVisitMapper.selectList(any())).thenReturn(Collections.emptyList());
         when(crmActivityMapper.selectOne(any())).thenReturn(null);
         when(crmActivityMapper.update(any(), any())).thenReturn(1);
+        // 核心业务条件更新默认模拟命中一行，专项冲突用例可在测试内覆盖为零。
+        when(customerMapper.update(any(), any(UpdateWrapper.class))).thenReturn(1);
+        when(leadMapper.update(any(), any(UpdateWrapper.class))).thenReturn(1);
+        when(opportunityMapper.update(any(), any(UpdateWrapper.class))).thenReturn(1);
         when(crmActivityRelationMapper.selectOne(any())).thenReturn(null);
         // 自动生成的跟进任务和商机阶段历史也依赖数据库主键回填，用默认桩覆盖未单独设置的安全用例。
         doAnswer(invocation -> {
@@ -3797,7 +3801,7 @@ class SaasApiSecurityTest {
                 .andExpect(jsonPath("$.data.status").value("new"));
 
         verify(leadMapper).update(any(Lead.class), argThat(wrapper -> {
-            String sqlSegment = ((QueryWrapper<Lead>) wrapper).getSqlSegment();
+            String sqlSegment = ((UpdateWrapper<Lead>) wrapper).getSqlSegment();
             return sqlSegment.contains("tenant_id") && sqlSegment.contains("id");
         }));
     }
@@ -5102,7 +5106,7 @@ class SaasApiSecurityTest {
 
         org.mockito.ArgumentCaptor<Customer> customerCaptor = org.mockito.ArgumentCaptor.forClass(Customer.class);
         verify(customerMapper).update(customerCaptor.capture(), argThat(wrapper -> {
-            String sqlSegment = ((QueryWrapper<Customer>) wrapper).getSqlSegment();
+            String sqlSegment = ((UpdateWrapper<Customer>) wrapper).getSqlSegment();
             return sqlSegment.contains("tenant_id") && sqlSegment.contains("id");
         }));
         Customer updatedCustomer = customerCaptor.getValue();
@@ -5578,7 +5582,7 @@ class SaasApiSecurityTest {
 
         org.mockito.ArgumentCaptor<Opportunity> opportunityCaptor = org.mockito.ArgumentCaptor.forClass(Opportunity.class);
         verify(opportunityMapper).update(opportunityCaptor.capture(), argThat(wrapper -> {
-            String sqlSegment = ((QueryWrapper<Opportunity>) wrapper).getSqlSegment();
+            String sqlSegment = ((UpdateWrapper<Opportunity>) wrapper).getSqlSegment();
             return sqlSegment.contains("tenant_id") && sqlSegment.contains("id");
         }));
         Opportunity updatedOpportunity = opportunityCaptor.getValue();

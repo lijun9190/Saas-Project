@@ -12,10 +12,12 @@ import com.aicode.saas.module.crm.model.OpportunityLineItem;
 import com.aicode.saas.module.crm.model.Quote;
 import com.aicode.saas.module.crm.model.QuoteLineItem;
 import com.aicode.saas.module.crm.model.QuoteStatusHistory;
+import com.aicode.saas.common.ConcurrentModificationException;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -142,7 +144,7 @@ public class TenantQuoteService {
                 optionalString(body.get("quoteName"), opportunity.getName() + "报价单"),
                 "draft", totalAmount, actorUserId, nextQuoteVersion(tenantId, opportunityId),
                 null, optionalString(body.get("validUntil"), null), optionalString(body.get("discountReason"), null));
-        requireQuoteMapper().insert(quote);
+        insertQuoteVersion(quote);
         for (OpportunityLineItem item : sourceItems) {
             if (item != null && tenantId.equals(item.getTenantId()) && opportunityId.equals(item.getOpportunityId())) {
                 requireQuoteLineItemMapper().insert(new QuoteLineItem(null, tenantId, quote.getId(),
@@ -172,7 +174,7 @@ public class TenantQuoteService {
                 nextQuoteVersion(tenantId, sourceQuote.getOpportunityId()), sourceQuoteId,
                 optionalString(body.get("validUntil"), sourceQuote.getValidUntil()),
                 optionalString(body.get("discountReason"), sourceQuote.getDiscountReason()));
-        requireQuoteMapper().insert(revised);
+        insertQuoteVersion(revised);
         for (QuoteLineItem item : sourceItems) {
             if (item != null && tenantId.equals(item.getTenantId()) && sourceQuoteId.equals(item.getQuoteId())) {
                 requireQuoteLineItemMapper().insert(new QuoteLineItem(null, tenantId, revised.getId(),
@@ -248,10 +250,13 @@ public class TenantQuoteService {
         requireWritableCustomer(tenantId, actorUserId, roleCode, opportunity);
         int updated = requireQuoteMapper().update(null, new UpdateWrapper<Quote>()
                 .set("quote_status", normalized)
+                .setSql("concurrency_version = concurrency_version + 1")
                 .eq("tenant_id", tenantId)
-                .eq("id", quoteId));
+                .eq("id", quoteId)
+                .eq("quote_status", quote.getQuoteStatus())
+                .eq("concurrency_version", quote.getConcurrencyVersion()));
         if (updated <= 0) {
-            throw new IllegalArgumentException("报价单不存在或不属于当前企业");
+            throw new ConcurrentModificationException("quote", quoteId);
         }
         recordQuoteStatusHistory(tenantId, quoteId, quote.getQuoteStatus(), normalized, actorUserId,
                 quoteStatusChangeReason(quote, normalized, null));
@@ -276,8 +281,10 @@ public class TenantQuoteService {
             } else {
                 requireQuoteMapper().update(null, new UpdateWrapper<Quote>()
                         .set("quote_status", "confirmed")
+                        .setSql("concurrency_version = concurrency_version + 1")
                         .eq("tenant_id", tenantId)
-                        .eq("id", quoteId));
+                        .eq("id", quoteId)
+                        .eq("quote_status", normalized));
                 result.put("quoteStatus", "confirmed");
                 result.put("approvalStatus", "auto_approved");
                 recordQuoteStatusHistory(tenantId, quoteId, normalized, "confirmed", actorUserId,
@@ -380,6 +387,7 @@ public class TenantQuoteService {
                 "quoteStatus", quote.getQuoteStatus(), "totalAmountCent", quote.getTotalAmountCent(),
                 "versionNo", quote.getVersionNo(), "sourceQuoteId", quote.getSourceQuoteId(),
                 "validUntil", quote.getValidUntil(), "discountReason", quote.getDiscountReason(),
+                "concurrencyVersion", quote.getConcurrencyVersion(),
                 "statusHistory", new ArrayList<>(),
                 "createdByUserId", quote.getCreatedByUserId(), "createdAt", quote.getCreatedAt(),
                 "updatedAt", quote.getUpdatedAt());
@@ -433,6 +441,17 @@ public class TenantQuoteService {
             }
         }
         return maxVersion + 1;
+    }
+
+    /**
+     * 插入报价版本，唯一键竞争统一转换为可刷新重试的并发冲突。
+     */
+    private void insertQuoteVersion(Quote quote) {
+        try {
+            requireQuoteMapper().insert(quote);
+        } catch (DuplicateKeyException ex) {
+            throw new ConcurrentModificationException("quote_version", quote.getOpportunityId());
+        }
     }
 
     private String normalizeQuoteStatus(String status) {

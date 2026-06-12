@@ -22,6 +22,7 @@ import java.util.Map;
 public class TenantBulkOperationService {
     private final ObjectProvider<CustomerMapper> customerMapperProvider;
     private final ObjectProvider<LeadMapper> leadMapperProvider;
+    private BackgroundTaskService backgroundTaskService;
 
     /**
      * 注入批量操作所需 Mapper，业务对象更新前必须校验租户归属。
@@ -31,6 +32,14 @@ public class TenantBulkOperationService {
                                       ObjectProvider<LeadMapper> leadMapperProvider) {
         this.customerMapperProvider = customerMapperProvider;
         this.leadMapperProvider = leadMapperProvider;
+    }
+
+    /**
+     * 注入统一后台任务服务，批量结果只上报计数摘要，不保存对象明细。
+     */
+    @Autowired(required = false)
+    public void setBackgroundTaskService(BackgroundTaskService backgroundTaskService) {
+        this.backgroundTaskService = backgroundTaskService;
     }
 
     /**
@@ -50,15 +59,20 @@ public class TenantBulkOperationService {
             int updated = mapper.update(null, new UpdateWrapper<Customer>()
                     .eq("tenant_id", tenantId)
                     .eq("id", customerId)
+                    .eq("concurrency_version", customer.getConcurrencyVersion())
+                    .setSql("concurrency_version = concurrency_version + 1")
                     .set("owner_user_id", ownerUserId));
             if (updated != 1) {
-                results.add(row("objectId", customerId, "success", false, "reason", "客户更新失败"));
+                results.add(row("objectId", customerId, "success", false, "reason", "客户已被其他操作更新，请刷新后重试"));
                 continue;
             }
             results.add(row("objectId", customerId, "success", true));
             successCount++;
         }
-        return row("successCount", successCount, "failureCount", results.size() - successCount, "results", results);
+        Map<String, Object> summary = row("successCount", successCount,
+                "failureCount", results.size() - successCount, "results", results);
+        recordBulkTask(tenantId, "customer_assign", successCount, results.size() - successCount);
+        return summary;
     }
 
     /**
@@ -78,15 +92,20 @@ public class TenantBulkOperationService {
             int updated = mapper.update(null, new UpdateWrapper<Lead>()
                     .eq("tenant_id", tenantId)
                     .eq("id", leadId)
+                    .eq("concurrency_version", lead.getConcurrencyVersion())
+                    .setSql("concurrency_version = concurrency_version + 1")
                     .set("status", status));
             if (updated != 1) {
-                results.add(row("objectId", leadId, "success", false, "reason", "线索更新失败"));
+                results.add(row("objectId", leadId, "success", false, "reason", "线索已被其他操作更新，请刷新后重试"));
                 continue;
             }
             results.add(row("objectId", leadId, "success", true));
             successCount++;
         }
-        return row("successCount", successCount, "failureCount", results.size() - successCount, "results", results);
+        Map<String, Object> summary = row("successCount", successCount,
+                "failureCount", results.size() - successCount, "results", results);
+        recordBulkTask(tenantId, "lead_status", successCount, results.size() - successCount);
+        return summary;
     }
 
     /**
@@ -106,17 +125,34 @@ public class TenantBulkOperationService {
             int updated = mapper.update(null, new UpdateWrapper<Customer>()
                     .eq("tenant_id", tenantId)
                     .eq("id", customerId)
+                    .eq("concurrency_version", customer.getConcurrencyVersion())
+                    .setSql("concurrency_version = concurrency_version + 1")
                     .set("name", cleanText(customer.getName()))
                     .set("contact_name", cleanText(customer.getContactName()))
                     .set("priority", normalizePriority(customer.getPriority())));
             if (updated != 1) {
-                results.add(row("objectId", customerId, "success", false, "reason", "客户清洗失败"));
+                results.add(row("objectId", customerId, "success", false, "reason", "客户已被其他操作更新，请刷新后重试"));
                 continue;
             }
             results.add(row("objectId", customerId, "success", true));
             successCount++;
         }
-        return row("successCount", successCount, "failureCount", results.size() - successCount, "results", results);
+        Map<String, Object> summary = row("successCount", successCount,
+                "failureCount", results.size() - successCount, "results", results);
+        recordBulkTask(tenantId, "customer_clean", successCount, results.size() - successCount);
+        return summary;
+    }
+
+    /**
+     * 将批量操作计数写入统一任务中心，操作人未知的内部调用使用零值占位。
+     */
+    private void recordBulkTask(Long tenantId, String operation, int successCount, int failureCount) {
+        if (backgroundTaskService != null) {
+            String summary = "operation=" + operation + ",successCount=" + successCount
+                    + ",failureCount=" + failureCount;
+            backgroundTaskService.recordSuccess(tenantId, 0L, "bulk_operation", null,
+                    summary, null, null, null);
+        }
     }
 
     private String cleanText(String value) {

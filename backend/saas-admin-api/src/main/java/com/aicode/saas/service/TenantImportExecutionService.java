@@ -28,6 +28,7 @@ public class TenantImportExecutionService {
     private TenantImportDependencyService dependencyService;
     private TenantImportQualityTaskService importQualityTaskService;
     private TenantImportFailureRecorder importFailureRecorder;
+    private BackgroundTaskService backgroundTaskService;
 
     /**
      * 注入导入任务和八类对象导入服务，执行层只做状态前置校验和结果持久化。
@@ -73,6 +74,14 @@ public class TenantImportExecutionService {
     @Autowired(required = false)
     public void setImportFailureRecorder(TenantImportFailureRecorder importFailureRecorder) {
         this.importFailureRecorder = importFailureRecorder;
+    }
+
+    /**
+     * 注入统一后台任务服务，导入领域任务继续保存明细，同时上报统一状态摘要。
+     */
+    @Autowired(required = false)
+    public void setBackgroundTaskService(BackgroundTaskService backgroundTaskService) {
+        this.backgroundTaskService = backgroundTaskService;
     }
 
     /**
@@ -137,6 +146,7 @@ public class TenantImportExecutionService {
             String status = String.valueOf(imported.get("status"));
             Map<String, Object> marked = requireImportJobService().markImportResult(tenantId, actorUserId,
                     roleCode, jobId, status, toJson(resultForStorage));
+            recordBackgroundSuccess(tenantId, actorUserId, jobId, summary);
             generateQualityTasksSafely(tenantId, actorUserId, jobId);
             Map<String, Object> result = new LinkedHashMap<>(marked);
             result.putAll(resultForStorage);
@@ -147,7 +157,28 @@ public class TenantImportExecutionService {
             if (importFailureRecorder != null) {
                 importFailureRecorder.recordFailure(tenantId, actorUserId, roleCode, jobId, ex);
             }
+            recordBackgroundFailure(tenantId, actorUserId, jobId, ex);
             throw ex;
+        }
+    }
+
+    /**
+     * 将导入成功摘要接入统一任务中心，不复制 CSV 原文和行级敏感数据。
+     */
+    private void recordBackgroundSuccess(Long tenantId, Long actorUserId, Long jobId, Map<String, Object> summary) {
+        if (backgroundTaskService != null) {
+            backgroundTaskService.recordSuccess(tenantId, actorUserId, "crm_import", "import-job-" + jobId,
+                    toJson(summary), null, null, null);
+        }
+    }
+
+    /**
+     * 将导入失败状态接入统一任务中心，失败摘要由任务服务统一脱敏。
+     */
+    private void recordBackgroundFailure(Long tenantId, Long actorUserId, Long jobId, RuntimeException error) {
+        if (backgroundTaskService != null) {
+            backgroundTaskService.recordFailure(tenantId, actorUserId, "crm_import", "import-job-" + jobId,
+                    error.getMessage(), null);
         }
     }
 

@@ -1,6 +1,8 @@
 package com.aicode.saas.module.crm.model;
 
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 
 import java.time.LocalDateTime;
@@ -42,6 +44,8 @@ public class Lead {
     private String assignmentReviewRemark;
     private Long convertedCustomerId;
     private LocalDateTime createdAt;
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private Integer concurrencyVersion;
 
     /**
      * 提供 MyBatis-Plus 反射实例化入口，查询 crm_lead 表时由框架填充字段。
@@ -64,6 +68,7 @@ public class Lead {
         this.queueStatus = "unqueued";
         this.assignmentReviewStatus = "none";
         this.createdAt = LocalDateTime.now();
+        this.concurrencyVersion = 1;
     }
 
     /**
@@ -214,4 +219,5 @@ public class Lead {
     public String getAssignmentReviewRemark() { return assignmentReviewRemark; }
     public Long getConvertedCustomerId() { return convertedCustomerId; }
     public LocalDateTime getCreatedAt() { return createdAt; }
+    public Integer getConcurrencyVersion() { return concurrencyVersion == null ? 1 : concurrencyVersion; }
 }

@@ -20,7 +20,9 @@ import com.aicode.saas.module.system.mapper.UserAccountMapper;
 import com.aicode.saas.module.system.model.UserAccount;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
+import com.aicode.saas.common.ConcurrentModificationException;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -407,7 +409,14 @@ public class TenantCustomerCommandService {
      * 按当前租户和客户编号执行客户更新，避免前置读取后最终写入退化为只按主键更新。
      */
     private void updateTenantCustomerWithinTenant(CustomerMapper customerMapper, Long tenantId, Customer customer) {
-        customerMapper.update(customer, tenantScope(tenantId).customerQuery().eq("id", customer.getId()));
+        int updated = customerMapper.update(customer, new UpdateWrapper<Customer>()
+                .eq("tenant_id", tenantId)
+                .eq("id", customer.getId())
+                .eq("concurrency_version", customer.getConcurrencyVersion())
+                .setSql("concurrency_version = concurrency_version + 1"));
+        if (updated != 1) {
+            throw new ConcurrentModificationException("customer", customer.getId());
+        }
     }
 
     /**
@@ -548,6 +557,7 @@ public class TenantCustomerCommandService {
                 "lastDealAt", customer.getLastDealAt(),
                 "healthStatus", customer.getHealthStatus(),
                 "createdAt", customer.getCreatedAt(),
+                "concurrencyVersion", customer.getConcurrencyVersion(),
                 "lastFollowAt", activity.get("lastFollowAt"),
                 "unfollowedDays", activity.get("unfollowedDays"),
                 "activityStatus", activity.get("activityStatus"),

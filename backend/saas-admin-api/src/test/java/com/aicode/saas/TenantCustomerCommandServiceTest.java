@@ -22,6 +22,7 @@ import com.aicode.saas.service.TenantApprovalService;
 import com.aicode.saas.service.TenantNotificationService;
 import com.aicode.saas.service.TenantNumberingRuleService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
@@ -157,6 +158,7 @@ class TenantCustomerCommandServiceTest {
     @SuppressWarnings("unchecked")
     void shouldUpdateTenantCustomerWithinCurrentTenantAndRecordOwnerAndScoreHistory() {
         CustomerMapper customerMapper = mock(CustomerMapper.class);
+        when(customerMapper.update(any(), any())).thenReturn(1);
         TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
         UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
         CustomerOwnerHistoryMapper ownerHistoryMapper = mock(CustomerOwnerHistoryMapper.class);
@@ -192,10 +194,10 @@ class TenantCustomerCommandServiceTest {
                 "healthStatus", "watch"
         ));
 
-        ArgumentCaptor<QueryWrapper> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        ArgumentCaptor<UpdateWrapper> wrapperCaptor = ArgumentCaptor.forClass(UpdateWrapper.class);
         verify(customerMapper).update(any(Customer.class), wrapperCaptor.capture());
         ArgumentCaptor<Customer> updatedCustomerCaptor = ArgumentCaptor.forClass(Customer.class);
-        verify(customerMapper).update(updatedCustomerCaptor.capture(), any(QueryWrapper.class));
+        verify(customerMapper).update(updatedCustomerCaptor.capture(), any(UpdateWrapper.class));
         assertEquals("智能制造", updatedCustomerCaptor.getValue().getIndustry());
         assertEquals("华南", updatedCustomerCaptor.getValue().getRegion());
         assertEquals("500-999人", updatedCustomerCaptor.getValue().getCompanySize());
@@ -237,6 +239,7 @@ class TenantCustomerCommandServiceTest {
     @SuppressWarnings("unchecked")
     void shouldTransferTenantCustomerAndRecordReason() {
         CustomerMapper customerMapper = mock(CustomerMapper.class);
+        when(customerMapper.update(any(), any())).thenReturn(1);
         TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
         UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
         CustomerOwnerHistoryMapper ownerHistoryMapper = mock(CustomerOwnerHistoryMapper.class);
@@ -263,7 +266,7 @@ class TenantCustomerCommandServiceTest {
         assertEquals(21L, result.get("toOwnerUserId"));
         assertEquals("销售区域调整", result.get("reason"));
         ArgumentCaptor<Customer> customerCaptor = ArgumentCaptor.forClass(Customer.class);
-        ArgumentCaptor<QueryWrapper> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        ArgumentCaptor<UpdateWrapper> wrapperCaptor = ArgumentCaptor.forClass(UpdateWrapper.class);
         verify(customerMapper).update(customerCaptor.capture(), wrapperCaptor.capture());
         assertEquals(21L, customerCaptor.getValue().getOwnerUserId());
         String sqlSegment = wrapperCaptor.getValue().getSqlSegment();
@@ -327,6 +330,7 @@ class TenantCustomerCommandServiceTest {
     @SuppressWarnings("unchecked")
     void shouldClaimUnassignedTenantCustomerFromPool() {
         CustomerMapper customerMapper = mock(CustomerMapper.class);
+        when(customerMapper.update(any(), any())).thenReturn(1);
         TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
         UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
         CustomerOwnerHistoryMapper ownerHistoryMapper = mock(CustomerOwnerHistoryMapper.class);
@@ -356,6 +360,7 @@ class TenantCustomerCommandServiceTest {
     @SuppressWarnings("unchecked")
     void shouldChangeCustomerLifecycleByAutomationAndRecordHistory() {
         CustomerMapper customerMapper = mock(CustomerMapper.class);
+        when(customerMapper.update(any(), any())).thenReturn(1);
         CustomerLifecycleHistoryMapper lifecycleHistoryMapper = mock(CustomerLifecycleHistoryMapper.class);
         Customer customer = new Customer(501L, 88L, "自动化客户", 20L, null, "陈总");
         customer.updateProfile(null, null, null, null, "active", null, null, null);
@@ -369,7 +374,7 @@ class TenantCustomerCommandServiceTest {
         assertEquals(1, result.get("changedCount"));
         assertEquals(0, result.get("skippedCount"));
         ArgumentCaptor<Customer> customerCaptor = ArgumentCaptor.forClass(Customer.class);
-        ArgumentCaptor<QueryWrapper> wrapperCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
+        ArgumentCaptor<UpdateWrapper> wrapperCaptor = ArgumentCaptor.forClass(UpdateWrapper.class);
         verify(customerMapper).update(customerCaptor.capture(), wrapperCaptor.capture());
         assertEquals("risk", customerCaptor.getValue().getLifecycleStage());
         assertTrue(wrapperCaptor.getValue().getSqlSegment().contains("tenant_id"));
@@ -388,6 +393,7 @@ class TenantCustomerCommandServiceTest {
     @SuppressWarnings("unchecked")
     void shouldAssignCustomerOwnerByAutomationAndRecordHistory() {
         CustomerMapper customerMapper = mock(CustomerMapper.class);
+        when(customerMapper.update(any(), any())).thenReturn(1);
         TenantMemberMapper tenantMemberMapper = mock(TenantMemberMapper.class);
         UserAccountMapper userAccountMapper = mock(UserAccountMapper.class);
         CustomerOwnerHistoryMapper ownerHistoryMapper = mock(CustomerOwnerHistoryMapper.class);
@@ -406,7 +412,7 @@ class TenantCustomerCommandServiceTest {
         assertEquals(1, result.get("changedCount"));
         assertEquals(0, result.get("skippedCount"));
         ArgumentCaptor<Customer> customerCaptor = ArgumentCaptor.forClass(Customer.class);
-        verify(customerMapper).update(customerCaptor.capture(), any(QueryWrapper.class));
+        verify(customerMapper).update(customerCaptor.capture(), any(UpdateWrapper.class));
         assertEquals(31L, customerCaptor.getValue().getOwnerUserId());
         ArgumentCaptor<CustomerOwnerHistory> historyCaptor = ArgumentCaptor.forClass(CustomerOwnerHistory.class);
         verify(ownerHistoryMapper).insert(historyCaptor.capture());
