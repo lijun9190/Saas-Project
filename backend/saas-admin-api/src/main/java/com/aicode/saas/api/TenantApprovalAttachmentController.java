@@ -2,6 +2,7 @@ package com.aicode.saas.api;
 
 import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.security.TenantContext;
+import com.aicode.saas.security.TenantRequestGuard;
 import com.aicode.saas.service.RbacPermissionService;
 import com.aicode.saas.service.TenantApprovalService;
 import com.aicode.saas.service.TenantAttachmentService;
@@ -35,8 +36,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/tenant")
 public class TenantApprovalAttachmentController {
-    private final RbacPermissionService rbacPermissionService;
-    private final TenantProfileService tenantProfileService;
+    private final TenantRequestGuard tenantRequestGuard;
     private final TenantApprovalService tenantApprovalService;
     private final TenantAttachmentService tenantAttachmentService;
 
@@ -44,14 +44,23 @@ public class TenantApprovalAttachmentController {
      * 注入审批和附件入口所需服务，业务状态联动和文件治理继续保留在领域服务中。
      */
     @Autowired
+    public TenantApprovalAttachmentController(TenantRequestGuard tenantRequestGuard,
+                                              TenantApprovalService tenantApprovalService,
+                                              TenantAttachmentService tenantAttachmentService) {
+        this.tenantRequestGuard = tenantRequestGuard;
+        this.tenantApprovalService = tenantApprovalService;
+        this.tenantAttachmentService = tenantAttachmentService;
+    }
+
+    /**
+     * 保留旧控制器单测构造方式，生产装配仍只使用统一守卫构造器。
+     */
     public TenantApprovalAttachmentController(RbacPermissionService rbacPermissionService,
                                               TenantProfileService tenantProfileService,
                                               TenantApprovalService tenantApprovalService,
                                               TenantAttachmentService tenantAttachmentService) {
-        this.rbacPermissionService = rbacPermissionService;
-        this.tenantProfileService = tenantProfileService;
-        this.tenantApprovalService = tenantApprovalService;
-        this.tenantAttachmentService = tenantAttachmentService;
+        this(new TenantRequestGuard(tenantProfileService, rbacPermissionService), tenantApprovalService,
+                tenantAttachmentService);
     }
 
     /**
@@ -160,16 +169,14 @@ public class TenantApprovalAttachmentController {
      * 解析租户登录上下文并校验租户仍启用，避免停用企业继续访问审批或附件。
      */
     private TenantContext tenantContext(Authentication authentication) {
-        TenantContext context = TenantContext.from(authentication);
-        tenantProfileService.ensureTenantActive(context.getTenantId());
-        return context;
+        return tenantRequestGuard.requireActiveTenant(authentication);
     }
 
     /**
      * 统一执行租户权限断言，保障写操作安全边界在后端生效。
      */
     private void requireTenantPermission(TenantContext context, String permissionCode) {
-        rbacPermissionService.requirePermission("tenant", context.getRoleCode(), permissionCode);
+        tenantRequestGuard.requirePermission(context, permissionCode);
     }
 
     /**

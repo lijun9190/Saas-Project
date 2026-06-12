@@ -2,6 +2,7 @@ package com.aicode.saas.api;
 
 import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.security.TenantContext;
+import com.aicode.saas.security.TenantRequestGuard;
 import com.aicode.saas.service.RbacPermissionService;
 import com.aicode.saas.service.TenantBusinessConfigService;
 import com.aicode.saas.service.TenantBusinessConfigMetadataService;
@@ -33,8 +34,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/tenant/crm")
 public class TenantBusinessConfigController {
-    private final RbacPermissionService rbacPermissionService;
-    private final TenantProfileService tenantProfileService;
+    private final TenantRequestGuard tenantRequestGuard;
     private final TenantBusinessConfigService businessConfigService;
     private final TenantDictionaryConfigService dictionaryConfigService;
     private final TenantStageConfigService stageConfigService;
@@ -49,6 +49,31 @@ public class TenantBusinessConfigController {
      * 注入配置中心依赖，控制器只负责登录态、权限断言和响应包装。
      */
     @Autowired
+    public TenantBusinessConfigController(TenantRequestGuard tenantRequestGuard,
+                                          TenantBusinessConfigService businessConfigService,
+                                          TenantDictionaryConfigService dictionaryConfigService,
+                                          TenantStageConfigService stageConfigService,
+                                          TenantFieldConfigService fieldConfigService,
+                                          TenantNumberingRuleService numberingRuleService,
+                                          TenantBusinessRuleConfigService businessRuleConfigService,
+                                          TenantInitializationTemplateService initializationTemplateService,
+                                          TenantConfigHistoryService configHistoryService,
+                                          TenantBusinessConfigMetadataService metadataService) {
+        this.tenantRequestGuard = tenantRequestGuard;
+        this.businessConfigService = businessConfigService;
+        this.dictionaryConfigService = dictionaryConfigService;
+        this.stageConfigService = stageConfigService;
+        this.fieldConfigService = fieldConfigService;
+        this.numberingRuleService = numberingRuleService;
+        this.businessRuleConfigService = businessRuleConfigService;
+        this.initializationTemplateService = initializationTemplateService;
+        this.configHistoryService = configHistoryService;
+        this.metadataService = metadataService;
+    }
+
+    /**
+     * 保留旧控制器单测构造方式，生产装配仍只使用统一守卫构造器。
+     */
     public TenantBusinessConfigController(RbacPermissionService rbacPermissionService,
                                           TenantProfileService tenantProfileService,
                                           TenantBusinessConfigService businessConfigService,
@@ -60,17 +85,9 @@ public class TenantBusinessConfigController {
                                           TenantInitializationTemplateService initializationTemplateService,
                                           TenantConfigHistoryService configHistoryService,
                                           TenantBusinessConfigMetadataService metadataService) {
-        this.rbacPermissionService = rbacPermissionService;
-        this.tenantProfileService = tenantProfileService;
-        this.businessConfigService = businessConfigService;
-        this.dictionaryConfigService = dictionaryConfigService;
-        this.stageConfigService = stageConfigService;
-        this.fieldConfigService = fieldConfigService;
-        this.numberingRuleService = numberingRuleService;
-        this.businessRuleConfigService = businessRuleConfigService;
-        this.initializationTemplateService = initializationTemplateService;
-        this.configHistoryService = configHistoryService;
-        this.metadataService = metadataService;
+        this(new TenantRequestGuard(tenantProfileService, rbacPermissionService), businessConfigService,
+                dictionaryConfigService, stageConfigService, fieldConfigService, numberingRuleService,
+                businessRuleConfigService, initializationTemplateService, configHistoryService, metadataService);
     }
 
     /**
@@ -316,16 +333,14 @@ public class TenantBusinessConfigController {
      * 解析租户上下文并校验企业仍可用，避免停用租户访问配置中心。
      */
     private TenantContext tenantContext(Authentication authentication) {
-        TenantContext context = TenantContext.from(authentication);
-        tenantProfileService.ensureTenantActive(context.getTenantId());
-        return context;
+        return tenantRequestGuard.requireActiveTenant(authentication);
     }
 
     /**
      * 执行服务端 RBAC 断言，前端菜单隐藏不能作为配置安全边界。
      */
     private void requireTenantPermission(TenantContext context, String permissionCode) {
-        rbacPermissionService.requirePermission("tenant", context.getRoleCode(), permissionCode);
+        tenantRequestGuard.requirePermission(context, permissionCode);
     }
 
     private String stringValue(Object value) {

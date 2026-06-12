@@ -22,7 +22,7 @@ function test(name, fn) {
 
 test('客户交接 API 覆盖预览创建确认退回且不提交租户编号', () => {
   const api = readProjectFile('src/api/tenant.js')
-  const controller = readBackendFile('backend/saas-admin-api/src/main/java/com/aicode/saas/api/TenantConsoleController.java')
+  const controller = readBackendFile('backend/saas-admin-api/src/main/java/com/aicode/saas/api/TenantMemberController.java')
 
   assert(api.includes('previewTenantCustomerHandoff'))
   assert(api.includes('createTenantCustomerHandoff'))

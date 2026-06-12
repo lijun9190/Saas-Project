@@ -2,9 +2,11 @@ package com.aicode.saas.api;
 
 import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.security.TenantContext;
+import com.aicode.saas.security.TenantRequestGuard;
 import com.aicode.saas.service.RbacPermissionService;
 import com.aicode.saas.service.TenantProfileService;
 import com.aicode.saas.service.TenantSalesContentService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -24,19 +26,26 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/tenant/crm")
 public class TenantSalesContentController {
-    private final RbacPermissionService rbacPermissionService;
-    private final TenantProfileService tenantProfileService;
+    private final TenantRequestGuard tenantRequestGuard;
     private final TenantSalesContentService salesContentService;
 
     /**
      * 注入权限、租户状态和销售内容服务。
      */
+    @Autowired
+    public TenantSalesContentController(TenantRequestGuard tenantRequestGuard,
+                                        TenantSalesContentService salesContentService) {
+        this.tenantRequestGuard = tenantRequestGuard;
+        this.salesContentService = salesContentService;
+    }
+
+    /**
+     * 保留旧控制器单测构造方式，生产装配仍只使用统一守卫构造器。
+     */
     public TenantSalesContentController(RbacPermissionService rbacPermissionService,
                                         TenantProfileService tenantProfileService,
                                         TenantSalesContentService salesContentService) {
-        this.rbacPermissionService = rbacPermissionService;
-        this.tenantProfileService = tenantProfileService;
-        this.salesContentService = salesContentService;
+        this(new TenantRequestGuard(tenantProfileService, rbacPermissionService), salesContentService);
     }
 
     /**
@@ -203,16 +212,14 @@ public class TenantSalesContentController {
      * 从登录态解析租户并确认企业仍处于可用状态。
      */
     private TenantContext tenantContext(Authentication authentication) {
-        TenantContext context = TenantContext.from(authentication);
-        tenantProfileService.ensureTenantActive(context.getTenantId());
-        return context;
+        return tenantRequestGuard.requireActiveTenant(authentication);
     }
 
     /**
      * 执行服务端权限断言，页面隐藏不作为安全边界。
      */
     private void requirePermission(TenantContext context, String permissionCode) {
-        rbacPermissionService.requirePermission("tenant", context.getRoleCode(), permissionCode);
+        tenantRequestGuard.requirePermission(context, permissionCode);
     }
 
     private String stringValue(Map<String, Object> body, String key) {

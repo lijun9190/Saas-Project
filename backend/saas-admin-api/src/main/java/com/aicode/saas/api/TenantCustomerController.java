@@ -2,6 +2,7 @@ package com.aicode.saas.api;
 
 import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.security.TenantContext;
+import com.aicode.saas.security.TenantRequestGuard;
 import com.aicode.saas.service.RbacPermissionService;
 import com.aicode.saas.service.TenantCustomerCommandService;
 import com.aicode.saas.service.TenantCustomerContactCommandService;
@@ -32,8 +33,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/tenant")
 public class TenantCustomerController {
-    private final RbacPermissionService rbacPermissionService;
-    private final TenantProfileService tenantProfileService;
+    private final TenantRequestGuard tenantRequestGuard;
     private final TenantCustomerQueryService tenantCustomerQueryService;
     private final TenantCustomerCommandService tenantCustomerCommandService;
     private final TenantCustomerNoteCommandService tenantCustomerNoteCommandService;
@@ -46,6 +46,27 @@ public class TenantCustomerController {
      * 注入客户域入口所需服务，控制器只保留认证上下文、权限断言和响应包装。
      */
     @Autowired
+    public TenantCustomerController(TenantRequestGuard tenantRequestGuard,
+                                    TenantCustomerQueryService tenantCustomerQueryService,
+                                    TenantCustomerCommandService tenantCustomerCommandService,
+                                    TenantCustomerNoteCommandService tenantCustomerNoteCommandService,
+                                    TenantCustomerContactQueryService tenantCustomerContactQueryService,
+                                    TenantCustomerContactCommandService tenantCustomerContactCommandService,
+                                    TenantObjectSharingService tenantObjectSharingService,
+                                    TenantCustomerPoolService tenantCustomerPoolService) {
+        this.tenantRequestGuard = tenantRequestGuard;
+        this.tenantCustomerQueryService = tenantCustomerQueryService;
+        this.tenantCustomerCommandService = tenantCustomerCommandService;
+        this.tenantCustomerNoteCommandService = tenantCustomerNoteCommandService;
+        this.tenantCustomerContactQueryService = tenantCustomerContactQueryService;
+        this.tenantCustomerContactCommandService = tenantCustomerContactCommandService;
+        this.tenantObjectSharingService = tenantObjectSharingService;
+        this.tenantCustomerPoolService = tenantCustomerPoolService;
+    }
+
+    /**
+     * 保留旧控制器单测构造方式，生产装配仍只使用统一守卫构造器。
+     */
     public TenantCustomerController(RbacPermissionService rbacPermissionService,
                                     TenantProfileService tenantProfileService,
                                     TenantCustomerQueryService tenantCustomerQueryService,
@@ -55,15 +76,9 @@ public class TenantCustomerController {
                                     TenantCustomerContactCommandService tenantCustomerContactCommandService,
                                     TenantObjectSharingService tenantObjectSharingService,
                                     TenantCustomerPoolService tenantCustomerPoolService) {
-        this.rbacPermissionService = rbacPermissionService;
-        this.tenantProfileService = tenantProfileService;
-        this.tenantCustomerQueryService = tenantCustomerQueryService;
-        this.tenantCustomerCommandService = tenantCustomerCommandService;
-        this.tenantCustomerNoteCommandService = tenantCustomerNoteCommandService;
-        this.tenantCustomerContactQueryService = tenantCustomerContactQueryService;
-        this.tenantCustomerContactCommandService = tenantCustomerContactCommandService;
-        this.tenantObjectSharingService = tenantObjectSharingService;
-        this.tenantCustomerPoolService = tenantCustomerPoolService;
+        this(new TenantRequestGuard(tenantProfileService, rbacPermissionService), tenantCustomerQueryService,
+                tenantCustomerCommandService, tenantCustomerNoteCommandService, tenantCustomerContactQueryService,
+                tenantCustomerContactCommandService, tenantObjectSharingService, tenantCustomerPoolService);
     }
 
     /**
@@ -323,16 +338,14 @@ public class TenantCustomerController {
      * 解析租户上下文并校验租户仍启用，避免停用企业继续访问客户域入口。
      */
     private TenantContext tenantContext(Authentication authentication) {
-        TenantContext context = TenantContext.from(authentication);
-        tenantProfileService.ensureTenantActive(context.getTenantId());
-        return context;
+        return tenantRequestGuard.requireActiveTenant(authentication);
     }
 
     /**
      * 统一执行租户权限断言，前端按钮隐藏不能作为安全边界。
      */
     private void requireTenantPermission(TenantContext context, String permissionCode) {
-        rbacPermissionService.requirePermission("tenant", context.getRoleCode(), permissionCode);
+        tenantRequestGuard.requirePermission(context, permissionCode);
     }
 
     /**

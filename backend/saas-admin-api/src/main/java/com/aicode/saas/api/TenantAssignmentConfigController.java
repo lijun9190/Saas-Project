@@ -2,6 +2,7 @@ package com.aicode.saas.api;
 
 import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.security.TenantContext;
+import com.aicode.saas.security.TenantRequestGuard;
 import com.aicode.saas.service.RbacPermissionService;
 import com.aicode.saas.service.TenantAssignmentConfigService;
 import com.aicode.saas.service.TenantProfileService;
@@ -20,20 +21,26 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/tenant/crm/assignment-config")
 public class TenantAssignmentConfigController {
-    private final RbacPermissionService rbacPermissionService;
-    private final TenantProfileService tenantProfileService;
+    private final TenantRequestGuard tenantRequestGuard;
     private final TenantAssignmentConfigService assignmentConfigService;
 
     /**
      * 注入分配配置总览依赖，控制器负责租户上下文、权限断言和响应包装。
      */
     @Autowired
+    public TenantAssignmentConfigController(TenantRequestGuard tenantRequestGuard,
+                                            TenantAssignmentConfigService assignmentConfigService) {
+        this.tenantRequestGuard = tenantRequestGuard;
+        this.assignmentConfigService = assignmentConfigService;
+    }
+
+    /**
+     * 保留旧控制器单测构造方式，生产装配仍只使用统一守卫构造器。
+     */
     public TenantAssignmentConfigController(RbacPermissionService rbacPermissionService,
                                             TenantProfileService tenantProfileService,
                                             TenantAssignmentConfigService assignmentConfigService) {
-        this.rbacPermissionService = rbacPermissionService;
-        this.tenantProfileService = tenantProfileService;
-        this.assignmentConfigService = assignmentConfigService;
+        this(new TenantRequestGuard(tenantProfileService, rbacPermissionService), assignmentConfigService);
     }
 
     /**
@@ -53,15 +60,13 @@ public class TenantAssignmentConfigController {
      * 解析并校验当前租户仍处于可用状态，停用企业不能继续维护分配规则。
      */
     private TenantContext tenantContext(Authentication authentication) {
-        TenantContext context = TenantContext.from(authentication);
-        tenantProfileService.ensureTenantActive(context.getTenantId());
-        return context;
+        return tenantRequestGuard.requireActiveTenant(authentication);
     }
 
     /**
      * 执行服务端 RBAC 权限断言，配置页菜单隐藏不能替代接口权限。
      */
     private void requireTenantPermission(TenantContext context, String permissionCode) {
-        rbacPermissionService.requirePermission("tenant", context.getRoleCode(), permissionCode);
+        tenantRequestGuard.requirePermission(context, permissionCode);
     }
 }

@@ -3389,7 +3389,6 @@ public class TenantConsoleController {
     /**
      * 查询租户成员列表。
      */
-    @GetMapping("/members")
     public ApiResponse<List<Map<String, Object>>> members(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(tenantMembers(context.getTenantId()));
@@ -3398,7 +3397,6 @@ public class TenantConsoleController {
     /**
      * 查询当前租户可选成员，选择范围由服务端登录态和角色数据范围决定。
      */
-    @GetMapping("/members/selectable")
     public ApiResponse<List<Map<String, Object>>> selectableMembers(Authentication authentication,
                                                                     @RequestParam(required = false) String scope,
                                                                     @RequestParam(required = false) Long departmentId,
@@ -3437,7 +3435,6 @@ public class TenantConsoleController {
     /**
      * 邀请租户成员，租户编号来自登录态，并由服务层完成容量校验和真实成员关系写入。
      */
-    @PostMapping("/members")
     public ApiResponse<Map<String, Object>> inviteMember(Authentication authentication, @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "member.manage");
@@ -3447,7 +3444,6 @@ public class TenantConsoleController {
     /**
      * 启用或停用成员，租户编号来自登录态，避免跨企业修改成员状态。
      */
-    @PatchMapping("/members/{memberId}/status")
     public ApiResponse<Map<String, Object>> updateMemberStatus(Authentication authentication,
                                                                @PathVariable Long memberId,
                                                                @RequestBody Map<String, Object> body) {
@@ -3460,7 +3456,6 @@ public class TenantConsoleController {
     /**
      * 预检成员停用前需要交接的 CRM 数据数量，不执行任何批量更新。
      */
-    @GetMapping("/members/{memberId}/handover-preview")
     public ApiResponse<Map<String, Object>> previewMemberHandover(Authentication authentication,
                                                                  @PathVariable Long memberId) {
         TenantContext context = tenantContext(authentication);
@@ -3471,7 +3466,6 @@ public class TenantConsoleController {
     /**
      * 预览客户交接清单，前端只传原负责人，服务端按当前租户统计其负责数据。
      */
-    @GetMapping("/crm/customer-handoffs/preview")
     public ApiResponse<Map<String, Object>> previewCustomerHandoff(Authentication authentication,
                                                                    @RequestParam Long fromOwnerUserId) {
         TenantContext context = tenantContext(authentication);
@@ -3482,7 +3476,6 @@ public class TenantConsoleController {
     /**
      * 创建客户交接批次，线索、客户、开放商机和待办统一按服务端条件交接。
      */
-    @PostMapping("/crm/customer-handoffs")
     public ApiResponse<Map<String, Object>> createCustomerHandoff(Authentication authentication,
                                                                   @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
@@ -3494,7 +3487,6 @@ public class TenantConsoleController {
     /**
      * 确认客户交接批次，确认备注写入交接复核字段。
      */
-    @PatchMapping("/crm/customer-handoffs/{handoffId}/confirm")
     public ApiResponse<Map<String, Object>> confirmCustomerHandoff(Authentication authentication,
                                                                    @PathVariable Long handoffId,
                                                                    @RequestBody Map<String, Object> body) {
@@ -3507,7 +3499,6 @@ public class TenantConsoleController {
     /**
      * 退回客户交接批次，退回备注用于重新发起交接前复核。
      */
-    @PatchMapping("/crm/customer-handoffs/{handoffId}/reject")
     public ApiResponse<Map<String, Object>> rejectCustomerHandoff(Authentication authentication,
                                                                   @PathVariable Long handoffId,
                                                                   @RequestBody Map<String, Object> body) {
@@ -3520,7 +3511,6 @@ public class TenantConsoleController {
     /**
      * 调整成员角色，租户编号来自登录态，后续 RBAC 将基于角色编码计算权限。
      */
-    @PatchMapping("/members/{memberId}/role")
     public ApiResponse<Map<String, Object>> updateMemberRole(Authentication authentication,
                                                              @PathVariable Long memberId,
                                                              @RequestBody Map<String, Object> body) {
@@ -3533,7 +3523,6 @@ public class TenantConsoleController {
     /**
      * 邀请新的 owner，接口独立于普通成员邀请且最终授权由服务层当前 owner 身份决定。
      */
-    @PostMapping("/members/owners")
     public ApiResponse<Map<String, Object>> inviteOwner(Authentication authentication,
                                                         @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
@@ -3544,7 +3533,6 @@ public class TenantConsoleController {
     /**
      * 启停 owner，普通成员状态接口禁止修改 owner。
      */
-    @PatchMapping("/members/{memberId}/owner-status")
     public ApiResponse<Map<String, Object>> updateOwnerStatus(Authentication authentication,
                                                               @PathVariable Long memberId,
                                                               @RequestBody Map<String, Object> body) {
@@ -3557,7 +3545,6 @@ public class TenantConsoleController {
     /**
      * 授予或降级 owner，服务层校验当前启用 owner 并保护最后一个 owner。
      */
-    @PatchMapping("/members/{memberId}/owner-role")
     public ApiResponse<Map<String, Object>> updateOwnerRole(Authentication authentication,
                                                             @PathVariable Long memberId,
                                                             @RequestBody Map<String, Object> body) {
@@ -3570,7 +3557,6 @@ public class TenantConsoleController {
     /**
      * 原子转移 owner，避免先降级后提升导致租户短暂无 owner。
      */
-    @PostMapping("/members/{memberId}/owner-transfer")
     public ApiResponse<Map<String, Object>> transferOwner(Authentication authentication,
                                                           @PathVariable Long memberId,
                                                           @RequestBody Map<String, Object> body) {
@@ -3583,7 +3569,6 @@ public class TenantConsoleController {
     /**
      * 查询当前租户部门列表，用于成员管理页展示组织结构。
      */
-    @GetMapping("/departments")
     public ApiResponse<List<Map<String, Object>>> departments(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
         requireTenantPermission(context, "member.manage");
@@ -3593,7 +3578,6 @@ public class TenantConsoleController {
     /**
      * 查询当前租户可选部门，部门范围由服务端登录态和角色数据范围决定。
      */
-    @GetMapping("/departments/selectable")
     public ApiResponse<List<Map<String, Object>>> selectableDepartments(Authentication authentication,
                                                                        @RequestParam(required = false) String keyword,
                                                                        @RequestParam(required = false) Integer limit) {
@@ -3607,7 +3591,6 @@ public class TenantConsoleController {
     /**
      * 新增当前租户部门，父部门归属由服务层校验。
      */
-    @PostMapping("/departments")
     public ApiResponse<Map<String, Object>> createDepartment(Authentication authentication,
                                                              @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
@@ -3618,7 +3601,6 @@ public class TenantConsoleController {
     /**
      * 调整成员所属部门，成员和部门都以当前登录态租户为边界。
      */
-    @PatchMapping("/members/{memberId}/department")
     public ApiResponse<Map<String, Object>> assignMemberDepartment(Authentication authentication,
                                                                    @PathVariable Long memberId,
                                                                    @RequestBody Map<String, Object> body) {
@@ -5688,7 +5670,6 @@ public class TenantConsoleController {
     /**
      * 预览报表统一筛选模型，前端筛选栏可直接复用服务端规范化结果。
      */
-    @GetMapping("/crm/reports/filters")
     public ApiResponse<Map<String, Object>> reportFilters(Authentication authentication,
                                                          @RequestParam Map<String, Object> params) {
         TenantContext context = tenantContext(authentication);
@@ -5699,7 +5680,6 @@ public class TenantConsoleController {
     /**
      * 查询报表中心统一数据，服务层负责报表类型和动态字段白名单校验。
      */
-    @GetMapping("/crm/reports/center/{reportType}")
     public ApiResponse<Map<String, Object>> reportCenter(Authentication authentication,
                                                          @PathVariable String reportType,
                                                          @RequestParam Map<String, Object> params) {
@@ -5711,7 +5691,6 @@ public class TenantConsoleController {
     /**
      * 查询统一报表钻取明细，服务层保留筛选和维度上下文并执行金额权限脱敏。
      */
-    @GetMapping("/crm/reports/center/{reportType}/drill")
     public ApiResponse<Map<String, Object>> reportDrillDetail(Authentication authentication,
                                                              @PathVariable String reportType,
                                                              @RequestParam Map<String, Object> params) {
@@ -5723,7 +5702,6 @@ public class TenantConsoleController {
     /**
      * 查询报表视图，返回本人视图和团队共享视图。
      */
-    @GetMapping("/crm/reports/views")
     public ApiResponse<List<Map<String, Object>>> reportViews(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(tenantReportViewService.views(context.getTenantId(), context.getUserId()));
@@ -5732,7 +5710,6 @@ public class TenantConsoleController {
     /**
      * 保存报表视图配置。
      */
-    @PostMapping("/crm/reports/views")
     public ApiResponse<Map<String, Object>> saveReportView(Authentication authentication,
                                                            @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
@@ -5743,7 +5720,6 @@ public class TenantConsoleController {
     /**
      * 更新报表视图配置，创建人或租户管理角色可维护共享视图。
      */
-    @PatchMapping("/crm/reports/views/{viewId}")
     public ApiResponse<Map<String, Object>> updateReportView(Authentication authentication,
                                                              @PathVariable Long viewId,
                                                              @RequestBody Map<String, Object> body) {
@@ -5755,7 +5731,6 @@ public class TenantConsoleController {
     /**
      * 加载报表视图详情，服务层按租户、创建人和共享范围校验可见性。
      */
-    @GetMapping("/crm/reports/views/{viewId}")
     public ApiResponse<Map<String, Object>> reportViewDetail(Authentication authentication,
                                                              @PathVariable Long viewId) {
         TenantContext context = tenantContext(authentication);
@@ -5766,7 +5741,6 @@ public class TenantConsoleController {
     /**
      * 将报表视图设为默认，默认唯一性由服务层按用户和报表类型处理。
      */
-    @PostMapping("/crm/reports/views/{viewId}/default")
     public ApiResponse<Map<String, Object>> setDefaultReportView(Authentication authentication,
                                                                  @PathVariable Long viewId) {
         TenantContext context = tenantContext(authentication);
@@ -5777,7 +5751,6 @@ public class TenantConsoleController {
     /**
      * 复制可见报表视图给当前用户，复制后仍按当前用户重新保存共享范围。
      */
-    @PostMapping("/crm/reports/views/{viewId}/copy")
     public ApiResponse<Map<String, Object>> copyReportView(Authentication authentication,
                                                            @PathVariable Long viewId,
                                                            @RequestBody Map<String, Object> body) {
@@ -5789,7 +5762,6 @@ public class TenantConsoleController {
     /**
      * 删除报表视图配置，删除权限由服务层按创建人和管理角色校验。
      */
-    @DeleteMapping("/crm/reports/views/{viewId}")
     public ApiResponse<Map<String, Object>> deleteReportView(Authentication authentication,
                                                              @PathVariable Long viewId) {
         TenantContext context = tenantContext(authentication);
@@ -5800,7 +5772,6 @@ public class TenantConsoleController {
     /**
      * 查询自定义报表指标。
      */
-    @GetMapping("/crm/reports/metrics")
     public ApiResponse<List<Map<String, Object>>> reportMetrics(Authentication authentication,
                                                                 @RequestParam(required = false) String objectType) {
         TenantContext context = tenantContext(authentication);
@@ -5810,7 +5781,6 @@ public class TenantConsoleController {
     /**
      * 保存自定义报表指标，指标字段由服务层白名单校验。
      */
-    @PostMapping("/crm/reports/metrics")
     public ApiResponse<Map<String, Object>> saveReportMetric(Authentication authentication,
                                                              @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
@@ -5821,7 +5791,6 @@ public class TenantConsoleController {
     /**
      * 查询交叉分析表，行列维度由服务层白名单校验。
      */
-    @GetMapping("/crm/reports/pivot")
     public ApiResponse<Map<String, Object>> pivotReport(Authentication authentication,
                                                        @RequestParam Map<String, Object> params) {
         TenantContext context = tenantContext(authentication);
@@ -5832,7 +5801,6 @@ public class TenantConsoleController {
     /**
      * 生成报表快照，快照固定保存当前筛选和指标结果。
      */
-    @GetMapping("/crm/reports/snapshots")
     public ApiResponse<List<Map<String, Object>>> reportSnapshots(Authentication authentication,
                                                                   @RequestParam Map<String, Object> params) {
         TenantContext context = tenantContext(authentication);
@@ -5842,7 +5810,6 @@ public class TenantConsoleController {
     /**
      * 生成报表快照，快照固定保存当前筛选和指标结果。
      */
-    @PostMapping("/crm/reports/snapshots")
     public ApiResponse<Map<String, Object>> createReportSnapshot(Authentication authentication,
                                                                  @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
@@ -5853,7 +5820,6 @@ public class TenantConsoleController {
     /**
      * 查询目标偏差分析，返回目标、实际、预测和缺口摘要。
      */
-    @GetMapping("/crm/reports/goal-variance")
     public ApiResponse<Map<String, Object>> goalVarianceReport(Authentication authentication,
                                                               @RequestParam Map<String, Object> params) {
         TenantContext context = tenantContext(authentication);
@@ -5922,7 +5888,6 @@ public class TenantConsoleController {
     /**
      * 钻取销售漏斗阶段商机明细，阶段和筛选条件由服务端统一校验。
      */
-    @GetMapping("/crm/reports/funnel/stages/{stage}/opportunities")
     public ApiResponse<Map<String, Object>> funnelStageDrillDown(Authentication authentication,
                                                                 @PathVariable String stage,
                                                                 @RequestParam Map<String, Object> params) {
@@ -5934,7 +5899,6 @@ public class TenantConsoleController {
     /**
      * 查询销售趋势图表，支持日、周、月粒度和明细钻取入口。
      */
-    @GetMapping("/crm/reports/sales-trend")
     public ApiResponse<Map<String, Object>> salesTrendReport(Authentication authentication,
                                                             @RequestParam Map<String, Object> params) {
         TenantContext context = tenantContext(authentication);
@@ -5945,7 +5909,6 @@ public class TenantConsoleController {
     /**
      * 钻取成员业绩明细，普通成员只能读取本人，管理员可读取团队成员。
      */
-    @GetMapping("/crm/reports/members/{ownerUserId}")
     public ApiResponse<Map<String, Object>> memberPerformanceDetail(Authentication authentication,
                                                                    @PathVariable Long ownerUserId,
                                                                    @RequestParam Map<String, Object> params) {
@@ -5957,7 +5920,6 @@ public class TenantConsoleController {
     /**
      * 查询集团客户维度汇总，报表中心可复用同一口径展示集团经营指标。
      */
-    @GetMapping("/crm/reports/customer-groups/{customerId}")
     public ApiResponse<Map<String, Object>> customerGroupReport(Authentication authentication,
                                                                @PathVariable Long customerId) {
         TenantContext context = tenantContext(authentication);
@@ -5968,7 +5930,6 @@ public class TenantConsoleController {
     /**
      * 导出核心报表 CSV，导出内容统一包含筛选条件、生成时间、操作者和指标口径并写入审计。
      */
-    @PostMapping("/crm/reports/{reportType}/export")
     public ApiResponse<Map<String, Object>> exportTenantReport(Authentication authentication,
                                                                @PathVariable String reportType,
                                                                @RequestBody Map<String, Object> body) {
@@ -5988,7 +5949,6 @@ public class TenantConsoleController {
     /**
      * 查询报表导出任务记录，普通成员只看自己的记录，管理员可看租户内记录。
      */
-    @GetMapping("/crm/reports/exports")
     public ApiResponse<List<Map<String, Object>>> reportExportTasks(Authentication authentication) {
         TenantContext context = tenantContext(authentication);
         return ApiResponse.success(tenantReportExportAuditService.exportTasks(context.getTenantId(),
@@ -5998,7 +5958,6 @@ public class TenantConsoleController {
     /**
      * 下载报表导出任务，任务归属、过期时间和下载审计由导出审计服务统一处理。
      */
-    @GetMapping("/crm/reports/exports/{taskId}/download")
     public ApiResponse<Map<String, Object>> downloadReportExportTask(Authentication authentication,
                                                                     @PathVariable String taskId) {
         TenantContext context = tenantContext(authentication);
