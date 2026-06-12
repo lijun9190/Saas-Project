@@ -115,6 +115,7 @@
           <el-button type="text" @click="openLeadDetail(scope.row)">详情</el-button>
           <el-button type="text" @click="openEditDialog(scope.row)">编辑</el-button>
           <el-button type="text" @click="openFollowDialog(scope.row)">跟进</el-button>
+          <el-button type="text" @click="openSalesPlaybook(scope.row)">内容助手</el-button>
           <el-button
             v-if="scope.row.status === 'new'"
             type="text"
@@ -154,6 +155,7 @@
           <el-button size="mini" @click="openLeadDetail(lead)">详情</el-button>
           <el-button size="mini" @click="openEditDialog(lead)">编辑</el-button>
           <el-button type="primary" size="mini" @click="openFollowDialog(lead)">跟进</el-button>
+          <el-button size="mini" @click="openSalesPlaybook(lead)">内容</el-button>
           <el-button
             v-if="lead.status === 'new'"
             size="mini"
@@ -626,6 +628,12 @@
         <el-button type="primary" @click="openConvertedCustomerOpportunity">创建商机</el-button>
       </span>
     </el-dialog>
+    <sales-playbook-assistant
+      :visible.sync="salesPlaybook.visible"
+      :object-type="salesPlaybook.objectType"
+      :object-id="salesPlaybook.objectId"
+      :scene-type="salesPlaybook.sceneType"
+    />
   </section>
 </template>
 
@@ -657,15 +665,18 @@ import { discardMobileFormDraft, restoreMobileFormDraft, saveMobileFormDraft } f
 import { buildMobileDraftRetryState } from '../utils/mobileDraftRetry'
 import { buildPlanLimitMessageFromError } from '../utils/planLimitMessages'
 import LeadFilterToolbar from './tenant-leads/LeadFilterToolbar.vue'
+import SalesPlaybookAssistant from '../components/crm/SalesPlaybookAssistant.vue'
 
 export default {
   name: 'TenantLeads',
   components: {
-    LeadFilterToolbar
+    LeadFilterToolbar,
+    SalesPlaybookAssistant
   },
   data() {
     return {
       leads: [],
+      salesPlaybook: { visible: false, objectType: 'lead', objectId: null, sceneType: 'stage' },
       owners: [],
       campaignOptions: [],
       selectedLeads: [],
@@ -868,6 +879,15 @@ export default {
     }
   },
   methods: {
+    // 在线索培育和跟进场景打开内容助手，推荐仍由后端对象权限收敛。
+    openSalesPlaybook(lead) {
+      this.salesPlaybook = {
+        visible: true,
+        objectType: 'lead',
+        objectId: lead.id,
+        sceneType: 'stage'
+      }
+    },
     // 按服务端按钮权限摘要控制线索页操作入口，摘要未加载时保留入口以避免首屏闪烁。
     canUseTenantButton(buttonCode) {
       return buttonPermissionHelper.canUseButton(
@@ -1394,7 +1414,11 @@ export default {
         await this.searchLeads()
       } catch (error) {
         this.registerLeadDraftFailure(error)
-        this.$message.error(this.leadDraftRetry.message)
+        if (this.leadDialog.mode === 'edit') {
+          this.showPlanLimitError(error, '线索更新失败')
+        } else {
+          this.showPlanLimitError(error, '线索新增失败')
+        }
       } finally {
         this.leadDialog.saving = false
       }

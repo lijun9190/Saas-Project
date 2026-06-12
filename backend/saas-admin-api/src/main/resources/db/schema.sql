@@ -1180,6 +1180,88 @@ CREATE TABLE crm_offline_draft (
   INDEX idx_offline_draft_object (tenant_id, object_type, object_id, submit_status)
 ) COMMENT='CRM离线草稿表';
 
+CREATE TABLE crm_sales_content (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '销售内容ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  content_code VARCHAR(64) NOT NULL COMMENT '租户内内容编码',
+  content_type VARCHAR(32) NOT NULL COMMENT '内容类型：talk话术，quote报价说明，renewal续约模板，ticket工单模板',
+  title VARCHAR(128) NOT NULL COMMENT '标题',
+  content_body TEXT NOT NULL COMMENT '站内内容正文',
+  applicable_industries VARCHAR(500) NULL COMMENT '适用行业编码，逗号分隔',
+  applicable_stages VARCHAR(500) NULL COMMENT '适用阶段编码，逗号分隔',
+  applicable_customer_types VARCHAR(500) NULL COMMENT '适用客户类型编码，逗号分隔',
+  visible_roles VARCHAR(500) NULL COMMENT '可见角色编码，逗号分隔',
+  enabled TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否启用',
+  version_no INT NOT NULL DEFAULT 1 COMMENT '内容版本号',
+  sort_order INT NOT NULL DEFAULT 0 COMMENT '推荐排序',
+  created_by_user_id BIGINT NOT NULL COMMENT '创建人用户ID',
+  updated_by_user_id BIGINT NOT NULL COMMENT '最后更新人用户ID',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_sales_content_tenant_code (tenant_id, content_code),
+  INDEX idx_sales_content_tenant_type_status (tenant_id, content_type, enabled, sort_order)
+) COMMENT='CRM销售内容库表';
+
+CREATE TABLE crm_playbook_checklist (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT 'Playbook检查项ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  checklist_code VARCHAR(64) NOT NULL COMMENT '租户内检查项编码',
+  scene_type VARCHAR(32) NOT NULL COMMENT '场景：stage阶段推进，quote报价确认，renewal续约处理，ticket工单关闭',
+  title VARCHAR(128) NOT NULL COMMENT '检查项标题',
+  description VARCHAR(1000) NULL COMMENT '检查项说明',
+  applicable_stages VARCHAR(500) NULL COMMENT '适用阶段编码，逗号分隔',
+  applicable_roles VARCHAR(500) NULL COMMENT '适用角色编码，逗号分隔',
+  required_flag TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否必填检查项',
+  default_owner_role VARCHAR(64) NULL COMMENT '默认负责人角色',
+  due_days INT NOT NULL DEFAULT 0 COMMENT '默认截止天数',
+  enabled TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否启用',
+  version_no INT NOT NULL DEFAULT 1 COMMENT '检查项版本号',
+  sort_order INT NOT NULL DEFAULT 0 COMMENT '展示排序',
+  created_by_user_id BIGINT NOT NULL COMMENT '创建人用户ID',
+  updated_by_user_id BIGINT NOT NULL COMMENT '最后更新人用户ID',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_playbook_checklist_tenant_code (tenant_id, checklist_code),
+  INDEX idx_playbook_checklist_scene (tenant_id, scene_type, enabled, sort_order)
+) COMMENT='CRM Playbook检查清单表';
+
+CREATE TABLE crm_playbook_execution (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT 'Playbook执行ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  checklist_id BIGINT NOT NULL COMMENT '检查项ID',
+  object_type VARCHAR(32) NOT NULL COMMENT '关联对象类型',
+  object_id BIGINT NOT NULL COMMENT '关联对象ID',
+  execution_status VARCHAR(32) NOT NULL DEFAULT 'pending' COMMENT '执行状态：pending待完成，completed已完成，skipped已跳过',
+  owner_user_id BIGINT NOT NULL COMMENT '负责人用户ID',
+  due_at DATETIME NULL COMMENT '截止时间',
+  skip_reason VARCHAR(500) NULL COMMENT '跳过原因',
+  recommendation_reason VARCHAR(500) NULL COMMENT '推荐原因',
+  completed_by_user_id BIGINT NULL COMMENT '完成人用户ID',
+  completed_at DATETIME NULL COMMENT '完成时间',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  UNIQUE KEY uk_playbook_execution_object (tenant_id, checklist_id, object_type, object_id),
+  INDEX idx_playbook_execution_owner_status (tenant_id, owner_user_id, execution_status, due_at),
+  INDEX idx_playbook_execution_object (tenant_id, object_type, object_id, execution_status)
+) COMMENT='CRM Playbook执行记录表';
+
+CREATE TABLE crm_sales_content_usage (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '销售内容使用记录ID',
+  tenant_id BIGINT NOT NULL COMMENT '租户ID',
+  content_id BIGINT NULL COMMENT '销售内容ID',
+  checklist_id BIGINT NULL COMMENT '检查项ID',
+  object_type VARCHAR(32) NOT NULL COMMENT '关联对象类型',
+  object_id BIGINT NOT NULL COMMENT '关联对象ID',
+  action_type VARCHAR(32) NOT NULL COMMENT '动作：view查看，copy复制，apply应用，complete完成，skip跳过，result对象结果',
+  actor_user_id BIGINT NOT NULL COMMENT '操作者用户ID',
+  actor_role_code VARCHAR(64) NOT NULL COMMENT '操作者角色编码',
+  object_result VARCHAR(64) NULL COMMENT '对象结果摘要',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '记录时间',
+  INDEX idx_sales_content_usage_content (tenant_id, content_id, action_type, created_at),
+  INDEX idx_sales_content_usage_checklist (tenant_id, checklist_id, action_type, created_at),
+  INDEX idx_sales_content_usage_object (tenant_id, object_type, object_id, created_at)
+) COMMENT='CRM销售内容使用记录表';
+
 CREATE TABLE integration_api_key (
   id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT 'API Key ID',
   tenant_id BIGINT NOT NULL COMMENT '租户ID',

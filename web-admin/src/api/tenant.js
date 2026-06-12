@@ -1849,3 +1849,68 @@ export function updateTenantMemberRole(memberId, data) {
     roleCode: data.roleCode
   })
 }
+
+// 查询当前租户销售内容库，管理列表可按类型和启用状态筛选。
+export function fetchTenantSalesContent(params = {}) {
+  return request.get('/api/tenant/crm/sales-content', { params })
+}
+
+// 保存销售内容，租户编号和操作者由后端登录态确定。
+export function saveTenantSalesContent(data) {
+  return request.post('/api/tenant/crm/sales-content', data)
+}
+
+// 启用或停用销售内容，历史使用记录继续保留。
+export function updateTenantSalesContentStatus(contentId, enabled) {
+  return request.patch(`/api/tenant/crm/sales-content/${contentId}/status`, { enabled })
+}
+
+// 查询当前租户 Playbook 检查项定义。
+export function fetchTenantPlaybookChecklists(params = {}) {
+  return request.get('/api/tenant/crm/playbook-checklists', { params })
+}
+
+// 保存 Playbook 检查项定义。
+export function saveTenantPlaybookChecklist(data) {
+  return request.post('/api/tenant/crm/playbook-checklists', data)
+}
+
+// 启用或停用 Playbook 检查项。
+export function updateTenantPlaybookChecklistStatus(checklistId, enabled) {
+  return request.patch(`/api/tenant/crm/playbook-checklists/${checklistId}/status`, { enabled })
+}
+
+// 按 CRM 对象上下文获取内容推荐，对象数据范围由后端重新校验。
+export function fetchTenantSalesContentRecommendations(params) {
+  return request.get('/api/tenant/crm/sales-content/recommendations', { params })
+}
+
+// 记录内容查看、复制或应用动作，不上传内容正文。
+export function recordTenantSalesContentUsage(contentId, data) {
+  return request.post(`/api/tenant/crm/sales-content/${contentId}/usage`, data)
+}
+
+// 为对象物化指定场景的 Playbook 检查清单。
+export function materializeTenantPlaybook(data) {
+  return request.post('/api/tenant/crm/playbooks/materialize', data)
+}
+
+// 查询对象已经生成的 Playbook 执行状态。
+export function fetchTenantPlaybookExecutions(params) {
+  return request.get('/api/tenant/crm/playbooks', { params })
+}
+
+// 完成或跳过检查项，跳过时必须填写原因。
+export function updateTenantPlaybookExecution(executionId, data) {
+  return request.patch(`/api/tenant/crm/playbook-executions/${executionId}`, data)
+}
+
+// 记录对象结果，供内容使用效果分析。
+export function recordTenantSalesContentObjectResult(data) {
+  return request.post('/api/tenant/crm/sales-content/object-result', data)
+}
+
+// 查询当前租户内容查看、复制、应用和检查项执行指标。
+export function fetchTenantSalesContentMetrics() {
+  return request.get('/api/tenant/crm/sales-content/metrics')
+}

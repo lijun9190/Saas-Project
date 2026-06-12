@@ -65,6 +65,7 @@
       <el-table-column label="操作" width="230">
         <template slot-scope="scope">
           <el-button type="text" size="small" @click="$emit('show-detail', scope.row)">详情</el-button>
+          <el-button type="text" size="small" @click="$emit('open-playbook', scope.row)">内容助手</el-button>
           <el-button
             v-if="canUseTenantButton('crm.customer.update')"
             type="text"
@@ -110,6 +111,7 @@
         </div>
         <div class="mobile-customer-bottom-actions">
           <el-button size="mini" @click="$emit('show-detail', customer)">详情</el-button>
+          <el-button size="mini" @click="$emit('open-playbook', customer)">内容</el-button>
           <el-button
             v-if="canUseTenantButton('crm.customer.update')"
             size="mini"

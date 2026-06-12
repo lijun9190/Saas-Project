@@ -19,6 +19,44 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DatabaseSchemaTest {
 
     /**
+     * 验证销售内容、Playbook 定义、执行和使用记录表具备租户边界与关键索引。
+     */
+    @Test
+    void shouldPersistSalesContentAndPlaybookTables() throws IOException {
+        String contentDefinition = tableDefinition("crm_sales_content", "CRM销售内容库表");
+        String checklistDefinition = tableDefinition("crm_playbook_checklist", "CRM Playbook检查清单表");
+        String executionDefinition = tableDefinition("crm_playbook_execution", "CRM Playbook执行记录表");
+        String usageDefinition = tableDefinition("crm_sales_content_usage", "CRM销售内容使用记录表");
+
+        assertTrue(contentDefinition.contains("tenant_id BIGINT NOT NULL"));
+        assertTrue(contentDefinition.contains("content_body TEXT NOT NULL"));
+        assertTrue(contentDefinition.contains("UNIQUE KEY uk_sales_content_tenant_code (tenant_id, content_code)"));
+        assertTrue(checklistDefinition.contains("required_flag TINYINT(1) NOT NULL DEFAULT 0"));
+        assertTrue(checklistDefinition.contains("INDEX idx_playbook_checklist_scene (tenant_id, scene_type, enabled, sort_order)"));
+        assertTrue(executionDefinition.contains("skip_reason VARCHAR(500) NULL"));
+        assertTrue(executionDefinition.contains("UNIQUE KEY uk_playbook_execution_object (tenant_id, checklist_id, object_type, object_id)"));
+        assertTrue(usageDefinition.contains("action_type VARCHAR(32) NOT NULL"));
+        assertTrue(usageDefinition.contains("INDEX idx_sales_content_usage_object (tenant_id, object_type, object_id, created_at)"));
+    }
+
+    /**
+     * 验证销售内容补丁只创建受控业务表，不包含清空或删除数据语句。
+     */
+    @Test
+    void shouldKeepSalesContentPlaybookSchemaPatchDataSafe() throws IOException {
+        String sql = resourceSql("db/crm_sales_content_playbook_schema_patch.sql");
+
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_sales_content"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_playbook_checklist"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_playbook_execution"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS crm_sales_content_usage"));
+        assertFalse(Pattern.compile("\\b(drop\\s+database|drop\\s+table|truncate|delete\\s+from)\\b",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(sql)
+                .find());
+    }
+
+    /**
      * 验证建表脚本自带建库和选库语句，便于本地环境从空 MySQL 实例一条龙初始化。
      */
     @Test

@@ -99,6 +99,7 @@
           <template slot-scope="scope">
             <el-button type="text" size="mini" @click="openEditOpportunityDialog(scope.row)">编辑</el-button>
             <el-button type="text" size="mini" @click="openQuickFollowDialog(scope.row)">跟进</el-button>
+            <el-button type="text" size="mini" @click="openSalesPlaybook(scope.row, 'opportunity', 'stage')">内容助手</el-button>
             <el-button type="text" size="mini" @click="openLineItems(scope.row)">产品明细</el-button>
             <el-button type="text" size="mini" @click="openQuotes(scope.row)">报价单</el-button>
             <el-button type="text" size="mini" @click="generateContract(scope.row)">生成合同</el-button>
@@ -134,6 +135,7 @@
           <div class="mobile-opportunity-bottom-actions">
             <el-button size="mini" @click="openEditOpportunityDialog(opportunity)">编辑</el-button>
             <el-button type="primary" size="mini" @click="openQuickFollowDialog(opportunity)">跟进</el-button>
+            <el-button size="mini" @click="openSalesPlaybook(opportunity, 'opportunity', 'stage')">内容</el-button>
             <el-button size="mini" @click="openLineItems(opportunity)">产品</el-button>
             <el-button size="mini" @click="openQuotes(opportunity)">报价</el-button>
             <el-button size="mini" @click="generateContract(opportunity)">合同</el-button>
@@ -396,12 +398,24 @@
         <el-table-column label="状态历史" min-width="120">
           <template slot-scope="{ row }">{{ quoteStatusHistoryText(row) }}</template>
         </el-table-column>
+        <el-table-column label="内容" width="90">
+          <template slot-scope="{ row }">
+            <el-button type="text" size="mini" @click="openSalesPlaybook(row, 'quote', 'quote')">说明</el-button>
+          </template>
+        </el-table-column>
       </el-table>
       <span slot="footer">
         <el-button @click="quoteDialog.visible = false">关闭</el-button>
         <el-button type="primary" :loading="quoteDialog.loading" @click="reviseCurrentQuote">复制修订</el-button>
       </span>
     </el-dialog>
+
+    <sales-playbook-assistant
+      :visible.sync="salesPlaybook.visible"
+      :object-type="salesPlaybook.objectType"
+      :object-id="salesPlaybook.objectId"
+      :scene-type="salesPlaybook.sceneType"
+    />
   </section>
 </template>
 
@@ -430,11 +444,16 @@ import {
 import { discardMobileFormDraft, restoreMobileFormDraft, saveMobileFormDraft } from '../utils/mobileDraftStorage'
 import { buildMobileDraftRetryState } from '../utils/mobileDraftRetry'
 import { buildPlanLimitMessageFromError } from '../utils/planLimitMessages'
+import SalesPlaybookAssistant from '../components/crm/SalesPlaybookAssistant.vue'
 
 export default {
   name: 'TenantOpportunities',
+  components: {
+    SalesPlaybookAssistant
+  },
   data() {
     return {
+      salesPlaybook: { visible: false, objectType: 'opportunity', objectId: null, sceneType: 'stage' },
       loading: false,
       kanbanLoading: false,
       viewMode: 'list',
@@ -633,6 +652,15 @@ export default {
     await this.openOpportunityDialogFromRoute()
   },
   methods: {
+    // 从商机、报价或合同链路打开内容助手，场景由当前业务动作决定。
+    openSalesPlaybook(row, objectType, sceneType) {
+      this.salesPlaybook = {
+        visible: true,
+        objectType,
+        objectId: row.id,
+        sceneType
+      }
+    },
     // 构造商机页移动端草稿公共作用域，按租户、用户、对象和页面隔离本地草稿。
     mobileDraftBaseScope(objectType, objectId) {
       const user = (this.$store && this.$store.state && this.$store.state.user) || {}
@@ -1170,7 +1198,7 @@ export default {
         await this.loadCurrentView()
       } catch (error) {
         this.registerOpportunityDraftFailure(error)
-        this.$message.error(this.opportunityDraftRetry.message)
+        this.showPlanLimitError(error, '商机创建失败')
       } finally {
         this.opportunityDialog.submitting = false
       }
@@ -1370,13 +1398,17 @@ export default {
     // 从赢单商机生成合同，合同编号先按商机编号派生，后端仍会校验赢单状态。
     async generateContract(row) {
       try {
-        await createTenantContractFromOpportunity(row.id, {
+        const response = await createTenantContractFromOpportunity(row.id, {
           contractNo: `HT-${row.id}`,
           contractName: `${row.name}合同`,
           changeReason: '赢单生成合同',
           attachmentTemplateCode: 'standard_service_contract'
         })
         this.$message.success('合同已生成')
+        const contract = response.data && response.data.data
+        if (contract && contract.id) {
+          this.openSalesPlaybook(contract, 'contract', 'renewal')
+        }
       } catch (error) {
         const message = error.response && error.response.data && error.response.data.message
         this.$message.error(message || '合同生成失败')

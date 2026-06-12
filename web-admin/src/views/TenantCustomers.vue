@@ -35,6 +35,7 @@
       :customer-activity-status-tag-type="customerActivityStatusTagType"
       @selection-change="handleCustomerSelectionChange"
       @show-detail="showCustomerDetail"
+      @open-playbook="openSalesPlaybook"
       @edit="openEditDialog"
       @transfer="openTransferDialog"
       @delete="deleteCustomer"
@@ -251,6 +252,13 @@
         <el-button type="primary" :loading="savingCustomer" @click="saveCustomer">保存</el-button>
       </span>
     </el-dialog>
+
+    <sales-playbook-assistant
+      :visible.sync="salesPlaybook.visible"
+      :object-type="salesPlaybook.objectType"
+      :object-id="salesPlaybook.objectId"
+      :scene-type="salesPlaybook.sceneType"
+    />
 
     <customer-ownership-actions
       ref="transferActions"
@@ -961,6 +969,7 @@ import CustomerSharingPanel from './tenant-customers/CustomerSharingPanel.vue'
 import CustomerOwnershipActions from './tenant-customers/CustomerOwnershipActions.vue'
 import TenantMemberSelect from '../components/crm/TenantMemberSelect.vue'
 import TenantCrmObjectSelect from '../components/crm/TenantCrmObjectSelect.vue'
+import SalesPlaybookAssistant from '../components/crm/SalesPlaybookAssistant.vue'
 
 export default {
   name: 'TenantCustomers',
@@ -972,11 +981,13 @@ export default {
     CustomerSharingPanel,
     CustomerOwnershipActions,
     TenantMemberSelect,
-    TenantCrmObjectSelect
+    TenantCrmObjectSelect,
+    SalesPlaybookAssistant
   },
   data() {
     return {
       customers: [],
+      salesPlaybook: { visible: false, objectType: 'customer', objectId: null, sceneType: 'renewal' },
       filters: {
         keyword: '',
         priority: ''
@@ -1205,6 +1216,15 @@ export default {
     await this.openRouteCustomerDetail()
   },
   methods: {
+    // 从客户列表打开内容助手，客户可继续选择续约处理或工单关闭场景。
+    openSalesPlaybook(customer) {
+      this.salesPlaybook = {
+        visible: true,
+        objectType: 'customer',
+        objectId: customer.id,
+        sceneType: 'renewal'
+      }
+    },
     // 按服务端按钮权限摘要控制导出入口，导出权益和租户边界仍以后端校验为准。
     canUseTenantButton(buttonCode) {
       return buttonPermissionHelper.canUseButton(
@@ -1714,7 +1734,7 @@ export default {
         await this.loadCustomers()
       } catch (error) {
         this.registerCustomerDraftFailure(error)
-        this.$message.error(this.customerDraftRetry.message)
+        this.showPlanLimitError(error, this.editingCustomerId ? '客户更新失败' : '客户新增失败')
       } finally {
         this.savingCustomer = false
       }
