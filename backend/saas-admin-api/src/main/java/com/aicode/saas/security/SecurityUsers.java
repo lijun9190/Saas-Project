@@ -10,6 +10,7 @@ import com.aicode.saas.module.tenant.mapper.TenantMapper;
 import com.aicode.saas.module.tenant.model.Tenant;
 import com.aicode.saas.module.tenant.mapper.TenantMemberMapper;
 import com.aicode.saas.module.tenant.model.TenantMember;
+import com.aicode.saas.service.RuntimeModeGuard;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,6 +44,7 @@ public class SecurityUsers {
     private final ObjectProvider<LoginLogMapper> loginLogMapperProvider;
     private final LoginRateLimitService loginRateLimitService;
     private final PasswordResetTokenService passwordResetTokenService;
+    private RuntimeModeGuard runtimeModeGuard;
 
     /**
      * 注入密码编码器和可选 Mapper，登录只允许读取真实用户表。
@@ -303,9 +305,11 @@ public class SecurityUsers {
      */
     private void ensureTenantActive(Long tenantId, String email, String ip, String userAgent) {
         if (tenantMapperProvider == null) {
+            requireTenantStatusDependency(null);
             return;
         }
         TenantMapper tenantMapper = tenantMapperProvider.getIfAvailable();
+        requireTenantStatusDependency(tenantMapper);
         if (tenantMapper == null) {
             return;
         }
@@ -323,6 +327,23 @@ public class SecurityUsers {
             writeLoginFailed(email, ip, userAgent, "企业已停用");
             throw new IllegalStateException("企业已停用，请联系平台运营");
         }
+    }
+
+    /**
+     * 真实模式要求租户状态数据源始终可用，避免停用租户因组件缺失继续登录。
+     */
+    private void requireTenantStatusDependency(TenantMapper tenantMapper) {
+        if (runtimeModeGuard != null) {
+            runtimeModeGuard.requireDependency(tenantMapper, "企业状态校验服务不可用");
+        }
+    }
+
+    /**
+     * 注入统一运行模式守卫，认证链在真实模式按安全失败处理关键依赖缺失。
+     */
+    @Autowired(required = false)
+    public void setRuntimeModeGuard(RuntimeModeGuard runtimeModeGuard) {
+        this.runtimeModeGuard = runtimeModeGuard;
     }
 
     /**

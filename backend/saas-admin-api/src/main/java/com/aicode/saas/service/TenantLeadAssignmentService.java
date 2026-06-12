@@ -157,7 +157,7 @@ public class TenantLeadAssignmentService {
     @Transactional
     public Map<String, Object> autoAssignTenantLeads(Long tenantId, Long actorUserId, Map<String, Object> body) {
         List<Long> leadIds = leadIdsValue(body.get("leadIds"));
-        if (tenantAssignmentRuleService != null) {
+        if (shouldUseAssignmentRule(body)) {
             return autoAssignTenantLeadsByRule(tenantId, actorUserId, body, leadIds);
         }
         List<Long> memberUserIds = assignableTenantMemberUserIds(tenantId);
@@ -181,6 +181,18 @@ public class TenantLeadAssignmentService {
                 "assignedCount", assignments.size(),
                 "assignments", assignments
         );
+    }
+
+    /**
+     * 只有请求显式携带区域或队列条件时启用规则候选，普通自动分配继续按成员负载执行。
+     */
+    private boolean shouldUseAssignmentRule(Map<String, Object> body) {
+        if (tenantAssignmentRuleService == null || body == null) {
+            return false;
+        }
+        Object regionCode = body.get("regionCode");
+        return optionalLongValue(body.get("queueId")) != null
+                || (regionCode != null && !String.valueOf(regionCode).trim().isEmpty());
     }
 
     /**

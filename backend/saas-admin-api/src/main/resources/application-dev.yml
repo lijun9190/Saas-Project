@@ -11,6 +11,8 @@ mybatis-plus:
     map-underscore-to-camel-case: true
 
 saas:
+  runtime:
+    mode: demo
   security:
     # 仅供本地开发使用的 JWT 密钥，长度满足 HS256 要求。
     jwt-secret: local-dev-jwt-secret-must-be-at-least-32-bytes

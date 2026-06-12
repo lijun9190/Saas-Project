@@ -11,6 +11,8 @@ mybatis-plus:
     map-underscore-to-camel-case: true
 
 saas:
+  runtime:
+    mode: real
   security:
     # JWT 密钥必须从外部注入，避免在默认配置中固化任何生产或共享环境密钥。
     jwt-secret: ${JWT_SECRET_KEY}

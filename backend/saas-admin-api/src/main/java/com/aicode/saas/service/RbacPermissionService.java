@@ -10,6 +10,7 @@ import com.aicode.saas.module.rbac.model.Role;
 import com.aicode.saas.module.rbac.model.RolePermission;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,6 +37,7 @@ public class RbacPermissionService {
     private final Map<String, List<String>> fallbackPermissions = new LinkedHashMap<>();
     private final Map<String, Permission> fallbackPermissionDefinitions = new LinkedHashMap<>();
     private final Map<String, String> fallbackDataScopes = new LinkedHashMap<>();
+    private RuntimeModeGuard runtimeModeGuard;
 
     /**
      * 注入角色权限和权限 Mapper，构造内置租户/平台角色权限作为迁移期兜底。
@@ -107,6 +109,7 @@ public class RbacPermissionService {
      */
     public List<Map<String, Object>> permissionDictionary() {
         PermissionMapper permissionMapper = permissionMapperProvider.getIfAvailable();
+        requireRuntimeDependency(permissionMapper, "权限字典数据源不可用");
         if (permissionMapper == null) {
             return sortedPermissionRows(fallbackPermissionDefinitions.values());
         }
@@ -114,7 +117,9 @@ public class RbacPermissionService {
         try {
             permissions = permissionMapper.selectList(new QueryWrapper<Permission>());
         } catch (RuntimeException ex) {
-            // 演示环境可能尚未初始化 sys_permission，字典接口必须回落内置权限而不是阻断平台页面。
+            if (runtimeModeGuard != null && runtimeModeGuard.isRealMode()) {
+                throw new com.aicode.saas.common.RuntimeDependencyUnavailableException("权限字典读取失败，请稍后重试");
+            }
             return sortedPermissionRows(fallbackPermissionDefinitions.values());
         }
         if (permissions == null || permissions.isEmpty()) {
@@ -318,6 +323,9 @@ public class RbacPermissionService {
         String normalizedScope = normalize(roleScope, "tenant");
         String normalizedRole = normalize(roleCode, "member");
         List<String> persistedPermissions = persistedPermissionCodes(normalizedScope, normalizedRole);
+        if (runtimeModeGuard != null && runtimeModeGuard.isRealMode()) {
+            return persistedPermissions;
+        }
         if (!persistedPermissions.isEmpty()) {
             return persistedPermissions;
         }
@@ -346,6 +354,7 @@ public class RbacPermissionService {
         String normalizedScope = normalize(roleScope, "tenant");
         String normalizedRole = roleCode == null ? "owner" : normalize(roleCode, "member");
         RoleMapper roleMapper = roleMapperProvider.getIfAvailable();
+        requireRuntimeDependency(roleMapper, "角色数据范围数据源不可用");
         if (roleMapper != null) {
             try {
                 Role role = roleMapper.selectOne(new QueryWrapper<Role>()
@@ -358,8 +367,13 @@ public class RbacPermissionService {
                     return persistedDataScope;
                 }
             } catch (RuntimeException ex) {
-                // 旧库可能尚未补齐 data_scope 字段，数据范围按内置角色兜底而不是扩大读取。
+                if (runtimeModeGuard != null && runtimeModeGuard.isRealMode()) {
+                    throw new com.aicode.saas.common.RuntimeDependencyUnavailableException("角色数据范围读取失败，请稍后重试");
+                }
             }
+        }
+        if (runtimeModeGuard != null && runtimeModeGuard.isRealMode()) {
+            return "self";
         }
         return fallbackDataScopes.getOrDefault(permissionKey(normalizedScope, normalizedRole), "self");
     }
@@ -476,12 +490,22 @@ public class RbacPermissionService {
     private List<String> persistedPermissionCodes(String roleScope, String roleCode) {
         RolePermissionMapper rolePermissionMapper = rolePermissionMapperProvider.getIfAvailable();
         PermissionMapper permissionMapper = permissionMapperProvider.getIfAvailable();
+        requireRuntimeDependency(rolePermissionMapper, "角色权限关系数据源不可用");
+        requireRuntimeDependency(permissionMapper, "权限定义数据源不可用");
         if (rolePermissionMapper == null || permissionMapper == null) {
             return new ArrayList<>();
         }
-        List<RolePermission> relations = rolePermissionMapper.selectList(new QueryWrapper<RolePermission>()
-                .eq("role_scope", roleScope)
-                .eq("role_code", roleCode));
+        List<RolePermission> relations;
+        try {
+            relations = rolePermissionMapper.selectList(new QueryWrapper<RolePermission>()
+                    .eq("role_scope", roleScope)
+                    .eq("role_code", roleCode));
+        } catch (RuntimeException ex) {
+            if (runtimeModeGuard != null && runtimeModeGuard.isRealMode()) {
+                throw new com.aicode.saas.common.RuntimeDependencyUnavailableException("角色权限读取失败，请稍后重试");
+            }
+            return new ArrayList<>();
+        }
         if (relations == null || relations.isEmpty()) {
             return new ArrayList<>();
         }
@@ -495,6 +519,23 @@ public class RbacPermissionService {
             }
         }
         return result;
+    }
+
+    /**
+     * 真实模式要求授权事实来源可用，避免权限表故障时授予内置角色权限。
+     */
+    private void requireRuntimeDependency(Object dependency, String message) {
+        if (runtimeModeGuard != null) {
+            runtimeModeGuard.requireDependency(dependency, message);
+        }
+    }
+
+    /**
+     * 注入统一运行模式守卫，真实模式关闭权限和数据范围内置回落。
+     */
+    @Autowired(required = false)
+    public void setRuntimeModeGuard(RuntimeModeGuard runtimeModeGuard) {
+        this.runtimeModeGuard = runtimeModeGuard;
     }
 
     /**

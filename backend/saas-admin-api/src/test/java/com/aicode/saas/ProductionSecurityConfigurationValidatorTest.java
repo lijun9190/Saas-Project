@@ -47,6 +47,9 @@ class ProductionSecurityConfigurationValidatorTest {
         assertMessage("生产环境禁止启用 saas.demo.seed.enabled",
                 validator(new String[]{"prod"}, true, true,
                         "https://admin.example.test", "'self'"));
+        assertThrows(IllegalStateException.class,
+                () -> validator(new String[]{"prod"}, true, false,
+                        "https://admin.example.test", "'self'", "demo").validate());
     }
 
     /**
@@ -85,10 +88,19 @@ class ProductionSecurityConfigurationValidatorTest {
     private ProductionSecurityConfigurationValidator validator(String[] profiles, boolean secureCookie,
                                                                boolean demoSeedEnabled, String origins,
                                                                String connectSrc) {
+        return validator(profiles, secureCookie, demoSeedEnabled, origins, connectSrc, "real");
+    }
+
+    /**
+     * 创建指定运行模式的生产校验器。
+     */
+    private ProductionSecurityConfigurationValidator validator(String[] profiles, boolean secureCookie,
+                                                               boolean demoSeedEnabled, String origins,
+                                                               String connectSrc, String runtimeMode) {
         Environment environment = mock(Environment.class);
         when(environment.getActiveProfiles()).thenReturn(profiles);
         return new ProductionSecurityConfigurationValidator(environment, secureCookie, demoSeedEnabled,
-                origins, connectSrc);
+                origins, connectSrc, runtimeMode);
     }
 
     /**

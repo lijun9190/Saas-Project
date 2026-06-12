@@ -19,6 +19,16 @@ public class GlobalExceptionHandler {
     private static final Logger LOGGER = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     /**
+     * 处理真实运行模式关键依赖故障，返回 503 并保持错误信息脱敏。
+     */
+    @ExceptionHandler(RuntimeDependencyUnavailableException.class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    public ApiResponse<Void> handleRuntimeDependencyUnavailable(RuntimeDependencyUnavailableException exception) {
+        LOGGER.warn("真实运行依赖不可用: {}", exception.getMessage());
+        return ApiResponse.fail(503, exception.getMessage());
+    }
+
+    /**
      * 处理正式商用功能权益拒绝，返回稳定业务码和升级建议供前端展示。
      */
     @ExceptionHandler(CommercialEntitlementDeniedException.class)

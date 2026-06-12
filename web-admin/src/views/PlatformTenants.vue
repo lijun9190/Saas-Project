@@ -5,7 +5,7 @@
         <p class="eyebrow">平台管理后台</p>
         <h1>租户管理</h1>
       </div>
-      <el-button type="primary" @click="createTenant">新增演示租户</el-button>
+      <el-button v-if="demoMode" type="primary" @click="createTenant">新增演示租户</el-button>
     </div>
     <el-table :data="tenants" stripe v-loading="loading">
       <el-table-column prop="name" label="企业" />
@@ -251,6 +251,7 @@ import {
   updatePlatformTenantStatus
 } from '../api/platform'
 import { downloadCsvFile } from '../utils/csvDownload'
+import { isDemoMode } from '../utils/runtimeMode'
 
 // 生成租户状态历史筛选默认值，关闭或切换租户时避免沿用上一租户筛选条件。
 function createDefaultStatusHistoryFilters() {
@@ -279,6 +280,7 @@ export default {
   data() {
     return {
       tenants: [],
+      demoMode: isDemoMode(),
       plans: [],
       loading: false,
       savingManual: false,
@@ -341,6 +343,9 @@ export default {
     },
     // 创建演示租户，模拟平台运营新增企业客户。
     async createTenant() {
+      if (!this.demoMode) {
+        return
+      }
       await createPlatformTenant({
         name: `演示租户${this.tenants.length + 1}`,
         planCode: 'basic'

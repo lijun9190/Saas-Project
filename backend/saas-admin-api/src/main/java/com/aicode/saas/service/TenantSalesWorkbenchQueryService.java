@@ -64,6 +64,7 @@ public class TenantSalesWorkbenchQueryService {
     private ObjectProvider<TenantTicketSlaService> tenantTicketSlaServiceProvider;
     private ObjectProvider<TenantOpportunityForecastCalculationService> forecastCalculationServiceProvider;
     private TenantAutomationExecutionService automationExecutionService;
+    private RuntimeModeGuard runtimeModeGuard;
 
     /**
      * 注入销售工作台所需读模型依赖，所有查询都在本服务内按租户和负责人范围收敛。
@@ -329,11 +330,22 @@ public class TenantSalesWorkbenchQueryService {
      */
     private TenantCrmSetting loadTenantCrmSetting(Long tenantId) {
         TenantCrmSettingMapper mapper = tenantCrmSettingMapper();
+        if (runtimeModeGuard != null) {
+            runtimeModeGuard.requireDependency(mapper, "销售工作台配置数据源不可用");
+        }
         if (mapper == null) {
             return defaultCrmSetting(tenantId);
         }
         TenantCrmSetting setting = mapper.selectOne(new QueryWrapper<TenantCrmSetting>().eq("tenant_id", tenantId));
         return setting == null ? defaultCrmSetting(tenantId) : setting;
+    }
+
+    /**
+     * 注入统一运行模式守卫，真实模式工作台不能用内存默认配置伪装正常响应。
+     */
+    @Autowired(required = false)
+    public void setRuntimeModeGuard(RuntimeModeGuard runtimeModeGuard) {
+        this.runtimeModeGuard = runtimeModeGuard;
     }
 
     /**

@@ -14,14 +14,14 @@
       />
       <el-form :model="form" label-position="top" @submit.native.prevent>
         <el-form-item label="邮箱">
-          <el-input v-model="form.email" placeholder="tenant-free@example.com" />
+          <el-input v-model="form.email" placeholder="请输入登录邮箱" />
         </el-form-item>
         <el-form-item label="密码">
-          <el-input v-model="form.password" type="password" placeholder="Demo@123456" show-password />
+          <el-input v-model="form.password" type="password" placeholder="请输入密码" show-password />
         </el-form-item>
         <el-button type="primary" :loading="loading" class="full-button" @click="submit">登录</el-button>
       </el-form>
-      <div class="demo-users">
+      <div v-if="demoMode" class="demo-users">
         <button @click="useTenantFree">免费版租户</button>
         <button @click="useTenantBasic">基础版租户</button>
         <button @click="useTenantPro">专业版租户</button>
@@ -33,15 +33,17 @@
 
 <script>
 import { login } from '../api/auth'
+import { isDemoMode } from '../utils/runtimeMode'
 
 export default {
   name: 'Login',
   data() {
     return {
       loading: false,
+      demoMode: isDemoMode(),
       form: {
-        email: 'tenant-free@example.com',
-        password: 'Demo@123456'
+        email: '',
+        password: ''
       }
     }
   },
@@ -64,6 +66,9 @@ export default {
     },
     // 回填真实数据库种子账号，所有演示入口共享同一默认密码。
     useDemoAccount(email) {
+      if (!this.demoMode) {
+        return
+      }
       this.form.email = email
       this.form.password = 'Demo@123456'
     },

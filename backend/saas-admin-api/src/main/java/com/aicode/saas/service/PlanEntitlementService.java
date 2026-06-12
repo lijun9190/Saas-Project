@@ -40,6 +40,7 @@ public class PlanEntitlementService {
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final ObjectProvider<EntitlementUsageMapper> entitlementUsageMapperProvider;
     private final ObjectProvider<PlanEntitlementMapper> planEntitlementMapperProvider;
+    private RuntimeModeGuard runtimeModeGuard;
 
     /**
      * 注入订阅、套餐和用量 Mapper，业务接口只需要传入服务端可信租户编号。
@@ -393,13 +394,27 @@ public class PlanEntitlementService {
      */
     private Long countLeads(Long tenantId) {
         if (leadMapperProvider == null) {
+            if (runtimeModeGuard != null) {
+                runtimeModeGuard.requireDependency(null, "线索用量数据源不可用");
+            }
             return 0L;
         }
         LeadMapper leadMapper = leadMapperProvider.getIfAvailable();
+        if (runtimeModeGuard != null) {
+            runtimeModeGuard.requireDependency(leadMapper, "线索用量数据源不可用");
+        }
         if (leadMapper == null) {
             return 0L;
         }
         return leadMapper.selectCount(tenantScope(tenantId).leadQuery());
+    }
+
+    /**
+     * 注入统一运行模式守卫，真实模式权益用量不能因 Mapper 缺失按零放行。
+     */
+    @Autowired(required = false)
+    public void setRuntimeModeGuard(RuntimeModeGuard runtimeModeGuard) {
+        this.runtimeModeGuard = runtimeModeGuard;
     }
 
     /**

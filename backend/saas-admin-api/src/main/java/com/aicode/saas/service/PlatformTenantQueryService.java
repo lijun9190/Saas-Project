@@ -48,6 +48,7 @@ public class PlatformTenantQueryService {
     private final PlatformAuditWriter platformAuditWriter;
     private final List<Map<String, Object>> fallbackTenants;
     private final PlatformTenantDemoDataService demoDataService;
+    private RuntimeModeGuard runtimeModeGuard;
 
     /**
      * 注入平台租户查询所需 Mapper 和共享展示名称解析组件。
@@ -136,9 +137,12 @@ public class PlatformTenantQueryService {
      */
     public List<Map<String, Object>> platformTenants() {
         TenantMapper tenantMapper = tenantMapperProvider.getIfAvailable();
+        if (runtimeModeGuard != null) {
+            runtimeModeGuard.requireDependency(tenantMapper, "租户数据源不可用");
+        }
         if (tenantMapper != null) {
             List<Tenant> persistedTenants = tenantMapper.selectList(new QueryWrapper<Tenant>().orderByDesc("created_at"));
-            if (persistedTenants != null && !persistedTenants.isEmpty()) {
+            if (persistedTenants != null) {
                 List<Map<String, Object>> rows = new ArrayList<>();
                 for (Tenant tenant : persistedTenants) {
                     rows.add(platformTenantRow(tenant));
@@ -146,7 +150,18 @@ public class PlatformTenantQueryService {
                 return rows;
             }
         }
+        if (runtimeModeGuard != null) {
+            runtimeModeGuard.requireDemoFallbackAllowed("真实运行模式禁止返回演示租户数据");
+        }
         return fallbackTenantSnapshot();
+    }
+
+    /**
+     * 注入统一运行模式守卫，Spring 运行路径按模式决定是否允许演示租户回落。
+     */
+    @Autowired(required = false)
+    public void setRuntimeModeGuard(RuntimeModeGuard runtimeModeGuard) {
+        this.runtimeModeGuard = runtimeModeGuard;
     }
 
     /**

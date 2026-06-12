@@ -29,6 +29,7 @@ public class TenantCrmSettingsService {
     private final ObjectProvider<TenantCrmSettingMapper> tenantCrmSettingMapperProvider;
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private TenantCrmSettingMapper tenantCrmSettingMapper;
+    private RuntimeModeGuard runtimeModeGuard;
 
     /**
      * 注入 CRM 设置 Mapper 和审计 Mapper，所有设置读写都必须绑定服务端可信租户编号。
@@ -122,6 +123,9 @@ public class TenantCrmSettingsService {
      */
     private TenantCrmSetting loadTenantCrmSetting(Long tenantId) {
         TenantCrmSettingMapper mapper = tenantCrmSettingMapper();
+        if (runtimeModeGuard != null) {
+            runtimeModeGuard.requireDependency(mapper, "CRM设置数据源不可用");
+        }
         if (mapper == null) {
             return defaultTenantCrmSetting(tenantId);
         }
@@ -129,11 +133,22 @@ public class TenantCrmSettingsService {
             TenantCrmSetting setting = mapper.selectOne(tenantScope(tenantId).tenantCrmSettingQuery());
             return setting == null ? defaultTenantCrmSetting(tenantId) : setting;
         } catch (RuntimeException ex) {
-            // CRM 设置不能阻断销售工作台主流程，异常时保留默认阈值并记录脱敏错误类型。
-            log.warn("租户CRM设置读取失败，已回落默认配置: tenantId={}, errorType={}",
+            // 真实模式必须暴露稳定故障语义，演示和测试模式才允许使用默认阈值。
+            log.warn("租户CRM设置读取失败: tenantId={}, errorType={}",
                     tenantId, ex.getClass().getSimpleName());
+            if (runtimeModeGuard != null && runtimeModeGuard.isRealMode()) {
+                throw new com.aicode.saas.common.RuntimeDependencyUnavailableException("CRM设置读取失败，请稍后重试");
+            }
             return defaultTenantCrmSetting(tenantId);
         }
+    }
+
+    /**
+     * 注入统一运行模式守卫，真实模式禁止配置组件缺失或查询异常时回落默认值。
+     */
+    @Autowired(required = false)
+    public void setRuntimeModeGuard(RuntimeModeGuard runtimeModeGuard) {
+        this.runtimeModeGuard = runtimeModeGuard;
     }
 
     /**

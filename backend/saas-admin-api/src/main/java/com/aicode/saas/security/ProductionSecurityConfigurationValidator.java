@@ -1,6 +1,7 @@
 package com.aicode.saas.security;
 
 import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
@@ -19,21 +20,37 @@ public class ProductionSecurityConfigurationValidator implements SmartInitializi
     private final boolean demoSeedEnabled;
     private final String allowedOriginPatterns;
     private final String cspConnectSrc;
+    private final String runtimeMode;
 
     /**
      * 注入 profile 与安全配置，非 prod 环境保持现有本地开发体验。
      */
     public ProductionSecurityConfigurationValidator(
             Environment environment,
+            boolean secureCookie,
+            boolean demoSeedEnabled,
+            String allowedOriginPatterns,
+            String cspConnectSrc) {
+        this(environment, secureCookie, demoSeedEnabled, allowedOriginPatterns, cspConnectSrc, "real");
+    }
+
+    /**
+     * 注入 profile、安全配置和运行模式，生产环境必须固定使用 real 模式。
+     */
+    @Autowired
+    public ProductionSecurityConfigurationValidator(
+            Environment environment,
             @Value("${saas.security.cookie.secure:false}") boolean secureCookie,
             @Value("${saas.demo.seed.enabled:false}") boolean demoSeedEnabled,
             @Value("${saas.security.cors.allowed-origin-patterns:}") String allowedOriginPatterns,
-            @Value("${saas.security.csp.connect-src:}") String cspConnectSrc) {
+            @Value("${saas.security.csp.connect-src:}") String cspConnectSrc,
+            @Value("${saas.runtime.mode:real}") String runtimeMode) {
         this.environment = environment;
         this.secureCookie = secureCookie;
         this.demoSeedEnabled = demoSeedEnabled;
         this.allowedOriginPatterns = allowedOriginPatterns == null ? "" : allowedOriginPatterns;
         this.cspConnectSrc = cspConnectSrc == null ? "" : cspConnectSrc;
+        this.runtimeMode = runtimeMode == null ? "" : runtimeMode.trim().toLowerCase();
     }
 
     /**
@@ -59,6 +76,9 @@ public class ProductionSecurityConfigurationValidator implements SmartInitializi
         }
         if (demoSeedEnabled) {
             throw new IllegalStateException("生产环境禁止启用 saas.demo.seed.enabled");
+        }
+        if (!"real".equals(runtimeMode)) {
+            throw new IllegalStateException("生产环境必须使用 saas.runtime.mode=real");
         }
         validateProductionOrigins();
         validateProductionCsp();

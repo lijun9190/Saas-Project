@@ -118,6 +118,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {
         "spring.autoconfigure.exclude=org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration",
         "saas.mybatis.enabled=false",
+        "saas.runtime.mode=test",
         "saas.demo.seed.enabled=false",
         "saas.demo.seed.default-password=test-demo-seed-password",
         "saas.security.jwt-secret=test-jwt-secret-for-saas-api-security-tests-2026",
@@ -617,19 +618,18 @@ class SaasApiSecurityTest {
     }
 
     /**
-     * 验证登录后当前租户摘要查询真实表异常时回落演示数据，避免数据库连接失败导致 500。
+     * 验证测试和真实模式下租户摘要查询异常明确返回 503，不再回落演示数据。
      */
     @Test
-    void shouldReturnCurrentTenantFallbackWhenTenantMapperFails() throws Exception {
+    void shouldRejectCurrentTenantFallbackWhenTenantMapperFails() throws Exception {
         String token = login("tenant-admin@example.com");
         when(tenantMapper.selectById(1L)).thenThrow(new RuntimeException("database access denied"));
 
         mockMvc.perform(get("/api/tenant/current")
                         .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(0))
-                .andExpect(jsonPath("$.data.tenantId").value(1))
-                .andExpect(jsonPath("$.data.name").value("星河科技"));
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value(503))
+                .andExpect(jsonPath("$.message").value("真实运行模式禁止返回演示企业摘要"));
     }
 
     /**
@@ -3208,24 +3208,19 @@ class SaasApiSecurityTest {
     }
 
     /**
-     * 验证平台运营可以创建演示租户，创建后租户数量会同步反映到平台概览。
+     * 验证测试模式不开放用户可见的内存演示租户创建入口。
      */
     @Test
-    void shouldCreatePlatformTenantAndRefreshOverviewCount() throws Exception {
+    void shouldRejectPlatformDemoTenantCreationOutsideDemoMode() throws Exception {
         String token = login("platform-admin@example.com");
 
         mockMvc.perform(post("/api/platform/tenants")
                         .header("Authorization", "Bearer " + token)
                         .contentType("application/json")
                         .content("{\"name\":\"凌云软件\",\"planCode\":\"basic\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.name").value("凌云软件"))
-                .andExpect(jsonPath("$.data.planName").value("基础版"));
-
-        mockMvc.perform(get("/api/platform/overview")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.tenantCount").value(3));
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value(503))
+                .andExpect(jsonPath("$.message").value("真实运行模式禁止创建内存演示租户"));
     }
 
     /**

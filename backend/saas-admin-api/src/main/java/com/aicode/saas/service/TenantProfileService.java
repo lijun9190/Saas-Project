@@ -14,6 +14,7 @@ import com.aicode.saas.module.tenant.model.Tenant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -39,6 +40,7 @@ public class TenantProfileService {
     private final ObjectProvider<AuditLogMapper> auditLogMapperProvider;
     private final ObjectProvider<PlanEntitlementService> planEntitlementServiceProvider;
     private final List<Map<String, Object>> demoTenants = new ArrayList<>();
+    private RuntimeModeGuard runtimeModeGuard;
 
     /**
      * 注入租户资料服务所需 Mapper 和套餐权益服务，Mapper 不可用时保留演示租户兜底。
@@ -73,12 +75,20 @@ public class TenantProfileService {
         try {
             persistedTenant = currentTenantFromMappers(tenantId);
         } catch (RuntimeException ex) {
-            // 当前企业摘要是登录后的首屏接口，数据库未配置完成时回落演示数据，避免阻断前端进入系统。
-            log.warn("当前租户摘要真实查询失败，已回落演示数据: tenantId={}, errorType={}, message={}",
-                    tenantId, ex.getClass().getSimpleName(), ex.getMessage());
+            // 真实模式不能用演示摘要掩盖租户、订阅或用量查询故障。
+            log.warn("当前租户摘要真实查询失败: tenantId={}, errorType={}",
+                    tenantId, ex.getClass().getSimpleName());
+            if (runtimeModeGuard != null && runtimeModeGuard.isRealMode()) {
+                throw new com.aicode.saas.common.RuntimeDependencyUnavailableException("企业摘要读取失败，请稍后重试");
+            }
+            log.debug("演示模式回落企业摘要: tenantId={}, errorType={}",
+                    tenantId, ex.getClass().getSimpleName());
         }
         if (persistedTenant != null) {
             return persistedTenant;
+        }
+        if (runtimeModeGuard != null) {
+            runtimeModeGuard.requireDemoFallbackAllowed("真实运行模式禁止返回演示企业摘要");
         }
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("tenantId", tenantId);
@@ -103,6 +113,9 @@ public class TenantProfileService {
      */
     public void ensureTenantActive(Long tenantId) {
         TenantMapper tenantMapper = tenantMapperProvider.getIfAvailable();
+        if (runtimeModeGuard != null) {
+            runtimeModeGuard.requireDependency(tenantMapper, "企业状态数据源不可用");
+        }
         if (tenantMapper == null) {
             return;
         }
@@ -110,9 +123,11 @@ public class TenantProfileService {
         try {
             tenant = tenantMapper.selectById(tenantId);
         } catch (RuntimeException ex) {
-            // 租户状态守卫不能破坏无数据库或表结构未初始化时的演示兜底路径。
-            log.warn("租户状态校验失败，已跳过停用拦截: tenantId={}, errorType={}, message={}",
-                    tenantId, ex.getClass().getSimpleName(), ex.getMessage());
+            log.warn("租户状态校验失败: tenantId={}, errorType={}",
+                    tenantId, ex.getClass().getSimpleName());
+            if (runtimeModeGuard != null && runtimeModeGuard.isRealMode()) {
+                throw new com.aicode.saas.common.RuntimeDependencyUnavailableException("企业状态校验失败，请稍后重试");
+            }
             return;
         }
         if (tenant != null && !"active".equals(tenant.getStatus())) {
@@ -127,7 +142,9 @@ public class TenantProfileService {
         try {
             ensureAnalyticsFeatureEnabled(tenantId);
         } catch (IllegalStateException ex) {
-            if (!isDemoTenant(tenantId) || !"当前租户未开通有效订阅".equals(ex.getMessage())) {
+            boolean demoFallbackAllowed = runtimeModeGuard == null || runtimeModeGuard.isDemoMode();
+            if (!demoFallbackAllowed || !isDemoTenant(tenantId)
+                    || !"当前租户未开通有效订阅".equals(ex.getMessage())) {
                 throw ex;
             }
             // 演示账号依赖内存兜底租户，真实订阅表尚未初始化时允许进入首屏演示数据。
@@ -255,6 +272,7 @@ public class TenantProfileService {
      */
     private Long countTenantMembers(Long tenantId) {
         TenantMemberMapper tenantMemberMapper = tenantMemberMapperProvider.getIfAvailable();
+        requireRuntimeDependency(tenantMemberMapper, "成员用量数据源不可用");
         if (tenantMemberMapper == null) {
             return 0L;
         }
@@ -266,6 +284,7 @@ public class TenantProfileService {
      */
     private Long countCustomers(Long tenantId) {
         CustomerMapper customerMapper = customerMapperProvider.getIfAvailable();
+        requireRuntimeDependency(customerMapper, "客户用量数据源不可用");
         if (customerMapper == null) {
             return 0L;
         }
@@ -277,10 +296,28 @@ public class TenantProfileService {
      */
     private Long countLeads(Long tenantId) {
         LeadMapper leadMapper = leadMapperProvider.getIfAvailable();
+        requireRuntimeDependency(leadMapper, "线索用量数据源不可用");
         if (leadMapper == null) {
             return 0L;
         }
         return leadMapper.selectCount(tenantScope(tenantId).leadQuery());
+    }
+
+    /**
+     * 真实模式要求租户摘要的核心用量依赖可用，演示和测试构造器保留兼容行为。
+     */
+    private void requireRuntimeDependency(Object dependency, String message) {
+        if (runtimeModeGuard != null) {
+            runtimeModeGuard.requireDependency(dependency, message);
+        }
+    }
+
+    /**
+     * 注入统一运行模式守卫，真实模式关闭企业摘要和租户状态演示回落。
+     */
+    @Autowired(required = false)
+    public void setRuntimeModeGuard(RuntimeModeGuard runtimeModeGuard) {
+        this.runtimeModeGuard = runtimeModeGuard;
     }
 
     /**

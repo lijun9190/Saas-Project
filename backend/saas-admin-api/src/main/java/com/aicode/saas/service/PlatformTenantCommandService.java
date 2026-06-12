@@ -27,6 +27,7 @@ public class PlatformTenantCommandService {
     private final List<Map<String, Object>> demoTenants;
     private final AtomicLong tenantIdGenerator;
     private final PlatformTenantDemoDataService demoDataService;
+    private RuntimeModeGuard runtimeModeGuard;
 
     /**
      * 注入租户写操作依赖，状态变更后复用查询服务生成原有平台租户响应结构。
@@ -134,6 +135,9 @@ public class PlatformTenantCommandService {
      * 创建平台演示租户，作为真实租户创建流程完成前的平台运营兜底入口。
      */
     public Map<String, Object> createPlatformTenant(String name, String planCode) {
+        if (runtimeModeGuard != null) {
+            runtimeModeGuard.requireDemoFallbackAllowed("真实运行模式禁止创建内存演示租户");
+        }
         String tenantName = stringValue(name, "租户名称不能为空");
         String normalizedPlanCode = optionalString(planCode) == null ? "free" : optionalString(planCode);
         Map<String, Object> plan = plans().stream()
@@ -150,6 +154,14 @@ public class PlatformTenantCommandService {
             demoTenants.add(tenant);
             return tenant;
         }
+    }
+
+    /**
+     * 注入统一运行模式守卫，演示租户创建只能在显式 demo 模式执行。
+     */
+    @Autowired(required = false)
+    public void setRuntimeModeGuard(RuntimeModeGuard runtimeModeGuard) {
+        this.runtimeModeGuard = runtimeModeGuard;
     }
 
     /**
