@@ -22,9 +22,11 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -81,7 +83,7 @@ class TenantApprovalServiceTest {
         TenantApprovalService service = new TenantApprovalService(missingProvider(), provider(instanceMapper),
                 missingProvider(), provider(recordMapper), provider(quoteMapper), missingProvider(), missingProvider());
 
-        Map<String, Object> row = service.approve(88L, 20L, 501L, "折扣合理");
+        Map<String, Object> row = service.approve(88L, 20L, "sales_manager", 501L, "折扣合理");
 
         assertEquals("approved", row.get("instanceStatus"));
         verify(quoteMapper).update(isNull(), any(UpdateWrapper.class));
@@ -104,7 +106,7 @@ class TenantApprovalServiceTest {
                 missingProvider(), provider(mock(ApprovalActionRecordMapper.class)), missingProvider(),
                 provider(contractMapper), missingProvider());
 
-        Map<String, Object> row = service.reject(88L, 20L, 601L, "条款需重谈");
+        Map<String, Object> row = service.reject(88L, 20L, "sales_manager", 601L, "条款需重谈");
 
         assertEquals("rejected", row.get("instanceStatus"));
         verify(contractMapper).update(isNull(), any(UpdateWrapper.class));
@@ -123,7 +125,7 @@ class TenantApprovalServiceTest {
                 missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider());
 
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
-                () -> service.approve(88L, 20L, 501L, "重复审批"));
+                () -> service.approve(88L, 20L, "sales_manager", 501L, "重复审批"));
 
         assertEquals("审批实例已结束", ex.getMessage());
     }
@@ -203,8 +205,8 @@ class TenantApprovalServiceTest {
         service.setTenantNotificationService(notificationService);
 
         service.startApproval(88L, 10L, "quote", 701L, "报价审批");
-        service.approve(88L, 20L, 501L, "通过");
-        service.reject(88L, 20L, 501L, "拒绝");
+        service.approve(88L, 20L, "sales_manager", 501L, "通过");
+        service.reject(88L, 20L, "sales_manager", 501L, "拒绝");
         service.withdraw(88L, 10L, 501L, "撤回");
 
         verify(notificationService, times(4)).createTenantNotification(any(Long.class), any(Long.class), any(Map.class));
@@ -227,6 +229,47 @@ class TenantApprovalServiceTest {
         Map<String, Object> row = service.approvalCenterRows(88L, 20L, "admin", "pending").get(0);
 
         assertEquals(true, row.get("overdue"));
+    }
+
+    /**
+     * 验证错误审批角色不能处理待审批节点，服务层不能只依赖控制器权限。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectActorWhoseRoleDoesNotMatchPendingNode() {
+        ApprovalInstanceMapper instanceMapper = mock(ApprovalInstanceMapper.class);
+        when(instanceMapper.selectOne(any(QueryWrapper.class))).thenReturn(
+                new ApprovalInstance(501L, 88L, 31L, "quote", 701L, 10L, "pending", "sales_manager"));
+        TenantApprovalService service = new TenantApprovalService(missingProvider(), provider(instanceMapper),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        org.springframework.security.access.AccessDeniedException ex =
+                assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                        () -> service.approve(88L, 20L, "member", 501L, "越权审批"));
+
+        assertTrue(ex.getMessage().contains("审批节点"));
+        verify(instanceMapper, never()).update(isNull(), any(UpdateWrapper.class));
+    }
+
+    /**
+     * 验证普通成员审批中心只返回本人发起的数据，不泄露其他成员的待审批实例。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldLimitMemberApprovalRowsToOwnInitiatedItems() {
+        ApprovalInstanceMapper instanceMapper = mock(ApprovalInstanceMapper.class);
+        ApprovalInstance own = new ApprovalInstance(501L, 88L, 31L, "quote", 701L,
+                10L, "pending", "sales_manager");
+        ApprovalInstance other = new ApprovalInstance(502L, 88L, 31L, "quote", 702L,
+                20L, "pending", "sales_manager");
+        when(instanceMapper.selectList(any(QueryWrapper.class))).thenReturn(java.util.Arrays.asList(own, other));
+        TenantApprovalService service = new TenantApprovalService(missingProvider(), provider(instanceMapper),
+                missingProvider(), missingProvider(), missingProvider(), missingProvider(), missingProvider());
+
+        java.util.List<Map<String, Object>> rows = service.approvalCenterRows(88L, 10L, "member", "pending");
+
+        assertEquals(1, rows.size());
+        assertEquals(501L, rows.get(0).get("id"));
     }
 
     @SuppressWarnings("unchecked")

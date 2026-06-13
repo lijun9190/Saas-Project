@@ -2833,6 +2833,10 @@ class DatabaseSchemaTest {
                         Pattern.CASE_INSENSITIVE)
                 .matcher(logDefinition)
                 .find());
+        assertTrue(Pattern.compile("idempotency_key\\s+VARCHAR\\(255\\)\\s+NULL\\s+COMMENT\\s+'原子幂等键'",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(logDefinition)
+                .find());
         assertTrue(Pattern.compile("status\\s+VARCHAR\\(32\\)\\s+NOT\\s+NULL\\s+COMMENT\\s+'执行状态：success成功，skipped跳过，failed失败'",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(logDefinition)
@@ -2854,6 +2858,10 @@ class DatabaseSchemaTest {
                 .matcher(logDefinition)
                 .find());
         assertTrue(Pattern.compile("INDEX\\s+idx_tenant_action_object\\s+\\(tenant_id,\\s*rule_code,\\s*action_type,\\s*object_type,\\s*object_id,\\s*target_user_id,\\s*executed_at\\)",
+                        Pattern.CASE_INSENSITIVE)
+                .matcher(logDefinition)
+                .find());
+        assertTrue(Pattern.compile("UNIQUE\\s+KEY\\s+uk_tenant_automation_idempotency\\s+\\(tenant_id,\\s*idempotency_key\\)",
                         Pattern.CASE_INSENSITIVE)
                 .matcher(logDefinition)
                 .find());

@@ -25,6 +25,7 @@ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -169,6 +170,7 @@ public class TenantOpportunityCommandService {
     /**
      * 创建当前租户销售商机，客户归属、负责人和套餐层级都由服务端校验。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> createTenantOpportunity(Long tenantId, Long actorUserId,
                                                        String roleCode, Map<String, Object> body) {
         ensurePaidCrmFeatureEnabled(tenantId);
@@ -222,6 +224,7 @@ public class TenantOpportunityCommandService {
     /**
      * 更新当前租户销售商机阶段，赢单和输单会进入关闭状态，其他阶段保持推进中。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> updateTenantOpportunityStage(Long tenantId, Long actorUserId,
                                                             String roleCode, Long opportunityId,
                                                             Map<String, Object> body) {
@@ -271,6 +274,7 @@ public class TenantOpportunityCommandService {
     /**
      * 编辑当前租户商机基础字段，租户、客户和负责人沿用原商机记录，避免前端伪造归属。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> updateTenantOpportunity(Long tenantId, Long actorUserId,
                                                        String roleCode, Long opportunityId,
                                                        Map<String, Object> body) {
@@ -330,13 +334,14 @@ public class TenantOpportunityCommandService {
                 || opportunity.getOwnerUserId().equals(actorUserId)) {
             return;
         }
-        tenantNotificationService.createTenantNotification(tenantId, opportunity.getOwnerUserId(), row(
-                "notificationType", "opportunity_stage_changed",
-                "title", "商机阶段已变化",
-                "content", "商机阶段已更新：" + opportunity.getName() + "，当前阶段=" + toStage,
-                "sourceType", "opportunity",
-                "sourceId", opportunity.getId()
-        ));
+        TransactionAfterCommitExecutor.execute(() -> tenantNotificationService.createTenantNotification(
+                tenantId, opportunity.getOwnerUserId(), row(
+                        "notificationType", "opportunity_stage_changed",
+                        "title", "商机阶段已变化",
+                        "content", "商机阶段已更新：" + opportunity.getName() + "，当前阶段=" + toStage,
+                        "sourceType", "opportunity",
+                        "sourceId", opportunity.getId()
+                )));
     }
 
     /**
@@ -470,7 +475,8 @@ public class TenantOpportunityCommandService {
         if (automationExecutionService == null) {
             return;
         }
-        automationExecutionService.executeOpportunityStageChanged(tenantId, opportunity, fromStage, toStage);
+        TransactionAfterCommitExecutor.execute(() ->
+                automationExecutionService.executeOpportunityStageChanged(tenantId, opportunity, fromStage, toStage));
     }
 
     /**
@@ -529,7 +535,8 @@ public class TenantOpportunityCommandService {
      */
     private void syncOpportunityStageHistory(Opportunity opportunity, OpportunityStageHistory history) {
         if (tenantActivitySyncService != null && history != null) {
-            tenantActivitySyncService.syncOpportunityStageHistory(opportunity, history);
+            TransactionAfterCommitExecutor.execute(() ->
+                    tenantActivitySyncService.syncOpportunityStageHistory(opportunity, history));
         }
     }
 
@@ -538,7 +545,8 @@ public class TenantOpportunityCommandService {
      */
     private void syncFollowTask(FollowTask task, Long actorUserId) {
         if (tenantActivitySyncService != null && task != null) {
-            tenantActivitySyncService.syncFollowTask(task, actorUserId);
+            TransactionAfterCommitExecutor.execute(() ->
+                    tenantActivitySyncService.syncFollowTask(task, actorUserId));
         }
     }
 

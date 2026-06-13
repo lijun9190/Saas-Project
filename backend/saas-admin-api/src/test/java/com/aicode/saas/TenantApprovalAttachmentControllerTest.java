@@ -36,7 +36,7 @@ import static org.mockito.Mockito.when;
 class TenantApprovalAttachmentControllerTest {
 
     /**
-     * 验证审批中心入口直接代理审批服务，审批通过和拒绝仍保留机会管理权限断言。
+     * 验证审批中心入口直接代理审批服务，审批通过和拒绝使用专用审批权限。
      */
     @Test
     void shouldRouteApprovalOperationsWithPermissions() {
@@ -50,8 +50,8 @@ class TenantApprovalAttachmentControllerTest {
         Map<String, Object> rejected = map("id", 302L, "instanceStatus", "rejected");
         Map<String, Object> withdrawn = map("id", 303L, "instanceStatus", "withdrawn");
         when(approvalService.approvalCenterRows(88L, 10L, "tenant_admin", "pending")).thenReturn(approvals);
-        when(approvalService.approve(88L, 10L, 301L, "同意")).thenReturn(approved);
-        when(approvalService.reject(88L, 10L, 302L, "资料不足")).thenReturn(rejected);
+        when(approvalService.approve(88L, 10L, "tenant_admin", 301L, "同意")).thenReturn(approved);
+        when(approvalService.reject(88L, 10L, "tenant_admin", 302L, "资料不足")).thenReturn(rejected);
         when(approvalService.withdraw(88L, 10L, 303L, "暂缓")).thenReturn(withdrawn);
 
         assertEquals(approvals, controller.approvals(tenantAuthentication(), "pending").getData());
@@ -63,7 +63,7 @@ class TenantApprovalAttachmentControllerTest {
                 map("comment", "暂缓")).getData());
 
         verify(tenantProfileService, times(4)).ensureTenantActive(88L);
-        verify(rbacPermissionService, times(2)).requirePermission("tenant", "tenant_admin", "crm.opportunity.manage");
+        verify(rbacPermissionService, times(2)).requirePermission("tenant", "tenant_admin", "crm.approval.approve");
     }
 
     /**

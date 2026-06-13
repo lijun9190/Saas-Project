@@ -13,9 +13,11 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -266,21 +268,21 @@ public class TenantAutomationExecutionService {
                                    Long objectId, Map<String, Object> facts) {
         try {
             if (!tenantAutomationConditionService.matches(rule.getConditionConfig(), facts)) {
-                writeExecutionLog(tenantId, rule, objectType, objectId, null,
-                        ActionResult.skipped("自动化条件未命中，动作=" + rule.getActionType()
-                                + "，对象=" + objectType + ":" + objectId));
                 return;
             }
             Long targetUserId = actionTargetUserId(rule, facts);
-            if (repeatProtected(tenantId, rule, objectType, objectId, targetUserId)) {
-                writeExecutionLog(tenantId, rule, objectType, objectId, targetUserId, ActionResult.skipped(
-                        "重复保护窗口内已执行，规则=" + ruleCode(rule) + "，动作=" + rule.getActionType()
-                                + "，对象=" + objectType + ":" + objectId
-                                + "，接收人=" + (targetUserId == null ? "-" : targetUserId)));
+            AutomationExecutionLog claim = claimRepeatProtectedExecution(tenantId, rule, objectType, objectId,
+                    targetUserId);
+            if (repeatProtectMinutes(rule) > 0 && claim == null) {
                 return;
             }
-            writeExecutionLog(tenantId, rule, objectType, objectId, targetUserId,
-                    executeObjectAction(tenantId, actorUserId, rule, objectType, objectId, facts, targetUserId));
+            ActionResult result = executeObjectAction(tenantId, actorUserId, rule, objectType, objectId, facts,
+                    targetUserId);
+            if (claim == null) {
+                writeExecutionLog(tenantId, rule, objectType, objectId, targetUserId, result);
+            } else {
+                finishClaimedExecution(claim, result);
+            }
         } catch (RuntimeException ex) {
             writeExecutionLog(tenantId, rule, objectType, objectId, null,
                     ActionResult.failed(safeDetail(ex.getMessage())));
@@ -653,28 +655,62 @@ public class TenantAutomationExecutionService {
     /**
      * 检查重复保护窗口，按规则、动作、对象和目标用户做结构化匹配，不依赖日志说明文本。
      */
-    private boolean repeatProtected(Long tenantId, AutomationRule rule, String objectType, Long objectId,
-                                    Long recipientUserId) {
-        Map<String, Object> actionConfig = jsonConfig(rule.getActionConfig());
-        int minutes = actionIntValue(actionConfig.get("repeatProtectMinutes"), 0);
+    private AutomationExecutionLog claimRepeatProtectedExecution(Long tenantId, AutomationRule rule,
+                                                                  String objectType, Long objectId,
+                                                                  Long recipientUserId) {
+        int minutes = repeatProtectMinutes(rule);
         if (minutes <= 0) {
-            return false;
+            return null;
         }
         AutomationExecutionLogMapper mapper = automationExecutionLogMapper();
         if (mapper == null) {
-            return false;
+            throw new IllegalStateException("自动化执行日志组件不可用");
         }
-        QueryWrapper<AutomationExecutionLog> query = tenantScope(tenantId).automationExecutionLogQuery()
-                .eq("rule_code", ruleCode(rule))
-                .eq("action_type", rule.getActionType())
-                .eq("object_type", objectType)
-                .eq("object_id", objectId)
-                .ge("executed_at", LocalDateTime.now().minusMinutes(minutes));
-        if (recipientUserId != null) {
-            query.eq("target_user_id", recipientUserId);
+        String idempotencyKey = idempotencyKey(rule, objectType, objectId, recipientUserId, minutes);
+        AutomationExecutionLog claim = new AutomationExecutionLog(null, tenantId, ruleCode(rule), rule.getName(),
+                rule.getTriggerType(), rule.getActionType(), objectType, objectId, recipientUserId, idempotencyKey,
+                "running", 0, 0, "自动化动作已原子认领", LocalDateTime.now());
+        try {
+            mapper.insert(claim);
+            return claim;
+        } catch (DuplicateKeyException ex) {
+            return null;
         }
-        Long count = mapper.selectCount(query);
-        return count != null && count > 0;
+    }
+
+    /**
+     * 完成已认领的自动化执行记录，同一幂等键只更新一行而不追加 skipped 日志。
+     */
+    private void finishClaimedExecution(AutomationExecutionLog claim, ActionResult result) {
+        AutomationExecutionLogMapper mapper = automationExecutionLogMapper();
+        if (mapper == null || claim == null) {
+            return;
+        }
+        mapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<AutomationExecutionLog>()
+                .set("status", result.status)
+                .set("created_count", result.createdCount)
+                .set("skipped_count", result.skippedCount)
+                .set("detail", result.detail)
+                .set("executed_at", LocalDateTime.now())
+                .eq("tenant_id", claim.getTenantId())
+                .eq("idempotency_key", claim.getIdempotencyKey()));
+    }
+
+    /**
+     * 读取规则重复保护窗口，非正数表示该动作不启用窗口幂等。
+     */
+    private int repeatProtectMinutes(AutomationRule rule) {
+        return actionIntValue(jsonConfig(rule.getActionConfig()).get("repeatProtectMinutes"), 0);
+    }
+
+    /**
+     * 生成规则、动作、对象、接收人和时间窗口组成的稳定幂等键。
+     */
+    private String idempotencyKey(AutomationRule rule, String objectType, Long objectId,
+                                  Long recipientUserId, int minutes) {
+        long window = LocalDateTime.now().toEpochSecond(ZoneOffset.UTC) / Math.max(60L, minutes * 60L);
+        return ruleCode(rule) + "|" + rule.getActionType() + "|" + objectType + "|" + objectId + "|"
+                + (recipientUserId == null ? "-" : recipientUserId) + "|" + window;
     }
 
     /**
@@ -756,7 +792,7 @@ public class TenantAutomationExecutionService {
             return;
         }
         mapper.insert(new AutomationExecutionLog(null, tenantId, ruleCode(rule), rule.getName(),
-                rule.getTriggerType(), rule.getActionType(), objectType, objectId, targetUserId,
+                rule.getTriggerType(), rule.getActionType(), objectType, objectId, targetUserId, null,
                 status, createdCount, skippedCount, detail, LocalDateTime.now()));
     }
 

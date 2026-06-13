@@ -1825,6 +1825,7 @@ CREATE TABLE crm_automation_execution_log (
   object_type VARCHAR(32) NULL COMMENT '对象类型',
   object_id BIGINT NULL COMMENT '对象ID',
   target_user_id BIGINT NULL COMMENT '动作目标用户ID',
+  idempotency_key VARCHAR(255) NULL COMMENT '原子幂等键',
   status VARCHAR(32) NOT NULL COMMENT '执行状态：success成功，skipped跳过，failed失败',
   created_count INT NOT NULL DEFAULT 0 COMMENT '创建数量',
   skipped_count INT NOT NULL DEFAULT 0 COMMENT '跳过数量',
@@ -1832,7 +1833,8 @@ CREATE TABLE crm_automation_execution_log (
   executed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '执行时间',
   INDEX idx_tenant_executed_at (tenant_id, executed_at),
   INDEX idx_tenant_rule (tenant_id, rule_code),
-  INDEX idx_tenant_action_object (tenant_id, rule_code, action_type, object_type, object_id, target_user_id, executed_at)
+  INDEX idx_tenant_action_object (tenant_id, rule_code, action_type, object_type, object_id, target_user_id, executed_at),
+  UNIQUE KEY uk_tenant_automation_idempotency (tenant_id, idempotency_key)
 ) COMMENT='CRM自动化执行日志表';
 
 CREATE TABLE crm_custom_field_definition (

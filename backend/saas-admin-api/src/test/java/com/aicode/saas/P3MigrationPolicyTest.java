@@ -32,7 +32,7 @@ class P3MigrationPolicyTest {
                 .sorted()
                 .collect(Collectors.toList());
 
-        assertEquals(java.util.Arrays.asList(1, 2, 3, 4), versions);
+        assertEquals(java.util.Arrays.asList(1, 2, 3, 4, 5), versions);
         assertEquals(versions.size(), versions.stream().distinct().count());
     }
 

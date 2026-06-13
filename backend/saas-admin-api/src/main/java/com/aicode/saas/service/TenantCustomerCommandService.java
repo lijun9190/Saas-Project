@@ -28,6 +28,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -198,6 +199,7 @@ public class TenantCustomerCommandService {
     /**
      * 编辑当前租户客户资料，按租户和客户编号读取后带租户条件更新，并记录负责人和评分变化。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> updateTenantCustomer(Long tenantId, Long actorUserId,
                                                     Long customerId, Map<String, Object> body) {
         validateFieldRules(tenantId, "customer", optionalString(body.get("lifecycleStage")), null,
@@ -235,6 +237,7 @@ public class TenantCustomerCommandService {
     /**
      * 转移当前租户客户负责人，独立记录交接原因，普通成员不得把客户转给其他人。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> transferTenantCustomer(Long tenantId, Long actorUserId, String roleCode,
                                                       Long customerId, Map<String, Object> body) {
         CustomerMapper customerMapper = requireCustomerMapper();
@@ -293,18 +296,20 @@ public class TenantCustomerCommandService {
         if (tenantNotificationService == null || toOwnerUserId == null || toOwnerUserId.equals(actorUserId)) {
             return;
         }
-        tenantNotificationService.createTenantNotification(tenantId, toOwnerUserId, row(
-                "notificationType", "customer_transferred",
-                "title", "客户已转移给你",
-                "content", "客户已转移给你：" + customer.getName() + "，原因=" + reason,
-                "sourceType", "customer",
-                "sourceId", customer.getId()
-        ));
+        TransactionAfterCommitExecutor.execute(() -> tenantNotificationService.createTenantNotification(
+                tenantId, toOwnerUserId, row(
+                        "notificationType", "customer_transferred",
+                        "title", "客户已转移给你",
+                        "content", "客户已转移给你：" + customer.getName() + "，原因=" + reason,
+                        "sourceType", "customer",
+                        "sourceId", customer.getId()
+                )));
     }
 
     /**
      * 领取未分配客户，只有客户池中的客户才能被当前成员接手并写入负责人历史。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> claimUnassignedTenantCustomer(Long tenantId, Long actorUserId, Long customerId) {
         CustomerMapper customerMapper = requireCustomerMapper();
         Customer customer = loadUnassignedTenantCustomerWithinTenant(customerMapper, tenantId, customerId);
@@ -322,6 +327,7 @@ public class TenantCustomerCommandService {
     /**
      * 自动化规则调整客户生命周期，仅允许写入服务端白名单阶段并保留生命周期历史。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> changeCustomerLifecycleByAutomation(Long tenantId, Long actorUserId,
                                                                    Long customerId, String lifecycleStage) {
         String normalizedStage = normalizeAutomationLifecycleStage(lifecycleStage);
@@ -345,6 +351,7 @@ public class TenantCustomerCommandService {
     /**
      * 自动化规则分配客户负责人，负责人必须是当前租户可用成员，变化时写入交接历史。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> assignCustomerOwnerByAutomation(Long tenantId, Long actorUserId,
                                                                Long customerId, Long ownerUserId) {
         ensureAssignableTenantMember(tenantId, ownerUserId);

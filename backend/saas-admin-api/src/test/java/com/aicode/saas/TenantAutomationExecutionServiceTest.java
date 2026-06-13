@@ -19,6 +19,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.dao.DuplicateKeyException;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -33,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -479,7 +481,7 @@ class TenantAutomationExecutionServiceTest {
     }
 
     /**
-     * 验证站内通知类动作会按规则、对象和接收人做重复保护，短时间重复触发时只写跳过日志。
+     * 验证站内通知类动作通过唯一幂等键原子认领，冲突时不执行动作也不追加跳过日志。
      */
     @Test
     @SuppressWarnings("unchecked")
@@ -491,24 +493,22 @@ class TenantAutomationExecutionServiceTest {
                 "{\"recipientUserId\":20,\"title\":\"客户评分变化\",\"repeatProtectMinutes\":60}",
                 true, 10, "customer_score_notice", 10L);
         when(ruleMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.singletonList(rule));
-        when(logMapper.selectCount(any(QueryWrapper.class))).thenReturn(1L);
+        doThrow(new DuplicateKeyException("duplicate idempotency key"))
+                .when(logMapper).insert(any(AutomationExecutionLog.class));
         TenantAutomationExecutionService service = new TenantAutomationExecutionService(provider(ruleMapper),
                 provider(mock(FollowTaskMapper.class)), provider(logMapper));
+        TenantNotificationService notificationService = mock(TenantNotificationService.class);
+        service.setTenantNotificationService(notificationService);
 
         service.executeObjectTriggeredRules(88L, 10L, "customer_score_changed", "customer", 901L,
                 map("priority", "high", "ownerUserId", 20L));
 
-        ArgumentCaptor<QueryWrapper> queryCaptor = ArgumentCaptor.forClass(QueryWrapper.class);
-        verify(logMapper).selectCount(queryCaptor.capture());
-        assertTrue(queryCaptor.getValue().getSqlSegment().contains("action_type"));
-        assertTrue(queryCaptor.getValue().getSqlSegment().contains("object_type"));
-        assertTrue(queryCaptor.getValue().getSqlSegment().contains("object_id"));
-        assertTrue(queryCaptor.getValue().getSqlSegment().contains("target_user_id"));
-        assertFalse(queryCaptor.getValue().getSqlSegment().contains("detail"));
-        AutomationExecutionLog log = capturedLog(logMapper);
-        assertEquals("skipped", log.getStatus());
-        assertEquals(1, log.getSkippedCount());
-        assertTrue(log.getDetail().contains("重复保护"));
+        ArgumentCaptor<AutomationExecutionLog> claimCaptor = ArgumentCaptor.forClass(AutomationExecutionLog.class);
+        verify(logMapper).insert(claimCaptor.capture());
+        assertEquals("running", claimCaptor.getValue().getStatus());
+        assertTrue(claimCaptor.getValue().getIdempotencyKey().contains("customer_score_notice"));
+        verify(notificationService, never()).createTenantNotification(any(Long.class), any(Long.class), any(Map.class));
+        verify(logMapper, never()).update(any(), any());
     }
 
     /**

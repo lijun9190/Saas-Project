@@ -305,18 +305,17 @@ class TenantSalesWorkbenchQueryServiceTest {
     }
 
     /**
-     * 验证销售工作台识别商机临期和任务逾期时，会用服务端读模型事实触发对象自动化。
+     * 验证销售工作台识别风险时仍保持纯查询，不触发自动化或写入业务对象。
      */
     @Test
     @SuppressWarnings("unchecked")
-    void shouldTriggerObjectAutomationForSalesWorkbenchRisks() {
+    void shouldKeepSalesWorkbenchRiskQueryReadOnly() {
         PlanMapper planMapper = mock(PlanMapper.class);
         SubscriptionMapper subscriptionMapper = mock(SubscriptionMapper.class);
         CustomerMapper customerMapper = mock(CustomerMapper.class);
         FollowTaskMapper followTaskMapper = mock(FollowTaskMapper.class);
         OpportunityMapper opportunityMapper = mock(OpportunityMapper.class);
         TenantCrmSettingMapper tenantCrmSettingMapper = mock(TenantCrmSettingMapper.class);
-        TenantAutomationExecutionService automationExecutionService = mock(TenantAutomationExecutionService.class);
         when(subscriptionMapper.selectOne(any(QueryWrapper.class)))
                 .thenReturn(new Subscription(601L, 88L, "professional", "payment"));
         when(planMapper.selectById("professional"))
@@ -335,14 +334,10 @@ class TenantSalesWorkbenchQueryServiceTest {
                 provider(planMapper), provider(subscriptionMapper), missingProvider(), provider(customerMapper),
                 missingProvider(), provider(followTaskMapper), provider(opportunityMapper),
                 missingProvider(), provider(tenantCrmSettingMapper), null);
-        service.setAutomationExecutionService(automationExecutionService);
-
         service.tenantSalesWorkbench(88L, 10L, "owner");
 
-        verify(automationExecutionService).executeObjectTriggeredRules(eq(88L), eq(10L),
-                eq("opportunity_close_due"), eq("opportunity"), eq(901L), anyMap());
-        verify(automationExecutionService).executeObjectTriggeredRules(eq(88L), eq(10L),
-                eq("task_overdue"), eq("task"), eq(801L), anyMap());
+        verify(opportunityMapper, org.mockito.Mockito.never()).insert(any(Opportunity.class));
+        verify(followTaskMapper, org.mockito.Mockito.never()).insert(any(FollowTask.class));
     }
 
     /**

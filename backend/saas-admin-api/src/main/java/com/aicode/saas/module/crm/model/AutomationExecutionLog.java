@@ -20,6 +20,7 @@ public class AutomationExecutionLog {
     private String objectType;
     private Long objectId;
     private Long targetUserId;
+    private String idempotencyKey;
     private String status;
     private Integer createdCount;
     private Integer skippedCount;
@@ -38,7 +39,7 @@ public class AutomationExecutionLog {
     public AutomationExecutionLog(Long id, Long tenantId, String ruleCode, String ruleName, String triggerType,
                                   String status, Integer createdCount, Integer skippedCount, String detail,
                                   LocalDateTime executedAt) {
-        this(id, tenantId, ruleCode, ruleName, triggerType, null, null, null, null,
+        this(id, tenantId, ruleCode, ruleName, triggerType, null, null, null, null, null,
                 status, createdCount, skippedCount, detail, executedAt);
     }
 
@@ -47,6 +48,18 @@ public class AutomationExecutionLog {
      */
     public AutomationExecutionLog(Long id, Long tenantId, String ruleCode, String ruleName, String triggerType,
                                   String actionType, String objectType, Long objectId, Long targetUserId,
+                                  String status, Integer createdCount, Integer skippedCount, String detail,
+                                  LocalDateTime executedAt) {
+        this(id, tenantId, ruleCode, ruleName, triggerType, actionType, objectType, objectId, targetUserId, null,
+                status, createdCount, skippedCount, detail, executedAt);
+    }
+
+    /**
+     * 创建带原子幂等键的自动化执行日志，窗口认领记录与最终结果复用同一行。
+     */
+    public AutomationExecutionLog(Long id, Long tenantId, String ruleCode, String ruleName, String triggerType,
+                                  String actionType, String objectType, Long objectId, Long targetUserId,
+                                  String idempotencyKey,
                                   String status, Integer createdCount, Integer skippedCount, String detail,
                                   LocalDateTime executedAt) {
         this.id = id;
@@ -58,6 +71,7 @@ public class AutomationExecutionLog {
         this.objectType = objectType;
         this.objectId = objectId;
         this.targetUserId = targetUserId;
+        this.idempotencyKey = idempotencyKey;
         this.status = status;
         this.createdCount = createdCount;
         this.skippedCount = skippedCount;
@@ -74,6 +88,7 @@ public class AutomationExecutionLog {
     public String getObjectType() { return objectType; }
     public Long getObjectId() { return objectId; }
     public Long getTargetUserId() { return targetUserId; }
+    public String getIdempotencyKey() { return idempotencyKey; }
     public String getStatus() { return status; }
     public Integer getCreatedCount() { return createdCount; }
     public Integer getSkippedCount() { return skippedCount; }

@@ -2797,18 +2797,18 @@ public class TenantConsoleController {
     /**
      * 审批通过指定实例，审批结果由服务层同步业务对象状态。
      */
-    private Map<String, Object> approveTenantApproval(Long tenantId, Long actorUserId,
+    private Map<String, Object> approveTenantApproval(Long tenantId, Long actorUserId, String actorRoleCode,
                                                       Long approvalId, Map<String, Object> body) {
-        return tenantApprovalService.approve(tenantId, actorUserId, approvalId,
+        return tenantApprovalService.approve(tenantId, actorUserId, actorRoleCode, approvalId,
                 body == null ? null : String.valueOf(body.get("comment")));
     }
 
     /**
      * 审批拒绝指定实例，拒绝原因进入审批操作记录。
      */
-    private Map<String, Object> rejectTenantApproval(Long tenantId, Long actorUserId,
+    private Map<String, Object> rejectTenantApproval(Long tenantId, Long actorUserId, String actorRoleCode,
                                                      Long approvalId, Map<String, Object> body) {
-        return tenantApprovalService.reject(tenantId, actorUserId, approvalId,
+        return tenantApprovalService.reject(tenantId, actorUserId, actorRoleCode, approvalId,
                 body == null ? null : String.valueOf(body.get("comment")));
     }
 
@@ -4768,8 +4768,9 @@ public class TenantConsoleController {
                                                             @PathVariable Long approvalId,
                                                             @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
-        requireTenantPermission(context, "crm.opportunity.manage");
-        return ApiResponse.success(approveTenantApproval(context.getTenantId(), context.getUserId(), approvalId, body));
+        requireTenantPermission(context, "crm.approval.approve");
+        return ApiResponse.success(approveTenantApproval(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), approvalId, body));
     }
 
     /**
@@ -4779,8 +4780,9 @@ public class TenantConsoleController {
                                                            @PathVariable Long approvalId,
                                                            @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
-        requireTenantPermission(context, "crm.opportunity.manage");
-        return ApiResponse.success(rejectTenantApproval(context.getTenantId(), context.getUserId(), approvalId, body));
+        requireTenantPermission(context, "crm.approval.approve");
+        return ApiResponse.success(rejectTenantApproval(context.getTenantId(), context.getUserId(),
+                context.getRoleCode(), approvalId, body));
     }
 
     /**

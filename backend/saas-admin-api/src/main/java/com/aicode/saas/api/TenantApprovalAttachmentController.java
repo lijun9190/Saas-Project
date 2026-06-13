@@ -75,16 +75,16 @@ public class TenantApprovalAttachmentController {
     }
 
     /**
-     * 审批通过当前租户审批实例，权限码沿用机会管理能力。
+     * 审批通过当前租户审批实例，控制器和服务层分别校验权限与实际审批资格。
      */
     @PostMapping("/crm/approvals/{approvalId}/approve")
     public ApiResponse<Map<String, Object>> approveApproval(Authentication authentication,
                                                             @PathVariable Long approvalId,
                                                             @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
-        requireTenantPermission(context, "crm.opportunity.manage");
+        requireTenantPermission(context, "crm.approval.approve");
         return ApiResponse.success(tenantApprovalService.approve(context.getTenantId(), context.getUserId(),
-                approvalId, comment(body)));
+                context.getRoleCode(), approvalId, comment(body)));
     }
 
     /**
@@ -95,9 +95,9 @@ public class TenantApprovalAttachmentController {
                                                            @PathVariable Long approvalId,
                                                            @RequestBody Map<String, Object> body) {
         TenantContext context = tenantContext(authentication);
-        requireTenantPermission(context, "crm.opportunity.manage");
+        requireTenantPermission(context, "crm.approval.approve");
         return ApiResponse.success(tenantApprovalService.reject(context.getTenantId(), context.getUserId(),
-                approvalId, comment(body)));
+                context.getRoleCode(), approvalId, comment(body)));
     }
 
     /**

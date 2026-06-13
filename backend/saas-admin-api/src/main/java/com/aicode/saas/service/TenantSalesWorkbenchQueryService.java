@@ -63,7 +63,6 @@ public class TenantSalesWorkbenchQueryService {
     private ObjectProvider<TenantContractRenewalService> contractRenewalServiceProvider;
     private ObjectProvider<TenantTicketSlaService> tenantTicketSlaServiceProvider;
     private ObjectProvider<TenantOpportunityForecastCalculationService> forecastCalculationServiceProvider;
-    private TenantAutomationExecutionService automationExecutionService;
     private RuntimeModeGuard runtimeModeGuard;
 
     /**
@@ -176,7 +175,6 @@ public class TenantSalesWorkbenchQueryService {
             data.put("overdueCount", countOverdueOpportunities(opportunities, tenantId, ownerScope));
             data.put("wonAmountCent", sumWonOpportunityAmount(opportunities));
         }
-        triggerSalesWorkbenchAutomation(tenantId, currentUserId, opportunities, tasks, ownerScope);
         return data;
     }
 
@@ -203,47 +201,6 @@ public class TenantSalesWorkbenchQueryService {
     public void setForecastCalculationServiceProvider(
             ObjectProvider<TenantOpportunityForecastCalculationService> forecastCalculationServiceProvider) {
         this.forecastCalculationServiceProvider = forecastCalculationServiceProvider;
-    }
-
-    /**
-     * 注入自动化执行器，工作台识别出的站内风险只触发站内动作，不做外部投递。
-     */
-    @Autowired(required = false)
-    public void setAutomationExecutionService(TenantAutomationExecutionService automationExecutionService) {
-        this.automationExecutionService = automationExecutionService;
-    }
-
-    /**
-     * 对商机临期和任务逾期风险触发自动化，传入的 facts 只来自服务端可信读模型。
-     */
-    private void triggerSalesWorkbenchAutomation(Long tenantId, Long currentUserId, List<Opportunity> opportunities,
-                                                 List<FollowTask> tasks, Long ownerScope) {
-        if (automationExecutionService == null) {
-            return;
-        }
-        LocalDate today = LocalDate.now();
-        for (Opportunity opportunity : opportunities) {
-            if (isCurrentOwnerOpportunity(opportunity, tenantId, ownerScope)
-                    && "open".equals(opportunity.getStatus())
-                    && opportunity.getExpectedCloseDate() != null
-                    && opportunity.getExpectedCloseDate().isBefore(today)) {
-                automationExecutionService.executeObjectTriggeredRules(tenantId, currentUserId,
-                        "opportunity_close_due", "opportunity", opportunity.getId(), row(
-                                "ownerUserId", opportunity.getOwnerUserId(),
-                                "amountCent", safeAmountCent(opportunity),
-                                "stage", opportunity.getStage()
-                        ));
-            }
-        }
-        for (FollowTask task : tasks) {
-            if (isCurrentOwnerFollowTask(task, tenantId, ownerScope)
-                    && "pending".equals(task.getStatus())
-                    && task.getDueAt() != null
-                    && task.getDueAt().toLocalDate().isBefore(today)) {
-                automationExecutionService.executeObjectTriggeredRules(tenantId, currentUserId,
-                        "task_overdue", "task", task.getId(), row("ownerUserId", task.getOwnerUserId()));
-            }
-        }
     }
 
     /**

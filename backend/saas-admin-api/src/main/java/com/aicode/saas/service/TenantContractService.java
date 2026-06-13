@@ -19,6 +19,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -140,6 +141,7 @@ public class TenantContractService {
     /**
      * 从赢单商机生成合同，合同金额优先取确认报价金额，其次取商机金额。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> createContractFromOpportunity(Long tenantId, Long actorUserId, String roleCode,
                                                              Long opportunityId, Map<String, Object> body) {
         Opportunity opportunity = requireOpportunityMapper().selectOne(new QueryWrapper<Opportunity>()
@@ -200,6 +202,7 @@ public class TenantContractService {
     /**
      * 基于来源合同创建变更或续签版本，保留来源合同快照并记录变更原因。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> createContractVersion(Long tenantId, Long actorUserId, String roleCode,
                                                      Long sourceContractId, Map<String, Object> body) {
         Contract source = loadTenantContract(tenantId, sourceContractId);
@@ -250,6 +253,7 @@ public class TenantContractService {
     /**
      * 更新合同状态，用于作废、终止等内部经营记录流转。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> updateContractStatus(Long tenantId, Long actorUserId, String roleCode,
                                                     Long contractId, Map<String, Object> body) {
         String status = body == null ? null : String.valueOf(body.get("status"));
@@ -259,6 +263,7 @@ public class TenantContractService {
     /**
      * 更新合同状态，用于作废、终止等内部经营记录流转。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> updateContractStatus(Long tenantId, Long actorUserId, String roleCode,
                                                     Long contractId, String status) {
         return updateContractStatus(tenantId, actorUserId, roleCode, contractId, status, new LinkedHashMap<String, Object>());
@@ -500,12 +505,14 @@ public class TenantContractService {
         if (tenantActivitySyncService == null) {
             return;
         }
-        try {
-            tenantActivitySyncService.syncContractActivity(contract, actionType, actorUserId, detail);
-        } catch (RuntimeException ex) {
-            writeAudit(contract.getTenantId(), actorUserId, "contract.activity_sync_failed",
-                    "合同 " + contract.getId() + " 同步活动失败");
-        }
+        TransactionAfterCommitExecutor.execute(() -> {
+            try {
+                tenantActivitySyncService.syncContractActivity(contract, actionType, actorUserId, detail);
+            } catch (RuntimeException ex) {
+                writeAudit(contract.getTenantId(), actorUserId, "contract.activity_sync_failed",
+                        "合同 " + contract.getId() + " 同步活动失败");
+            }
+        });
     }
 
     private Long optionalLong(Object value) {

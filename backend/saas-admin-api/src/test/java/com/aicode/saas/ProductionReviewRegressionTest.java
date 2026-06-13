@@ -7,6 +7,10 @@ import com.aicode.saas.service.RbacPermissionService;
 import com.aicode.saas.service.TenantBillingService;
 import com.aicode.saas.service.TrustedPaymentResult;
 import com.aicode.saas.service.TrustedPaymentResultService;
+import com.aicode.saas.service.TenantApprovalService;
+import com.aicode.saas.service.TenantContractService;
+import com.aicode.saas.service.TenantCustomerCommandService;
+import com.aicode.saas.service.TenantOpportunityCommandService;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -35,6 +39,19 @@ class ProductionReviewRegressionTest {
                 PlanEntitlementService.class.getMethod("downgradeExpiredSubscriptionsWithSummary"),
                 PlatformOrderCommandService.class.getMethod("updatePlatformOrderHandlingStatus", Long.class, String.class, java.util.Map.class),
                 PlatformOrderCommandService.class.getMethod("reviewPlatformRefund", Long.class, Long.class, java.util.Map.class)
+                ,
+                TenantApprovalService.class.getMethod("approve", Long.class, Long.class, String.class, Long.class, String.class),
+                TenantApprovalService.class.getMethod("reject", Long.class, Long.class, String.class, Long.class, String.class),
+                TenantApprovalService.class.getMethod("withdraw", Long.class, Long.class, Long.class, String.class),
+                TenantCustomerCommandService.class.getMethod("updateTenantCustomer", Long.class, Long.class, Long.class, java.util.Map.class),
+                TenantCustomerCommandService.class.getMethod("transferTenantCustomer", Long.class, Long.class, String.class, Long.class, java.util.Map.class),
+                TenantCustomerCommandService.class.getMethod("claimUnassignedTenantCustomer", Long.class, Long.class, Long.class),
+                TenantOpportunityCommandService.class.getMethod("createTenantOpportunity", Long.class, Long.class, String.class, java.util.Map.class),
+                TenantOpportunityCommandService.class.getMethod("updateTenantOpportunityStage", Long.class, Long.class, String.class, Long.class, java.util.Map.class),
+                TenantOpportunityCommandService.class.getMethod("updateTenantOpportunity", Long.class, Long.class, String.class, Long.class, java.util.Map.class),
+                TenantContractService.class.getMethod("createContractFromOpportunity", Long.class, Long.class, String.class, Long.class, java.util.Map.class),
+                TenantContractService.class.getMethod("createContractVersion", Long.class, Long.class, String.class, Long.class, java.util.Map.class),
+                TenantContractService.class.getMethod("updateContractStatus", Long.class, Long.class, String.class, Long.class, java.util.Map.class)
         );
 
         for (Method method : methods) {

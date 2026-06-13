@@ -19,7 +19,9 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -72,6 +74,7 @@ public class TenantApprovalService {
     /**
      * 为当前租户业务对象发起审批，找不到配置时创建租户默认审批定义。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> startApproval(Long tenantId, Long actorUserId, String objectType,
                                              Long objectId, String title) {
         String normalizedObjectType = normalizeObjectType(objectType);
@@ -92,20 +95,25 @@ public class TenantApprovalService {
     /**
      * 审批通过当前实例，并根据对象类型同步更新报价或合同终态。
      */
-    public Map<String, Object> approve(Long tenantId, Long actorUserId, Long instanceId, String comment) {
-        return finishApproval(tenantId, actorUserId, instanceId, "approve", "approved", comment);
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> approve(Long tenantId, Long actorUserId, String actorRoleCode,
+                                       Long instanceId, String comment) {
+        return finishApproval(tenantId, actorUserId, actorRoleCode, instanceId, "approve", "approved", comment);
     }
 
     /**
      * 审批拒绝当前实例，并根据对象类型同步更新报价或合同为拒绝状态。
      */
-    public Map<String, Object> reject(Long tenantId, Long actorUserId, Long instanceId, String comment) {
-        return finishApproval(tenantId, actorUserId, instanceId, "reject", "rejected", comment);
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> reject(Long tenantId, Long actorUserId, String actorRoleCode,
+                                      Long instanceId, String comment) {
+        return finishApproval(tenantId, actorUserId, actorRoleCode, instanceId, "reject", "rejected", comment);
     }
 
     /**
      * 发起高风险动作审批，业务对象保持原状态，审批通过后再由对应服务执行最终动作。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> submitHighRiskAction(Long tenantId, Long actorUserId, String actionType,
                                                     Long objectId, String reason) {
         String normalizedActionType = normalizeObjectType(actionType);
@@ -124,6 +132,7 @@ public class TenantApprovalService {
     /**
      * 撤回本人发起且仍待处理的审批单，撤回会保留操作记录和审计日志。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> withdraw(Long tenantId, Long actorUserId, Long instanceId, String comment) {
         ApprovalInstance instance = loadPendingInstance(tenantId, instanceId);
         if (!actorUserId.equals(instance.getInitiatorUserId())) {
@@ -169,17 +178,17 @@ public class TenantApprovalService {
         }
         for (ApprovalInstance instance : instances) {
             if (instance != null && tenantId.equals(instance.getTenantId())
-                    && (!"member".equals(roleCode) || currentUserId.equals(instance.getInitiatorUserId())
-                    || "pending".equals(instance.getInstanceStatus()))) {
+                    && canViewApproval(instance, currentUserId, roleCode)) {
                 rows.add(approvalRow(instance));
             }
         }
         return rows;
     }
 
-    private Map<String, Object> finishApproval(Long tenantId, Long actorUserId, Long instanceId,
+    private Map<String, Object> finishApproval(Long tenantId, Long actorUserId, String actorRoleCode, Long instanceId,
                                                String actionType, String targetStatus, String comment) {
         ApprovalInstance instance = loadPendingInstance(tenantId, instanceId);
+        requireApprovalQualification(tenantId, instance, actorRoleCode);
         int updated = requireInstanceMapper().update(null, new UpdateWrapper<ApprovalInstance>()
                 .set("instance_status", targetStatus)
                 .setSql("concurrency_version = concurrency_version + 1")
@@ -209,6 +218,47 @@ public class TenantApprovalService {
                         + ("approved".equals(targetStatus) ? "通过" : "拒绝"), instance);
         return row("id", instanceId, "tenantId", tenantId, "objectType", instance.getObjectType(),
                 "objectId", instance.getObjectId(), "instanceStatus", targetStatus);
+    }
+
+    /**
+     * 校验当前用户角色是否匹配待处理节点，租户所有者和管理员可承担默认管理审批角色。
+     */
+    private void requireApprovalQualification(Long tenantId, ApprovalInstance instance, String actorRoleCode) {
+        ApprovalNodeMapper nodeMapper = nodeMapperProvider == null ? null : nodeMapperProvider.getIfAvailable();
+        ApprovalNode node = nodeMapper == null ? null : nodeMapper.selectOne(new QueryWrapper<ApprovalNode>()
+                .eq("tenant_id", tenantId)
+                .eq("instance_id", instance.getId())
+                .eq("node_status", "pending")
+                .orderByAsc("node_order")
+                .last("limit 1"));
+        String requiredRoleCode = node == null ? instance.getCurrentApproverRoleCode() : node.getApproverRoleCode();
+        if (!matchesApproverRole(actorRoleCode, requiredRoleCode)) {
+            throw new AccessDeniedException("当前用户不具备该审批节点的处理资格");
+        }
+    }
+
+    /**
+     * 收敛审批中心可见范围：本人发起的数据始终可见，待办仅对实际审批角色开放。
+     */
+    private boolean canViewApproval(ApprovalInstance instance, Long currentUserId, String roleCode) {
+        if (currentUserId != null && currentUserId.equals(instance.getInitiatorUserId())) {
+            return true;
+        }
+        return "pending".equals(instance.getInstanceStatus())
+                && matchesApproverRole(roleCode, instance.getCurrentApproverRoleCode());
+    }
+
+    /**
+     * 判断登录角色是否满足审批角色，所有者和管理员承担租户默认管理审批职责。
+     */
+    private boolean matchesApproverRole(String actorRoleCode, String requiredRoleCode) {
+        if (actorRoleCode == null || requiredRoleCode == null) {
+            return false;
+        }
+        return actorRoleCode.equals(requiredRoleCode)
+                || "owner".equals(actorRoleCode)
+                || "admin".equals(actorRoleCode)
+                || "tenant_admin".equals(actorRoleCode);
     }
 
     private ApprovalDefinition loadOrCreateDefaultDefinition(Long tenantId, Long actorUserId, String objectType) {
@@ -346,17 +396,19 @@ public class TenantApprovalService {
         if (tenantNotificationService == null || recipientUserId == null || instance == null) {
             return;
         }
-        try {
-            tenantNotificationService.createTenantNotification(tenantId, recipientUserId, row(
-                    "notificationType", notificationType,
-                    "title", title,
-                    "content", content,
-                    "sourceType", "approval",
-                    "sourceId", instance.getId()
-            ));
-        } catch (RuntimeException ignored) {
-            // 通知是旁路能力，审批实例、节点和操作记录已经落库，不能因通知失败回滚主流程。
-        }
+        TransactionAfterCommitExecutor.execute(() -> {
+            try {
+                tenantNotificationService.createTenantNotification(tenantId, recipientUserId, row(
+                        "notificationType", notificationType,
+                        "title", title,
+                        "content", content,
+                        "sourceType", "approval",
+                        "sourceId", instance.getId()
+                ));
+            } catch (RuntimeException ignored) {
+                // 通知失败不回写主事务，失败信息由通知通道自身监控和补偿。
+            }
+        });
     }
 
     private ApprovalDefinitionMapper requireDefinitionMapper() {
