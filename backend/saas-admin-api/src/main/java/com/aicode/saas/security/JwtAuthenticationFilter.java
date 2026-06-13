@@ -52,8 +52,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
-        String header = request.getHeader("Authorization");
-        String token = extractBearerToken(header);
+        String token = BearerTokenResolver.resolve(request.getHeader("Authorization"));
         if (!StringUtils.hasText(token)) {
             token = CookieSessionService.accessToken(request);
         }
@@ -84,17 +83,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             }
         }
         filterChain.doFilter(request, response);
-    }
-
-    /**
-     * 按 RFC 6750 以大小写不敏感方式提取 Bearer Token，兼容不同客户端的 scheme 写法。
-     */
-    private String extractBearerToken(String header) {
-        if (!StringUtils.hasText(header) || header.length() <= 7
-                || !header.regionMatches(true, 0, "Bearer ", 0, 7)) {
-            return null;
-        }
-        return header.substring(7);
     }
 
     /**

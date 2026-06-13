@@ -215,7 +215,7 @@ public class TenantAttachmentService {
     }
 
     /**
-     * 软删除业务附件元数据，不在业务删除入口直接删除物理文件。
+     * 软删除业务附件元数据；控制器负责专用删除权限，上传人身份不绕过租户和对象数据范围。
      */
     public Map<String, Object> delete(Long tenantId, Long actorUserId, String roleCode,
                                       String objectType, Long objectId, Long attachmentId) {

@@ -4931,14 +4931,14 @@ public class TenantConsoleController {
     }
 
     /**
-     * 软删除业务对象附件，物理文件保留给后续受控清理流程处理。
+     * 软删除业务对象附件，仅专用删除权限可进入，物理文件留给后续受控清理。
      */
     public ApiResponse<Map<String, Object>> deleteCrmAttachment(Authentication authentication,
                                                                @PathVariable String objectType,
                                                                @PathVariable Long objectId,
                                                                @PathVariable Long attachmentId) {
         TenantContext context = tenantContext(authentication);
-        requireTenantPermission(context, "crm.follow.manage");
+        requireTenantPermission(context, "crm.attachment.delete");
         return ApiResponse.success(requireTenantAttachmentService().delete(context.getTenantId(),
                 context.getUserId(), context.getRoleCode(), objectType, objectId, attachmentId));
     }

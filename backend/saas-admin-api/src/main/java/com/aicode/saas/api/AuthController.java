@@ -3,6 +3,7 @@ package com.aicode.saas.api;
 import com.aicode.saas.common.ApiResponse;
 import com.aicode.saas.security.AuthActionRateLimitService;
 import com.aicode.saas.security.CookieSessionService;
+import com.aicode.saas.security.BearerTokenResolver;
 import com.aicode.saas.security.JwtTokenService;
 import com.aicode.saas.security.JwtTokenInvalidationService;
 import com.aicode.saas.security.LoginUser;
@@ -203,8 +204,7 @@ public class AuthController {
      * 登出时只登记当前 Token 的不可逆摘要，避免旧 Token 继续访问且不把 Token 原文写入响应或审计。
      */
     private void invalidateCurrentToken(HttpServletRequest request) {
-        String header = request.getHeader("Authorization");
-        String token = extractBearerToken(header);
+        String token = BearerTokenResolver.resolve(request.getHeader("Authorization"));
         if (token == null) {
             token = CookieSessionService.accessToken(request);
         }
@@ -237,17 +237,6 @@ public class AuthController {
             data.put("requested", true);
             return data;
         }
-    }
-
-    /**
-     * 按大小写不敏感方式提取 Bearer Token，确保登出时能失效标准客户端传入的 token。
-     */
-    private String extractBearerToken(String header) {
-        if (header == null || header.length() <= 7
-                || !header.regionMatches(true, 0, "Bearer ", 0, 7)) {
-            return null;
-        }
-        return header.substring(7);
     }
 
     /**

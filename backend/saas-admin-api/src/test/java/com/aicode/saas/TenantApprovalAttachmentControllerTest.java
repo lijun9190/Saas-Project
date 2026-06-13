@@ -7,6 +7,7 @@ import com.aicode.saas.service.TenantApprovalService;
 import com.aicode.saas.service.TenantAttachmentService;
 import com.aicode.saas.service.TenantProfileService;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -26,6 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -67,7 +70,7 @@ class TenantApprovalAttachmentControllerTest {
     }
 
     /**
-     * 验证附件入口按原语义代理附件服务，上传和删除仍要求跟进管理权限。
+     * 验证附件入口按职责代理附件服务，上传使用跟进权限，管理员删除使用专用权限。
      */
     @Test
     void shouldRouteAttachmentOperationsWithPermissions() throws Exception {
@@ -103,15 +106,42 @@ class TenantApprovalAttachmentControllerTest {
         assertEquals(deleted, controller.deleteCrmAttachment(tenantAuthentication(), "customer", 42L, 701L).getData());
 
         verify(tenantProfileService, times(4)).ensureTenantActive(88L);
-        verify(rbacPermissionService, times(2)).requirePermission("tenant", "tenant_admin", "crm.follow.manage");
+        verify(rbacPermissionService).requirePermission("tenant", "tenant_admin", "crm.follow.manage");
+        verify(rbacPermissionService).requirePermission("tenant", "tenant_admin", "crm.attachment.delete");
         verify(attachmentService).uploadStream(eq(88L), eq(10L), eq("tenant_admin"), eq("customer"), eq(42L),
                 eq("合同.pdf"), eq("application/pdf"), any(), eq(5L));
         verify(attachmentService).downloadStream(88L, 10L, "tenant_admin", "customer", 42L, 701L);
     }
 
+    /**
+     * 验证普通成员缺少附件删除专用权限时返回拒绝，且不会调用删除服务。
+     */
+    @Test
+    void shouldRejectMemberWithoutAttachmentDeletePermission() {
+        RbacPermissionService rbacPermissionService = mock(RbacPermissionService.class);
+        TenantAttachmentService attachmentService = mock(TenantAttachmentService.class);
+        TenantApprovalAttachmentController controller = new TenantApprovalAttachmentController(
+                rbacPermissionService, mock(TenantProfileService.class),
+                mock(TenantApprovalService.class), attachmentService);
+        doThrow(new AccessDeniedException("权限不足")).when(rbacPermissionService)
+                .requirePermission("tenant", "member", "crm.attachment.delete");
+
+        org.junit.jupiter.api.Assertions.assertThrows(AccessDeniedException.class,
+                () -> controller.deleteCrmAttachment(tenantAuthentication("member"), "customer", 42L, 701L));
+
+        verify(attachmentService, never()).delete(any(), any(), any(), any(), any(), any());
+    }
+
     private Authentication tenantAuthentication() {
+        return tenantAuthentication("tenant_admin");
+    }
+
+    /**
+     * 构造指定租户角色的认证上下文，覆盖管理员成功和普通成员拒绝路径。
+     */
+    private Authentication tenantAuthentication(String roleCode) {
         return new UsernamePasswordAuthenticationToken(
-                new LoginUser(10L, 88L, "tenant@example.com", "tenant", "tenant_admin"), "N/A");
+                new LoginUser(10L, 88L, "tenant@example.com", "tenant", roleCode), "N/A");
     }
 
     private Map<String, Object> map(Object... values) {

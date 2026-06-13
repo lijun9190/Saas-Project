@@ -32,13 +32,13 @@ public class CsrfCookieFilter extends OncePerRequestFilter {
     }
 
     /**
-     * 仅对 Cookie 会话凭据执行 CSRF；显式 Bearer 和公开登录注册接口保持迁移期兼容。
+     * 仅对实际使用 Cookie 会话凭据的请求执行 CSRF；合法 Bearer 和公开登录注册接口保持兼容。
      */
     private boolean requiresCsrf(HttpServletRequest request) {
         if (SAFE_METHODS.contains(request.getMethod())) {
             return false;
         }
-        if (StringUtils.hasText(request.getHeader("Authorization"))) {
+        if (StringUtils.hasText(BearerTokenResolver.resolve(request.getHeader("Authorization")))) {
             return false;
         }
         String path = request.getRequestURI();

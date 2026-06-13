@@ -90,6 +90,61 @@ class CookieSessionSecurityTest {
     }
 
     /**
+     * 验证非 Bearer Authorization 不能帮助 Cookie 会话绕过 CSRF。
+     */
+    @Test
+    void shouldRejectCookieRequestWithNonBearerAuthorization() throws Exception {
+        MockHttpServletRequest request = unsafeCookieRequest();
+        request.addHeader("Authorization", "Basic dXNlcjpwYXNz");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        new CsrfCookieFilter().doFilter(request, response, new MockFilterChain());
+
+        Assertions.assertEquals(403, response.getStatus());
+    }
+
+    /**
+     * 验证空 Bearer Token 不能帮助 Cookie 会话绕过 CSRF。
+     */
+    @Test
+    void shouldRejectCookieRequestWithEmptyBearerAuthorization() throws Exception {
+        MockHttpServletRequest request = unsafeCookieRequest();
+        request.addHeader("Authorization", "Bearer   ");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        new CsrfCookieFilter().doFilter(request, response, new MockFilterChain());
+
+        Assertions.assertEquals(403, response.getStatus());
+    }
+
+    /**
+     * 验证合法 Bearer 请求不依赖 Cookie CSRF Token，可继续进入 JWT 认证链路。
+     */
+    @Test
+    void shouldAllowUnsafeRequestWithBearerToken() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/tenant/customers");
+        request.addHeader("Authorization", "Bearer bearer-token");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        new CsrfCookieFilter().doFilter(request, response, new MockFilterChain());
+
+        Assertions.assertNotEquals(403, response.getStatus());
+    }
+
+    /**
+     * 验证无任何认证凭据的请求由后续认证链处理，CSRF 过滤器不抢先返回 403。
+     */
+    @Test
+    void shouldAllowRequestWithoutCredentialsToReachAuthenticationChain() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/tenant/customers");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        new CsrfCookieFilter().doFilter(request, response, new MockFilterChain());
+
+        Assertions.assertNotEquals(403, response.getStatus());
+    }
+
+    /**
      * 验证 CSRF Cookie 与请求头一致时允许状态变更请求继续进入业务链路。
      */
     @Test
@@ -185,5 +240,15 @@ class CookieSessionSecurityTest {
                 return false;
             }
         };
+    }
+
+    /**
+     * 构造携带 Cookie 会话但未携带 CSRF 请求头的状态变更请求。
+     */
+    private MockHttpServletRequest unsafeCookieRequest() {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/tenant/customers");
+        request.setCookies(new Cookie("SAAS_ACCESS_TOKEN", "access-token"),
+                new Cookie("SAAS_CSRF_TOKEN", "csrf-token"));
+        return request;
     }
 }

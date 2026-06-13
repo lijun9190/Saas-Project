@@ -8,6 +8,7 @@ import com.aicode.saas.service.TenantAttachmentService;
 import com.aicode.saas.service.TenantDataScopeService;
 import com.aicode.saas.service.TenantFileStorageService;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 
@@ -114,6 +115,50 @@ class TenantAttachmentPermissionServiceTest {
 
         assertEquals("合同.pdf", row.get("fileName"));
         verify(storageService).read("tenant/88/customer/501/2026/06/a-合同.pdf");
+    }
+
+    /**
+     * 验证具备入口权限的管理员仍可在合法对象范围内软删除附件。
+     */
+    @Test
+    void shouldAllowAdminToDeleteAttachmentWithinObjectScope() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        AttachmentMapper attachmentMapper = mock(AttachmentMapper.class);
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "未来客户", 30L, null, "陈总"));
+        when(attachmentMapper.selectOne(any(QueryWrapper.class))).thenReturn(new Attachment(7001L, 88L,
+                "customer", 501L, 501L, "合同.pdf", "application/pdf", 5L,
+                "tenant/88/customer/501/2026/06/a-合同.pdf", 30L));
+        when(attachmentMapper.update(any(), any(UpdateWrapper.class))).thenReturn(1);
+        TenantAttachmentService service = newService(attachmentMapper, customerMapper,
+                mock(TenantFileStorageService.class));
+
+        Map<String, Object> row = service.delete(88L, 10L, "tenant_admin", "customer", 501L, 7001L);
+
+        assertEquals(true, row.get("deleted"));
+        verify(attachmentMapper).update(any(), any(UpdateWrapper.class));
+    }
+
+    /**
+     * 验证即使入口具备专用删除权限，跨对象数据范围也必须在服务层拒绝。
+     */
+    @Test
+    void shouldRejectAttachmentDeleteOutsideObjectDataScope() {
+        CustomerMapper customerMapper = mock(CustomerMapper.class);
+        AttachmentMapper attachmentMapper = mock(AttachmentMapper.class);
+        TenantDataScopeService dataScopeService = mock(TenantDataScopeService.class);
+        when(customerMapper.selectOne(any(QueryWrapper.class)))
+                .thenReturn(new Customer(501L, 88L, "未来客户", 30L, null, "陈总"));
+        when(dataScopeService.canReadObject(88L, 10L, "member", "customer", 501L, 30L)).thenReturn(false);
+        TenantAttachmentService service = newService(attachmentMapper, customerMapper,
+                mock(TenantFileStorageService.class));
+        service.setTenantDataScopeServiceProvider(provider(dataScopeService));
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> service.delete(88L, 10L, "member", "customer", 501L, 7001L));
+
+        assertEquals("客户不存在或不属于当前企业", exception.getMessage());
+        verify(attachmentMapper, never()).update(any(), any(UpdateWrapper.class));
     }
 
     private TenantAttachmentService newService(AttachmentMapper attachmentMapper, CustomerMapper customerMapper,

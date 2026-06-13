@@ -152,7 +152,7 @@ public class TenantApprovalAttachmentController {
     }
 
     /**
-     * 删除业务对象附件，当前语义为软删除元数据并保留物理清理余地。
+     * 删除业务对象附件，仅专用删除权限可进入，服务层继续校验租户和对象数据范围。
      */
     @DeleteMapping("/crm/{objectType}/{objectId}/attachments/{attachmentId}")
     public ApiResponse<Map<String, Object>> deleteCrmAttachment(Authentication authentication,
@@ -160,7 +160,7 @@ public class TenantApprovalAttachmentController {
                                                                 @PathVariable Long objectId,
                                                                 @PathVariable Long attachmentId) {
         TenantContext context = tenantContext(authentication);
-        requireTenantPermission(context, "crm.follow.manage");
+        requireTenantPermission(context, "crm.attachment.delete");
         return ApiResponse.success(tenantAttachmentService.delete(context.getTenantId(), context.getUserId(),
                 context.getRoleCode(), objectType, objectId, attachmentId));
     }
